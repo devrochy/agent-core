@@ -19,13 +19,16 @@ from core.db.models import Conversation, Customer
 from core.db.session import get_session
 from core.notifications.service import on_notification_created
 from core.provisioning.consumer import on_alta_aprobada, on_subscription_activated
+from core.referrals.consumidores import on_negocio_completado, on_plan_payment_applied
 from core.shared.events import (
     ON_ALTA_APROBADA,
     ON_APPOINTMENT_CONFIRMED,
     ON_APPOINTMENT_NO_SHOW,
     ON_APPOINTMENT_REMINDER,
     ON_CONNECTION_RELEASE_1,
+    ON_NEGOCIO_COMPLETADO,
     ON_NOTIFICATION_CREATED,
+    ON_PLAN_PAYMENT_APPLIED,
     ON_PLATFORM_PERIOD_PAID,
     ON_PLATFORM_RENEWAL_DUE,
     ON_SEGMENT_SEND_BATCH,
@@ -263,6 +266,9 @@ _HANDLERS = (
     (ON_NOTIFICATION_CREATED, on_notification_created),
     # ADR-0191: la release 1 de cada conexión conversacional nueva.
     (ON_CONNECTION_RELEASE_1, on_connection_release_1),
+    # HU-REF-07 (ADR-0214): el referido nace con el alta y califica con su primer pago de plan.
+    (ON_NEGOCIO_COMPLETADO, on_negocio_completado),
+    (ON_PLAN_PAYMENT_APPLIED, on_plan_payment_applied),
 )
 
 

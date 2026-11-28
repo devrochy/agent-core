@@ -407,3 +407,22 @@ def feedback_rechazado(report_id: uuid.UUID | str, autor_admin_id: uuid.UUID, mo
         data={"type": "core.feedback_rejected", "reportId": str(report_id), "motivoCodigo": motivo_codigo},
         target={"entity": "feedback_reporte", "id": str(report_id), "section": None},
     )
+
+
+# ------------------------------------------------------------------ programa de referidos (SPEC-55, ADR-0214)
+def referido_calificado(referral_id: uuid.UUID | str, libera_en: datetime) -> NotificationSpec:
+    """Un negocio que refirió el dueño hizo su primer pago de plan y quedó en espera (HU-REF-07).
+
+    Sin el nombre del negocio referido en el título ni en el cuerpo (el push sale al teléfono): el nombre se ve dentro
+    del panel. `data` lleva solo el id del referido, nunca el `tenant_id` del otro negocio."""
+    return NotificationSpec(
+        event_key="core.referido_calificado",
+        category="cobros",
+        severity="success",
+        title="Tu referido ya calificó",
+        body=f"Un negocio que referiste hizo su primer pago. Tu regalo se libera hacia el {libera_en:%d/%m/%Y}.",
+        dedupe_key=f"referido_calificado:{referral_id}",
+        section=None,
+        data={"type": "core.referido_calificado", "referralId": str(referral_id)},
+        target={"entity": "referido", "id": str(referral_id), "section": None},
+    )
