@@ -484,3 +484,19 @@ async def test_ref07_los_eventos_reales_del_outbox_llegan_a_los_consumidores(ven
     await dispatch_due_events(limit=1000)
     fila = await _fila(referidor, referido)
     assert fila is not None and fila.estado == "en_espera" and len(await _notificaciones(referidor)) == 1
+
+
+async def test_ref07_un_registro_de_otro_negocio_o_sin_scope_no_se_acepta(vendedor) -> None:
+    from core.referrals.consumidores import on_negocio_completado, on_plan_payment_applied
+
+    referidor, referido, otro = await _negocio(), await _negocio(), await _negocio()
+    _, payload = await _alta_automatica(vendedor, referidor, otro)  # el registro es del negocio `otro`
+    await _alta_con_payload(referido, payload)
+    assert await _fila(referidor, referido) is None and await _estado_atribucion(vendedor, payload) == "vigente"
+    # un cliente ajeno en el payload no cambia a quién se atribuye: manda el del registro
+    await _alta_con_payload(otro, {**payload, "customer_id": str(uuid.uuid4())})
+    assert (await _fila(referidor, otro)).estado == "atribuido"
+    with pytest.raises(RuntimeError):
+        await on_negocio_completado(origen="manual")
+    with pytest.raises(RuntimeError):
+        await on_plan_payment_applied()

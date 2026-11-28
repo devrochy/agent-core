@@ -30,6 +30,7 @@ from typing import Any
 
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import DBAPIError
 
 from core.alta_acceso import correo_valido
 from core.db.models import (
@@ -169,8 +170,13 @@ async def _origen_automatico(referido: uuid.UUID, payload: dict[str, Any]) -> _O
                     )
                 )
             ).scalar_one_or_none()
-            customer_id = _uuid(payload.get("customer_id")) or (registro.customer_id if registro else None)
-            if registro is None or customer_id is None:
+            # El registro manda: tiene que ser el del negocio del evento (`negocio_tenant_id` se fija después de
+            # emitir, así que vacío vale; otro negocio no) y el cliente sale de él, no del payload.
+            if registro is None or registro.negocio_tenant_id not in (None, referido):
+                log.warning("referral_alta_no_coincide", referido_id=str(referido))
+                return None
+            customer_id = registro.customer_id
+            if customer_id is None:
                 return None
             atribucion = (
                 await session.execute(
@@ -211,11 +217,24 @@ async def _origen_manual(referido: uuid.UUID, payload: dict[str, Any]) -> _Orige
     return _Origen(referidor=referidor, codigo=codigo, via="manual", alta_referencia=f"manual:{referido}")
 
 
+def _saneado(exc: DBAPIError) -> RuntimeError:
+    """El despachador guarda `str(exc)` en `domain_events.last_error` del negocio referido, que su dueño puede ver: un
+    CHECK de `referrals` traería la fila del referidor. Se relanza solo con el tipo, y el outbox reintenta igual."""
+    return RuntimeError(f"referidos: error de base de datos ({type(exc.orig).__name__})")
+
+
 async def on_negocio_completado(**payload: Any) -> None:
     """`provisioning.negocio_completado`: da a luz la fila del referido si el alta traía un código válido."""
+    try:
+        await _on_negocio_completado(payload)
+    except DBAPIError as exc:
+        raise _saneado(exc) from None
+
+
+async def _on_negocio_completado(payload: dict[str, Any]) -> None:
     referido = get_current_tenant_id()
     if referido is None:
-        return
+        raise RuntimeError("referidos: el evento llegó sin tenant_scope")
     if payload.get("origen") == "manual":
         origen = await _origen_manual(referido, payload)
     else:
@@ -286,9 +305,16 @@ async def _consumir_atribucion(vendedor: uuid.UUID, atribucion_id: uuid.UUID) ->
 # ------------------------------------------------------------------ pago
 async def on_plan_payment_applied(**payload: Any) -> None:
     """`billing.plan_payment_applied`: si el negocio es referido, evalúa su calificación; si no, no hace nada."""
+    try:
+        await _on_plan_payment_applied()
+    except DBAPIError as exc:
+        raise _saneado(exc) from None
+
+
+async def _on_plan_payment_applied() -> None:
     referido = get_current_tenant_id()
     if referido is None:
-        return
+        raise RuntimeError("referidos: el evento llegó sin tenant_scope")
     async with get_session() as session:
         fila = (await session.execute(text("select id, tenant_id from referral_del_negocio(:t)"), {"t": referido})).first()
     if fila is None:
