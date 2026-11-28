@@ -85097,7 +85097,8 @@
                 "type": "null"
               }
             ],
-            "title": "Motivo Codigo"
+            "title": "Motivo Codigo",
+            "description": "Interno, solo master: `pago_revertido`, `anulado_por_master`, `referido_suspendido`, `referido_eliminado`, `pago_no_vigente`, `referidor_sin_ciclo`, `sin_pago_en_vigencia` o una regla del antiabuso."
           },
           "regalo_referido_estado": {
             "anyOf": [
@@ -85108,11 +85109,19 @@
                 "type": "null"
               }
             ],
-            "title": "Regalo Referido Estado"
+            "title": "Regalo Referido Estado",
+            "description": "`pendiente`, `entregado` u `omitido`."
           },
-          "revision_pendiente": {
+          "pago_revertido": {
             "type": "boolean",
-            "title": "Revision Pendiente",
+            "title": "Pago Revertido",
+            "description": "El pago que calificó al referido se revirtió y el regalo ya se otorgó: el abono no se deshace (no hay abonos negativos) y se resuelve a mano. Hoy no hay acción que lo limpie.",
+            "default": false
+          },
+          "puede_anular": {
+            "type": "boolean",
+            "title": "Puede Anular",
+            "description": "`atribuido` o `en_espera`.",
             "default": false
           }
         },

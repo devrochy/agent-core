@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import false, or_, select, text, update
+from sqlalchemy import case, false, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError
 
@@ -393,7 +393,8 @@ async def aplicar_reversa(referral_id: uuid.UUID, referidor: uuid.UUID, referido
       revertido» en esa arista y se anula, salvo que al referido le quede otro pago que cuente (entonces la fila
       sigue y ese pago la calificará o la vencerá el cron).
     - `en_espera`: solo si el pago revertido es el congelado. Otro pago del negocio no la toca.
-    - `otorgado`: no se deshace. Marca de revisión + alerta crítica, una sola vez.
+    - `otorgado`: el abono del referidor no se deshace. Marca de revisión + alerta crítica, una sola vez, y el regalo del
+      referido que aún no salió pasa a `omitido`.
     """
     restan = await _quedan_pagos_que_cuentan(referido)  # reunir primero, bloquear al final
     ahora = datetime.now(UTC)
@@ -426,10 +427,10 @@ async def aplicar_reversa(referral_id: uuid.UUID, referidor: uuid.UUID, referido
                     desde="en_espera",
                     actor=ACTOR,
                     detalle={"pago_id": str(pago_id)},
-                    notificar=True,
                 )
                 resultado = "anulado"
             elif fila.estado == "otorgado":
+                regalo_antes = fila.regalo_referido_estado
                 hecho = await session.execute(
                     update(Referral)
                     .where(
@@ -438,7 +439,15 @@ async def aplicar_reversa(referral_id: uuid.UUID, referidor: uuid.UUID, referido
                         Referral.estado == "otorgado",
                         Referral.ultimo_motivo_espera.is_distinct_from(MARCA_REVERSA_TRAS_OTORGAR),
                     )
-                    .values(ultimo_motivo_espera=MARCA_REVERSA_TRAS_OTORGAR)
+                    .values(
+                        ultimo_motivo_espera=MARCA_REVERSA_TRAS_OTORGAR,
+                        # El regalo del referido que todavía no se entregó no sale: el pago que lo originó no llegó
+                        # (el trigger de 0164 deja pasar `pendiente → omitido`). Uno ya entregado no se toca.
+                        regalo_referido_estado=case(
+                            (Referral.regalo_referido_estado == "pendiente", "omitido"),
+                            else_=Referral.regalo_referido_estado,
+                        ),
+                    )
                 )
                 if hecho.rowcount != 1:
                     return "ya_marcado"  # replay: ya se alertó
@@ -448,7 +457,11 @@ async def aplicar_reversa(referral_id: uuid.UUID, referidor: uuid.UUID, referido
                         actor=ACTOR,
                         action="referido_pago_revertido_tras_otorgar",
                         input={"referral_id": str(referral_id), "pago_id": str(pago_id)},
-                        output={"estado": "otorgado", "marca": MARCA_REVERSA_TRAS_OTORGAR},
+                        output={
+                            "estado": "otorgado",
+                            "marca": MARCA_REVERSA_TRAS_OTORGAR,
+                            "regalo_referido_estado_antes": regalo_antes,
+                        },
                     )
                 )
                 alertar = True

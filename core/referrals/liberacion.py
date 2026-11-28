@@ -188,7 +188,7 @@ async def _anular_fila(referidor: uuid.UUID, referral_id: uuid.UUID, motivo: str
             fila = await _fila_bloqueada(session, referidor, referral_id)
             if fila is None or fila.estado != desde:
                 return "ya_resuelto"
-            await anular_en_sesion(session, fila, motivo, ahora, desde=desde, notificar=motivo == ANULA_PAGO_REVERTIDO)
+            await anular_en_sesion(session, fila, motivo, ahora, desde=desde)
     return "anulado"
 
 
@@ -381,10 +381,29 @@ async def _transaccion_c(referidor: uuid.UUID, referral_id: uuid.UUID, destino: 
     return hecho.rowcount == 1
 
 
+async def _pago_revertido(fila: Referral) -> bool:
+    """¿El pago congelado de la fila se revirtió? Bajo el scope del referido (el pago es suyo)."""
+    async with tenant_scope(fila.referido_tenant_id):
+        async with get_session() as session:
+            revertido = (
+                await session.execute(
+                    select(SubscriptionPayment.revertido_en).where(
+                        SubscriptionPayment.tenant_id == fila.referido_tenant_id, SubscriptionPayment.id == fila.pago_id
+                    )
+                )
+            ).scalar_one_or_none()
+    return revertido is not None
+
+
 async def _regalo(referidor: uuid.UUID, referral_id: uuid.UUID, config: dict[str, Any], ahora: datetime) -> str:
     fila = await _fila(referidor, referral_id)
     if fila is None or fila.estado != "otorgado" or fila.regalo_referido_estado != "pendiente":
         return "ya_resuelto"
+    if await _pago_revertido(fila):
+        # Un pago revertido no regala nada al referido (HU-REF-09), aunque el evento de reversa se haya perdido.
+        await _transaccion_c(referidor, referral_id, "omitido")
+        log.warning("referral_regalo_omitido_por_reversa", referral_id=str(referral_id))
+        return "omitido"
     resultado = await _transaccion_b(fila, ahora, config)
     if resultado == "sin_ciclo":
         log.info("referral_regalo_sin_ciclo", referral_id=str(referral_id))

@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import select, text
 
 from core.admin.roles import es_master
@@ -60,9 +60,18 @@ class ReferidoFila(BaseModel):
     libera_en: datetime | None = None
     otorgado_en: datetime | None = None
     anulado_en: datetime | None = None
-    motivo_codigo: str | None = None
-    regalo_referido_estado: str | None = None
-    revision_pendiente: bool = False
+    motivo_codigo: str | None = Field(
+        default=None,
+        description="Interno, solo master: `pago_revertido`, `anulado_por_master`, `referido_suspendido`, "
+        "`referido_eliminado`, `pago_no_vigente`, `referidor_sin_ciclo`, `sin_pago_en_vigencia` o una regla del antiabuso.",
+    )
+    regalo_referido_estado: str | None = Field(default=None, description="`pendiente`, `entregado` u `omitido`.")
+    pago_revertido: bool = Field(
+        default=False,
+        description="El pago que calificó al referido se revirtió y el regalo ya se otorgó: el abono no se deshace "
+        "(no hay abonos negativos) y se resuelve a mano. Hoy no hay acción que lo limpie.",
+    )
+    puede_anular: bool = Field(default=False, description="`atribuido` o `en_espera`.")
 
 
 class ReferidosBandeja(BaseModel):
@@ -118,8 +127,8 @@ def _fila(fila: Referral, nombres: dict[uuid.UUID, str]) -> ReferidoFila:
         motivo_codigo=fila.motivo_codigo,
         regalo_referido_estado=fila.regalo_referido_estado,
         # Un `otorgado` cuyo pago se revirtió: el abono no se deshace y alguien tiene que resolverlo a mano.
-        revision_pendiente=fila.estado == "otorgado"
-        and fila.ultimo_motivo_espera == MARCA_REVERSA_TRAS_OTORGAR,
+        pago_revertido=fila.estado == "otorgado" and fila.ultimo_motivo_espera == MARCA_REVERSA_TRAS_OTORGAR,
+        puede_anular=fila.estado in ("atribuido", "en_espera"),
     )
 
 
@@ -228,9 +237,10 @@ async def anular(
                     409,
                     "ya_otorgado",
                     "El regalo ya se otorgó y no se puede anular: no hay abonos negativos.",
+                    details={"estado": fila.estado},
                 )
             if fila.estado == "rechazado":
-                raise ApiError(409, "referido_cerrado", "El referido ya fue rechazado.")
+                raise ApiError(409, "referido_cerrado", "El referido ya fue rechazado.", details={"estado": fila.estado})
             if fila.estado in ("atribuido", "en_espera"):
                 await anular_en_sesion(
                     session,
@@ -238,9 +248,8 @@ async def anular(
                     ANULA_POR_MASTER,
                     datetime.now(UTC),
                     desde=fila.estado,
-                    actor=f"admin:{principal.admin.email}",
+                    actor=f"admin:{principal.admin.id}",
                     detalle={"motivo": payload.motivo},
-                    notificar=True,
                 )
                 await session.flush()
                 await session.refresh(fila)

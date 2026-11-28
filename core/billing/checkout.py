@@ -516,7 +516,12 @@ async def apply_payment(
                         # Un pago de plan ya aprobado que el proveedor revierte (HU-REF-09, ADR-0214 §10). El pago NO
                         # cambia de `status` (la conciliación de hoy no se toca): se marca `revertido_en` y se emite el
                         # evento en la MISMA transacción. Un reenvío del webhook no repite nada.
-                        if payment.revertido_en is None:
+                        if not transaction_id or transaction_id != payment.provider_transaction_id:
+                            # El rechazo es de OTRO intento del mismo link (DECLINED o ERROR llegados tarde, p. ej.
+                            # tras un 502 del webhook): Wompi los traduce al mismo `rechazado` que un VOIDED. Solo
+                            # la reversa de la transacción que aprobó el pago cuenta (el `transaction.id` firmado).
+                            log.info("plan_rechazo_de_otro_intento", tenant_id=str(tid), payment_id=str(payment.id))
+                        elif payment.revertido_en is None:
                             payment.revertido_en = utcnow()
                             await emit_domain(
                                 session,

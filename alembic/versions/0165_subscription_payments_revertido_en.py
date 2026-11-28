@@ -10,7 +10,8 @@ reversa **en el pago**, sin cambiar su `status` (no se toca la conciliación de 
   pago de plan que cuenta ahora piden `revertido_en IS NULL`. Un atribuido cuyo único pago fue revertido deja de salir
   como `atribuido_con_pago` y puede vencer como `atribuido_sin_pago`. Era el pendiente que 0164 dejó para esta HU.
 - `referral_tenant_de(p_id)` (sexta función definer, ADR-0214 §2 «se revisa si aparece una sexta»): el master anula por
-  el id de la fila y la RLS no le deja ver de quién es. Devuelve solo el `tenant_id` (patrón de `feedback_reporte_tenant`).
+  el id de la fila y la RLS no le deja ver de quién es. Devuelve solo el `tenant_id` (patrón de `feedback_reporte_tenant`) y solo se resuelve sin `tenant_scope`:
+  bajo el de un negocio no devuelve nada (el negocio referido conoce el id de la fila y no debe poder cruzar al referidor).
 
 **Rollback:** el `downgrade` restaura la función de 0164 tal cual (antes de quitar la columna que ahora usa), borra
 `referral_tenant_de` y la columna. Se pierde la marca de qué pagos se revirtieron: el código anterior vuelve a ignorarlas.
@@ -91,7 +92,9 @@ def upgrade() -> None:
         CREATE OR REPLACE FUNCTION referral_tenant_de(p_id uuid)
         RETURNS uuid
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-            SELECT r.tenant_id FROM public.referrals r WHERE r.id = p_id;
+            -- Solo sin negocio activo (la llama el master): bajo el scope de un negocio no cruza a otro.
+            SELECT r.tenant_id FROM public.referrals r
+            WHERE r.id = p_id AND nullif(current_setting('app.tenant_id', true), '') IS NULL;
         $$;
         REVOKE ALL ON FUNCTION {_TENANT_DE} FROM PUBLIC;
         DO $do$

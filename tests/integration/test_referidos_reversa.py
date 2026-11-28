@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -114,8 +114,9 @@ async def _pago(tid: uuid.UUID, pago_id: uuid.UUID) -> Any:
             ).scalar_one()
 
 
-async def _revertir(referido: uuid.UUID, pago: Any) -> bool:
-    """Lo que hace el webhook cuando Wompi anula (VOIDED → `rechazado`) una transacción ya aprobada."""
+async def _revertir(referido: uuid.UUID, pago: Any, *, transaction_id: str | None = "firmado") -> bool:
+    """Lo que hace el webhook cuando Wompi anula (VOIDED → `rechazado`) una transacción ya aprobada: llega con el
+    `transaction.id` firmado de la que aprobó el pago. `transaction_id=None` usa el de otro intento."""
     from core.billing.checkout import apply_payment
 
     return await apply_payment(
@@ -123,6 +124,7 @@ async def _revertir(referido: uuid.UUID, pago: Any) -> bool:
         status="rechazado",
         amount_in_cents=None,
         tenant_id=referido,
+        transaction_id=pago.provider_transaction_id if transaction_id == "firmado" else (transaction_id or "tx-otro-intento"),
     )
 
 
@@ -370,6 +372,69 @@ async def test_ref09_reversa_tras_otorgar_no_deshace_nada_marca_y_alerta_una_sol
     assert len(await _auditoria(referidor, "referido_pago_revertido_tras_otorgar")) == 1
 
 
+async def test_ref09_el_rechazo_de_otro_intento_del_mismo_link_no_es_una_reversa(vendedor) -> None:
+    """Wompi traduce DECLINED, ERROR y VOIDED al mismo `rechazado`: un rechazo tardío de un intento anterior (otro
+    `transaction.id`) no puede revertir un pago que otro intento aprobó ni anular al referido."""
+    referidor, referido, _, pago = await _en_espera_wompi()
+    assert await _revertir(referido, pago, transaction_id=None) is False  # otro transaction.id
+    assert await _revertir(referido, pago, transaction_id="") is False  # sin transaction.id
+    assert (await _pago(referido, pago.id)).revertido_en is None
+    assert await _eventos_de_reversa(referido, pago.id) == []
+    assert (await _fila(referidor, referido)).estado == "en_espera"
+
+
+async def _otorgado_con_regalo_pendiente(monkeypatch) -> tuple[uuid.UUID, uuid.UUID, Any, Any]:
+    """Otorgado al referidor, con el regalo del referido sin entregar (la transacción B se cae)."""
+    from core.referrals import liberacion
+
+    referidor, referido, fila, pago = await _en_espera_wompi()
+
+    async def rota(*_args: Any, **_kwargs: Any) -> str:
+        raise RuntimeError("caída entre los dos abonos")
+
+    real = liberacion._transaccion_b
+    monkeypatch.setattr(liberacion, "_transaccion_b", rota)
+    assert await liberacion.liberar(_vence(fila)) == {"otorgado": 1, "regalo_fallido": 1}
+    monkeypatch.setattr(liberacion, "_transaccion_b", real)
+    assert (await _fila(referidor, referido)).regalo_referido_estado == "pendiente"
+    return referidor, referido, fila, pago
+
+
+async def test_ref09_tras_otorgar_el_regalo_del_referido_que_no_salio_se_omite_y_el_cron_no_lo_entrega(vendedor, monkeypatch, alertas) -> None:
+    from core.referrals import liberacion
+
+    referidor, referido, fila, pago = await _otorgado_con_regalo_pendiente(monkeypatch)
+    await _revertir(referido, pago)
+    await _consumir(referido, pago.id)
+    final = await _fila(referidor, referido)
+    assert (final.estado, final.regalo_referido_estado, final.ultimo_motivo_espera) == ("otorgado", "omitido", MARCA)
+    assert await liberacion.regalo_referido(_vence(fila, timedelta(days=1))) == {}
+    assert await _abonos(referido) == []  # el negocio cuyo pago no llegó no recibe regalo
+    assert len(await _abonos(referidor)) == 1  # y el abono del referidor no se deshace
+    [rastro] = await _auditoria(referidor, "referido_pago_revertido_tras_otorgar")
+    assert rastro.output["regalo_referido_estado_antes"] == "pendiente"
+
+
+async def test_ref09_el_cron_no_entrega_el_regalo_si_el_pago_se_revirtio_aunque_el_evento_se_perdiera(vendedor, monkeypatch) -> None:
+    from core.referrals import liberacion
+
+    referidor, referido, fila, pago = await _otorgado_con_regalo_pendiente(monkeypatch)
+    await _sql(referido, "update subscription_payments set revertido_en = now() where id = :p", p=pago.id)  # sin evento
+    assert await liberacion.regalo_referido(_vence(fila, timedelta(days=1))) == {"regalo_omitido": 1}
+    assert (await _fila(referidor, referido)).regalo_referido_estado == "omitido"
+    assert await _abonos(referido) == []
+
+
+async def test_ref09_toda_anulacion_de_un_referido_que_ya_calificó_avisa_al_referidor(vendedor) -> None:
+    from core.referrals import liberacion
+
+    referidor, referido, fila, _ = await _en_espera_wompi()
+    await _sql(None, "update tenants set status = 'suspended' where id = :t", t=referido)
+    assert (await liberacion.liberar(_vence(fila)))["anulado"] == 1
+    assert (await _fila(referidor, referido)).motivo_codigo == "referido_suspendido"
+    assert len(await _notificaciones(referidor, "core.referido_anulado")) == 1
+
+
 # ------------------------------------------------------------------ cron de liberación
 async def test_ref09_el_cron_respeta_revertido_en_aunque_el_evento_se_haya_perdido(
     vendedor,
@@ -483,7 +548,7 @@ async def test_ref09_solo_el_master_anula_y_ve_la_bandeja_y_un_id_ajeno_es_404(
     ).status_code == 422
 
 
-async def test_ref09_la_bandeja_pagina_filtra_y_marca_la_revision_pendiente(
+async def test_ref09_la_bandeja_pagina_filtra_y_marca_el_pago_revertido(
     app_client, vendedor, alertas
 ) -> None:
     # El otorgado va primero: `liberar` es global y no debe encontrar otras esperas vencidas de esta prueba.
@@ -516,7 +581,7 @@ async def test_ref09_la_bandeja_pagina_filtra_y_marca_la_revision_pendiente(
     assert (
         item["estado"] == "atribuido"
         and item["referidor_id"] == str(referidor)
-        and item["revision_pendiente"] is False
+        and item["pago_revertido"] is False
     )
     assert {
         "email",
@@ -543,7 +608,7 @@ async def test_ref09_la_bandeja_pagina_filtra_y_marca_la_revision_pendiente(
             BASE, params={"estado": "otorgado", "tenant_id": str(referidor_o)}, headers=h
         )
     ).json()
-    assert [(i["id"], i["revision_pendiente"]) for i in otorgado["items"]] == [
+    assert [(i["id"], i["pago_revertido"]) for i in otorgado["items"]] == [
         (str(fila_o.id), True)
     ]
 

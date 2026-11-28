@@ -53,7 +53,6 @@ async def anular_en_sesion(
     desde: str,
     actor: str = ACTOR,
     detalle: dict[str, Any] | None = None,
-    notificar: bool = False,
 ) -> None:
     """`desde → anulado` con el motivo, dentro de la sesión del llamador y con la fila ya bloqueada.
 
@@ -73,7 +72,7 @@ async def anular_en_sesion(
     )
     if hecho.rowcount != 1:
         raise RuntimeError("referidos: la anulación no encontró la fila en el estado esperado")
-    if notificar and fila.calificado_en is not None:
+    if fila.calificado_en is not None:
         await notify(session, fila.tenant_id, referido_anulado(fila.id))
     session.add(
         AuditLog(
