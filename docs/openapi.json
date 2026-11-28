@@ -88164,6 +88164,18 @@
             "title": "Admin Email",
             "default": ""
           },
+          "codigo_referido": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codigo Referido"
+          },
           "admin_password": {
             "type": "string",
             "title": "Admin Password",
