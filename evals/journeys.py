@@ -405,6 +405,7 @@ async def agentes_nativos(tenant_id: uuid.UUID, conexion: uuid.UUID, modulos: li
     from core.kernel.procedures import catalogo_de_acciones
     from core.kernel.procedures.catalogo import CORE_OWNER
     from core.leads.tools import ACCIONES_CAPTAR_LEADS
+    from core.referrals.acciones import ACCIONES_REFERIDOS
     from core.shared.tenant import tenant_scope
     from core.subscriptions.tools import SOLO_PROCEDIMIENTO
 
@@ -445,6 +446,7 @@ async def agentes_nativos(tenant_id: uuid.UUID, conexion: uuid.UUID, modulos: li
             for nombre, info in sorted(catalogo.items())
             if (info.owner in habilitados or info.owner == CORE_OWNER)
             and nombre not in SOLO_PROCEDIMIENTO
+            and nombre not in ACCIONES_REFERIDOS  # SPEC-55: solo con binding explícito del master
             # Captar leads es del core pero necesita binding (ADR-0193): como antes de moverla, la lleva el agente de
             # la corrida si el negocio vende (comercio), para que las grabaciones midan lo mismo.
             and (nombre not in ACCIONES_CAPTAR_LEADS or "pack_commerce" in habilitados)

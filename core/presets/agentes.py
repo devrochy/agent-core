@@ -154,6 +154,10 @@ def herramienta_propia(
     info = catalogo.get(nombre)
     if info is None:
         return False
+    from core.referrals.acciones import es_de_referidos
+
+    if es_de_referidos(nombre):  # SPEC-55: solo con el binding explícito del master en el agente de planes del vendedor
+        return False
     propias = set(plantilla.habilidades) | (set(plantilla.opcionales) & habilitados)
     acotadas = plantilla.acciones_opcionales
     if info.owner in acotadas:  # opcional acotada (nunca obligatoria: lo valida la plantilla)

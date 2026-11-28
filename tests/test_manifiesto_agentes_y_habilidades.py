@@ -117,7 +117,11 @@ def test_catalogo_de_habilidades_con_sus_tools(modulos) -> None:
     assert {t.name for t in catalogo["core:leads"].tools} == {"crear_lead", "calificar_lead", "actualizar_lead"}
     # Las `sub_*` del core son de la habilidad Suscripciones; su dueño en runtime sigue siendo el core.
     subs = catalogo["pack_subscriptions"].tools
-    assert subs and all(t.name.startswith("sub_") and t.owner == CORE_OWNER for t in subs)
+    # La de referidos (SPEC-55) es del pack: solo la lleva, con binding explícito, el agente de planes del vendedor.
+    assert subs and all(
+        (t.name.startswith("sub_") and t.owner == CORE_OWNER) or (t.name == "registrar_codigo_de_referido" and t.owner == "pack_subscriptions")
+        for t in subs
+    )
     for habilidad in catalogo.values():
         for tool in habilidad.tools:
             assert tool.side_effect in {"read", "write", "irreversible"}, (habilidad.id, tool.name)
