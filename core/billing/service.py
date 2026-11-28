@@ -22,6 +22,8 @@ from core.billing.periodos import Periodo, tiene_periodo_pago
 from core.billing.plans import FREE_PLAN_ID, get_plan
 from core.db.models import SubscriptionPayment, TenantSubscription, utcnow
 from core.db.session import get_session
+from core.events.outbox import emit_domain
+from core.shared.events import ON_PLAN_PAYMENT_APPLIED
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
 
@@ -335,6 +337,21 @@ async def aplicar_pago_de_periodo(
         plan=plan.id,
         provider=provider,
         period_end=sub.period_end.isoformat() if sub.period_end else None,
+    )
+    # ADR-0214 (HU-REF-05): puerta única del pago de plan. Una fila del outbox por pago, en la
+    # misma transacción; `plat_paid` (solo panel) no cambia. Sin datos personales.
+    await emit_domain(
+        session,
+        tenant_id=tenant_id,
+        topic=ON_PLAN_PAYMENT_APPLIED,
+        dedupe_key=f"plan_paid:{propio.id}",
+        payload={
+            "payment_id": str(propio.id),
+            "plan_id": plan.id,
+            "referencia": referencia,
+            "monto": str(importe),
+            "provider": provider,
+        },
     )
     return PagoDePeriodo(APLICADO, referencia, propio.id)
 

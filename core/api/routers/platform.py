@@ -22,8 +22,11 @@ from core.api.errors import ApiError
 from core.api.pagination import Page, PageParams, build_page, page_params
 from core.api.routers.plantillas_opciones import OpcionesErrorOut
 from core.api.schemas import ReadinessRun, readiness_run_out
-from core.db.models import Tenant
+from core.db.models import Tenant, TenantSubscription
 from core.db.session import get_session
+from core.shared.logger import get_logger
+
+log = get_logger(__name__)
 
 router = APIRouter(prefix="/admin/platform", tags=["admin · plataforma"])
 
@@ -98,6 +101,9 @@ class TenantCreate(BaseModel):
     # falla: los campos de más se ignoran.
     escalation_triggers: list[str] = []
     admin_email: str = ""
+    # HU-REF-05 (ADR-0214): código de referido opcional; viaja en el evento `provisioning.negocio_completado`
+    # y lo resuelve el consumidor (HU-REF-07). Un código inválido no frena el alta.
+    codigo_referido: str | None = Field(default=None, max_length=64)
     # Ya no se define una contraseña al crear el negocio (ADR-0175): el dueño la define con el
     # enlace que le llega por correo. Se conserva el campo para dar un error claro (400) a quien
     # todavía lo mande; vacío es válido.
@@ -129,6 +135,39 @@ class TenantCreated(BaseModel):
     steps: list[str]
     # None si no se pasó `admin_email`.
     invitation: TenantOwnerInvitation | None = None
+
+
+async def _emitir_negocio_completado_manual(
+    tenant_id: uuid.UUID, codigo_referido: str | None, admin_id: uuid.UUID | None
+) -> None:
+    from core.db.session import get_session
+    from core.events.outbox import emit_domain
+    from core.shared.events import ON_NEGOCIO_COMPLETADO
+    from core.shared.tenant import tenant_scope
+
+    codigo = (codigo_referido or "").strip() or None
+    try:
+        async with tenant_scope(tenant_id):
+            async with get_session() as session:
+                plan = (
+                    await session.execute(
+                        select(TenantSubscription.plan_id).where(TenantSubscription.tenant_id == tenant_id)
+                    )
+                ).scalar_one_or_none()
+                await emit_domain(
+                    session,
+                    tenant_id=tenant_id,
+                    topic=ON_NEGOCIO_COMPLETADO,
+                    dedupe_key=f"negocio_completado:{tenant_id}",
+                    payload={
+                        "origen": "manual",
+                        "plan_id": plan,
+                        "codigo_referido": codigo,
+                        "admin_id": str(admin_id) if admin_id else None,
+                    },
+                )
+    except Exception:
+        log.exception("negocio_completado_manual_no_emitido", tenant_id=str(tenant_id))
 
 
 @router.post("/tenants", response_model=TenantCreated, status_code=201)
@@ -208,6 +247,12 @@ async def create_tenant(
     except IntegrityError as exc:
         # Otra petición creó el mismo slug a la vez.
         raise ApiError(409, "slug_en_uso", "Ya existe un negocio con ese slug.") from exc
+
+    # ADR-0214 (HU-REF-05): el alta manual avisa por el outbox (`dedupe_key` por tenant: el alta es
+    # idempotente por slug y un reintento no duplica). Un fallo acá no tumba el alta ya hecha.
+    # Si el slug ya existía (alta idempotente) no hay negocio nuevo: no se emite ni se atribuye nada.
+    if not any(p.startswith("tenant ya existía") for p in steps):
+        await _emitir_negocio_completado_manual(tenant_id, payload.codigo_referido, admin_id)
 
     invitation: TenantOwnerInvitation | None = None
     if admin_id is not None and es_tester(principal.admin) and any(p.startswith("tenant ya existía") for p in steps):
