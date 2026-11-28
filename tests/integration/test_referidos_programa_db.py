@@ -180,3 +180,41 @@ async def test_un_owner_no_master_recibe_403_en_las_cuatro_rutas(app_client, ten
     assert (await app_client.post(BASE + "/encender", json={"motivo": "x"}, headers=h)).status_code == 403
     assert (await app_client.post(BASE + "/apagar", json={"motivo": "x"}, headers=h)).status_code == 403
     assert "referidos" not in await _settings(vendedor)
+
+
+async def test_un_cambio_sin_efecto_no_sube_la_version(app_client, tenant_setup, vendedor) -> None:
+    h = await api_headers(app_client, tenant_setup[0].id if hasattr(tenant_setup[0], "id") else tenant_setup[0])
+    assert (await app_client.put(BASE, json={"espera_dias": 20}, headers=h)).json()["version"] == 1
+    assert (await app_client.put(BASE, json={"espera_dias": 20}, headers=h)).json()["version"] == 1
+    assert (await app_client.post(BASE + "/apagar", json={"motivo": "ya estaba"}, headers=h)).json()["version"] == 1
+    assert len(await _auditoria(vendedor, "referidos_programa_actualizado")) == 1
+
+
+async def test_apagar_funciona_aunque_lo_guardado_ya_no_sea_valido(app_client, tenant_setup, vendedor, monkeypatch) -> None:
+    from core.config import get_settings
+
+    h = await api_headers(app_client, tenant_setup[0].id if hasattr(tenant_setup[0], "id") else tenant_setup[0])
+    assert (await app_client.post(BASE + "/encender", json={"motivo": "on"}, headers=h)).status_code == 200
+    # El master baja el techo del entorno por debajo de lo guardado (empresarial: 18.000).
+    monkeypatch.setenv("REFERIDOS_MAX_RECOMPENSA", "5000")
+    get_settings.cache_clear()
+    off = await app_client.post(BASE + "/apagar", json={"motivo": "abuso"}, headers=h)
+    assert off.status_code == 200, off.text
+    assert off.json()["activo"] is False
+    on = await app_client.post(BASE + "/encender", json={"motivo": "de nuevo"}, headers=h)
+    assert on.status_code == 400
+    assert on.json()["error"]["code"] == "recompensa_sobre_techo"
+
+
+async def test_dos_cambios_simultaneos_no_se_pisan(app_client, tenant_setup, vendedor) -> None:
+    import asyncio
+
+    h = await api_headers(app_client, tenant_setup[0].id if hasattr(tenant_setup[0], "id") else tenant_setup[0])
+    a, b = await asyncio.gather(
+        app_client.put(BASE, json={"espera_dias": 21}, headers=h),
+        app_client.put(BASE, json={"vigencia_pago_dias": 200}, headers=h),
+    )
+    assert a.status_code == b.status_code == 200
+    assert sorted([a.json()["version"], b.json()["version"]]) == [1, 2]
+    final = (await app_client.get(BASE, headers=h)).json()
+    assert (final["version"], final["espera_dias"], final["vigencia_pago_dias"]) == (2, 21, 200)

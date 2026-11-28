@@ -20,8 +20,8 @@ from sqlalchemy import text
 
 from core.billing.plans import FREE_PLAN_ID, PLANS_BY_ID
 from core.config import get_settings
+from core.db.models import AuditLog
 from core.db.session import get_session
-from core.shared.audit import record_audit
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
 
@@ -30,7 +30,7 @@ log = get_logger(__name__)
 CLAVE = "referidos"
 _MAX_MOTIVO = 300
 PLANES_CON_RECOMPENSA: tuple[str, ...] = ("basic", "premium", "empresarial")
-PROVEEDORES_CONOCIDOS: frozenset[str] = frozenset({"wompi", "asistente", "manual"})
+PROVEEDORES_CONOCIDOS: frozenset[str] = frozenset({"wompi", "asistente", "plataforma"})
 _TOPE_DIAS = 3650
 _TOPE_CREDITOS = 100_000_000
 
@@ -149,11 +149,14 @@ def validar(config: dict[str, Any]) -> dict[str, Any]:
             limpia["recompensas"] = limpias
 
     if not errores:
-        if limpia["tope_creditos_mes_referidor"] > limpia["tope_creditos_mes_programa"]:
-            errores["tope_creditos_mes_referidor"] = "No puede superar el tope del programa."
-        mayor = max(m["referidor"] for m in limpias.values())
-        if mayor > limpia["tope_creditos_mes_referidor"]:
+        # El tope no rechaza, pospone (ADR-0214 §6): un abono mayor que el tope dejaría al referido en espera para
+        # siempre. El tope del programa suma referidor + referido de un mismo referido.
+        mayor_referidor = max(m["referidor"] for m in limpias.values())
+        mayor_total = max(m["referidor"] + m["referido"] for m in limpias.values())
+        if mayor_referidor > limpia["tope_creditos_mes_referidor"]:
             errores["tope_creditos_mes_referidor"] = "Un solo abono del referidor ya supera este tope mensual."
+        if mayor_total > limpia["tope_creditos_mes_programa"]:
+            errores["tope_creditos_mes_programa"] = "Un referido (referidor + referido) ya supera este tope del programa."
 
     if errores:
         if sobre_techo:
@@ -191,17 +194,15 @@ def _con_defectos(guardado: dict[str, Any] | None) -> dict[str, Any]:
 async def leer(vendedor: uuid.UUID) -> dict[str, Any]:
     """La configuración vigente con los defectos de D-83 para lo que no se guardó. Sin nada guardado: apagado, versión 0."""
     async with get_session() as session:
-        guardado = (
+        fila = (
             await session.execute(
                 text("select settings -> :clave from tenants where id = :id and deleted_at is null"),
                 {"clave": CLAVE, "id": vendedor},
             )
-        ).scalar_one_or_none()
-        existe = (
-            await session.execute(text("select 1 from tenants where id = :id and deleted_at is null"), {"id": vendedor})
         ).first()
-    if not existe:
+    if fila is None:
         raise LookupError("El negocio vendedor no existe.")
+    guardado = fila[0]
     return _con_defectos(guardado if isinstance(guardado, dict) else None)
 
 
@@ -235,43 +236,53 @@ async def _guardar(
     motivo: str | None,
     accion: str,
 ) -> dict[str, Any]:
-    """Aplica `cambio` sobre lo vigente, valida, sube `version` y guarda solo la clave `referidos`.
+    """Aplica `cambio` sobre lo vigente, sube `version` y guarda solo la clave `referidos`.
 
-    La fila del vendedor se bloquea (`for update`): dos cambios a la vez no se pisan la `version`."""
-    async with get_session() as session:
-        fila = (
+    - La fila del vendedor se bloquea (`for update`): dos cambios a la vez no se pisan la `version`.
+    - El UPDATE y la auditoría van en la misma transacción: no hay versión sin rastro.
+    - Apagar nunca valida: el interruptor tiene que funcionar aunque lo guardado ya no sea válido (p. ej. tras bajar
+      `REFERIDOS_MAX_RECOMPENSA`). Todo lo demás valida el conjunto completo.
+    - Un cambio que no cambia nada devuelve lo vigente sin subir la versión."""
+    apagando = cambio.get("activo") is False
+    async with tenant_scope(vendedor):
+        async with get_session() as session:
+            fila = (
+                await session.execute(
+                    text("select settings -> :clave from tenants where id = :id and deleted_at is null for update"),
+                    {"clave": CLAVE, "id": vendedor},
+                )
+            ).first()
+            if fila is None:
+                raise LookupError("El negocio vendedor no existe.")
+            antes = _con_defectos(fila[0] if isinstance(fila[0], dict) else None)
+            base = {k: antes[k] for k in DEFECTOS}
+            fusion = _fusionar(base, cambio)
+            nueva = dict(fusion) if apagando else validar(fusion)
+            nueva["activo"] = bool(cambio["activo"]) if "activo" in cambio else antes["activo"]
+            cambios = {k: nueva[k] for k in DEFECTOS if nueva[k] != antes[k]}
+            if not cambios:
+                return antes
+            nueva["version"] = antes["version"] + 1
+            nueva["actualizado_por"] = (por or "desconocido")[:254]
+            nueva["actualizado_en"] = datetime.now(UTC).isoformat()
+            nueva["motivo"] = (motivo or "").strip()[:_MAX_MOTIVO] or None
             await session.execute(
                 text(
-                    "select settings -> :clave from tenants where id = :id and deleted_at is null for update"
+                    "update tenants set settings = coalesce(settings, '{}'::jsonb) "
+                    "|| jsonb_build_object(cast(:clave as text), cast(:valor as jsonb)), updated_at = now() "
+                    "where id = :id"
                 ),
-                {"clave": CLAVE, "id": vendedor},
+                {"clave": CLAVE, "valor": json.dumps(nueva), "id": vendedor},
             )
-        ).first()
-        if fila is None:
-            raise LookupError("El negocio vendedor no existe.")
-        antes = _con_defectos(fila[0] if isinstance(fila[0], dict) else None)
-        nueva = validar(_fusionar({k: antes[k] for k in DEFECTOS}, cambio))
-        nueva["activo"] = bool(cambio["activo"]) if "activo" in cambio else antes["activo"]
-        nueva["version"] = antes["version"] + 1
-        nueva["actualizado_por"] = (por or "desconocido")[:254]
-        nueva["actualizado_en"] = datetime.now(UTC).isoformat()
-        nueva["motivo"] = ((motivo or "").strip()[:_MAX_MOTIVO] or None)
-        await session.execute(
-            text(
-                "update tenants set settings = coalesce(settings, '{}'::jsonb) "
-                "|| jsonb_build_object(cast(:clave as text), cast(:valor as jsonb)), updated_at = now() "
-                "where id = :id"
-            ),
-            {"clave": CLAVE, "valor": json.dumps(nueva), "id": vendedor},
-        )
-    cambios = {k: nueva[k] for k in DEFECTOS if nueva[k] != antes[k]}
-    async with tenant_scope(vendedor):
-        await record_audit(
-            actor=nueva["actualizado_por"],
-            action=accion,
-            input_data={"motivo": nueva["motivo"], "cambios": cambios},
-            output_data={"version": nueva["version"], "activo": nueva["activo"]},
-        )
+            session.add(
+                AuditLog(
+                    tenant_id=vendedor,
+                    actor=nueva["actualizado_por"],
+                    action=accion,
+                    input={"motivo": nueva["motivo"], "cambios": cambios},
+                    output={"version": nueva["version"], "activo": nueva["activo"]},
+                )
+            )
     log.warning(
         "referidos_programa_cambiado",
         tenant_id=str(vendedor),

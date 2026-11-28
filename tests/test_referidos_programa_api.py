@@ -112,7 +112,7 @@ def test_el_techo_sale_de_la_variable_de_entorno(monkeypatch):
         lambda c: c["recompensas"].__setitem__("free", {"referidor": 1, "referido": 1}),
         lambda c: c["recompensas"].pop("basic"),
         lambda c: c["recompensas"]["basic"].__setitem__("referido", 0),
-        lambda c: c.__setitem__("tope_creditos_mes_programa", 20_000),
+        lambda c: c.__setitem__("tope_creditos_mes_programa", 18_000),  # empresarial: 18.000 + 6.000 = 24.000
         lambda c: c.__setitem__("tope_creditos_mes_referidor", 10_000),
     ],
 )
@@ -123,6 +123,12 @@ def test_configuraciones_invalidas(mutar):
         programa.validar(config)
     assert exc.value.codigo == "programa_invalido"
     assert exc.value.campos
+
+
+def test_los_planes_con_recompensa_son_todos_menos_free():
+    from core.billing.plans import FREE_PLAN_ID, PLANS_BY_ID
+
+    assert set(programa.PLANES_CON_RECOMPENSA) == set(PLANS_BY_ID) - {FREE_PLAN_ID}
 
 
 def test_fusionar_cambia_un_monto_sin_perder_el_resto():
@@ -194,11 +200,6 @@ def test_get_devuelve_el_programa_apagado_con_el_techo(monkeypatch):
     assert cuerpo["techo_recompensa"] == 50_000
     assert cuerpo["vendedor_id"] == str(VENDEDOR)
     assert cuerpo["recompensas"]["empresarial"] == {"referidor": 18_000, "referido": 6_000}
-
-
-def test_un_vendedor_fuera_de_la_allowlist_es_404(monkeypatch):
-    r = _cliente(monkeypatch, "master").get(BASE, params={"vendedor_id": str(uuid.uuid4())})
-    assert r.status_code == 404
 
 
 def test_sin_vendedores_configurados_es_404(monkeypatch):
@@ -295,3 +296,17 @@ def test_apagar_no_consulta_el_constraint(monkeypatch):
     monkeypatch.setattr(programa, "admite_bonificacion", explota)
     monkeypatch.setattr(programa, "_guardar", guardar)
     assert _cliente(monkeypatch, "master").post(BASE + "/apagar", json={"motivo": "x"}).status_code == 200
+
+
+def test_encender_con_lo_guardado_invalido_es_400_no_500(monkeypatch):
+    async def admite():
+        return True
+
+    async def guardar(*_a, **_k):
+        raise programa.ProgramaInvalido("no válida", {"espera_dias": "x"})
+
+    monkeypatch.setattr(programa, "admite_bonificacion", admite)
+    monkeypatch.setattr(programa, "_guardar", guardar)
+    r = _cliente(monkeypatch, "master").post(BASE + "/encender", json={"motivo": "x"})
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "programa_invalido"

@@ -50645,23 +50645,6 @@
         "operationId": "ver_programa_api_v1_admin_platform_referidos_programa_get",
         "parameters": [
           {
-            "name": "vendedor_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Vendedor Id"
-            }
-          },
-          {
             "name": "X-Tenant-Id",
             "in": "header",
             "required": false,
@@ -50726,23 +50709,6 @@
         "description": "Cambia parámetros; sube `version` y audita. Un monto sobre el techo duro es 400 `recompensa_sobre_techo`.",
         "operationId": "cambiar_programa_api_v1_admin_platform_referidos_programa_put",
         "parameters": [
-          {
-            "name": "vendedor_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Vendedor Id"
-            }
-          },
           {
             "name": "X-Tenant-Id",
             "in": "header",
@@ -50821,23 +50787,6 @@
         "operationId": "encender_programa_api_v1_admin_platform_referidos_programa_encender_post",
         "parameters": [
           {
-            "name": "vendedor_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Vendedor Id"
-            }
-          },
-          {
             "name": "X-Tenant-Id",
             "in": "header",
             "required": false,
@@ -50914,23 +50863,6 @@
         "description": "Apaga el programa: congela todo sin perder estado (nadie nace ni califica y el cron no libera).",
         "operationId": "apagar_programa_api_v1_admin_platform_referidos_programa_apagar_post",
         "parameters": [
-          {
-            "name": "vendedor_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Vendedor Id"
-            }
-          },
           {
             "name": "X-Tenant-Id",
             "in": "header",
@@ -92658,7 +92590,6 @@
           "motivo": {
             "type": "string",
             "maxLength": 300,
-            "minLength": 1,
             "title": "Motivo"
           }
         },
