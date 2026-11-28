@@ -26,6 +26,8 @@ from core.leads.tools import GRUPO as GRUPO_LEADS
 from core.leads.tools import es_de_captar_leads
 from core.mcp.host import mcp_host
 from core.plugin_manager import plugin_manager
+from core.referrals.acciones import GRUPO as GRUPO_REFERIDOS
+from core.referrals.acciones import es_de_referidos
 
 OTRAS = "otras"
 PAGOS = "pack_payments"
@@ -66,6 +68,8 @@ def _grupo(nombre: str, pack_id: str) -> str:
         return grupos[nombre]
     if es_de_captar_leads(nombre):
         return GRUPO_LEADS
+    if es_de_referidos(nombre):
+        return GRUPO_REFERIDOS
     for prefijo, grupo in _GRUPOS_DEL_CORE:
         if nombre.startswith(prefijo):
             return grupo
@@ -107,6 +111,9 @@ def acciones(contenido: dict[str, Any], packs: set[str]) -> list[Accion]:
         if pack_id not in packs and not (de_suscripciones and "pack_subscriptions" in packs) and not de_captar_leads:
             continue
         binding = bindings.get(tool.name)
+        # Referidos (SPEC-55): solo la ve el agente que el master habilitó; en el de cada cliente sería ruido.
+        if es_de_referidos(tool.name) and binding is None:
+            continue
         salida.append(
             Accion(
                 tool=tool.name,

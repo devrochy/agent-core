@@ -287,6 +287,7 @@ async def run_scenario(
     # aunque el flujo del tenant excluyera la tool.
     from core.agents.flow import render_flow, resolve_flow
     from core.leads.tools import es_de_captar_leads
+    from core.referrals.acciones import es_de_referidos
     from core.shared.tenant import tenant_scope
 
     enabled = set(spec.packs) | {"core"}
@@ -299,6 +300,8 @@ async def run_scenario(
         for tool in mcp_host.get_skill_tools([s.name for s in mcp_host.list_skills()])
         if (tool.plugin_id or "core") in enabled
         and (not es_de_captar_leads(tool.name) or "pack_commerce" in enabled or tool.name in con_binding)
+        # Referidos (SPEC-55): solo con binding explícito, como en producción.
+        and (not es_de_referidos(tool.name) or tool.name in con_binding)
     ]
     # Los overrides del negocio (flow.json, playbooks) salen del `tenant_scope`, no del
     # `tenantId` del spec.json: el flujo y el prompt se arman dentro del scope del negocio.
