@@ -478,7 +478,7 @@ async def apply_payment(
             aplicar_pago_de_periodo,
         )
         from core.events.outbox import emit_domain
-        from core.shared.events import ON_PLATFORM_PERIOD_PAID
+        from core.shared.events import ON_PLAN_PAYMENT_REVERSED, ON_PLATFORM_PERIOD_PAID
 
         duplicado = None
         anulado_pagado: str | None = None
@@ -510,6 +510,26 @@ async def apply_payment(
                         # Una recarga ya acreditada que el proveedor revierte después (VOIDED): el abono no se
                         # deshace (`credit_grants` es solo de inserción), se alerta para revisarlo a mano.
                         recarga_revertida = provider_reference
+                    elif payment.status == "aprobado" and payment.concepto == "plan" and status == "rechazado":
+                        # Un pago de plan ya aprobado que el proveedor revierte (HU-REF-09, ADR-0214 §10). El pago NO
+                        # cambia de `status` (la conciliación de hoy no se toca): se marca `revertido_en` y se emite el
+                        # evento en la MISMA transacción. Un reenvío del webhook no repite nada.
+                        if payment.revertido_en is None:
+                            payment.revertido_en = utcnow()
+                            await emit_domain(
+                                session,
+                                tenant_id=tid,
+                                topic=ON_PLAN_PAYMENT_REVERSED,
+                                dedupe_key=f"plan_reversed:{payment.id}",
+                                payload={
+                                    "payment_id": str(payment.id),
+                                    "plan_id": payment.plan_id,
+                                    "referencia": payment.periodo or provider_reference,
+                                    "provider": payment.provider,
+                                },
+                            )
+                            log.warning("plan_pago_revertido", tenant_id=str(tid), payment_id=str(payment.id))
+                        return False
                     else:
                         return False  # ya procesado: idempotente
                 elif status != "aprobado":

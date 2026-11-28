@@ -48,6 +48,7 @@ from core.notifications.service import notify
 from core.provisioning.antiabuso import huella_del_correo, pedido_de_alta
 from core.provisioning.vendedores import primer_vendedor, vendedores_configurados
 from core.referrals import programa
+from core.referrals.anulacion import ANULA_PAGO_REVERTIDO, anular_en_sesion
 from core.shared.events import ON_NEGOCIO_COMPLETADO
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id, tenant_scope
@@ -330,6 +331,145 @@ async def _on_plan_payment_applied() -> None:
     await evaluar_calificacion(fila.id, fila.tenant_id)
 
 
+# ------------------------------------------------------------------ reversa del pago
+# Marca de revisión de un referido `otorgado` cuyo pago se revirtió: el abono no se deshace (no hay abonos negativos),
+# así que la fila queda marcada para resolverlo a mano. Va en `ultimo_motivo_espera`, que el trigger de 0164 deja libre
+# en cualquier estado; así no hace falta otra columna ni tocar `referrals_inmutable`.
+MARCA_REVERSA_TRAS_OTORGAR = "pago_revertido_tras_otorgar"
+
+
+async def on_plan_payment_reversed(**payload: Any) -> None:
+    """`billing.plan_payment_reversed` (HU-REF-09): el proveedor revirtió un pago de plan ya aprobado. Si el negocio no
+    es referido, no hace nada. Corre aunque el programa esté apagado: anular o marcar no mueve dinero y el evento no se
+    vuelve a entregar (la liberación lee `revertido_en` del pago como respaldo)."""
+    try:
+        await _on_plan_payment_reversed(payload)
+    except DBAPIError as exc:
+        raise _saneado(exc) from None
+
+
+async def _on_plan_payment_reversed(payload: dict[str, Any]) -> str:
+    referido = get_current_tenant_id()
+    if referido is None:
+        raise RuntimeError("referidos: el evento llegó sin tenant_scope")
+    pago_id = _uuid(payload.get("payment_id"))
+    if pago_id is None:
+        log.error("referral_reversa_sin_pago", referido_id=str(referido))
+        return "sin_pago"
+    async with get_session() as session:
+        fila = (await session.execute(text("select id, tenant_id from referral_del_negocio(:t)"), {"t": referido})).first()
+    if fila is None:
+        # Un negocio que no es referido, o una reversa anterior al nacimiento: esa la cubre `revertido_en` del pago.
+        return "no_es_referido"
+    return await aplicar_reversa(fila.id, fila.tenant_id, referido, pago_id)
+
+
+async def _quedan_pagos_que_cuentan(referido: uuid.UUID) -> bool:
+    """¿Le queda al referido algún pago de plan aprobado y no revertido? Mismo criterio que `referral_trabajo_pendiente`
+    (0165). Bajo el scope del referido y ANTES de bloquear la fila del referidor: nunca dos scopes a la vez."""
+    async with tenant_scope(referido):
+        async with get_session() as session:
+            return (
+                await session.execute(
+                    select(SubscriptionPayment.id)
+                    .where(
+                        SubscriptionPayment.tenant_id == referido,
+                        SubscriptionPayment.concepto == "plan",
+                        SubscriptionPayment.status == "aprobado",
+                        SubscriptionPayment.revertido_en.is_(None),
+                        SubscriptionPayment.amount_cop > 0,
+                        SubscriptionPayment.deleted_at.is_(None),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none() is not None
+
+
+async def aplicar_reversa(referral_id: uuid.UUID, referidor: uuid.UUID, referido: uuid.UUID, pago_id: uuid.UUID) -> str:
+    """Efecto de la reversa de `pago_id` sobre la fila del referido, idempotente por estado. Devuelve el resultado
+    (para logs y tests): `anulado | marcado | sigue_atribuido | otro_pago | ya_marcado | ya_resuelto | no_encontrado`.
+
+    - `atribuido`: no tiene pago congelado (`pago_id` es null), así que no se puede comparar: ADR-0214 §4 pone «pago
+      revertido» en esa arista y se anula, salvo que al referido le quede otro pago que cuente (entonces la fila
+      sigue y ese pago la calificará o la vencerá el cron).
+    - `en_espera`: solo si el pago revertido es el congelado. Otro pago del negocio no la toca.
+    - `otorgado`: no se deshace. Marca de revisión + alerta crítica, una sola vez.
+    """
+    restan = await _quedan_pagos_que_cuentan(referido)  # reunir primero, bloquear al final
+    ahora = datetime.now(UTC)
+    alertar = False
+    async with tenant_scope(referidor):
+        async with get_session() as session:
+            fila = (
+                await session.execute(
+                    select(Referral).where(Referral.tenant_id == referidor, Referral.id == referral_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if fila is None:
+                return "no_encontrado"
+            if fila.estado == "atribuido":
+                if restan:
+                    return "sigue_atribuido"
+                await anular_en_sesion(
+                    session, fila, ANULA_PAGO_REVERTIDO, ahora, desde="atribuido", actor=ACTOR, detalle={"pago_id": str(pago_id)}
+                )
+                resultado = "anulado"
+            elif fila.estado in ("en_espera", "otorgado") and fila.pago_id != pago_id:
+                log.info("referral_reversa_de_otro_pago", referral_id=str(referral_id), estado=fila.estado)
+                return "otro_pago"
+            elif fila.estado == "en_espera":
+                await anular_en_sesion(
+                    session,
+                    fila,
+                    ANULA_PAGO_REVERTIDO,
+                    ahora,
+                    desde="en_espera",
+                    actor=ACTOR,
+                    detalle={"pago_id": str(pago_id)},
+                    notificar=True,
+                )
+                resultado = "anulado"
+            elif fila.estado == "otorgado":
+                hecho = await session.execute(
+                    update(Referral)
+                    .where(
+                        Referral.tenant_id == referidor,
+                        Referral.id == referral_id,
+                        Referral.estado == "otorgado",
+                        Referral.ultimo_motivo_espera.is_distinct_from(MARCA_REVERSA_TRAS_OTORGAR),
+                    )
+                    .values(ultimo_motivo_espera=MARCA_REVERSA_TRAS_OTORGAR)
+                )
+                if hecho.rowcount != 1:
+                    return "ya_marcado"  # replay: ya se alertó
+                session.add(
+                    AuditLog(
+                        tenant_id=referidor,
+                        actor=ACTOR,
+                        action="referido_pago_revertido_tras_otorgar",
+                        input={"referral_id": str(referral_id), "pago_id": str(pago_id)},
+                        output={"estado": "otorgado", "marca": MARCA_REVERSA_TRAS_OTORGAR},
+                    )
+                )
+                alertar = True
+                resultado = "marcado"
+            else:
+                return "ya_resuelto"
+    if alertar:
+        from core.shared.alerts import send_alert
+
+        log.error("referral_reversa_tras_otorgar", referral_id=str(referral_id), tenant_id=str(referidor))
+        # Fuera de la transacción y solo si la marca entró: un replay no repite la alerta.
+        await send_alert(
+            "Referido revertido después de otorgarse",
+            f"Referido {referral_id} (negocio {referidor}): el proveedor revirtió el pago {pago_id} de plan que calificó "
+            "al referido, y el regalo ya se había otorgado. Los créditos no se descuentan solos (no hay abonos "
+            "negativos): revisarlo a mano.",
+            severity="critical",
+        )
+    return resultado
+
+
 # ------------------------------------------------------------------ calificación
 @dataclass
 class _Contexto:
@@ -340,7 +480,8 @@ class _Contexto:
 
 
 async def _pago_que_califica(referido: uuid.UUID, proveedores: list[str]) -> SubscriptionPayment | None:
-    """El primer pago de plan del negocio que cumple todo (ADR-0214 §5). `revertido_en` llega con HU-REF-09."""
+    """El primer pago de plan del negocio que cumple todo (ADR-0214 §5): aprobado, no revertido, con monto y de un
+    proveedor que califica. Un pago revertido (`revertido_en`, HU-REF-09) no califica aunque siga `aprobado`."""
     async with tenant_scope(referido):
         async with get_session() as session:
             return (
@@ -350,6 +491,7 @@ async def _pago_que_califica(referido: uuid.UUID, proveedores: list[str]) -> Sub
                         SubscriptionPayment.tenant_id == referido,
                         SubscriptionPayment.concepto == "plan",
                         SubscriptionPayment.status == "aprobado",
+                        SubscriptionPayment.revertido_en.is_(None),
                         SubscriptionPayment.amount_cop > 0,
                         SubscriptionPayment.provider.in_(proveedores),
                         SubscriptionPayment.deleted_at.is_(None),
@@ -558,10 +700,12 @@ async def _rechazar(fila: Referral, regla: str, pago_id: uuid.UUID) -> str:
 __all__ = [
     "MOTIVO_PUBLICO",
     "SenalesDelAlta",
+    "aplicar_reversa",
     "decidir_antiabuso",
     "evaluar_calificacion",
     "normalizar_codigo",
     "on_negocio_completado",
     "on_plan_payment_applied",
+    "on_plan_payment_reversed",
     "recompensa_del_plan",
 ]

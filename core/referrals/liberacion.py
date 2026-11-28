@@ -57,6 +57,11 @@ from core.db.session import get_engine, get_session
 from core.notifications.catalog import referido_otorgado, regalo_de_bienvenida
 from core.notifications.service import notify
 from core.referrals import programa
+from core.referrals.anulacion import (
+    ANULA_PAGO_REVERTIDO,
+    ANULA_REFERIDOR_SIN_CICLO,
+    anular_en_sesion,
+)
 from core.referrals.consumidores import _vendedor_del_programa, evaluar_calificacion
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
@@ -81,14 +86,7 @@ _ESPERAS_QUE_VENCEN = (ESPERA_SIN_CICLO, ESPERA_REFERIDOR_SUSPENDIDO)
 ANULA_REFERIDO_SUSPENDIDO = "referido_suspendido"
 ANULA_REFERIDO_ELIMINADO = "referido_eliminado"
 ANULA_PAGO_NO_VIGENTE = "pago_no_vigente"
-ANULA_REFERIDOR_SIN_CICLO = "referidor_sin_ciclo"
 ANULA_SIN_PAGO = "sin_pago_en_vigencia"
-
-# Un único texto público por anulación: nunca dice qué señal saltó (ADR-0214 §8).
-_PUBLICO = {
-    ANULA_REFERIDOR_SIN_CICLO: "No pudimos acreditar el regalo dentro del plazo previsto.",
-}
-_PUBLICO_GENERICO = "El referido ya no cumple las condiciones del programa."
 
 # Los reintentos de una espera son a diario: la corrida es horaria y no tiene sentido contar 24 intentos por día.
 _REINTENTO_DIARIO = timedelta(hours=23)
@@ -183,30 +181,6 @@ def _reciente(fila: Referral, ahora: datetime) -> bool:
 
 
 # ------------------------------------------------------------------ anulaciones
-async def _anular(session: AsyncSession, fila: Referral, motivo: str, ahora: datetime, *, desde: str) -> None:
-    """`desde → anulado` con el motivo, dentro de la sesión del llamador y con la fila ya bloqueada."""
-    hecho = await session.execute(
-        update(Referral)
-        .where(Referral.tenant_id == fila.tenant_id, Referral.id == fila.id, Referral.estado == desde)
-        .values(
-            estado="anulado",
-            motivo_codigo=motivo,
-            motivo_publico=_PUBLICO.get(motivo, _PUBLICO_GENERICO),
-            anulado_en=ahora,
-        )
-    )
-    if hecho.rowcount != 1:
-        raise RuntimeError("referidos: la anulación no encontró la fila en el estado esperado")
-    _auditar(
-        session,
-        fila.tenant_id,
-        "referido_anulado",
-        {"referral_id": str(fila.id), "desde": desde},
-        {"estado": "anulado", "motivo_codigo": motivo},
-    )
-    log.warning("referral_anulado", referral_id=str(fila.id), desde=desde, motivo=motivo)
-
-
 async def _anular_fila(referidor: uuid.UUID, referral_id: uuid.UUID, motivo: str, ahora: datetime, *, desde: str) -> str:
     """Solo toma la fila (ADR-0214 §6): nunca la suscripción ni el candado del saldo."""
     async with tenant_scope(referidor):
@@ -214,15 +188,15 @@ async def _anular_fila(referidor: uuid.UUID, referral_id: uuid.UUID, motivo: str
             fila = await _fila_bloqueada(session, referidor, referral_id)
             if fila is None or fila.estado != desde:
                 return "ya_resuelto"
-            await _anular(session, fila, motivo, ahora, desde=desde)
+            await anular_en_sesion(session, fila, motivo, ahora, desde=desde, notificar=motivo == ANULA_PAGO_REVERTIDO)
     return "anulado"
 
 
 # ------------------------------------------------------------------ liberación (transacción A)
 async def _precomprobar_referido(fila: Referral) -> str | None:
     """Solo lectura, bajo el scope del referido: el motivo de anulación o `None` si todo sigue en pie. Una cancelación
-    con el período ya pagado NO anula: solo cuentan el negocio y el pago congelado. (La reversa del pago llega con
-    HU-REF-09, que suma `revertido_en`.)"""
+    con el período ya pagado NO anula: solo cuentan el negocio y el pago congelado, que no debe estar revertido
+    (`revertido_en`, HU-REF-09: el evento de reversa puede haberse perdido o llegar tarde, y el pago es la fuente)."""
     estado = await _estado_del_negocio(fila.referido_tenant_id)
     if estado == "eliminado":
         return ANULA_REFERIDO_ELIMINADO
@@ -230,17 +204,18 @@ async def _precomprobar_referido(fila: Referral) -> str | None:
         return ANULA_REFERIDO_SUSPENDIDO
     async with tenant_scope(fila.referido_tenant_id):
         async with get_session() as session:
-            vigente = (
+            pago = (
                 await session.execute(
-                    select(SubscriptionPayment.id).where(
+                    select(SubscriptionPayment.status, SubscriptionPayment.revertido_en).where(
                         SubscriptionPayment.tenant_id == fila.referido_tenant_id,
                         SubscriptionPayment.id == fila.pago_id,
-                        SubscriptionPayment.status == "aprobado",
                         SubscriptionPayment.deleted_at.is_(None),
                     )
                 )
-            ).scalar_one_or_none()
-    return None if vigente is not None else ANULA_PAGO_NO_VIGENTE
+            ).first()
+    if pago is not None and pago.revertido_en is not None:
+        return ANULA_PAGO_REVERTIDO
+    return None if pago is not None and pago.status == "aprobado" else ANULA_PAGO_NO_VIGENTE
 
 
 async def _esperar(session: AsyncSession, fila: Referral, motivo: str, config: dict[str, Any], ahora: datetime) -> str:
@@ -248,7 +223,7 @@ async def _esperar(session: AsyncSession, fila: Referral, motivo: str, config: d
     `libera_en`) pasa a `anulado`; un tope nunca anula."""
     assert fila.libera_en is not None
     if motivo in _ESPERAS_QUE_VENCEN and ahora - fila.libera_en >= timedelta(days=int(config["espera_sin_ciclo_max_dias"])):
-        await _anular(session, fila, ANULA_REFERIDOR_SIN_CICLO, ahora, desde="en_espera")
+        await anular_en_sesion(session, fila, ANULA_REFERIDOR_SIN_CICLO, ahora, desde="en_espera")
         return "anulado"
     await session.execute(
         update(Referral)

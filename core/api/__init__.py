@@ -64,6 +64,7 @@ from core.api.routers import (
     platform_feedback,
     platform_meta_es,
     platform_referidos,
+    platform_referidos_filas,
     playground,
     plugins,
     procedures,
@@ -150,6 +151,7 @@ api_router.include_router(platform_altas.router)
 api_router.include_router(platform_meta_es.router)
 api_router.include_router(platform_feedback.router)
 api_router.include_router(platform_referidos.router)
+api_router.include_router(platform_referidos_filas.router)
 api_router.include_router(referidos.router)
 api_router.include_router(crons.router)
 api_router.include_router(kill_switch.router)

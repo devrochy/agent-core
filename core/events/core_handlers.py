@@ -19,7 +19,11 @@ from core.db.models import Conversation, Customer
 from core.db.session import get_session
 from core.notifications.service import on_notification_created
 from core.provisioning.consumer import on_alta_aprobada, on_subscription_activated
-from core.referrals.consumidores import on_negocio_completado, on_plan_payment_applied
+from core.referrals.consumidores import (
+    on_negocio_completado,
+    on_plan_payment_applied,
+    on_plan_payment_reversed,
+)
 from core.shared.events import (
     ON_ALTA_APROBADA,
     ON_APPOINTMENT_CONFIRMED,
@@ -29,6 +33,7 @@ from core.shared.events import (
     ON_NEGOCIO_COMPLETADO,
     ON_NOTIFICATION_CREATED,
     ON_PLAN_PAYMENT_APPLIED,
+    ON_PLAN_PAYMENT_REVERSED,
     ON_PLATFORM_PERIOD_PAID,
     ON_PLATFORM_RENEWAL_DUE,
     ON_SEGMENT_SEND_BATCH,
@@ -269,6 +274,8 @@ _HANDLERS = (
     # HU-REF-07 (ADR-0214): el referido nace con el alta y califica con su primer pago de plan.
     (ON_NEGOCIO_COMPLETADO, on_negocio_completado),
     (ON_PLAN_PAYMENT_APPLIED, on_plan_payment_applied),
+    # HU-REF-09: el pago de plan revertido anula la espera (o alerta si ya se otorgó).
+    (ON_PLAN_PAYMENT_REVERSED, on_plan_payment_reversed),
 )
 
 
