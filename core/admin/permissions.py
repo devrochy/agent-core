@@ -59,7 +59,7 @@ CORE_SECTIONS: dict[str, str] = {
     # Dispositivos de la cuenta y alertas de acceso (SPEC-42, ADR-0174): del negocio, no de un pack.
     "devices": "Dispositivos",
     "access_alerts": "Alertas de acceso",
-    # Programa de referidos del owner (SPEC-55, ADR-0214 §4): su código y sus referidos. Grupo «Cuenta» del menú.
+    # Programa de referidos del owner (SPEC-55, ADR-0214 §9): su código y sus referidos. Grupo «Cuenta» del menú.
     "referidos": "Referidos",
 }
 
