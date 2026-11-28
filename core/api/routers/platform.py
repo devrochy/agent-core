@@ -22,8 +22,11 @@ from core.api.errors import ApiError
 from core.api.pagination import Page, PageParams, build_page, page_params
 from core.api.routers.plantillas_opciones import OpcionesErrorOut
 from core.api.schemas import ReadinessRun, readiness_run_out
-from core.db.models import Tenant
+from core.db.models import Tenant, TenantSubscription
 from core.db.session import get_session
+from core.shared.logger import get_logger
+
+log = get_logger(__name__)
 
 router = APIRouter(prefix="/admin/platform", tags=["admin · plataforma"])
 
@@ -98,6 +101,9 @@ class TenantCreate(BaseModel):
     # falla: los campos de más se ignoran.
     escalation_triggers: list[str] = []
     admin_email: str = ""
+    # HU-REF-05 (ADR-0214): código de referido opcional; viaja en el evento `provisioning.negocio_completado`
+    # y lo resuelve el consumidor (HU-REF-07). Un código inválido no frena el alta.
+    codigo_referido: str | None = Field(default=None, max_length=64)
     # Ya no se define una contraseña al crear el negocio (ADR-0175): el dueño la define con el
     # enlace que le llega por correo. Se conserva el campo para dar un error claro (400) a quien
     # todavía lo mande; vacío es válido.
@@ -129,6 +135,50 @@ class TenantCreated(BaseModel):
     steps: list[str]
     # None si no se pasó `admin_email`.
     invitation: TenantOwnerInvitation | None = None
+
+
+async def _emitir_negocio_completado_manual(
+    tenant_id: uuid.UUID, codigo_referido: str | None, admin_id: uuid.UUID | None
+) -> bool:
+    """Emite `provisioning.negocio_completado` del alta manual. False si no se pudo (el alta no se revierte)."""
+    from core.db.session import get_session
+    from core.events.outbox import emit_domain
+    from core.shared.events import ON_NEGOCIO_COMPLETADO
+    from core.shared.tenant import tenant_scope
+
+    codigo = (codigo_referido or "").strip() or None
+    try:
+        async with tenant_scope(tenant_id):
+            async with get_session() as session:
+                plan = (
+                    await session.execute(
+                        select(TenantSubscription.plan_id).where(TenantSubscription.tenant_id == tenant_id)
+                    )
+                ).scalar_one_or_none()
+                await emit_domain(
+                    session,
+                    tenant_id=tenant_id,
+                    topic=ON_NEGOCIO_COMPLETADO,
+                    dedupe_key=f"negocio_completado:{tenant_id}",
+                    payload={
+                        "origen": "manual",
+                        "plan_id": plan,
+                        "codigo_referido": codigo,
+                        "admin_id": str(admin_id) if admin_id else None,
+                    },
+                )
+    except Exception:  # el negocio ya existe: no se revierte por el aviso
+        log.exception("negocio_completado_manual_no_emitido", tenant_id=str(tenant_id))
+        from core.shared.alerts import send_alert
+
+        await send_alert(
+            "Alta manual sin evento de negocio completado",
+            f"Negocio {tenant_id}: no se registró `provisioning.negocio_completado` (código de referido: "
+            f"{'sí' if codigo else 'no'}). Un reintento del alta no lo recupera: revisar a mano.",
+            severity="critical",
+        )
+        return False
+    return True
 
 
 @router.post("/tenants", response_model=TenantCreated, status_code=201)
@@ -209,8 +259,15 @@ async def create_tenant(
         # Otra petición creó el mismo slug a la vez.
         raise ApiError(409, "slug_en_uso", "Ya existe un negocio con ese slug.") from exc
 
+    # ADR-0214 (HU-REF-05): el alta manual avisa por el outbox. Un fallo no tumba el alta ya hecha: alerta
+    # crítica y un paso en la respuesta (un reintento del POST NO lo recupera: el slug ya existe).
+    # Si el slug ya existía (alta idempotente) no hay negocio nuevo: no se emite ni se atribuye nada.
+    ya_existia = any(p.startswith("tenant ya existía") for p in steps)
+    if not ya_existia and not await _emitir_negocio_completado_manual(tenant_id, payload.codigo_referido, admin_id):
+        steps.append("referido: el aviso de negocio completado no se registró, revisar a mano")
+
     invitation: TenantOwnerInvitation | None = None
-    if admin_id is not None and es_tester(principal.admin) and any(p.startswith("tenant ya existía") for p in steps):
+    if admin_id is not None and es_tester(principal.admin) and ya_existia:
         # El pre-check del slug es previo y no es atómico: si otro lo creó en medio, el tester no
         # emite una invitación `owner` sobre un negocio que no es suyo.
         raise ApiError(409, "conflict", "Ya existe un negocio con ese slug. Un tester solo da de alta negocios nuevos.")

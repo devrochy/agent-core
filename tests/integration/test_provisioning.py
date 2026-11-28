@@ -171,6 +171,25 @@ async def _eventos(tid: uuid.UUID, referencia: str) -> list[Any]:
     return [e for e in filas if e.payload.get("referencia") == referencia]
 
 
+async def _negocio_completado(tid: uuid.UUID) -> list[Any]:
+    """Eventos `provisioning.negocio_completado` del negocio nuevo (HU-REF-05, ADR-0214)."""
+    from core.db.models import DomainEvent
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tid):
+        async with get_session() as s:
+            return list(
+                (
+                    await s.execute(
+                        select(DomainEvent).where(
+                            DomainEvent.tenant_id == tid, DomainEvent.topic == "provisioning.negocio_completado"
+                        )
+                    )
+                ).scalars()
+            )
+
+
 async def _entregar(tid: uuid.UUID, referencia: str) -> Any:
     """Entrega el evento al handler como lo haría el despachador (mismo tenant_scope)."""
     from core.events.outbox import payload_para_handlers
@@ -338,6 +357,13 @@ async def test_alta_automatica_premium_con_preset_e_invitacion(vendedores, corre
     assert f"/invitacion#{invitacion.id}." in correo["body"]
     assert registro.detalle["invitacion"]["correo"] == "enviado"
     assert registro.invitation_id == invitacion.id
+    # HU-REF-05: el alta avisa por el outbox, en el tenant del negocio nuevo y sin datos personales.
+    [completado] = await _negocio_completado(negocio.id)
+    assert completado.dedupe_key == f"negocio_completado:{negocio.id}"
+    assert completado.payload["origen"] == "automatica" and completado.payload["plan_id"] == "premium"
+    assert completado.payload["provisioning_request_id"] == str(registro.id)
+    assert completado.payload["vendedor_slug"] == (await _tenant(vendedor)).slug
+    assert not any("email" in k or "correo" in k for k in completado.payload)
 
 
 async def test_solo_vendedores_el_evento_de_otro_negocio_no_crea_nada(vendedores, correos) -> None:
@@ -407,6 +433,7 @@ async def test_idempotencia_el_mismo_evento_dos_veces_crea_un_solo_negocio(vende
                 )
             ).scalar_one()
     assert (negocios, filas) == (1, 1)
+    assert len(await _negocio_completado(registro.negocio_tenant_id)) == 1
     assert len(await _invitaciones(registro.negocio_tenant_id)) == 1
     assert len([c for c in correos if c["to"] == email]) == 1
     assert len(await _auditoria(vendedor, "negocio_aprovisionado")) == 1
