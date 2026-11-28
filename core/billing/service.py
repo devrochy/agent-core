@@ -339,7 +339,7 @@ async def aplicar_pago_de_periodo(
         period_end=sub.period_end.isoformat() if sub.period_end else None,
     )
     # ADR-0214 (HU-REF-05): puerta única del pago de plan. Una fila del outbox por pago, en la
-    # misma transacción; `plat_paid` (solo panel) no cambia. Sin datos personales.
+    # misma transacción; `platform.period_paid` (solo panel) no cambia. Sin datos personales.
     await emit_domain(
         session,
         tenant_id=tenant_id,

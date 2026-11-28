@@ -188,7 +188,41 @@ async def test_alta_manual_sin_codigo_lleva_codigo_nulo(app_client, tenant_setup
 
 
 async def test_el_evento_de_un_negocio_no_lo_ve_otro() -> None:
+    from core.db.models import DomainEvent
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
     a, b = await _negocio_nuevo(), await _negocio_nuevo()
     await _pagar(a)
     assert len(await _eventos(a, PAGO)) == 1
-    assert await _eventos(b, PAGO) == []
+    # Bajo el scope de B, sin filtrar por tenant: la RLS es la que oculta el evento de A.
+    async with tenant_scope(b):
+        async with get_session() as s:
+            vistos = (await s.execute(select(DomainEvent.tenant_id).where(DomainEvent.topic == PAGO))).scalars().all()
+    assert a not in vistos
+
+
+async def test_si_falla_la_emision_del_alta_manual_el_negocio_se_crea_con_alerta(
+    app_client, tenant_setup, monkeypatch
+) -> None:
+    alertas: list[tuple[str, str]] = []
+
+    async def alerta(titulo: str, detalle: str, severity: str = "warning") -> None:
+        alertas.append((titulo, severity))
+
+    async def falla(*_a: Any, **_k: Any) -> bool:
+        raise RuntimeError("outbox caído")
+
+    monkeypatch.setattr("core.shared.alerts.send_alert", alerta)
+    monkeypatch.setattr("core.events.outbox.emit_domain", falla)
+    t1, _t2 = tenant_setup
+    master = await api_headers(app_client, t1)
+    r = await app_client.post(
+        "/api/v1/admin/platform/tenants",
+        json={"name": "Alta sin evento", "slug": f"ref05-{uuid.uuid4().hex[:8]}", "codigo_referido": "X1"},
+        headers=master,
+    )
+    assert r.status_code == 201, r.text
+    assert any(p.startswith("referido:") for p in r.json()["steps"])
+    assert alertas and alertas[0][1] == "critical"
+    assert await _eventos(uuid.UUID(r.json()["tenant_id"]), ALTA) == []

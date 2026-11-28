@@ -101,6 +101,9 @@ ON_PLAN_PAYMENT_APPLIED = "billing.plan_payment_applied"
 #   manual del master). `dedupe_key=negocio_completado:{tenant_id}` del negocio nuevo (el alta
 #   manual no tiene registro de aprovisionamiento). payload: origen (`automatica`|`manual`), plan_id,
 #   y según el origen: vendedor_slug, customer_id, provisioning_request_id | codigo_referido, admin_id.
+#   Solo emiten `_completar` y `POST /admin/platform/tenants`: NO el alta por CLI (`cli/commands/tenant.py`,
+#   `meta.py`), la SSR `/admin/tenants/nuevo` ni los datos de prueba (`core/qa/datos.py`). Entrega al menos
+#   una vez, no atómica con la fila del vendedor (otro tenant, otra transacción).
 ON_NEGOCIO_COMPLETADO = "provisioning.negocio_completado"
 # HU-AOS-07 (cierre por pago, decisión del dueño 2026-10-11): pack-commerce lo escribe en el
 # outbox en la misma transacción en que un pedido pasa a `pagado` (ya validado el monto contra
