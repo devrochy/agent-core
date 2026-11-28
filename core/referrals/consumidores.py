@@ -32,7 +32,6 @@ from sqlalchemy import false, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError
 
-from core.alta_acceso import correo_valido
 from core.db.models import (
     Admin,
     AuditLog,
@@ -46,8 +45,7 @@ from core.db.models import (
 from core.db.session import get_session
 from core.notifications.catalog import referido_calificado
 from core.notifications.service import notify
-from core.provisioning.antiabuso import pedido_de_alta
-from core.provisioning.consumer import huella_del_correo
+from core.provisioning.antiabuso import huella_del_correo, pedido_de_alta
 from core.provisioning.vendedores import primer_vendedor, vendedores_configurados
 from core.referrals import programa
 from core.shared.events import ON_NEGOCIO_COMPLETADO
@@ -384,7 +382,8 @@ async def _cuentas(admin_ids: set[uuid.UUID]) -> tuple[frozenset[uuid.UUID], fro
         return frozenset(), frozenset()
     async with get_session() as session:
         correos = (await session.execute(select(Admin.email).where(Admin.id.in_(admin_ids)))).scalars().all()
-    huellas = {huella_del_correo(c) for c in (correo_valido(e) for e in correos) if c}
+    # Mismo criterio que `correo_valido` del alta (sin importarlo: contrato `antiabuso-sin-alta`): recortado y en minúsculas.
+    huellas = {huella_del_correo(c) for c in (str(e or "").strip().lower() for e in correos) if c}
     return frozenset(admin_ids), frozenset(huellas)
 
 

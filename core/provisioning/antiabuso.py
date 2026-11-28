@@ -114,6 +114,12 @@ def huella(tipo: str, valor: str) -> str:
     return f"{tipo}:{digest}"
 
 
+def huella_del_correo(email: str) -> str:
+    """Huella del correo para reconocer altas repetidas sin guardar el correo en la fila. Vive aquí (y el consumidor del
+    alta la reexporta) para que `core.referrals` la use sin importar el alta (contrato `antiabuso-sin-alta`)."""
+    return hashlib.sha256(email.encode()).hexdigest()
+
+
 def telefono_del_canal(cliente: Customer | None) -> str | None:
     """El número del que escribe (WhatsApp): el origen que cuesta rotar."""
     if cliente is None:

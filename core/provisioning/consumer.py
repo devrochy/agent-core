@@ -52,7 +52,11 @@ from core.provisioning import (
     AltaOcupada,
     AltaTransitoria,
 )
-from core.provisioning.antiabuso import aceptacion_del_pedido, motivos_de_revision
+from core.provisioning.antiabuso import (
+    aceptacion_del_pedido,
+    huella_del_correo,
+    motivos_de_revision,
+)
 from core.provisioning.fuentes import DatosDeAlta, fuentes_de_alta
 from core.provisioning.revision import (
     aprobar_alta,
@@ -121,11 +125,6 @@ def nombre_del_negocio(datos: Mapping[str, Any], referencia: str) -> str:
         if valor and not contiene_url(valor):
             return valor[:_MAX_NOMBRE].rstrip()
     return f"Negocio {referencia}"[:_MAX_NOMBRE]
-
-
-def huella_del_correo(email: str) -> str:
-    """Huella del correo para reconocer altas repetidas sin guardar el correo en la fila."""
-    return hashlib.sha256(email.encode()).hexdigest()
 
 
 def _uuid(valor: Any) -> uuid.UUID | None:
