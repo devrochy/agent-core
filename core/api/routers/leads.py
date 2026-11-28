@@ -515,6 +515,15 @@ def _filtros_de(providers: list[LeadProvider]) -> list[LeadFilter]:
     ]
 
 
+# `webchat` es el id del tipo de conexión del chat web; el cliente guarda el canal `web`. El panel y la APK ya
+# publicadas filtran con el id de la conexión, así que se acepta como alias del canal.
+_ALIAS_DE_CANAL = {"webchat": "web"}
+
+
+def _canal_del_filtro(channel: str) -> str:
+    return _ALIAS_DE_CANAL.get(channel, channel)
+
+
 async def _consulta(
     tenant_id: uuid.UUID,
     *,
@@ -538,7 +547,7 @@ async def _consulta(
             or_(Customer.name.ilike(like), Customer.external_id.ilike(like), Customer.contact_phone.ilike(like))
         )
     if channel:
-        query = query.where(Customer.channel == channel)
+        query = query.where(Customer.channel == _canal_del_filtro(channel))
     if customer_id is not None:
         query = query.where(Customer.id == customer_id)
     if connection_id is not None:
