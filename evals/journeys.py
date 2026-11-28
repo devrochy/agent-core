@@ -229,6 +229,10 @@ def _como_vendedor(tenant_id: uuid.UUID) -> None:
 # Playbooks de los packs de la corrida, en el orden en que los tenía el spec v2 del negocio: el agente de la corrida
 # los lleva igual que antes de HU-AOS-91 para que las grabaciones midan lo mismo.
 _PLAYBOOKS_DE_LA_CORRIDA: dict[uuid.UUID, list[dict[str, str]]] = {}
+# Negocios de la corrida cuyo `negocio.json` declara `"referidos": true`: su agente lleva el binding de
+# `registrar_codigo_de_referido`, que el master habilita a mano en producción (SPEC-55, HU-REF-14). Sin la clave
+# el agente no la lleva, para que las grabaciones de los demás sets midan lo mismo.
+_CON_REFERIDOS: set[uuid.UUID] = set()
 KEY_ATENCION = "atencion"
 # Las habilidades de la corrida van en un agente propio, sin versión: no entra en ninguna release (y no choca con el
 # `atencion` de la foto que importa el gate) y `atencion` queda como antes, sin habilidades propias, con las del
@@ -328,6 +332,8 @@ async def preparar_negocio(
         await seed_planes(tenant_id, definicion["planes"])
     if definicion.get("vendedor"):
         _como_vendedor(tenant_id)
+        if definicion.get("referidos"):
+            _CON_REFERIDOS.add(tenant_id)
     await publicar_documentos_legales(tenant_id, definicion.get("documentos_legales") or [])
     pagos.instalar()
     return tenant_id
@@ -441,12 +447,13 @@ async def agentes_nativos(tenant_id: uuid.UUID, conexion: uuid.UUID, modulos: li
                 if ref["name"] not in presentes
             ),
         ][:60]
+        con_referidos = tenant_id in _CON_REFERIDOS
         contenido["tools"] = [
             {"tool": nombre, "enabled": True, "scopes": list(getattr(info, "scopes", ()))}
             for nombre, info in sorted(catalogo.items())
             if (info.owner in habilitados or info.owner == CORE_OWNER)
             and nombre not in SOLO_PROCEDIMIENTO
-            and nombre not in ACCIONES_REFERIDOS  # SPEC-55: solo con binding explícito del master
+            and (con_referidos or nombre not in ACCIONES_REFERIDOS)  # SPEC-55: solo con binding explícito del master
             # Captar leads es del core pero necesita binding (ADR-0193): como antes de moverla, la lleva el agente de
             # la corrida si el negocio vende (comercio), para que las grabaciones midan lo mismo.
             and (nombre not in ACCIONES_CAPTAR_LEADS or "pack_commerce" in habilitados)
