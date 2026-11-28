@@ -716,6 +716,7 @@ async def test_trabajo_pendiente_reune_los_tres_motivos_y_devuelve_solo_ids() ->
         "referral_trabajo_pendiente(timestamptz, timestamptz, integer)",
         "referral_bandeja(text, uuid, timestamptz, uuid, integer)",
         "referral_creditos_otorgados_mes(timestamptz)",
+        "referral_tenant_de(uuid)",  # 0165 (HU-REF-09): el master anula por id
     ],
 )
 async def test_las_funciones_son_definer_de_solo_lectura_y_no_las_ejecuta_public(firma: str) -> None:
@@ -766,13 +767,14 @@ async def _vaciar_otorgados() -> None:
 
 
 async def test_la_migracion_0164_sube_y_baja() -> None:
-    assert await _existe_todo() == (3, 8)
+    assert await _existe_todo() == (3, 9)
     await _referido(uuid.uuid4(), estado="otorgado")
     try:
         # Con referidos otorgados la bajada se niega y no cambia nada (sus abonos quedarían sin dueño).
         bajada = _alembic("downgrade", "0163")
         assert bajada.returncode != 0
         assert "no se puede revertir" in bajada.stderr
+        # La 0165 (cada migración en su transacción) sí bajó y soltó su función; la 0164 se negó y sigue entera.
         assert await _existe_todo() == (3, 8)
         await _vaciar_otorgados()
         bajada = _alembic("downgrade", "0163")
@@ -781,4 +783,36 @@ async def test_la_migracion_0164_sube_y_baja() -> None:
     finally:
         subida = _alembic("upgrade", "head")
         assert subida.returncode == 0, subida.stderr[-2000:]
-    assert await _existe_todo() == (3, 8)
+    assert await _existe_todo() == (3, 9)
+
+
+async def _columna_y_funciones_0165() -> tuple[int, int]:
+    async with _owner() as conn:
+        columna = (
+            await conn.execute(
+                text(
+                    "SELECT count(*) FROM information_schema.columns "
+                    "WHERE table_name = 'subscription_payments' AND column_name = 'revertido_en'"
+                )
+            )
+        ).scalar_one()
+        definer = (await conn.execute(text("SELECT count(*) FROM pg_proc WHERE proname = 'referral_tenant_de'"))).scalar_one()
+    return columna, definer
+
+
+async def test_la_migracion_0165_sube_y_baja_y_deja_la_funcion_del_cron_funcionando() -> None:
+    """HU-REF-09: la columna `revertido_en` y `referral_tenant_de` suben y bajan, y `referral_trabajo_pendiente` sigue
+    existiendo con la misma firma en los dos sentidos (antes de la columna, sin mirarla)."""
+    assert await _columna_y_funciones_0165() == (1, 1)
+    try:
+        bajada = _alembic("downgrade", "0164")
+        assert bajada.returncode == 0, bajada.stderr[-2000:]
+        assert await _columna_y_funciones_0165() == (0, 0)
+        async with _scope(None) as s:  # la función de 0164 no usa la columna que ya no existe
+            await s.execute(text("SELECT * FROM referral_trabajo_pendiente(now(), now(), 1)"))
+    finally:
+        subida = _alembic("upgrade", "head")
+        assert subida.returncode == 0, subida.stderr[-2000:]
+    assert await _columna_y_funciones_0165() == (1, 1)
+    async with _scope(None) as s:
+        await s.execute(text("SELECT * FROM referral_trabajo_pendiente(now(), now(), 1)"))

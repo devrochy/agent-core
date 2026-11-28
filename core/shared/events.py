@@ -97,6 +97,10 @@ ON_PLATFORM_RENEWAL_DUE = "platform.renewal_due"
 #   pago, `dedupe_key=plan_paid:{payment_id}`. payload (sin datos personales): payment_id, plan_id,
 #   referencia, monto (texto decimal), provider.
 ON_PLAN_PAYMENT_APPLIED = "billing.plan_payment_applied"
+# - `billing.plan_payment_reversed` (HU-REF-09): el proveedor revirtió un pago de plan que ya estaba `aprobado`
+#   (`apply_payment`). Una fila por pago, `dedupe_key=plan_reversed:{payment_id}`; el pago no cambia de `status`, solo
+#   se marca `revertido_en`. payload (sin datos personales): payment_id, plan_id, referencia, provider.
+ON_PLAN_PAYMENT_REVERSED = "billing.plan_payment_reversed"
 # - `provisioning.negocio_completado`: el alta de un negocio terminó (automática, `_completar`, o
 #   manual del master). `dedupe_key=negocio_completado:{tenant_id}` del negocio nuevo (el alta
 #   manual no tiene registro de aprovisionamiento). payload: origen (`automatica`|`manual`), plan_id,

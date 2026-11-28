@@ -1727,6 +1727,9 @@ class SubscriptionPayment(Base):
     period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Migración 0165 (HU-REF-09, ADR-0214 §10): el proveedor revirtió un pago de plan que ya estaba `aprobado`. El `status`
+    # no cambia; solo lo leen la calificación y la liberación de referidos.
+    revertido_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(

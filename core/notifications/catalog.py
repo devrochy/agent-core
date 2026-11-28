@@ -444,6 +444,22 @@ def referido_otorgado(referral_id: uuid.UUID | str, creditos: int) -> Notificati
     )
 
 
+def referido_anulado(referral_id: uuid.UUID | str) -> NotificationSpec:
+    """Un referido que ya había calificado se anuló (reversa del pago, o el master) antes de otorgar (HU-REF-09). Solo
+    se avisa si antes se avisó la calificación. Texto genérico y sin el nombre del negocio: nunca dice por qué."""
+    return NotificationSpec(
+        event_key="core.referido_anulado",
+        category="cobros",
+        severity="warning",
+        title="Un referido ya no recibirá regalo",
+        body="Un negocio que referiste ya no cumple las condiciones del programa: su regalo no se acreditará.",
+        dedupe_key=f"referido_anulado:{referral_id}",
+        section=None,
+        data={"type": "core.referido_anulado", "referralId": str(referral_id)},
+        target={"entity": "referido", "id": str(referral_id), "section": None},
+    )
+
+
 def regalo_de_bienvenida(referral_id: uuid.UUID | str, creditos: int) -> NotificationSpec:
     """El negocio referido recibe su regalo de bienvenida (HU-REF-08). Vive en el negocio referido, que NO ve la fila
     `referrals` (RLS: es del referidor): sin `target` hacia ella y sin nada que revele quién lo refirió."""

@@ -457,7 +457,9 @@ async def apply_payment(
 
     Correlaciona por `provider_reference` (el id del link). Un pago ya `aprobado` o
     `duplicado` no se vuelve a tocar: ni un reintento del webhook ni un rechazo tardío de
-    otro intento del mismo link lo deshacen. Solo se aplica un intento con link del panel
+    otro intento del mismo link lo deshacen. Un pago de PLAN ya `aprobado` que el proveedor revierte después
+    (VOIDED → `rechazado`) tampoco cambia de estado: se marca `revertido_en` y se emite
+    `billing.plan_payment_reversed` (HU-REF-09). Solo se aplica un intento con link del panel
     (no el cobro de la renovación ni un pago del asistente). `amount_in_cents` es el monto
     FIRMADO por el proveedor: si falta o no es el del link, queda `monto_distinto` y se alerta
     (como en `pack_payments`).
@@ -478,7 +480,7 @@ async def apply_payment(
             aplicar_pago_de_periodo,
         )
         from core.events.outbox import emit_domain
-        from core.shared.events import ON_PLATFORM_PERIOD_PAID
+        from core.shared.events import ON_PLAN_PAYMENT_REVERSED, ON_PLATFORM_PERIOD_PAID
 
         duplicado = None
         anulado_pagado: str | None = None
@@ -510,6 +512,31 @@ async def apply_payment(
                         # Una recarga ya acreditada que el proveedor revierte después (VOIDED): el abono no se
                         # deshace (`credit_grants` es solo de inserción), se alerta para revisarlo a mano.
                         recarga_revertida = provider_reference
+                    elif payment.status == "aprobado" and payment.concepto == "plan" and status == "rechazado":
+                        # Un pago de plan ya aprobado que el proveedor revierte (HU-REF-09, ADR-0214 §10). El pago NO
+                        # cambia de `status` (la conciliación de hoy no se toca): se marca `revertido_en` y se emite el
+                        # evento en la MISMA transacción. Un reenvío del webhook no repite nada.
+                        if not transaction_id or transaction_id != payment.provider_transaction_id:
+                            # El rechazo es de OTRO intento del mismo link (DECLINED o ERROR llegados tarde, p. ej.
+                            # tras un 502 del webhook): Wompi los traduce al mismo `rechazado` que un VOIDED. Solo
+                            # la reversa de la transacción que aprobó el pago cuenta (el `transaction.id` firmado).
+                            log.info("plan_rechazo_de_otro_intento", tenant_id=str(tid), payment_id=str(payment.id))
+                        elif payment.revertido_en is None:
+                            payment.revertido_en = utcnow()
+                            await emit_domain(
+                                session,
+                                tenant_id=tid,
+                                topic=ON_PLAN_PAYMENT_REVERSED,
+                                dedupe_key=f"plan_reversed:{payment.id}",
+                                payload={
+                                    "payment_id": str(payment.id),
+                                    "plan_id": payment.plan_id,
+                                    "referencia": payment.periodo or provider_reference,
+                                    "provider": payment.provider,
+                                },
+                            )
+                            log.warning("plan_pago_revertido", tenant_id=str(tid), payment_id=str(payment.id))
+                        return False
                     else:
                         return False  # ya procesado: idempotente
                 elif status != "aprobado":
