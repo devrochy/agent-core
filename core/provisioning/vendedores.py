@@ -32,6 +32,17 @@ def vendedores_configurados() -> frozenset[uuid.UUID]:
     return frozenset(vendedores)
 
 
+def primer_vendedor() -> uuid.UUID | None:
+    """El primero de la lista, en el orden de la variable (no del conjunto). El programa de referidos lo usa en el
+    alta manual y en las rutas del master sin vendedor explícito (ADR-0214 §7)."""
+    for parte in (get_settings().provisioning_seller_tenants or "").split(","):
+        try:
+            return uuid.UUID(parte.strip())
+        except ValueError:
+            continue
+    return None
+
+
 async def es_vendedor(tenant_id: uuid.UUID) -> bool:
     """¿El negocio puede vender negocios? Está en la allowlist, activo y sin borrar.
     `tenants` es tabla de sistema: se lee sin depender de la RLS."""
@@ -42,4 +53,4 @@ async def es_vendedor(tenant_id: uuid.UUID) -> bool:
     return tenant is not None and tenant.deleted_at is None and tenant.status == "active"
 
 
-__all__ = ["es_vendedor", "vendedores_configurados"]
+__all__ = ["es_vendedor", "primer_vendedor", "vendedores_configurados"]

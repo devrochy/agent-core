@@ -50633,6 +50633,302 @@
           }
         }
       }
+    },
+    "/api/v1/admin/platform/referidos/programa": {
+      "get": {
+        "tags": [
+          "api",
+          "admin · plataforma"
+        ],
+        "summary": "Ver Programa",
+        "description": "La configuración vigente. Sin nada guardado: apagado y con los valores por defecto de D-83.",
+        "operationId": "ver_programa_api_v1_admin_platform_referidos_programa_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferidosProgramaOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "api",
+          "admin · plataforma"
+        ],
+        "summary": "Cambiar Programa",
+        "description": "Cambia parámetros; sube `version` y audita. Un monto sobre el techo duro es 400 `recompensa_sobre_techo`.",
+        "operationId": "cambiar_programa_api_v1_admin_platform_referidos_programa_put",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReferidosProgramaIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferidosProgramaOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/platform/referidos/programa/encender": {
+      "post": {
+        "tags": [
+          "api",
+          "admin · plataforma"
+        ],
+        "summary": "Encender Programa",
+        "description": "Enciende el programa. 409 si `credit_grants` no admite `bonificacion`.",
+        "operationId": "encender_programa_api_v1_admin_platform_referidos_programa_encender_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReferidosInterruptorIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferidosProgramaOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/platform/referidos/programa/apagar": {
+      "post": {
+        "tags": [
+          "api",
+          "admin · plataforma"
+        ],
+        "summary": "Apagar Programa",
+        "description": "Apaga el programa: congela todo sin perder estado (nadie nace ni califica y el cron no libera).",
+        "operationId": "apagar_programa_api_v1_admin_platform_referidos_programa_apagar_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReferidosInterruptorIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferidosProgramaOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -92300,6 +92596,323 @@
           "fecha_hora"
         ],
         "title": "Payment"
+      },
+      "ReferidosInterruptorIn": {
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Motivo"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "motivo"
+        ],
+        "title": "ReferidosInterruptorIn"
+      },
+      "ReferidosProgramaIn": {
+        "properties": {
+          "espera_dias": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Espera Dias"
+          },
+          "vigencia_atribucion_dias": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vigencia Atribucion Dias"
+          },
+          "vigencia_pago_dias": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vigencia Pago Dias"
+          },
+          "espera_sin_ciclo_max_dias": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Espera Sin Ciclo Max Dias"
+          },
+          "proveedores_que_califican": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proveedores Que Califican"
+          },
+          "referidor_plan_minimo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referidor Plan Minimo"
+          },
+          "tope_otorgados_mes_referidor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tope Otorgados Mes Referidor"
+          },
+          "tope_creditos_mes_referidor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tope Creditos Mes Referidor"
+          },
+          "tope_creditos_mes_programa": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tope Creditos Mes Programa"
+          },
+          "recompensas": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ReferidosRecompensaIn"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recompensas"
+          },
+          "motivo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ReferidosProgramaIn",
+        "description": "Parches parciales: lo que no viene no cambia. `activo` no está: el interruptor es `encender` y `apagar`."
+      },
+      "ReferidosProgramaOut": {
+        "properties": {
+          "vendedor_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Vendedor Id"
+          },
+          "activo": {
+            "type": "boolean",
+            "title": "Activo"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "espera_dias": {
+            "type": "integer",
+            "title": "Espera Dias"
+          },
+          "vigencia_atribucion_dias": {
+            "type": "integer",
+            "title": "Vigencia Atribucion Dias"
+          },
+          "vigencia_pago_dias": {
+            "type": "integer",
+            "title": "Vigencia Pago Dias"
+          },
+          "espera_sin_ciclo_max_dias": {
+            "type": "integer",
+            "title": "Espera Sin Ciclo Max Dias"
+          },
+          "proveedores_que_califican": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Proveedores Que Califican"
+          },
+          "referidor_plan_minimo": {
+            "type": "string",
+            "title": "Referidor Plan Minimo"
+          },
+          "tope_otorgados_mes_referidor": {
+            "type": "integer",
+            "title": "Tope Otorgados Mes Referidor"
+          },
+          "tope_creditos_mes_referidor": {
+            "type": "integer",
+            "title": "Tope Creditos Mes Referidor"
+          },
+          "tope_creditos_mes_programa": {
+            "type": "integer",
+            "title": "Tope Creditos Mes Programa"
+          },
+          "recompensas": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ReferidosRecompensaOut"
+            },
+            "type": "object",
+            "title": "Recompensas"
+          },
+          "techo_recompensa": {
+            "type": "integer",
+            "title": "Techo Recompensa",
+            "description": "Techo duro por abono (`REFERIDOS_MAX_RECOMPENSA`)."
+          },
+          "actualizado_por": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actualizado Por"
+          },
+          "actualizado_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actualizado En"
+          },
+          "motivo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "vendedor_id",
+          "activo",
+          "version",
+          "espera_dias",
+          "vigencia_atribucion_dias",
+          "vigencia_pago_dias",
+          "espera_sin_ciclo_max_dias",
+          "proveedores_que_califican",
+          "referidor_plan_minimo",
+          "tope_otorgados_mes_referidor",
+          "tope_creditos_mes_referidor",
+          "tope_creditos_mes_programa",
+          "recompensas",
+          "techo_recompensa"
+        ],
+        "title": "ReferidosProgramaOut"
+      },
+      "ReferidosRecompensaIn": {
+        "properties": {
+          "referidor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referidor"
+          },
+          "referido": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referido"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ReferidosRecompensaIn"
+      },
+      "ReferidosRecompensaOut": {
+        "properties": {
+          "referidor": {
+            "type": "integer",
+            "title": "Referidor"
+          },
+          "referido": {
+            "type": "integer",
+            "title": "Referido"
+          }
+        },
+        "type": "object",
+        "required": [
+          "referidor",
+          "referido"
+        ],
+        "title": "ReferidosRecompensaOut"
       }
     }
   }
