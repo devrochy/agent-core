@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, text, update
+from sqlalchemy import false, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError
 
@@ -240,6 +240,7 @@ async def _on_negocio_completado(payload: dict[str, Any]) -> None:
     else:
         origen = await _origen_automatico(referido, payload)
     if origen is None:
+        await _reintentar_evaluacion(referido)
         return
     if origen.referidor == referido or await _tenant_activo(origen.referidor) is None:
         log.warning("referral_referidor_no_valido", referido_id=str(referido), referidor_id=str(origen.referidor))
@@ -255,6 +256,15 @@ async def _on_negocio_completado(payload: dict[str, Any]) -> None:
     if origen.atribucion_id is not None and origen.vendedor is not None:
         await _consumir_atribucion(origen.vendedor, origen.atribucion_id)
     await evaluar_calificacion(referral_id, origen.referidor)
+
+
+async def _reintentar_evaluacion(referido: uuid.UUID) -> None:
+    """Un reintento del evento llega con la atribución ya `consumida`: si la fila ya nació y quedó sin evaluar (falló
+    la evaluación tras el nacimiento), se evalúa ahora. Un negocio que no es referido sale en una consulta."""
+    async with get_session() as session:
+        fila = (await session.execute(text("select id, tenant_id from referral_del_negocio(:t)"), {"t": referido})).first()
+    if fila is not None:
+        await evaluar_calificacion(fila.id, fila.tenant_id)
 
 
 async def _nacer(origen: _Origen, referido: uuid.UUID, nombre: str) -> uuid.UUID | None:
@@ -386,7 +396,9 @@ async def _owners(negocio: uuid.UUID) -> set[uuid.UUID]:
     return set(filas)
 
 
-async def _senales_del_alta(vendedor: uuid.UUID | None, negocio: uuid.UUID, *, evento_manual: bool) -> SenalesDelAlta:
+async def _senales_del_alta(
+    vendedor: uuid.UUID | None, negocio: uuid.UUID, *, evento_manual: bool, referencia: str | None = None
+) -> SenalesDelAlta:
     """Cuentas, correos y huellas `tel:`/`doc:` de un negocio según su alta. Un alta manual no tiene pedido: solo
     cuentas y correos. Un negocio dado de alta a mano sin cuenta conocida simplemente aporta menos señales."""
     from core.db.models import ProvisioningRequest
@@ -403,7 +415,12 @@ async def _senales_del_alta(vendedor: uuid.UUID | None, negocio: uuid.UUID, *, e
                     await session.execute(
                         select(ProvisioningRequest).where(
                             ProvisioningRequest.tenant_id == vendedor,
-                            ProvisioningRequest.negocio_tenant_id == negocio,
+                            # `negocio_tenant_id` se fija DESPUÉS de emitir `negocio_completado`: si el evento llega en ese
+                            # hueco, la referencia del alta (guardada en la fila) encuentra igual el pedido.
+                            or_(
+                                ProvisioningRequest.negocio_tenant_id == negocio,
+                                ProvisioningRequest.referencia == referencia if referencia else false(),
+                            ),
                             ProvisioningRequest.deleted_at.is_(None),
                         )
                     )
@@ -447,7 +464,7 @@ async def evaluar_calificacion(referral_id: uuid.UUID, referidor: uuid.UUID) -> 
         return "sin_pago"
 
     regla = decidir_antiabuso(
-        await _senales_del_alta(vendedor, fila.referido_tenant_id, evento_manual=fila.via == "manual"),
+        await _senales_del_alta(vendedor, fila.referido_tenant_id, evento_manual=fila.via == "manual", referencia=None if fila.via == "manual" else fila.alta_referencia),
         await _senales_del_alta(vendedor, referidor, evento_manual=False),
     )
     if regla is not None:
@@ -493,7 +510,7 @@ async def _congelar(fila: Referral, pago: SubscriptionPayment, config: dict[str,
             )
             if hecho.rowcount != 1:
                 return "ya_resuelto"
-            await notify(session, fila.tenant_id, referido_calificado(fila.id, libera_en))
+            await notify(session, fila.tenant_id, referido_calificado(fila.id, libera_en, espera))
             session.add(
                 AuditLog(
                     tenant_id=fila.tenant_id,
@@ -508,8 +525,8 @@ async def _congelar(fila: Referral, pago: SubscriptionPayment, config: dict[str,
 
 
 async def _rechazar(fila: Referral, regla: str, pago_id: uuid.UUID) -> str:
-    """atribuido → rechazado con el motivo público genérico. El trigger de 0164 no deja escribir `pago_id` ni
-    `anulado_en` al rechazar: el pago queda en la auditoría."""
+    """atribuido → rechazado con el motivo público genérico. El trigger de 0164 no deja escribir `pago_id` al
+    rechazar (no es un congelado de ese cierre): el pago queda en la auditoría."""
     async with tenant_scope(fila.tenant_id):
         async with get_session() as session:
             bloqueada = (

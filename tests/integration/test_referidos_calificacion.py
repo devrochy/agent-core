@@ -500,3 +500,41 @@ async def test_ref07_un_registro_de_otro_negocio_o_sin_scope_no_se_acepta(vended
         await on_negocio_completado(origen="manual")
     with pytest.raises(RuntimeError):
         await on_plan_payment_applied()
+
+
+async def test_ref07_el_antiabuso_ve_el_pedido_aunque_el_negocio_aun_no_este_fijado_en_el_registro(vendedor) -> None:
+    from core.db.models import ProvisioningRequest
+    from core.db.session import get_session
+    from core.provisioning.consumer import huella_del_correo
+    from core.shared.tenant import tenant_scope
+
+    referidor, referido = await _negocio(), await _negocio()
+    correo = f"hueco.{uuid.uuid4().hex[:8]}@example.com"
+    await _owner(referidor, await _cuenta(correo))
+    await _pagar(referido)  # el pago llegó antes que el alta
+    registro, payload = await _alta_automatica(vendedor, referidor, referido, detalle={"correo": huella_del_correo(correo)})
+    async with tenant_scope(vendedor):  # el evento corre antes de `negocio_tenant_id` (otra transacción de `_completar`)
+        async with get_session() as session:
+            await session.execute(update(ProvisioningRequest).where(ProvisioningRequest.id == registro).values(negocio_tenant_id=None))
+    await _alta_con_payload(referido, payload)
+    assert (await _fila(referidor, referido)).motivo_codigo == "mismo_correo"
+
+
+async def test_ref07_si_la_evaluacion_fallo_el_reintento_del_alta_la_repite(vendedor, monkeypatch) -> None:
+    from core.referrals import consumidores
+
+    referidor, referido = await _negocio(), await _negocio()
+    await _pagar(referido)
+    _, payload = await _alta_automatica(vendedor, referidor, referido)
+    original = consumidores.evaluar_calificacion
+
+    async def falla(*_a, **_k):
+        raise RuntimeError("falla transitoria")
+
+    monkeypatch.setattr(consumidores, "evaluar_calificacion", falla)
+    with pytest.raises(RuntimeError):
+        await _alta_con_payload(referido, payload)
+    assert (await _fila(referidor, referido)).estado == "atribuido"  # nació; la atribución ya está consumida
+    monkeypatch.setattr(consumidores, "evaluar_calificacion", original)
+    await _alta_con_payload(referido, payload)  # el reintento del outbox
+    assert (await _fila(referidor, referido)).estado == "en_espera"
