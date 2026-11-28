@@ -119,7 +119,10 @@ async def _referido(
     valores.update(extra)
     columnas = ", ".join(valores)
     marcas = ", ".join(f":{k}" for k in valores)
-    await _ejecutar_owner(f"INSERT INTO referrals ({columnas}) VALUES ({marcas})", **valores)
+    async with _owner() as conn:
+        # Siembra de estados avanzados sin los triggers (réplica); `nace_atribuido` se prueba aparte con INSERT real.
+        await conn.execute(text("SET LOCAL session_replication_role = replica"))
+        await conn.execute(text(f"INSERT INTO referrals ({columnas}) VALUES ({marcas})"), valores)
     return rid
 
 
@@ -299,6 +302,42 @@ async def _actualizar(rid: uuid.UUID, sets: str, **params: Any) -> None:
     await _ejecutar_owner(f"UPDATE referrals SET {sets} WHERE id = :i", i=rid, **params)
 
 
+@pytest.mark.parametrize("estado", ["en_espera", "otorgado", "anulado", "rechazado"])
+async def test_un_referido_solo_puede_nacer_atribuido(estado: str) -> None:
+    a = uuid.uuid4()
+    sql = (
+        "INSERT INTO referrals (tenant_id, referido_tenant_id, referido_nombre, alta_referencia, via, codigo, estado, "
+        "motivo_codigo, anulado_en, pago_id, plan_id, recompensa_referidor, recompensa_referido, espera_dias, "
+        "config_version, calificado_en, libera_en, otorgado_en, regalo_referido_estado) VALUES "
+        "(:t, :r, 'x', 'ref', 'asistente', :c, :e, "
+        "CASE WHEN :e IN ('anulado','rechazado') THEN 'm' END, CASE WHEN :e = 'anulado' THEN now() END, "
+        "CASE WHEN :cg THEN gen_random_uuid() END, CASE WHEN :cg THEN 'premium' END, "
+        "CASE WHEN :cg THEN 7000 END, CASE WHEN :cg THEN 3000 END, CASE WHEN :cg THEN 15 END, "
+        "CASE WHEN :cg THEN 1 END, CASE WHEN :cg THEN now() END, CASE WHEN :cg THEN now() END, "
+        "CASE WHEN :e = 'otorgado' THEN now() END, CASE WHEN :e = 'otorgado' THEN 'pendiente' END)"
+    )
+    params = {"t": a, "r": uuid.uuid4(), "c": _codigo(), "e": estado, "cg": estado in ("en_espera", "otorgado")}
+    with pytest.raises((IntegrityError, DBAPIError), match="nace atribuido"):
+        await _ejecutar_owner(sql, **params)
+    with pytest.raises((IntegrityError, DBAPIError), match="nace atribuido"):
+        async with _scope(a) as s:
+            await s.execute(text(sql), params)
+
+
+async def test_un_codigo_retirado_y_una_atribucion_consumida_no_vuelven_atras() -> None:
+    a = uuid.uuid4()
+    await _codigo_de(a, estado="retirado")
+    aid = await _atribucion(a, uuid.uuid4())
+    await _ejecutar_owner("UPDATE referral_attributions SET estado = 'consumida' WHERE id = :i", i=aid)
+    with pytest.raises((IntegrityError, DBAPIError), match="no existe"):
+        await _ejecutar_owner("UPDATE referral_codes SET estado = 'activo' WHERE tenant_id = :t", t=a)
+    for destino in ("vigente", "descartada"):
+        with pytest.raises((IntegrityError, DBAPIError), match="no existe"):
+            await _ejecutar_owner(f"UPDATE referral_attributions SET estado = '{destino}' WHERE id = :i", i=aid)
+    codigo = await _codigo_de(uuid.uuid4())
+    await _ejecutar_owner("UPDATE referral_codes SET estado = 'retirado' WHERE codigo = :c", c=codigo)  # activo → retirado
+
+
 async def test_el_ciclo_de_vida_completo_pasa_por_el_trigger() -> None:
     rid = await _referido(uuid.uuid4())
     await _actualizar(
@@ -312,6 +351,40 @@ async def test_el_ciclo_de_vida_completo_pasa_por_el_trigger() -> None:
     await _actualizar(rid, "regalo_referido_estado = 'entregado'")
     fila = await _fila(rid)
     assert (fila["estado"], fila["regalo_referido_estado"], fila["intentos_liberacion"]) == ("otorgado", "entregado", 3)
+
+
+@pytest.mark.parametrize("regalo", ["entregado", "omitido"])
+async def test_se_entra_a_otorgado_con_el_regalo_pendiente(regalo: str) -> None:
+    rid = await _referido(uuid.uuid4(), estado="en_espera")
+    with pytest.raises((IntegrityError, DBAPIError), match="regalo pendiente"):
+        await _actualizar(rid, "estado = 'otorgado', otorgado_en = now(), regalo_referido_estado = :r", r=regalo)
+    assert (await _fila(rid))["estado"] == "en_espera"
+
+
+async def test_la_app_recorre_el_ciclo_con_sus_grants_por_columna_y_bajo_rls() -> None:
+    """El camino que ejecutarán HU-REF-07/08 con `app_runtime`: califica con los ocho congelados a la vez."""
+    a = uuid.uuid4()
+    rid = await _referido(a)
+    async with _scope(a) as s:
+        await s.execute(
+            text(
+                "UPDATE referrals SET estado = 'en_espera', pago_id = :p, plan_id = 'premium', recompensa_referidor = 7000, "
+                "recompensa_referido = 3000, espera_dias = 15, config_version = 1, calificado_en = :c, libera_en = :l, "
+                "updated_at = now() WHERE id = :i AND estado = 'atribuido'"
+            ),
+            {"i": rid, "p": uuid.uuid4(), "c": AHORA, "l": AHORA + timedelta(days=15)},
+        )
+    async with _scope(a) as s:
+        await s.execute(
+            text(
+                "UPDATE referrals SET estado = 'otorgado', otorgado_en = now(), regalo_referido_estado = 'pendiente' "
+                "WHERE id = :i AND estado = 'en_espera'"
+            ),
+            {"i": rid},
+        )
+    async with _scope(a) as s:
+        await s.execute(text("UPDATE referrals SET regalo_referido_estado = 'entregado' WHERE id = :i"), {"i": rid})
+    assert (await _fila(rid))["regalo_referido_estado"] == "entregado"
 
 
 @pytest.mark.parametrize("destino", ["rechazado", "anulado"])
@@ -485,6 +558,26 @@ async def test_app_runtime_solo_actualiza_las_columnas_concedidas() -> None:
                 await s.execute(text(f"UPDATE referral_attributions SET {sets}"))
 
 
+async def test_la_purga_de_un_negocio_borra_sus_filas_de_referidos_pese_a_los_triggers() -> None:
+    """`purge_tenant` descubre las tablas por `tenant_id` y apaga los triggers con `session_replication_role`."""
+    from _habilidades import onboard_tenant
+
+    slug = f"rp-{uuid.uuid4().hex[:8]}"
+    tid, _ = await onboard_tenant(name=f"Purga {slug}", slug=slug, sembrar_ejemplos=False, plan="free")
+    otro = uuid.uuid4()
+    mio, ajeno = await _referido(tid), await _referido(otro)
+    await _codigo_de(tid)
+    await _atribucion(tid, otro)
+    await _ejecutar_owner("UPDATE tenants SET status = 'suspended' WHERE id = :t", t=tid)
+    await _ejecutar_owner("SELECT purge_tenant(:t)", t=tid)
+    async with _owner() as conn:
+        for tabla in ("referrals", "referral_codes", "referral_attributions"):
+            cuenta = (await conn.execute(text(f"SELECT count(*) FROM {tabla} WHERE tenant_id = :t"), {"t": tid})).scalar_one()
+            assert cuenta == 0, tabla
+        assert (await conn.execute(text("SELECT count(*) FROM referrals WHERE id = :i"), {"i": ajeno})).scalar_one() == 1
+    assert mio != ajeno
+
+
 # ------------------------------------------------------------------ funciones SECURITY DEFINER
 async def test_resolve_code_devuelve_solo_el_id_del_referidor_y_solo_si_esta_activo() -> None:
     a = uuid.uuid4()
@@ -512,9 +605,11 @@ async def test_del_negocio_devuelve_solo_id_y_tenant_del_referidor() -> None:
 
 async def test_bandeja_pagina_entre_negocios_con_solo_ids_y_filtra() -> None:
     a, b = uuid.uuid4(), uuid.uuid4()
-    r1 = await _referido(a, created_at=AHORA - timedelta(days=3))
-    r2 = await _referido(b, created_at=AHORA - timedelta(days=2), estado="rechazado")
-    r3 = await _referido(a, created_at=AHORA - timedelta(days=1))
+    # Fechas lejanas y distintas en cada corrida: la base acumula filas y la bandeja corta en `limit`.
+    tope = datetime(2999, 1, 1, tzinfo=UTC) + timedelta(minutes=uuid.uuid4().int % 500_000)
+    r1 = await _referido(a, created_at=tope - timedelta(days=3))
+    r2 = await _referido(b, created_at=tope - timedelta(days=2), estado="rechazado")
+    r3 = await _referido(a, created_at=tope - timedelta(days=1))
     async with _scope(None) as s:
         r = await s.execute(
             text("SELECT * FROM referral_bandeja(NULL, NULL, NULL, NULL, 100) WHERE id IN (:x, :y, :z)"),
@@ -525,7 +620,7 @@ async def test_bandeja_pagina_entre_negocios_con_solo_ids_y_filtra() -> None:
         pagina = (
             await s.execute(
                 text("SELECT id FROM referral_bandeja(NULL, :t, :ts, :i, 100)"),
-                {"t": a, "ts": AHORA - timedelta(days=1), "i": r3},
+                {"t": a, "ts": tope - timedelta(days=1), "i": r3},
             )
         ).all()
         assert r1 in {f[0] for f in pagina} and r3 not in {f[0] for f in pagina}
@@ -535,8 +630,10 @@ async def test_bandeja_pagina_entre_negocios_con_solo_ids_y_filtra() -> None:
 
 
 async def test_creditos_otorgados_mes_suma_solo_otorgados_desde_la_fecha() -> None:
-    desde = datetime(2030, 1, 1, tzinfo=UTC)  # lejos de otros tests: nadie más otorga en 2030
+    desde = datetime(2030, 1, 1, tzinfo=UTC)  # la base acumula filas de corridas anteriores: se compara contra el antes
     a = uuid.uuid4()
+    async with _scope(None) as s:
+        antes = (await s.execute(text("SELECT referral_creditos_otorgados_mes(:d)"), {"d": desde})).scalar_one()
     await _referido(a, estado="otorgado", otorgado_en=desde + timedelta(days=1))  # 7000 + 3000
     await _referido(a, estado="otorgado", otorgado_en=desde + timedelta(days=2), recompensa_referidor=18000,
                     recompensa_referido=6000)
@@ -545,9 +642,9 @@ async def test_creditos_otorgados_mes_suma_solo_otorgados_desde_la_fecha() -> No
     async with _scope(None) as s:
         r = await s.execute(text("SELECT * FROM referral_creditos_otorgados_mes(:d)"), {"d": desde})
         assert list(r.keys()) == ["referral_creditos_otorgados_mes"]
-        assert r.scalar_one() == 34000
-        vacio = (await s.execute(text("SELECT referral_creditos_otorgados_mes(:d)"), {"d": desde + timedelta(days=400)}))
-        assert vacio.scalar_one() == 0
+        assert r.scalar_one() - antes == 34000
+        vacio = (await s.execute(text("SELECT referral_creditos_otorgados_mes(:d)"), {"d": datetime(2090, 1, 1, tzinfo=UTC)}))
+        assert vacio.scalar_one() == 0  # nadie otorga en 2031
 
 
 async def _negocio_con_pago(*, concepto: str = "plan", status: str = "aprobado", monto: int = 100_000) -> uuid.UUID:
@@ -581,17 +678,24 @@ async def test_trabajo_pendiente_reune_los_tres_motivos_y_devuelve_solo_ids() ->
     r_pago = await _referido(a, con_pago)
     r_pendiente = await _referido(a, sin_calificar)
     r_recarga = await _referido(a, recarga)
-    r_sin_pago = await _referido(a)
+    r_sin_pago = await _referido(a, created_at=AHORA - timedelta(days=200))  # fuera de vigencia
+    r_reciente = await _referido(a)  # sin pago pero dentro de vigencia
     async with _scope(None) as s:
-        r = await s.execute(text("SELECT * FROM referral_trabajo_pendiente(:ahora, 500)"), {"ahora": AHORA})
+        r = await s.execute(text("SELECT * FROM referral_trabajo_pendiente(:ahora, :corte, 500)"), {"ahora": AHORA, "corte": AHORA - timedelta(days=180)})
         assert list(r.keys()) == ["id", "tenant_id", "motivo"]
         filas = {f[0]: f[2] for f in r.all()}
-        assert {k: filas.get(k) for k in (vencida, regalo, r_pago)} == {
-            vencida: "espera_vencida", regalo: "regalo_pendiente", r_pago: "atribuido_con_pago"
+        assert {k: filas.get(k) for k in (vencida, regalo, r_pago, r_sin_pago)} == {
+            vencida: "espera_vencida", regalo: "regalo_pendiente", r_pago: "atribuido_con_pago",
+            r_sin_pago: "atribuido_sin_pago",
         }
-        for fuera in (futura, entregado, r_pendiente, r_recarga, r_sin_pago):
+        # Un pago de plan no aprobado o una recarga no cuentan como pago: el viejo sale por vigencia, el reciente no.
+        for fuera in (futura, entregado, r_reciente):
             assert fuera not in filas
-        assert len((await s.execute(text("SELECT * FROM referral_trabajo_pendiente(:a, 1)"), {"a": AHORA})).all()) == 1
+        assert r_pendiente not in filas and r_recarga not in filas  # recientes y sin pago que califique
+        orden = [f[0] for f in (await s.execute(text("SELECT * FROM referral_trabajo_pendiente(:a, :c, 500)"),
+                                                {"a": AHORA, "c": AHORA - timedelta(days=180)})).all()]
+        assert orden.index(vencida) < orden.index(regalo) < orden.index(r_pago) < orden.index(r_sin_pago)
+        assert len((await s.execute(text("SELECT * FROM referral_trabajo_pendiente(:a, :c, 1)"), {"a": AHORA, "c": AHORA})).all()) == 1
 
 
 @pytest.mark.parametrize(
@@ -599,7 +703,7 @@ async def test_trabajo_pendiente_reune_los_tres_motivos_y_devuelve_solo_ids() ->
     [
         "referral_resolve_code(text)",
         "referral_del_negocio(uuid)",
-        "referral_trabajo_pendiente(timestamptz, integer)",
+        "referral_trabajo_pendiente(timestamptz, timestamptz, integer)",
         "referral_bandeja(text, uuid, timestamptz, uuid, integer)",
         "referral_creditos_otorgados_mes(timestamptz)",
     ],
@@ -638,18 +742,33 @@ async def _existe_todo() -> tuple[int, int]:
             )
         ).scalar_one()
         funciones = (
-            await conn.execute(text("SELECT count(*) FROM pg_proc WHERE proname LIKE 'referral\\_%' OR proname = 'referrals_inmutable'"))
+            await conn.execute(text("SELECT count(*) FROM pg_proc WHERE proname LIKE 'referral\\_%' OR proname IN ('referrals_inmutable', 'referrals_nace_atribuido')"))
         ).scalar_one()
     return tablas, funciones
 
 
+async def _vaciar_otorgados() -> None:
+    """Como dueño y con el trigger de borrado apagado un instante: deja la base sin referidos otorgados."""
+    async with _owner() as conn:
+        await conn.execute(text("ALTER TABLE referrals DISABLE TRIGGER referrals_sin_borrar"))
+        await conn.execute(text("DELETE FROM referrals WHERE estado = 'otorgado'"))
+        await conn.execute(text("ALTER TABLE referrals ENABLE TRIGGER referrals_sin_borrar"))
+
+
 async def test_la_migracion_0164_sube_y_baja() -> None:
-    assert await _existe_todo() == (3, 6)
+    assert await _existe_todo() == (3, 8)
+    await _referido(uuid.uuid4(), estado="otorgado")
     try:
+        # Con referidos otorgados la bajada se niega y no cambia nada (sus abonos quedarían sin dueño).
+        bajada = _alembic("downgrade", "0163")
+        assert bajada.returncode != 0
+        assert "no se puede revertir" in bajada.stderr
+        assert await _existe_todo() == (3, 8)
+        await _vaciar_otorgados()
         bajada = _alembic("downgrade", "0163")
         assert bajada.returncode == 0, bajada.stderr[-2000:]
         assert await _existe_todo() == (0, 0)
     finally:
         subida = _alembic("upgrade", "head")
         assert subida.returncode == 0, subida.stderr[-2000:]
-    assert await _existe_todo() == (3, 6)
+    assert await _existe_todo() == (3, 8)

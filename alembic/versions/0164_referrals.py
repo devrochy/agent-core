@@ -12,11 +12,13 @@ para `app_runtime`:
   esquema: `UNIQUE (referido_tenant_id)` (un negocio se refiere una vez en su vida), `CHECK (tenant_id <>
   referido_tenant_id)`, CHECK de estados, y `en_espera` y `otorgado` exigen los ocho congelados al calificar.
 
-Trigger `BEFORE UPDATE` de inmutabilidad en `referrals` (`referrals_inmutable`): enumera por transición qué columnas
+Trigger `BEFORE INSERT` `referrals_nace_atribuido` (un referido nace `atribuido`, sin congelados) y `BEFORE UPDATE` de
+inmutabilidad en `referrals` (`referrals_inmutable`): enumera por transición qué columnas
 pueden cambiar. Las de operación (`intentos_liberacion`, `ultimo_motivo_espera`, `updated_at`) y `referido_nombre`
 (la purga lo anonimiza, ADR-0214 §1) quedan libres en cualquier estado. El trigger NO es `ENABLE ALWAYS`:
 `purge_tenant` (0072) depende de `session_replication_role = replica`. `prevent_mutation()` (0067) rechaza DELETE y
-TRUNCATE de las tres tablas.
+TRUNCATE de las tres tablas. Los códigos solo pasan `activo → retirado` y las atribuciones `vigente → consumida | descartada`
+(`referral_estado_solo_avanza`).
 
 **Dos excepciones declaradas a las invariantes 1 y 8 (ADR-0214 §1):** los índices únicos globales `codigo` y
 `referido_tenant_id` no empiezan por `tenant_id` (son reglas entre negocios; precedente: 0158), y las tres tablas no
@@ -28,20 +30,27 @@ disparador de revisión en ADR-0214 §2): devuelven **solo ids, tenants o una su
 
 - `referral_resolve_code(p_codigo)` → `tenant_id` del referidor si el código está activo, o null.
 - `referral_del_negocio(p_referido_tenant_id)` → `(id, tenant_id)` del referido, o ninguna fila.
-- `referral_trabajo_pendiente(p_ahora, p_limit)` → `(id, tenant_id, motivo)` para el cron: `espera_vencida`,
-  `regalo_pendiente` y `atribuido_con_pago`. **Incompleta a propósito:** no filtra `revertido_en` (la columna llega
-  con HU-REF-09, que la reemplaza con `CREATE OR REPLACE`, y la aplicación vuelve a comprobar el pago bajo scope) y no
-  trae «atribuido sin pago fuera de vigencia», porque `vigencia_pago_dias` es configuración de HU-REF-04 y la
-  función no la recibe; HU-REF-08 decide cómo pasarla.
+- `referral_trabajo_pendiente(p_ahora, p_atribuido_antes_de, p_limit)` → `(id, tenant_id, motivo)` para el cron, con
+  los cuatro motivos del ADR: `espera_vencida`, `regalo_pendiente`, `atribuido_con_pago` y `atribuido_sin_pago`
+  (atribuido creado antes de `p_atribuido_antes_de` y sin pago de plan aprobado; el cron lo calcula como
+  `ahora - vigencia_pago_dias`, así la configuración no entra en la base). **Cambio frente al texto de ADR-0214 §2**
+  (suma el parámetro `p_atribuido_antes_de`): hay que enmendar el ADR. Sale primero lo que más urge (el orden de los
+  motivos) y dentro de cada motivo lo más viejo, para que lo que no avanza no deje sin salir lo que sí. **Pendiente
+  para HU-REF-09:** la función no filtra `revertido_en` (la columna llega con ella, que la reemplaza con
+  `CREATE OR REPLACE`, misma firma) y la aplicación vuelve a comprobar el pago bajo scope.
 - `referral_bandeja(p_estado, p_tenant, p_cursor_ts, p_cursor_id, p_limit)` → `(id, tenant_id, created_at, estado)`
   para el master, paginada por `(created_at, id)` descendente.
 - `referral_creditos_otorgados_mes(p_desde)` → la suma de `recompensa_referidor + recompensa_referido` de los
   `otorgado` desde `p_desde` (tope del programa). Solo un número.
 
+**Rollback con datos:** el `downgrade` se niega si hay referidos `otorgado` (sus abonos `referral:<id>:*` en
+`credit_grants` no se borran y quedarían sin dueño), como 0161 con las bonificaciones.
+
 Como `app_runtime` es el rol de TODAS las peticiones, el «solo master» de la bandeja lo pone la aplicación (igual que
 `feedback_bandeja`). Las migraciones corren con un dueño `BYPASSRLS` (0148): la RLS forzada no afecta a las funciones.
 
-Aditiva: tablas y funciones nuevas y vacías, sin locks sobre tablas existentes; no toca `credit_grants` (0161) ni
+Aditiva: tablas y funciones nuevas y vacías; solo la FK a `plans` toma un lock breve sobre esa tabla (cubierto por
+`lock_timeout`); no toca `credit_grants` (0161) ni
 `subscription_payments` (su `revertido_en` es de HU-REF-09). **Rollback:** primero el código anterior (o el programa
 apagado), después el `downgrade`, que borra las tablas con sus referidos.
 
@@ -65,7 +74,7 @@ _RLS = "nullif(current_setting('app.tenant_id', true), '')::uuid"
 _TABLAS = ("referral_codes", "referral_attributions", "referrals")
 _RESOLVE = "referral_resolve_code(text)"
 _DEL_NEGOCIO = "referral_del_negocio(uuid)"
-_PENDIENTE = "referral_trabajo_pendiente(timestamptz, integer)"
+_PENDIENTE = "referral_trabajo_pendiente(timestamptz, timestamptz, integer)"
 _BANDEJA = "referral_bandeja(text, uuid, timestamptz, uuid, integer)"
 _CREDITOS_MES = "referral_creditos_otorgados_mes(timestamptz)"
 # Alfabeto sin 0 O 1 I L: 31 símbolos, 31^8 ≈ 2^39,6.
@@ -88,6 +97,7 @@ def _tablas() -> None:
         -- Excepción declarada (ADR-0214 §1): único GLOBAL, no empieza por tenant_id.
         CREATE UNIQUE INDEX uq_referral_codes_codigo ON referral_codes (codigo);
         CREATE UNIQUE INDEX uq_referral_codes_activo ON referral_codes (tenant_id) WHERE estado = 'activo';
+        CREATE INDEX ix_referral_codes_tenant_creado ON referral_codes (tenant_id, created_at);
 
         CREATE TABLE referral_attributions (
           id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -225,6 +235,11 @@ def _inmutabilidad() -> None:
                 RAISE EXCEPTION 'referrals: el referido % (%) no admite cambiar %', OLD.id, OLD.estado, v_cambian
                     USING ERRCODE = 'check_violation';
             END IF;
+            -- Se entra a `otorgado` con el regalo del referido `pendiente`: las transacciones B y C lo cierran (ADR-0214 §6).
+            IF OLD.estado = 'en_espera' AND NEW.estado = 'otorgado' AND NEW.regalo_referido_estado IS DISTINCT FROM 'pendiente' THEN
+                RAISE EXCEPTION 'referrals: el referido % debe otorgarse con el regalo pendiente', OLD.id
+                    USING ERRCODE = 'check_violation';
+            END IF;
             -- El regalo del referido solo avanza de pendiente a entregado u omitido.
             IF OLD.estado = 'otorgado' AND NEW.regalo_referido_estado IS DISTINCT FROM OLD.regalo_referido_estado
                AND NOT (OLD.regalo_referido_estado = 'pendiente' AND NEW.regalo_referido_estado IN ('entregado', 'omitido')) THEN
@@ -235,6 +250,44 @@ def _inmutabilidad() -> None:
             RETURN NEW;
         END;
         $$;
+
+        -- Un referido NACE `atribuido` (ADR-0214 §5): sin congelados ni resultado. Cierra el INSERT directo de la app.
+        CREATE OR REPLACE FUNCTION referrals_nace_atribuido()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.estado <> 'atribuido' OR NEW.intentos_liberacion <> 0 OR NEW.motivo_codigo IS NOT NULL
+               OR NEW.pago_id IS NOT NULL OR NEW.plan_id IS NOT NULL OR NEW.recompensa_referidor IS NOT NULL
+               OR NEW.recompensa_referido IS NOT NULL OR NEW.espera_dias IS NOT NULL OR NEW.config_version IS NOT NULL
+               OR NEW.calificado_en IS NOT NULL OR NEW.libera_en IS NOT NULL OR NEW.otorgado_en IS NOT NULL
+               OR NEW.anulado_en IS NOT NULL OR NEW.regalo_referido_estado IS NOT NULL THEN
+                RAISE EXCEPTION 'referrals: un referido nace atribuido y sin congelados ni resultado'
+                    USING ERRCODE = 'check_violation';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER referrals_nace_atribuido BEFORE INSERT ON referrals
+          FOR EACH ROW EXECUTE FUNCTION referrals_nace_atribuido();
+
+        -- Códigos y atribuciones: solo se retiran o se consumen, nunca vuelven atrás.
+        CREATE OR REPLACE FUNCTION referral_estado_solo_avanza()
+        RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.estado IS DISTINCT FROM OLD.estado AND NOT (
+                (TG_TABLE_NAME = 'referral_codes' AND OLD.estado = 'activo' AND NEW.estado = 'retirado')
+                OR (TG_TABLE_NAME = 'referral_attributions' AND OLD.estado = 'vigente'
+                    AND NEW.estado IN ('consumida', 'descartada'))
+            ) THEN
+                RAISE EXCEPTION '%: la transición % -> % no existe', TG_TABLE_NAME, OLD.estado, NEW.estado
+                    USING ERRCODE = 'check_violation';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER referral_codes_estado BEFORE UPDATE ON referral_codes
+          FOR EACH ROW EXECUTE FUNCTION referral_estado_solo_avanza();
+        CREATE TRIGGER referral_attributions_estado BEFORE UPDATE ON referral_attributions
+          FOR EACH ROW EXECUTE FUNCTION referral_estado_solo_avanza();
 
         CREATE TRIGGER referrals_inmutable BEFORE UPDATE ON referrals
           FOR EACH ROW EXECUTE FUNCTION referrals_inmutable();
@@ -291,21 +344,24 @@ def _funciones() -> None:
             SELECT r.id, r.tenant_id FROM public.referrals r WHERE r.referido_tenant_id = p_referido_tenant_id;
         $$;
 
-        -- Trabajo del cron (solo ids y motivo). Ver el docstring de la migración: sin `revertido_en` ni vigencia.
-        CREATE OR REPLACE FUNCTION referral_trabajo_pendiente(p_ahora timestamptz, p_limit integer)
+        -- Trabajo del cron (solo ids y motivo). Ver el docstring de la migración: sin `revertido_en` todavía.
+        -- `prioridad` pone primero lo que más urge; dentro de cada motivo, lo más viejo.
+        CREATE OR REPLACE FUNCTION referral_trabajo_pendiente(
+            p_ahora timestamptz, p_atribuido_antes_de timestamptz, p_limit integer
+        )
         RETURNS TABLE(id uuid, tenant_id uuid, motivo text)
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
             SELECT t.id, t.tenant_id, t.motivo
             FROM (
-                SELECT r.id, r.tenant_id, 'espera_vencida'::text AS motivo, r.libera_en AS orden
+                SELECT r.id, r.tenant_id, 'espera_vencida'::text AS motivo, 1 AS prioridad, r.libera_en AS orden
                 FROM public.referrals r
                 WHERE r.estado = 'en_espera' AND r.libera_en <= p_ahora
                 UNION ALL
-                SELECT r.id, r.tenant_id, 'regalo_pendiente'::text, r.otorgado_en
+                SELECT r.id, r.tenant_id, 'regalo_pendiente'::text, 2, r.otorgado_en
                 FROM public.referrals r
                 WHERE r.estado = 'otorgado' AND r.regalo_referido_estado = 'pendiente'
                 UNION ALL
-                SELECT r.id, r.tenant_id, 'atribuido_con_pago'::text, r.created_at
+                SELECT r.id, r.tenant_id, 'atribuido_con_pago'::text, 3, r.created_at
                 FROM public.referrals r
                 WHERE r.estado = 'atribuido'
                   AND EXISTS (
@@ -313,8 +369,17 @@ def _funciones() -> None:
                       WHERE p.tenant_id = r.referido_tenant_id AND p.concepto = 'plan' AND p.status = 'aprobado'
                         AND p.amount_cop > 0 AND p.deleted_at IS NULL
                   )
+                UNION ALL
+                SELECT r.id, r.tenant_id, 'atribuido_sin_pago'::text, 4, r.created_at
+                FROM public.referrals r
+                WHERE r.estado = 'atribuido' AND r.created_at < p_atribuido_antes_de
+                  AND NOT EXISTS (
+                      SELECT 1 FROM public.subscription_payments p
+                      WHERE p.tenant_id = r.referido_tenant_id AND p.concepto = 'plan' AND p.status = 'aprobado'
+                        AND p.amount_cop > 0 AND p.deleted_at IS NULL
+                  )
             ) t
-            ORDER BY t.orden, t.id
+            ORDER BY t.prioridad, t.orden, t.id
             LIMIT least(greatest(coalesce(p_limit, 100), 1), 500);
         $$;
 
@@ -379,8 +444,21 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
+    op.execute(
+        """
+        DO $do$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM referrals WHERE estado = 'otorgado') THEN
+                RAISE EXCEPTION '0164: no se puede revertir, hay referidos otorgados (sus abonos referral:<id>:* siguen '
+                    'en credit_grants y quedarían sin dueño)';
+            END IF;
+        END $do$;
+        """
+    )
     for firma in (_CREDITOS_MES, _BANDEJA, _PENDIENTE, _DEL_NEGOCIO, _RESOLVE):
         op.execute(f"DROP FUNCTION IF EXISTS {firma}")
     for tabla in reversed(_TABLAS):
         op.execute(f"DROP TABLE IF EXISTS {tabla}")
     op.execute("DROP FUNCTION IF EXISTS referrals_inmutable()")
+    op.execute("DROP FUNCTION IF EXISTS referrals_nace_atribuido()")
+    op.execute("DROP FUNCTION IF EXISTS referral_estado_solo_avanza()")
