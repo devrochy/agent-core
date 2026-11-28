@@ -55,6 +55,30 @@ async def vendedor(monkeypatch: pytest.MonkeyPatch) -> uuid.UUID:
     get_settings.cache_clear()
 
 
+@pytest.fixture(autouse=True, scope="module")
+async def _sin_otorgados_al_terminar():
+    """Los `otorgado` y sus abonos no se pueden borrar desde la app, y las migraciones 0161 y 0164 se NIEGAN a bajar con
+    ellos (hay tests que suben y bajan sobre la misma base). Al terminar el módulo se quitan, como dueño y con los
+    triggers de solo inserción apagados un instante (mismo recurso que `test_referrals_migracion`)."""
+    yield
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from core.config import get_settings
+
+    settings = get_settings()
+    engine = create_async_engine(settings.migrations_database_url or settings.database_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("ALTER TABLE referrals DISABLE TRIGGER referrals_sin_borrar"))
+            await conn.execute(text("ALTER TABLE credit_grants DISABLE TRIGGER credit_grants_inmutable"))
+            await conn.execute(text("DELETE FROM credit_grants WHERE tipo = 'bonificacion' AND origen LIKE 'referral:%'"))
+            await conn.execute(text("DELETE FROM referrals WHERE estado = 'otorgado'"))
+            await conn.execute(text("ALTER TABLE credit_grants ENABLE TRIGGER credit_grants_inmutable"))
+            await conn.execute(text("ALTER TABLE referrals ENABLE TRIGGER referrals_sin_borrar"))
+    finally:
+        await engine.dispose()
+
+
 @pytest.fixture(autouse=True)
 async def _sin_trabajo_ajeno() -> None:
     """El cron es GLOBAL (`referral_trabajo_pendiente` recorre todos los negocios): lo que otras pruebas dejaron vivo
