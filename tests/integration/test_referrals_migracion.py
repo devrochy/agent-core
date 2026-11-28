@@ -41,6 +41,16 @@ AHORA = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 ALFABETO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 
+@pytest.fixture(scope="module", autouse=True)
+async def _sin_otorgados_al_terminar() -> AsyncIterator[None]:
+    """Los referidos `otorgado` sembrados aquí no se pueden borrar con DELETE (`prevent_mutation`) y el `downgrade` de
+    0164 se niega a bajar si queda alguno: con xdist romperían un test de migración de otro archivo del mismo worker."""
+    yield
+    async with _owner() as conn:
+        await conn.execute(text("SET LOCAL session_replication_role = replica"))
+        await conn.execute(text("DELETE FROM referrals WHERE estado = 'otorgado'"))
+
+
 def _codigo() -> str:
     return "".join(ALFABETO[b % len(ALFABETO)] for b in uuid.uuid4().bytes[:8])
 
