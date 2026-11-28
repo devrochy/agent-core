@@ -266,6 +266,10 @@ async def test_la_migracion_0096_sube_y_baja() -> None:
         await conn.execute(text("ALTER TABLE credit_grants DISABLE TRIGGER credit_grants_inmutable"))
         await conn.execute(text("DELETE FROM credit_grants WHERE tipo = 'bonificacion'"))
         await conn.execute(text("ALTER TABLE credit_grants ENABLE TRIGGER credit_grants_inmutable"))
+        # Y con 0164: no baja si hay referidos `otorgado` (sus abonos siguen en `credit_grants`) y `referrals` no se
+        # borra con DELETE normal; otro archivo del mismo worker (HU-REF-03/07/08) puede haberlos dejado.
+        await conn.execute(text("SET LOCAL session_replication_role = replica"))
+        await conn.execute(text("DELETE FROM referrals WHERE estado = 'otorgado'"))
     try:
         _alembic("downgrade", "0095")
         assert await _columnas_de_credito() == set()
