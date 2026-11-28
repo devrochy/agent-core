@@ -93,7 +93,9 @@ async def _nombres(ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
     if not ids:
         return {}
     async with get_session() as session:
-        filas = (await session.execute(select(Tenant.id, Tenant.name).where(Tenant.id.in_(ids)))).all()
+        filas = (
+            await session.execute(select(Tenant.id, Tenant.name).where(Tenant.id.in_(ids)))
+        ).all()
     return {f.id: f.name for f in filas}
 
 
@@ -116,16 +118,21 @@ def _fila(fila: Referral, nombres: dict[uuid.UUID, str]) -> ReferidoFila:
         motivo_codigo=fila.motivo_codigo,
         regalo_referido_estado=fila.regalo_referido_estado,
         # Un `otorgado` cuyo pago se revirtió: el abono no se deshace y alguien tiene que resolverlo a mano.
-        revision_pendiente=fila.estado == "otorgado" and fila.ultimo_motivo_espera == MARCA_REVERSA_TRAS_OTORGAR,
+        revision_pendiente=fila.estado == "otorgado"
+        and fila.ultimo_motivo_espera == MARCA_REVERSA_TRAS_OTORGAR,
     )
 
 
 # ------------------------------------------------------------------ rutas
-@router.get("", response_model=ReferidosBandeja, responses={400: {"description": "`cursor_invalido`"}})
+@router.get(
+    "", response_model=ReferidosBandeja, responses={400: {"description": "`cursor_invalido`"}}
+)
 async def bandeja(
     principal: Annotated[Principal, Depends(get_principal)],
     estado: Annotated[Estado | None, Query()] = None,
-    tenant_id: Annotated[uuid.UUID | None, Query(description="Solo los referidos de este referidor.")] = None,
+    tenant_id: Annotated[
+        uuid.UUID | None, Query(description="Solo los referidos de este referidor.")
+    ] = None,
     cursor: Annotated[str | None, Query(max_length=200)] = None,
     limit: Annotated[int, Query(ge=1, le=LIMITE_MAXIMO)] = LIMITE_POR_DEFECTO,
 ) -> ReferidosBandeja:
@@ -136,8 +143,16 @@ async def bandeja(
         async with get_session() as session:
             ids = (
                 await session.execute(
-                    text("SELECT id, tenant_id, created_at FROM referral_bandeja(:e, :t, :cts, :cid, :lim)"),
-                    {"e": estado, "t": tenant_id, "cts": antes[0], "cid": antes[1], "lim": limit + 1},
+                    text(
+                        "SELECT id, tenant_id, created_at FROM referral_bandeja(:e, :t, :cts, :cid, :lim)"
+                    ),
+                    {
+                        "e": estado,
+                        "t": tenant_id,
+                        "cts": antes[0],
+                        "cid": antes[1],
+                        "lim": limit + 1,
+                    },
                 )
             ).all()
     hay_mas = len(ids) > limit
@@ -152,10 +167,16 @@ async def bandeja(
         async with tenant_scope(referidor):
             async with get_session() as session:
                 filas = (
-                    await session.execute(
-                        select(Referral).where(Referral.tenant_id == referidor, Referral.id.in_(referral_ids))
+                    (
+                        await session.execute(
+                            select(Referral).where(
+                                Referral.tenant_id == referidor, Referral.id.in_(referral_ids)
+                            )
+                        )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
         contenido.update({f.id: f for f in filas})
 
     nombres = await _nombres(set(por_referidor))
@@ -171,7 +192,9 @@ async def bandeja(
     responses={
         403: {"description": "Solo el master."},
         404: {"description": "No existe el referido."},
-        409: {"description": "`ya_otorgado` (el abono no se deshace) o `referido_cerrado` (rechazado)."},
+        409: {
+            "description": "`ya_otorgado` (el abono no se deshace) o `referido_cerrado` (rechazado)."
+        },
     },
 )
 async def anular(
@@ -183,7 +206,9 @@ async def anular(
     _require_master(principal)
     async with tenant_scope(None):
         async with get_session() as session:
-            referidor = (await session.execute(text("SELECT referral_tenant_de(:i)"), {"i": referral_id})).scalar_one_or_none()
+            referidor = (
+                await session.execute(text("SELECT referral_tenant_de(:i)"), {"i": referral_id})
+            ).scalar_one_or_none()
     if referidor is None:
         raise ApiError.not_found("No existe ese referido.")
 
@@ -191,13 +216,19 @@ async def anular(
         async with get_session() as session:
             fila = (
                 await session.execute(
-                    select(Referral).where(Referral.tenant_id == referidor, Referral.id == referral_id).with_for_update()
+                    select(Referral)
+                    .where(Referral.tenant_id == referidor, Referral.id == referral_id)
+                    .with_for_update()
                 )
             ).scalar_one_or_none()
             if fila is None:
                 raise ApiError.not_found("No existe ese referido.")
             if fila.estado == "otorgado":
-                raise ApiError(409, "ya_otorgado", "El regalo ya se otorgó y no se puede anular: no hay abonos negativos.")
+                raise ApiError(
+                    409,
+                    "ya_otorgado",
+                    "El regalo ya se otorgó y no se puede anular: no hay abonos negativos.",
+                )
             if fila.estado == "rechazado":
                 raise ApiError(409, "referido_cerrado", "El referido ya fue rechazado.")
             if fila.estado in ("atribuido", "en_espera"):

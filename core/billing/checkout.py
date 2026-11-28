@@ -457,7 +457,9 @@ async def apply_payment(
 
     Correlaciona por `provider_reference` (el id del link). Un pago ya `aprobado` o
     `duplicado` no se vuelve a tocar: ni un reintento del webhook ni un rechazo tardío de
-    otro intento del mismo link lo deshacen. Solo se aplica un intento con link del panel
+    otro intento del mismo link lo deshacen. Un pago de PLAN ya `aprobado` que el proveedor revierte después
+    (VOIDED → `rechazado`) tampoco cambia de estado: se marca `revertido_en` y se emite
+    `billing.plan_payment_reversed` (HU-REF-09). Solo se aplica un intento con link del panel
     (no el cobro de la renovación ni un pago del asistente). `amount_in_cents` es el monto
     FIRMADO por el proveedor: si falta o no es el del link, queda `monto_distinto` y se alerta
     (como en `pack_payments`).

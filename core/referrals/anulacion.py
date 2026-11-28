@@ -61,7 +61,9 @@ async def anular_en_sesion(
     Lanza `RuntimeError` si la fila ya no está en `desde`: el llamador la bloqueó y revisó su estado, así que es un bug."""
     hecho = await session.execute(
         update(Referral)
-        .where(Referral.tenant_id == fila.tenant_id, Referral.id == fila.id, Referral.estado == desde)
+        .where(
+            Referral.tenant_id == fila.tenant_id, Referral.id == fila.id, Referral.estado == desde
+        )
         .values(
             estado="anulado",
             motivo_codigo=motivo,

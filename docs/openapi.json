@@ -33668,6 +33668,243 @@
         }
       }
     },
+    "/api/v1/admin/platform/referidos": {
+      "get": {
+        "tags": [
+          "api",
+          "admin · plataforma"
+        ],
+        "summary": "Bandeja",
+        "description": "Los referidos de todos los negocios, del más reciente al más antiguo, paginados por `(created_at, id)`.",
+        "operationId": "bandeja_api_v1_admin_platform_referidos_get",
+        "parameters": [
+          {
+            "name": "estado",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "atribuido",
+                    "en_espera",
+                    "otorgado",
+                    "anulado",
+                    "rechazado"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Estado"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Solo los referidos de este referidor.",
+              "title": "Tenant Id"
+            },
+            "description": "Solo los referidos de este referidor."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 25,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferidosBandeja"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`cursor_invalido`"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/platform/referidos/{referral_id}/anular": {
+      "post": {
+        "tags": [
+          "api",
+          "admin · plataforma"
+        ],
+        "summary": "Anular",
+        "description": "`atribuido | en_espera → anulado`. Ya anulado: 200 sin cambios. Otorgado: 409 `ya_otorgado`.",
+        "operationId": "anular_api_v1_admin_platform_referidos__referral_id__anular_post",
+        "parameters": [
+          {
+            "name": "referral_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Referral Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReferidoAnularIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferidoFila"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Solo el master."
+          },
+          "404": {
+            "description": "No existe el referido."
+          },
+          "409": {
+            "description": "`ya_otorgado` (el abono no se deshace) o `referido_cerrado` (rechazado)."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/referidos/mi-codigo": {
       "get": {
         "tags": [
@@ -84713,6 +84950,210 @@
           "enviado"
         ],
         "title": "ReenvioOut"
+      },
+      "ReferidoAnularIn": {
+        "properties": {
+          "motivo": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Motivo"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "motivo"
+        ],
+        "title": "ReferidoAnularIn"
+      },
+      "ReferidoFila": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "referidor_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Referidor Id"
+          },
+          "referidor_nombre": {
+            "type": "string",
+            "title": "Referidor Nombre"
+          },
+          "referido_nombre": {
+            "type": "string",
+            "title": "Referido Nombre"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "atribuido",
+              "en_espera",
+              "otorgado",
+              "anulado",
+              "rechazado"
+            ],
+            "title": "Estado"
+          },
+          "via": {
+            "type": "string",
+            "title": "Via"
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          },
+          "recompensa_referidor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recompensa Referidor"
+          },
+          "recompensa_referido": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recompensa Referido"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "calificado_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calificado En"
+          },
+          "libera_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Libera En"
+          },
+          "otorgado_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Otorgado En"
+          },
+          "anulado_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anulado En"
+          },
+          "motivo_codigo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo Codigo"
+          },
+          "regalo_referido_estado": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regalo Referido Estado"
+          },
+          "revision_pendiente": {
+            "type": "boolean",
+            "title": "Revision Pendiente",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "referidor_id",
+          "referidor_nombre",
+          "referido_nombre",
+          "estado",
+          "via",
+          "created_at"
+        ],
+        "title": "ReferidoFila"
+      },
+      "ReferidosBandeja": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReferidoFila"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ReferidosBandeja"
       },
       "ReferidosInterruptorIn": {
         "properties": {

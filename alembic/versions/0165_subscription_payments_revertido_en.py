@@ -77,8 +77,14 @@ _PLANTILLA_PENDIENTE = """
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
-    op.execute("ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS revertido_en timestamptz")
-    op.execute(_PLANTILLA_PENDIENTE.format(sin_revertido="\n                        AND p.revertido_en IS NULL"))
+    op.execute(
+        "ALTER TABLE subscription_payments ADD COLUMN IF NOT EXISTS revertido_en timestamptz"
+    )
+    op.execute(
+        _PLANTILLA_PENDIENTE.format(
+            sin_revertido="\n                        AND p.revertido_en IS NULL"
+        )
+    )
     op.execute(
         f"""
         -- Dueño de una fila de referido por su id: solo el `tenant_id`, el contenido se lee bajo su `tenant_scope`.
