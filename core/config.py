@@ -384,6 +384,9 @@ class Settings(BaseSettings):
     # Va en el worker (ahí corre el despachador del outbox). No hay token de servicio.
     # Desde HU-SH-04 (ADR-0123) también es el canal asistente del cobro de la plataforma.
     provisioning_seller_tenants: str = Field(default="", alias="PROVISIONING_SELLER_TENANTS")
+    # Programa de referidos (SPEC-55, ADR-0214 §7): techo duro, en créditos, de un abono de recompensa. La configuración
+    # del programa no lo puede superar: un monto mal digitado no se corrige después de abonado.
+    referidos_max_recompensa: int = Field(default=50_000, ge=1, alias="REFERIDOS_MAX_RECOMPENSA")
     # Antiabuso del alta (HU-SH-07, ADR-0125). Pedidos de planes de la plataforma por hora
     # desde un mismo origen (el cliente del chat): pasado el cupo, se frenan. Va en la app,
     # donde corren las tools.

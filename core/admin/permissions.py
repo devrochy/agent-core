@@ -59,6 +59,8 @@ CORE_SECTIONS: dict[str, str] = {
     # Dispositivos de la cuenta y alertas de acceso (SPEC-42, ADR-0174): del negocio, no de un pack.
     "devices": "Dispositivos",
     "access_alerts": "Alertas de acceso",
+    # Programa de referidos del owner (SPEC-55, ADR-0214 §4): su código y sus referidos. Grupo «Cuenta» del menú.
+    "referidos": "Referidos",
 }
 
 # Secciones que NUNCA se heredan del rol del `tenant_user`: son de master o de
@@ -67,7 +69,7 @@ GLOBAL_ONLY_SECTIONS: frozenset[str] = frozenset({"tenants", "qa"})
 
 # Secciones que solo el `owner` del tenant (o master) puede usar: el `colaborador`
 # no las hereda. Gestionar cuentas no es una capacidad de colaborador.
-OWNER_ONLY_SECTIONS: frozenset[str] = frozenset({"collaborators"})
+OWNER_ONLY_SECTIONS: frozenset[str] = frozenset({"collaborators", "referidos"})
 
 # Secciones que el `owner` hereda pero el `colaborador` no (ADR-0169 §1): el colaborador las tiene
 # solo con un permiso explícito que le da el dueño (ver datos de las acciones de los clientes).
