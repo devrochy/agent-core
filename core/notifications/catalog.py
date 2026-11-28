@@ -426,3 +426,35 @@ def referido_calificado(referral_id: uuid.UUID | str, libera_en: datetime, esper
         data={"type": "core.referido_calificado", "referralId": str(referral_id), "liberaEn": libera_en.isoformat()},
         target={"entity": "referido", "id": str(referral_id), "section": None},
     )
+
+
+def referido_otorgado(referral_id: uuid.UUID | str, creditos: int) -> NotificationSpec:
+    """El regalo del referidor se acreditó al terminar la espera (HU-REF-08). Sin el nombre del negocio referido: el
+    push sale al teléfono. `data` lleva solo el id del referido, nunca el `tenant_id` del otro negocio."""
+    return NotificationSpec(
+        event_key="core.referido_otorgado",
+        category="cobros",
+        severity="success",
+        title="Recibiste tu regalo por referir",
+        body=f"Acreditamos {_miles(creditos)} créditos de regalo a tu negocio por el negocio que referiste.",
+        dedupe_key=f"referido_otorgado:{referral_id}",
+        section=None,
+        data={"type": "core.referido_otorgado", "referralId": str(referral_id), "creditos": creditos},
+        target={"entity": "referido", "id": str(referral_id), "section": None},
+    )
+
+
+def regalo_de_bienvenida(referral_id: uuid.UUID | str, creditos: int) -> NotificationSpec:
+    """El negocio referido recibe su regalo de bienvenida (HU-REF-08). Vive en el negocio referido, que NO ve la fila
+    `referrals` (RLS: es del referidor): sin `target` hacia ella y sin nada que revele quién lo refirió."""
+    return NotificationSpec(
+        event_key="core.regalo_de_bienvenida",
+        category="cobros",
+        severity="success",
+        title="Recibiste un regalo de bienvenida",
+        body=f"Tu negocio llegó recomendado y recibió {_miles(creditos)} créditos de regalo.",
+        dedupe_key=f"regalo_de_bienvenida:{referral_id}",
+        section=None,
+        data={"type": "core.regalo_de_bienvenida", "creditos": creditos},
+        target=None,
+    )

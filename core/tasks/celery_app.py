@@ -399,6 +399,35 @@ def _billing_cierre_ciclo() -> Any:
     return cerrar_ciclos_de_credito()
 
 
+# Programa de referidos (HU-REF-08, SPEC-55, ADR-0214 §6): cada hora, en serie entre sí (candado `referidos:programa`
+# en Postgres). `liberar` abona al referidor y al referido tras la espera; `regalo_referido` reintenta el regalo que
+# falló; `recalificar` recoge el pago cuyo evento se perdió y vence los atribuidos sin pago. Apagado: no hacen nada.
+_REFERRALS_LIBERAR_TASK = "core.referrals_liberar"
+_REFERRALS_REGALO_TASK = "core.referrals_regalo"
+_REFERRALS_RECALIFICAR_TASK = "core.referrals_recalificar"
+
+
+@core_cron(_REFERRALS_LIBERAR_TASK, crontab(minute="10"))
+def _referrals_liberar() -> Any:
+    from core.tasks.referrals_release import liberar
+
+    return liberar()
+
+
+@core_cron(_REFERRALS_REGALO_TASK, crontab(minute="40"))
+def _referrals_regalo() -> Any:
+    from core.tasks.referrals_release import regalo_referido
+
+    return regalo_referido()
+
+
+@core_cron(_REFERRALS_RECALIFICAR_TASK, crontab(minute="25"))
+def _referrals_recalificar() -> Any:
+    from core.tasks.referrals_release import recalificar
+
+    return recalificar()
+
+
 # Renovación del plan de la plataforma (HU-SH-04, ADR-0123): el cobro del período siguiente
 # BILLING_DIAS_RENOVACION días antes, con aviso por el canal preferido. A las 13:00 UTC
 # (08:00 en Bogotá), para que el aviso llegue de mañana.
