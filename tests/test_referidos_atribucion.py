@@ -106,7 +106,9 @@ async def _llamar(codigo=CODIGO, cliente=CLIENTE, chat=CHAT):
 async def test_camino_feliz_y_orden_de_las_puertas(monkeypatch) -> None:
     f = _Fake(monkeypatch)
     assert await _llamar("k7m3-pq2x") == "registrado"
-    assert f.llamadas == ["es_vendedor", "programa", "hit:1", "negocio", "chat", "resolver", "guardar", "record"]
+    assert f.llamadas == [
+        "es_vendedor", "programa", "hit:0", "negocio", "chat", "resolver", "hit:1", "guardar", "record"
+    ]
 
 
 async def test_no_vendedor_o_programa_apagado_no_tocan_nada_mas(monkeypatch) -> None:
@@ -121,7 +123,7 @@ async def test_no_vendedor_o_programa_apagado_no_tocan_nada_mas(monkeypatch) -> 
 async def test_limite_corta_antes_de_leer_el_chat_o_resolver(monkeypatch) -> None:
     f = _Fake(monkeypatch, limite=True)
     assert await _llamar() == "limite"
-    assert f.llamadas == ["es_vendedor", "programa", "hit:1"]
+    assert f.llamadas == ["es_vendedor", "programa", "hit:0"]
     assert (f.bucket.limit, f.bucket.window_s) == (5, 3600)
 
 
@@ -256,3 +258,14 @@ def test_el_panel_solo_muestra_la_accion_con_binding() -> None:
         assert (accion.tool, accion.en_el_agente, accion.enabled) == (TOOL_REGISTRAR_CODIGO, True, True)
     finally:
         h.mcp_host.get_tools = original  # type: ignore[method-assign]
+
+
+async def test_la_tool_en_el_canal_test_no_registra(monkeypatch) -> None:
+    async def explota(**_kw):
+        raise AssertionError("el canal test no escribe")
+
+    monkeypatch.setattr(tool_mod.atribucion, "registrar_atribucion", explota)
+    monkeypatch.setattr(tool_mod, "get_current_tenant_id", lambda: VENDEDOR)
+    ctx = _ctx()
+    ctx.channel = "test"
+    assert await tool_mod.ReferidosSkill().registrar({"codigo": CODIGO}, ctx) == {"resultado": "no_disponible"}

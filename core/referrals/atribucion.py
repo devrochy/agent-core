@@ -54,7 +54,7 @@ ATRIBUCIONES_POR_DIA_Y_CODIGO: Final = 10
 _CODIGO = re.compile(r"[ABCDEFGHJKMNPQRSTUVWXYZ2-9]{8}")
 _SEPARADORES = re.compile(r"[\s\-_.]+")
 _MAX_ENTRADA = 64
-ACTOR = "tool:registrar_codigo_de_referido"
+ACTOR = "referidos:atribucion"  # sin prefijo `tool:`: no es un resultado de tool para el verificador
 
 
 def clave_de_candado(vendedor: uuid.UUID, customer_id: uuid.UUID) -> str:
@@ -113,26 +113,28 @@ async def _referidor_de(codigo: str) -> uuid.UUID | None:
         return (await session.execute(text("select referral_resolve_code(:c)"), {"c": codigo})).scalar_one_or_none()
 
 
+def _consulta_negocio(vendedor: uuid.UUID, customer_id: uuid.UUID):  # type: ignore[no-untyped-def]
+    return (
+        select(ProvisioningRequest.id)
+        .where(
+            ProvisioningRequest.tenant_id == vendedor,
+            ProvisioningRequest.customer_id == customer_id,
+            or_(
+                ProvisioningRequest.negocio_tenant_id.isnot(None),
+                ProvisioningRequest.estado.in_(("en_curso", "revision", "completado")),
+            ),
+            ProvisioningRequest.deleted_at.is_(None),
+        )
+        .limit(1)
+    )
+
+
 async def _ya_tiene_negocio(vendedor: uuid.UUID, customer_id: uuid.UUID) -> bool:
     """El cliente ya tiene un negocio, o su alta está en curso: `_recompra` del alta mira los completados; acá también
     el pedido abierto, porque reemplazar la atribución mientras el nacimiento la consume lo dejaría sin referidor."""
     async with tenant_scope(vendedor):
         async with get_session() as session:
-            fila = (
-                await session.execute(
-                    select(ProvisioningRequest.id)
-                    .where(
-                        ProvisioningRequest.tenant_id == vendedor,
-                        ProvisioningRequest.customer_id == customer_id,
-                        or_(
-                            ProvisioningRequest.negocio_tenant_id.isnot(None),
-                            ProvisioningRequest.estado.in_(("en_curso", "completado")),
-                        ),
-                        ProvisioningRequest.deleted_at.is_(None),
-                    )
-                    .limit(1)
-                )
-            ).first()
+            fila = (await session.execute(_consulta_negocio(vendedor, customer_id))).first()
     return fila is not None
 
 
@@ -151,6 +153,9 @@ async def _guardar(
                 text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"),
                 {"k": clave_de_candado(vendedor, customer_id)},
             )
+            # Otra vez, ya con el candado: el alta pudo empezar entre la primera comprobación y acá.
+            if (await session.execute(_consulta_negocio(vendedor, customer_id))).first() is not None:
+                return NO_DISPONIBLE
             vigente = (
                 await session.execute(
                     text(
@@ -250,8 +255,7 @@ async def _decidir(
     forma_valida = _CODIGO.fullmatch(limpio) is not None
     # Todo intento cuenta, también el inválido: así un sondeo de códigos se corta a los cinco. El tope diario por
     # código solo aplica a un código con la forma correcta.
-    guardas = [_por_codigo(vendedor, limpio)] if forma_valida else []
-    if await hit(_intentos(vendedor, customer_id), guards=guardas, name="referido_atribucion"):
+    if await hit(_intentos(vendedor, customer_id), name="referido_atribucion"):
         return LIMITE
     if not forma_valida:
         return INVALIDO
@@ -266,6 +270,11 @@ async def _decidir(
     referidor = await _referidor_de(limpio)
     if referidor is None or referidor == vendedor:
         return INVALIDO
+    # El tope diario por código se mira recién acá: antes confirmaría que un código existe a quien no lo escribió.
+    # Cupo de sondeo con límite inalcanzable: `hit` solo se usa para leer el guard.
+    sonda = Bucket(key=f"rl:referido:sonda:{vendedor}:{customer_id}", limit=1_000_000, window_s=60)
+    if await hit(sonda, guards=[_por_codigo(vendedor, limpio)], name="referido_atribucion_codigo"):
+        return LIMITE
 
     resultado = await _guardar(vendedor, customer_id, conversation_id, limpio, referidor, ahora + vigencia)
     if resultado == REGISTRADO:

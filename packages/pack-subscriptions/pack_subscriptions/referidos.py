@@ -16,6 +16,7 @@ from core.referrals import atribucion
 from core.referrals.acciones import TOOL_REGISTRAR_CODIGO
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
+from core.shared.test_mode import is_test_channel
 
 log = get_logger(__name__)
 
@@ -61,7 +62,7 @@ class ReferidosSkill(BaseSkill):
 
     async def registrar(self, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         vendedor = get_current_tenant_id()
-        if vendedor is None:
+        if vendedor is None or is_test_channel(ctx.channel):  # evals y journeys del canal `test` no escriben
             return {"resultado": atribucion.NO_DISPONIBLE}
         resultado = await atribucion.registrar_atribucion(
             vendedor=vendedor,
