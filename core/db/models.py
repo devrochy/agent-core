@@ -3507,3 +3507,82 @@ class FeedbackAttachment(Base):
     sha256: Mapped[str] = mapped_column(Text, nullable=False)
     nombre_original: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+# ---------------------------------------------------------------- programa de referidos (ADR-0214, SPEC-55)
+class ReferralCode(Base):
+    """Código de referido de un negocio (migración 0164, HU-REF-03, ADR-0214 §1).
+
+    8 caracteres de un alfabeto sin `0 O 1 I L`, en mayúsculas, aleatorio. Único global por `codigo` y a lo sumo un
+    `activo` por negocio. Nunca se borra: regenerar lo pasa a `retirado`. Solo `estado` y `updated_at` se reescriben.
+    """
+
+    __tablename__ = "referral_codes"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    codigo: Mapped[str] = mapped_column(Text, nullable=False)
+    estado: Mapped[str] = mapped_column(Text, nullable=False, default="activo")  # activo | retirado
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class ReferralAttribution(Base):
+    """Código que el asistente registró de un cliente del vendedor (migración 0164, ADR-0214 §1 y §4). Sin PII.
+
+    Vive en el tenant vendedor. `referidor_tenant_id` es el referidor al registrar (uuid sin FK: otro negocio); si el
+    owner regenera su código, la atribución vigente conserva el referidor guardado.
+    """
+
+    __tablename__ = "referral_attributions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    codigo: Mapped[str] = mapped_column(Text, nullable=False)
+    referidor_tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    estado: Mapped[str] = mapped_column(Text, nullable=False, default="vigente")  # vigente | consumida | descartada
+    vence_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class Referral(Base):
+    """Un negocio referido y su recompensa (migración 0164, HU-REF-03, ADR-0214 §1, §5 y §6).
+
+    La fila vive en el REFERIDOR (`tenant_id`); `referido_tenant_id` y `pago_id` son uuid sin FK: filas de otro negocio.
+    `UNIQUE (referido_tenant_id)`: un negocio se refiere una vez en su vida. Los congelados (`pago_id`, `plan_id`,
+    recompensas, `espera_dias`, `config_version`, `calificado_en`, `libera_en`) se fijan al pasar a `en_espera` y el
+    trigger `referrals_inmutable` impide cambiarlos después. Estados: atribuido → en_espera → otorgado, o
+    anulado | rechazado. Sin borrado.
+    """
+
+    __tablename__ = "referrals"
+    __table_args__ = (UniqueConstraint("referido_tenant_id", name="uq_referrals_referido_tenant"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    referido_tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    referido_nombre: Mapped[str] = mapped_column(Text, nullable=False)
+    alta_referencia: Mapped[str] = mapped_column(Text, nullable=False)
+    via: Mapped[str] = mapped_column(Text, nullable=False)  # asistente | revision | manual
+    codigo: Mapped[str] = mapped_column(Text, nullable=False)
+    estado: Mapped[str] = mapped_column(Text, nullable=False, default="atribuido")
+    motivo_codigo: Mapped[str | None] = mapped_column(Text)
+    motivo_publico: Mapped[str | None] = mapped_column(Text)
+    pago_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    plan_id: Mapped[str | None] = mapped_column(ForeignKey("plans.id"))
+    recompensa_referidor: Mapped[int | None] = mapped_column(Integer)
+    recompensa_referido: Mapped[int | None] = mapped_column(Integer)
+    espera_dias: Mapped[int | None] = mapped_column(Integer)
+    config_version: Mapped[int | None] = mapped_column(Integer)
+    calificado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    libera_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    otorgado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    anulado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    regalo_referido_estado: Mapped[str | None] = mapped_column(Text)  # pendiente | entregado | omitido
+    intentos_liberacion: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    ultimo_motivo_espera: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
