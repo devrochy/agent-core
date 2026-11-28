@@ -1,4 +1,4 @@
-"""Plataforma (master): programa de referidos (HU-REF-04, SPEC-55, ADR-0214 §4 y §7).
+"""Plataforma (master): programa de referidos (HU-REF-04, SPEC-55, ADR-0214 §7 y §9).
 
 `/api/v1/admin/platform/referidos/programa`. Solo el admin `master`:
 

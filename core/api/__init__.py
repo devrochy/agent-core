@@ -72,6 +72,7 @@ from core.api.routers import (
     pruebas_informe,
     push,
     qa,
+    referidos,
     search,
     settings,
     skill_installations,
@@ -149,6 +150,7 @@ api_router.include_router(platform_altas.router)
 api_router.include_router(platform_meta_es.router)
 api_router.include_router(platform_feedback.router)
 api_router.include_router(platform_referidos.router)
+api_router.include_router(referidos.router)
 api_router.include_router(crons.router)
 api_router.include_router(kill_switch.router)
 api_router.include_router(automatizaciones.router)
