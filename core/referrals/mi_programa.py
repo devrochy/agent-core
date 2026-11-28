@@ -1,4 +1,4 @@
-"""Lo que ve el owner del programa de referidos: su código y sus referidos (HU-REF-10, SPEC-55, ADR-0214 §4).
+"""Lo que ve el owner del programa de referidos: su código y sus referidos (HU-REF-10, SPEC-55, ADR-0214 §9).
 
 Todo bajo el `tenant_scope` del negocio del owner: la RLS forzada de `referral_codes` y `referrals` aplica a cada
 lectura y escritura, sin funciones `SECURITY DEFINER`.
@@ -11,7 +11,7 @@ lectura y escritura, sin funciones `SECURITY DEFINER`.
   negocio. Una sola consulta de página y una de resumen: sin N+1 (el plan sale de un catálogo en memoria).
 
 Lo que NUNCA sale de aquí: `referido_tenant_id`, `motivo_codigo` (interno), `alta_referencia`, `pago_id`, `via`,
-huellas ni datos personales del referido (ADR-0214 §4). El `motivo_publico` es genérico y no dice qué señal saltó.
+huellas ni datos personales del referido (ADR-0214 §9). El `motivo_publico` es genérico y no dice qué señal saltó.
 """
 
 from __future__ import annotations
@@ -164,6 +164,12 @@ async def regenerar_codigo(tenant_id: uuid.UUID, idempotency_key: str | None) ->
                     )
                 ).scalar_one_or_none() if codigo_id else None
                 if fila is not None:
+                    if fila.estado != "activo":
+                        # Una clave vieja reintentada después de otra rotación: el código que rotó ya está retirado.
+                        # Se devuelve el vigente, sin rotar otra vez.
+                        vigente = await _activo(session, tenant_id)
+                        if vigente is not None:
+                            return vigente.codigo, True
                     log.info("referral_regenerar_replay", tenant_id=str(tenant_id), codigo_id=str(fila.id))
                     return fila.codigo, True
             await session.execute(
@@ -172,7 +178,7 @@ async def regenerar_codigo(tenant_id: uuid.UUID, idempotency_key: str | None) ->
                 .values(estado="retirado", updated_at=func.now())
             )
             nuevo = await _insertar(session, tenant_id)
-            if nuevo is None:  # pragma: no cover - el candado y el UPDATE previo lo hacen inalcanzable
+            if nuevo is None:  # un GET mi-codigo concurrente (sin candado) pudo insertar: 503, se reintenta
                 raise ErrorReferidos(503, "codigo_no_disponible", "No se pudo generar un código.")
             try:
                 await redis.set(llave, str(nuevo.id), ex=_TTL_IDEMPOTENCIA)
@@ -278,6 +284,19 @@ async def listar_referidos(
                     ).where(Referral.tenant_id == tenant_id)
                 )
             ).one()
+            por_estado = {e: 0 for e in ESTADOS}
+            por_estado.update(
+                {
+                    e: int(n)
+                    for e, n in (
+                        await session.execute(
+                            select(Referral.estado, func.count())
+                            .where(Referral.tenant_id == tenant_id)
+                            .group_by(Referral.estado)
+                        )
+                    ).all()
+                }
+            )
     hay_mas = len(filas) > limit
     filas = filas[:limit]
     return {
@@ -288,5 +307,6 @@ async def listar_referidos(
             "creditos_en_espera": int(resumen[1]),
             "referidos_activos": int(resumen[2]),
             "referidos_total": int(resumen[3]),
+            "por_estado": por_estado,
         },
     }

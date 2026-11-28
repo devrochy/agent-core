@@ -85292,6 +85292,14 @@
             "type": "integer",
             "title": "Referidos Total",
             "description": "Todos los referidos del negocio, sea cual sea su estado."
+          },
+          "por_estado": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Por Estado",
+            "description": "Conteo por cada estado (siempre vienen los cinco)."
           }
         },
         "type": "object",
@@ -85299,7 +85307,8 @@
           "creditos_ganados",
           "creditos_en_espera",
           "referidos_activos",
-          "referidos_total"
+          "referidos_total",
+          "por_estado"
         ],
         "title": "ReferidosResumen"
       },

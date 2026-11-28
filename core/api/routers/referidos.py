@@ -1,4 +1,4 @@
-"""Referidos del owner: su código y sus referidos (HU-REF-10, SPEC-55, ADR-0214 §4).
+"""Referidos del owner: su código y sus referidos (HU-REF-10, SPEC-55, ADR-0214 §9).
 
 `/api/v1/referidos`. Sección RBAC `referidos` (grupo «Cuenta», solo owner: el colaborador no la hereda y el owner no
 se la puede conceder). El master la usa como el resto de las secciones del negocio activo.
@@ -26,6 +26,7 @@ from core.api.deps import Principal, require
 from core.api.errors import ApiError
 from core.referrals import mi_programa as svc
 from core.shared.audit import record_audit
+from core.shared.tenant import tenant_scope
 
 router = APIRouter(prefix="/referidos", tags=["referidos"])
 
@@ -71,6 +72,7 @@ class ReferidosResumen(BaseModel):
     creditos_en_espera: int = Field(description="Suma de la recompensa de los `en_espera`.")
     referidos_activos: int = Field(description="Referidos `atribuido`, `en_espera` u `otorgado`.")
     referidos_total: int = Field(description="Todos los referidos del negocio, sea cual sea su estado.")
+    por_estado: dict[str, int] = Field(description="Conteo por cada estado (siempre vienen los cinco).")
 
 
 class ReferidosPagina(BaseModel):
@@ -159,12 +161,16 @@ async def post_regenerar(
 ) -> ReferidosMiCodigo:
     """Retira mi código y crea otro. Idempotente por `Idempotency-Key`: la misma clave devuelve el mismo código nuevo."""
     tenant_id = _tenant(principal)
+    # Regenerar invalida enlaces ya compartidos: es solo del propietario (ADR-0214 §9), no del master que actúa como él.
+    if not any(rol == "owner" for (tid, _n, rol) in principal.tenants if tid == tenant_id):
+        raise ApiError.forbidden("Solo el propietario del negocio puede regenerar su código.")
     try:
         codigo, repetido = await svc.regenerar_codigo(tenant_id, idempotency_key)
     except svc.ErrorReferidos as exc:
         raise _error(exc) from exc
     if not repetido:
-        await record_audit(
-            f"admin:{principal.admin.email}", "referidos.codigo_regenerado", output_data={"codigo": codigo}
-        )
+        async with tenant_scope(tenant_id):
+            await record_audit(
+                f"admin:{principal.admin.email}", "referidos.codigo_regenerado", output_data={"codigo": codigo}
+            )
     return await _mi_codigo(codigo)

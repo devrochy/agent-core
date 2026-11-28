@@ -125,6 +125,8 @@ async def test_colaborador_y_ajeno_reciben_403(app_client) -> None:
     ajeno = _email("ajeno")
     await _crear_admin(ajeno, None, None)
     h_colab = await api_headers(app_client, t, email=colab, password=PASSWORD)
+    h_ajeno = await api_headers(app_client, t, email=ajeno, password=PASSWORD)
+    assert (await app_client.get(f"{BASE}/mi-codigo", headers=h_ajeno)).status_code == 403
     for h in (h_colab,):
         assert (await app_client.get(f"{BASE}/mi-codigo", headers=h)).status_code == 403
         assert (await app_client.get(f"{BASE}/mis-referidos", headers=h)).status_code == 403
@@ -209,6 +211,18 @@ async def test_regenerar_es_idempotente_por_clave(app_client) -> None:
     assert len(await _sql("SELECT 1 FROM referral_codes WHERE tenant_id = :t AND estado = 'activo'", t=t)) == 1
 
 
+async def test_una_clave_vieja_reintentada_devuelve_el_codigo_vigente_sin_rotar(app_client) -> None:
+    t = await _negocio_nuevo()
+    h = await _owner(t, app_client)
+    k1, k2 = _idem(), _idem()
+    c1 = (await app_client.post(f"{BASE}/mi-codigo/regenerar", headers={**h, **k1})).json()["codigo"]
+    c2 = (await app_client.post(f"{BASE}/mi-codigo/regenerar", headers={**h, **k2})).json()["codigo"]
+    assert c1 != c2
+    r = await app_client.post(f"{BASE}/mi-codigo/regenerar", headers={**h, **k1})
+    assert r.status_code == 200 and r.json()["codigo"] == c2  # el vigente, no el retirado
+    assert len(await _sql("SELECT 1 FROM referral_codes WHERE tenant_id = :t", t=t)) == 2
+
+
 async def test_regenerar_simultaneo_con_la_misma_clave_rota_una_sola_vez(app_client) -> None:
     import asyncio
 
@@ -236,6 +250,16 @@ async def test_regenerar_no_toca_las_atribuciones_vigentes(app_client) -> None:
     assert fila["estado"] == "vigente" and fila["referidor_tenant_id"] == t
 
 
+async def test_la_misma_clave_en_dos_negocios_rota_cada_uno(app_client) -> None:
+    a, b = await _negocio_nuevo(), await _negocio_nuevo()
+    ha, hb = await _owner(a, app_client), await _owner(b, app_client)
+    clave = _idem()
+    ca = (await app_client.post(f"{BASE}/mi-codigo/regenerar", headers={**ha, **clave})).json()["codigo"]
+    cb = (await app_client.post(f"{BASE}/mi-codigo/regenerar", headers={**hb, **clave})).json()["codigo"]
+    assert ca != cb
+    assert (await app_client.post(f"{BASE}/mi-codigo/regenerar", headers={**hb, **clave})).json()["codigo"] == cb
+
+
 async def test_regenerar_audita_solo_la_primera_vez(app_client) -> None:
     t = await _negocio_nuevo()
     h = await _owner(t, app_client)
@@ -254,7 +278,10 @@ async def test_mis_referidos_sin_filas_devuelve_resumen_en_cero(app_client) -> N
     assert r.status_code == 200
     assert r.json() == {
         "items": [], "next_cursor": None,
-        "resumen": {"creditos_ganados": 0, "creditos_en_espera": 0, "referidos_activos": 0, "referidos_total": 0},
+        "resumen": {
+            "creditos_ganados": 0, "creditos_en_espera": 0, "referidos_activos": 0, "referidos_total": 0,
+            "por_estado": {"atribuido": 0, "en_espera": 0, "otorgado": 0, "anulado": 0, "rechazado": 0},
+        },
     }
 
 
@@ -276,7 +303,10 @@ async def test_mis_referidos_no_filtra_campos_internos_ni_otros_negocios(app_cli
     assert en_espera["recompensa"] == 7000 and en_espera["libera_en"] is not None
     rech = next(i for i in cuerpo["items"] if i["id"] == str(rechazado))
     assert rech["motivo_publico"] == "No cumplió las condiciones." and rech["libera_en"] is None and rech["recompensa"] is None
-    assert cuerpo["resumen"] == {"creditos_ganados": 0, "creditos_en_espera": 7000, "referidos_activos": 1, "referidos_total": 2}
+    assert cuerpo["resumen"] == {
+        "creditos_ganados": 0, "creditos_en_espera": 7000, "referidos_activos": 1, "referidos_total": 2,
+        "por_estado": {"atribuido": 0, "en_espera": 1, "otorgado": 0, "anulado": 0, "rechazado": 1},
+    }
 
 
 async def test_resumen_suma_otorgados_y_en_espera(app_client) -> None:
@@ -290,7 +320,10 @@ async def test_resumen_suma_otorgados_y_en_espera(app_client) -> None:
     r = (await app_client.get(f"{BASE}/mis-referidos", params={"estado": "anulado"}, headers=h)).json()
     assert len(r["items"]) == 1 and r["items"][0]["estado"] == "anulado"
     # El resumen es del negocio completo: no cambia con el filtro.
-    assert r["resumen"] == {"creditos_ganados": 14000, "creditos_en_espera": 7000, "referidos_activos": 4, "referidos_total": 5}
+    assert r["resumen"] == {
+        "creditos_ganados": 14000, "creditos_en_espera": 7000, "referidos_activos": 4, "referidos_total": 5,
+        "por_estado": {"atribuido": 1, "en_espera": 1, "otorgado": 2, "anulado": 1, "rechazado": 0},
+    }
 
 
 async def test_paginacion_por_fecha_e_id_sin_repetir_ni_perder(app_client) -> None:

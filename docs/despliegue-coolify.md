@@ -189,7 +189,7 @@ Columnas A/W/B: la variable va en la API, el worker o el beat. Fuente de verdad 
 | `APP_SECRET_KEY` | ✓ | ✓ | ✓ | generar: `openssl rand -hex 32` (al cambiarla se cierran las sesiones del panel) |
 | `PUBLIC_BASE_URL` | ✓ | ✓ | ✓ | fijo: `https://app.solvershub.site`. Es la base de las URL de webhook que el panel muestra y que están registradas en Meta y Wompi (`core/tenants.py:80-89`); cambiarla a `api.` es parte de HU-ARCH-02 |
 | `PANEL_BASE_URL` | ✓ | ✓ | ✓ | fijo: `https://app.solvershub.site` (retorno de OAuth de Google, ADR-0093) |
-| `LANDING_BASE_URL` | ✓ | ✓ | ✓ | fijo: `https://www.solvershub.site` (fragmento del chat web) |
+| `LANDING_BASE_URL` | ✓ | ✓ | ✓ | fijo: `https://www.solvershub.site` (fragmento del chat web y enlace `?ref=` de referidos) |
 | `QA_TESTERS_ENABLED` | — | — | — | **no se carga en producción**: habilita el rol tester del centro de pruebas, que actúa como master (ADR-0134). Solo test la pone en `true` |
 | `ROOT_PATH` | ✓ | ✓ | ✓ | fijo: vacío |
 | `TRUSTED_PROXY_CIDRS` | ✓ | ✓ | ✓ | sin definir: el valor por defecto (redes privadas y loopback, `core/config.py:76-79`) cubre cloudflared y la red de Coolify |

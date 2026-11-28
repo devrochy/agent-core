@@ -120,13 +120,16 @@ def test_la_seccion_referidos_es_solo_del_owner():
 
 
 # ------------------------------------------------------------------ router sin base
-def _cliente(monkeypatch, *, acceso: str | None, tenant: bool = True) -> tuple[TestClient, SimpleNamespace]:
+def _cliente(monkeypatch, *, acceso: str | None, tenant: bool = True, rol: str = "owner") -> tuple[TestClient, SimpleNamespace]:
     llamadas = SimpleNamespace(regenerar=[], codigo=0)
 
     async def principal():
         admin = Admin(username="x", email="o@x.test", password_hash="x", role="colaborador", active=True)
         admin.id = uuid.uuid4()
-        yield deps.Principal(admin=admin, tenant_id=uuid.uuid4() if tenant else None, tenants=[], permissions={})
+        tid = uuid.uuid4() if tenant else None
+        yield deps.Principal(
+            admin=admin, tenant_id=tid, tenants=[(tid, "n", rol)] if tid else [], permissions={}
+        )
 
     async def efectivo(_admin, _section, _tenant):
         return acceso
@@ -192,3 +195,36 @@ def test_el_openapi_declara_la_cabecera_obligatoria(monkeypatch):
     op = c.get("/openapi.json").json()["paths"]["/api/v1/referidos/mi-codigo/regenerar"]["post"]
     cab = [p for p in op["parameters"] if p["name"] == "Idempotency-Key"]
     assert len(cab) == 1 and cab[0]["required"] is True
+
+
+def test_regenerar_es_solo_del_propietario_aunque_pase_la_seccion(monkeypatch):
+    # El master (o el tester) pasa `require("referidos")`, pero no es propietario del negocio: 403 y no rota nada.
+    c, llamadas = _cliente(monkeypatch, acceso="write", rol="colaborador")
+    r = c.post("/api/v1/referidos/mi-codigo/regenerar", headers={"Idempotency-Key": "clave-12345"})
+    assert r.status_code == 403 and llamadas.regenerar == []
+
+
+@pytest.mark.asyncio
+async def test_redis_caido_es_503_y_no_se_toca_la_base(monkeypatch):
+    class Caido:
+        async def get(self, *_a, **_k):
+            raise ConnectionError("redis")
+
+    sesiones = []
+
+    class Sesion:
+        async def __aenter__(self):
+            sesiones.append(1)
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def execute(self, *_a, **_k):
+            return None
+
+    monkeypatch.setattr(svc, "get_redis", lambda: Caido())
+    monkeypatch.setattr(svc, "get_session", lambda: Sesion())
+    with pytest.raises(svc.ErrorReferidos) as e:
+        await svc.regenerar_codigo(uuid.uuid4(), "clave-12345")
+    assert (e.value.status, e.value.code) == (503, "idempotencia_no_disponible")
