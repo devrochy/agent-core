@@ -234,12 +234,16 @@ async def test_ref08_libera_los_dos_abonos_una_sola_vez_con_aviso_y_rastro(vende
     assert abono_referidor.vence_en is None and abono_referido.vence_en is None
 
     [aviso] = await _notificaciones(referidor, "core.referido_otorgado")
-    assert aviso.category == "cobros" and str(referido) not in str(aviso.data) and aviso.target["id"] == str(fila.id)
+    assert aviso.category == "cobros" and aviso.target["id"] == str(fila.id)
+    assert str(referido) not in f"{aviso.title} {aviso.body} {aviso.data} {aviso.target} {aviso.dedupe_key}"
     [bienvenida] = await _notificaciones(referido, "core.regalo_de_bienvenida")
-    assert bienvenida.target is None and str(referidor) not in f"{bienvenida.data} {bienvenida.body}"
-    assert str(fila.id) not in str(bienvenida.data)
-    assert len(await _auditoria(referidor, "referido_otorgado")) == 1
-    assert len(await _auditoria(referido, "regalo_de_bienvenida")) == 1
+    assert bienvenida.target is None
+    assert str(referidor) not in f"{bienvenida.title} {bienvenida.body} {bienvenida.data}"
+    assert str(fila.id) not in f"{bienvenida.title} {bienvenida.body} {bienvenida.data}"
+    [rastro_referidor] = await _auditoria(referidor, "referido_otorgado")
+    [rastro_referido] = await _auditoria(referido, "regalo_de_bienvenida")
+    assert str(referido) not in f"{rastro_referidor.input} {rastro_referidor.output}"
+    assert str(referidor) not in f"{rastro_referido.input} {rastro_referido.output}"
 
     # Repetir la corrida, aun mucho después, no vuelve a abonar ni a avisar.
     assert await liberacion.liberar(ahora + timedelta(days=40)) == {}
@@ -434,24 +438,20 @@ async def test_ref08_el_regalo_ya_abonado_no_se_repite_aunque_el_reintento_caiga
     assert len(await _abonos(referido, f"referral:{fila.id}:referido")) == 1
 
 
-async def test_ref08_un_referido_que_ya_no_existe_deja_el_regalo_omitido(vendedor) -> None:
+async def test_ref08_un_referido_que_ya_no_existe_deja_el_regalo_omitido(vendedor, monkeypatch) -> None:
     from core.referrals import liberacion
 
     referidor, referido, fila = await _en_espera()
     ahora = _vence(fila)
-    # El referido se elimina después de que el referidor ya recibió lo suyo: se simula dejando el regalo pendiente.
-    await _sql(referidor, "update referrals set estado = estado where id = :i", i=fila.id)
-    original = liberacion._transaccion_b
+    real = liberacion._transaccion_b
 
-    async def sin_regalo(*a: Any, **k: Any) -> str:
-        raise RuntimeError("diferido")
+    async def diferido(*a: Any, **k: Any) -> str:
+        raise RuntimeError("el regalo queda pendiente")
 
-    liberacion._transaccion_b = sin_regalo  # type: ignore[assignment]
-    try:
-        await liberacion.liberar(ahora)
-    finally:
-        liberacion._transaccion_b = original  # type: ignore[assignment]
-    await _sql(None, "update tenants set deleted_at = now() where id = :t", t=referido)
+    monkeypatch.setattr(liberacion, "_transaccion_b", diferido)
+    assert (await liberacion.liberar(ahora))["regalo_fallido"] == 1
+    monkeypatch.setattr(liberacion, "_transaccion_b", real)
+    await _sql(None, "update tenants set deleted_at = now() where id = :t", t=referido)  # se elimina el negocio referido
     assert await liberacion.regalo_referido(ahora) == {"regalo_omitido": 1}
     final = await _fila(referidor, referido)
     assert (final.estado, final.regalo_referido_estado) == ("otorgado", "omitido")
@@ -502,6 +502,20 @@ async def test_ref08_dos_corridas_a_la_vez_abonan_una_sola_vez(vendedor) -> None
     assert (await _fila(referidor, referido)).regalo_referido_estado == "entregado"
 
 
+async def test_ref08_la_liberacion_y_una_anulacion_a_la_vez_nunca_dejan_abono_y_anulado(vendedor) -> None:
+    from core.referrals import liberacion
+
+    referidor, referido, fila = await _en_espera()
+    ahora = _vence(fila)
+    await asyncio.gather(
+        liberacion.liberar(ahora),
+        liberacion._anular_fila(referidor, fila.id, "anulado_por_el_master", ahora, desde="en_espera"),
+    )
+    final = await _fila(referidor, referido)
+    abonos = len(await _abonos(referidor, f"referral:{fila.id}:referidor"))
+    assert (final.estado, abonos) in {("otorgado", 1), ("anulado", 0)}, (final.estado, abonos)
+
+
 async def test_ref08_con_la_serie_ocupada_la_corrida_se_omite(vendedor) -> None:
     from core.referrals import liberacion
 
@@ -535,6 +549,20 @@ async def test_ref08_recalificar_califica_un_pago_sin_evento_y_vence_al_que_no_p
     assert (await liberacion.recalificar(creado + timedelta(days=181)))["anulado"] >= 1
     vencido = await _fila(referidor, otro_referido)
     assert (vencido.estado, vencido.motivo_codigo) == ("anulado", "sin_pago_en_vigencia")
+
+
+async def test_ref08_un_pago_que_no_califica_no_deja_al_atribuido_para_siempre(vendedor) -> None:
+    from core.referrals import liberacion
+
+    referidor, referido = await _negocio(), await _negocio()
+    await _alta(referido, await _codigo(referidor))
+    await _pagar(referido, "basic")
+    await _sql(referido, "update subscription_payments set provider = 'plataforma' where tenant_id = :t", t=referido)  # manual del master
+    creado = (await _fila(referidor, referido)).created_at
+    assert await liberacion.recalificar(creado + timedelta(days=10)) == {"sin_pago": 1}
+    assert (await _fila(referidor, referido)).estado == "atribuido"
+    assert await liberacion.recalificar(creado + timedelta(days=181)) == {"anulado": 1}
+    assert (await _fila(referidor, referido)).motivo_codigo == "sin_pago_en_vigencia"
 
 
 # ------------------------------------------------------------------ aislamiento

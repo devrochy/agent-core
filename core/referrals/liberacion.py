@@ -64,7 +64,6 @@ from core.shared.tenant import tenant_scope
 log = get_logger(__name__)
 
 ACTOR = "referidos"
-LOTE = 100
 CANDADO_DEL_PROGRAMA = "referidos:programa"
 
 # Motivos de `referral_trabajo_pendiente` (0164).
@@ -87,7 +86,7 @@ ANULA_SIN_PAGO = "sin_pago_en_vigencia"
 
 # Un único texto público por anulación: nunca dice qué señal saltó (ADR-0214 §8).
 _PUBLICO = {
-    ANULA_REFERIDOR_SIN_CICLO: "No pudimos acreditar el regalo: el negocio no tiene un ciclo de créditos activo.",
+    ANULA_REFERIDOR_SIN_CICLO: "No pudimos acreditar el regalo dentro del plazo previsto.",
 }
 _PUBLICO_GENERICO = "El referido ya no cumple las condiciones del programa."
 
@@ -332,10 +331,12 @@ async def _transaccion_a(referidor: uuid.UUID, referral_id: uuid.UUID, config: d
 
 
 async def _alertar_inconsistencia(referidor: uuid.UUID, referral_id: uuid.UUID, resultado: str) -> None:
-    from core.shared.alerts import send_alert
+    from core.shared.alerts import send_alert_once
 
     log.error("referral_abono_inconsistente", referral_id=str(referral_id), tenant_id=str(referidor), resultado=resultado)
-    await send_alert(
+    # Una vez al día por fila: la transacción se deshizo y la fila no cambia, así que la corrida horaria la vuelve a ver.
+    await send_alert_once(
+        f"referral_abono_inconsistente:{referral_id}",
         "Referido con el abono inconsistente",
         f"Referido {referral_id} (negocio {referidor}): el paso a otorgado y el abono no coinciden "
         f"(`{resultado}`). Se deshizo la transacción: la fila sigue en espera. Revisar a mano.",
@@ -484,10 +485,23 @@ async def _procesar(item: _Trabajo, config: dict[str, Any], ahora: datetime, res
         resumen[f"regalo_{resultado}"] = resumen.get(f"regalo_{resultado}", 0) + 1
     elif item.motivo == ATRIBUIDO_CON_PAGO:
         resultado = await evaluar_calificacion(item.id, item.tenant_id)
+        if resultado == "sin_pago":
+            # La función de 0164 cuenta cualquier pago de plan aprobado, no solo los de `proveedores_que_califican`: un
+            # atribuido cuyo único pago no califica (p. ej. el manual del master) nunca saldría como `atribuido_sin_pago`.
+            resultado = await _vencer_si_pasó_la_vigencia(item, config, ahora)
         resumen[resultado] = resumen.get(resultado, 0) + 1
     elif item.motivo == ATRIBUIDO_SIN_PAGO:
         resultado = await _anular_fila(item.tenant_id, item.id, ANULA_SIN_PAGO, ahora, desde="atribuido")
         resumen[resultado] = resumen.get(resultado, 0) + 1
+
+
+async def _vencer_si_pasó_la_vigencia(item: _Trabajo, config: dict[str, Any], ahora: datetime) -> str:
+    fila = await _fila(item.tenant_id, item.id)
+    if fila is None or fila.estado != "atribuido":
+        return "ya_resuelto"
+    if fila.created_at > ahora - timedelta(days=int(config["vigencia_pago_dias"])):
+        return "sin_pago"
+    return await _anular_fila(item.tenant_id, item.id, ANULA_SIN_PAGO, ahora, desde="atribuido")
 
 
 async def liberar(ahora: datetime | None = None) -> dict[str, int]:

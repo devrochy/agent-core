@@ -158,7 +158,7 @@ CATALOGO: dict[str, CronMeta] = dict(
            "40 * * * *", sensitive=True),
         _m("core.referrals_recalificar", "Facturación de la plataforma", "Recalificación de referidos",
            "Califica al referido cuyo pago llegó sin su evento y vence los que no pagaron en la vigencia.",
-           "25 * * * *"),
+           "25 * * * *", sensitive=True),
         _m("core.billing_renovacion", "Facturación de la plataforma", "Renovación del plan",
            "Cobra el período siguiente de cada negocio y avisa por su canal preferido.", "0 13 * * *",
            sensitive=True),
