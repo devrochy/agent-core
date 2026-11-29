@@ -11,13 +11,19 @@ lectura que devuelve **una fila de números**, nunca ids, tenants ni contenido:
 - `vencida_s`: segundos desde `libera_en` de la fila `en_espera` vencida más vieja. No cuenta las que esperan a
   propósito (`tope_mensual`, `tope_programa`, `sin_ciclo`, `referidor_suspendido`: ADR-0214 §14), que no son atascos;
 - `regalo_pendiente_s`: segundos desde `otorgado_en` del `otorgado` más viejo con el regalo del referido `pendiente`;
-- `inconsistentes`: referidos de los últimos 90 días cuyo estado no coincide con el abono. Tres casos:
+- `inconsistentes`: referidos cuyo estado no coincide con el abono. Tres casos:
   `otorgado` sin abono `referral:<id>:referidor`; `en_espera`, `atribuido`, `anulado` o `rechazado` con ese abono; y
-  regalo `entregado` sin abono `referral:<id>:referido`. Un abono es inmutable y no hay abonos negativos: esto solo
-  se arregla a mano (runbook `docs/runbooks/referidos.md`).
+  regalo `entregado` sin abono `referral:<id>:referido` (solo si el negocio referido sigue existiendo: `purge_tenant`
+  borra sus abonos y no es una inconsistencia). Un abono es inmutable y no hay abonos negativos: esto solo se arregla
+  a mano (runbook `docs/runbooks/referidos.md`).
 
-La ventana de 90 días acota el costo del cotejo (el abono se busca por `(tenant_id, …, origen)`, la unicidad de
-`credit_grants`); una inconsistencia más vieja ya la vio la alerta crítica. Aditiva y reversible: solo crea la función.
+Sin ventana de tiempo: `UNIQUE (referido_tenant_id)` deja una fila por negocio en toda su vida (cientos de filas), y
+una fila puede pasar a `otorgado` más de 90 días después de nacer (vigencia del pago y espera sin ciclo). El cotejo
+con `credit_grants` solo usa el prefijo `tenant_id` de su índice único y recorre los abonos de ese negocio: barato a
+esta escala. **Enmienda pendiente de ADR-0214:** esta es la sexta función `SECURITY DEFINER` de referidos y el ADR pide
+revisar entonces la alternativa de las tablas en el tenant vendedor; el fondo no cambia (es un agregado de
+observabilidad como `feedback_pendientes`, 0163, y el cotejo cruza los abonos de dos negocios). Aditiva y reversible:
+solo crea la función.
 """
 
 from __future__ import annotations
@@ -55,15 +61,16 @@ def upgrade() -> None:
                 WHERE r.estado = 'otorgado' AND r.regalo_referido_estado = 'pendiente'),
               (SELECT count(*)
                  FROM public.referrals r
-                WHERE r.created_at >= now() - interval '90 days'
-                  AND (
+                WHERE (
                     (r.estado = 'otorgado' AND NOT EXISTS (
                         SELECT 1 FROM public.credit_grants g
                          WHERE g.tenant_id = r.tenant_id AND g.origen = 'referral:' || r.id::text || ':' || 'referidor'))
                     OR (r.estado <> 'otorgado' AND EXISTS (
                         SELECT 1 FROM public.credit_grants g
                          WHERE g.tenant_id = r.tenant_id AND g.origen = 'referral:' || r.id::text || ':' || 'referidor'))
-                    OR (r.regalo_referido_estado = 'entregado' AND NOT EXISTS (
+                    OR (r.regalo_referido_estado = 'entregado'
+                        AND EXISTS (SELECT 1 FROM public.tenants t WHERE t.id = r.referido_tenant_id)
+                        AND NOT EXISTS (
                         SELECT 1 FROM public.credit_grants g
                          WHERE g.tenant_id = r.referido_tenant_id
                            AND g.origen = 'referral:' || r.id::text || ':' || 'referido'))

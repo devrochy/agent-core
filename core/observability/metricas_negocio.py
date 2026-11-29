@@ -264,7 +264,14 @@ def referido_transicion(a_estado: str, motivo: str | None = None) -> None:
 
 
 def referido_creditos(rol: str, plan: str | None, creditos: int) -> None:
-    _seguro(lambda: _ref_creditos.add(int(creditos), {"rol": _etiqueta(rol), "plan": _etiqueta(plan)}))
+    def _registrar() -> None:
+        from core.referrals.programa import PLANES_CON_RECOMPENSA
+
+        # El plan viene de una fila: solo los de la lista cerrada del programa son etiqueta, el resto es `otro`.
+        etiqueta = plan if plan in PLANES_CON_RECOMPENSA else OTRO
+        _ref_creditos.add(int(creditos), {"rol": _etiqueta(rol), "plan": etiqueta})
+
+    _seguro(_registrar)
 
 
 def referido_antiabuso(regla: str) -> None:

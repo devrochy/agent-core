@@ -8,7 +8,7 @@ SPEC-55, D-83, ADR-0214 (en `solvershub-docs`). Cuando un negocio referido se da
 
 ## 1. Verificación previa a encender
 
-El programa se despliega **apagado**. Antes de encenderlo en un entorno, comprobar los cuatro puntos (en test con el OK del dueño; en producción solo el dueño):
+El programa se despliega **apagado**. Antes de encenderlo en un entorno, comprobar los seis puntos (en test con el OK del dueño; en producción solo el dueño):
 
 1. **HU-REF-08 y HU-REF-09 mergeadas y desplegadas** (liberación y reversa), y HU-REF-14 (playbook de ventas y journeys) en ese entorno. Sin la reversa, un pago revertido en la espera no anula al referido.
 2. **Columna `revertido_en`** en `subscription_payments` (migración 0165):
@@ -64,7 +64,7 @@ Tablero «SolversHub · Referidos» (uid `sh-referidos`). Métricas (todas sin i
 | `referrals_inconsistent_rows` | referidos cuyo estado no coincide con el abono |
 | `referrals_program_active` | 1 si el programa está encendido |
 
-**El indicador de salud del cron es la edad de la fila vencida más vieja.** No hay healthcheck propio: si el beat o el worker se caen, esa edad sube a más de una hora y a más de 24 h salta la alerta. Los tres últimos gauges los mide la API cada 30 s con `referral_salud()` (función de solo lectura que devuelve números, no ids); un valor ausente significa que la medición falló, no que esté sano.
+**El indicador de salud del cron es la edad de la fila vencida más vieja.** No hay healthcheck propio: si el beat o el worker se caen, esa edad sube a más de una hora y a más de 24 h salta la alerta. Esa edad no cuenta las filas que esperan a propósito por tope o por falta de ciclo, así que con todas las vencidas en esa situación vale 0 aunque el cron esté parado: por eso existe además la alerta «cron sin correr» (sin corridas en 3 h con el programa encendido), y el indicador real es la combinación de las dos. Los gauges de edad y de inconsistencias los mide la API cada 30 s con `referral_salud()` (función de solo lectura que devuelve números, no ids); `referrals_program_active` se mide aparte desde la configuración, para que un fallo de configuración no apague la alerta crítica. Un valor ausente significa que la medición falló, no que esté sano: sin dato, las alertas no saltan (`NoData` = OK), así que una serie ausente en el tablero es motivo para revisar los logs `sonda_fallo`.
 
 La contabilidad real es la tabla y los abonos, no los contadores: un contador puede contar una anulación cuya transacción se deshizo después.
 
@@ -73,7 +73,7 @@ La contabilidad real es la tabla y los abonos, no los contadores: un contador pu
 | Alerta | Severidad | Primer paso | Siguiente |
 |---|---|---|---|
 | **Fila vencida hace más de 24 h sin liberar** (`sh-ref-fila-vencida`) | aviso | ¿Están corriendo los crons? Panel → Crons, `core.referrals_liberar`: último resultado y clase del error. ¿El worker y el beat están arriba? (alerta «Worker sin latido») | Mirar `referrals_release_failures_total` y los logs `referral_cron_fallo` (`error=` es solo el tipo). Con la serie ocupada (`referral_cron_serie_ocupada`) otra corrida tiene el candado `referidos:programa`: esperar a la siguiente. Corregida la causa, ejecutar el cron a mano desde el panel (ADR-0183) |
-| **Regalo del referido pendiente más de 48 h** (`sh-ref-regalo-pendiente`) | aviso | El referido no tiene ciclo de facturación todavía (log `referral_regalo_sin_ciclo`) o el cron `core.referrals_regalo` no corre | Es normal hasta `espera_sin_ciclo_max_dias` (90) si el referido no ha pagado ciclo: a los 90 días queda `omitido`. Si el cron corre y el referido tiene ciclo, revisar `referral_regalo_fallo` en los logs y ejecutar `core.referrals_regalo` a mano |
+| **Regalo del referido pendiente más de 48 h** (`sh-ref-regalo-pendiente`; puede ser ruidosa: no distingue a los que esperan ciclo) | aviso | El referido no tiene ciclo de facturación todavía (log `referral_regalo_sin_ciclo`) o el cron `core.referrals_regalo` no corre | Es normal hasta `espera_sin_ciclo_max_dias` (90) si el referido no ha pagado ciclo: a los 90 días queda `omitido`. Si el cron corre y el referido tiene ciclo, revisar `referral_regalo_fallo` en los logs y ejecutar `core.referrals_regalo` a mano |
 | **Reversa recibida sobre un referido `otorgado`** (`sh-ref-reversa-tras-otorgar`, crítica; también llega a Slack desde el backend como «Referido revertido después de otorgarse») | crítica | Ver §5 | Resolver a mano; no hay abono negativo |
 | **Estado del referido no coincide con el abono** (`sh-ref-inconsistencia`, crítica; Slack «Referido con el abono inconsistente») | crítica | Ver §6 | Resolver a mano |
 | **Tasa anómala de rechazos antiabuso** (`sh-ref-antiabuso-tasa`) | aviso | Mirar `regla` en el tablero. Un solo valor que salta suele ser un cliente repitiendo el alta o un intento de autorreferido | Bandeja del master → filtrar `rechazado` → revisar el negocio. Si es un patrón de abuso, apagar el programa (§2) |
@@ -100,7 +100,7 @@ Pasa cuando el proveedor revierte el pago de plan que calificó al referido **de
 
 ## 6. Inconsistencia entre el estado y el abono
 
-`referral_salud().inconsistentes` cuenta, en los últimos 90 días, referidos que (a) están `otorgado` sin abono `referral:<id>:referidor`, (b) tienen ese abono sin estar `otorgado`, o (c) tienen el regalo `entregado` sin abono `referral:<id>:referido`. La liberación está hecha para que no ocurra (el abono y el paso a `otorgado` van en la misma transacción), así que cualquier caso es un bug o una intervención manual en la base.
+`referral_salud().inconsistentes` cuenta, sin ventana de tiempo, referidos que (a) están `otorgado` sin abono `referral:<id>:referidor`, (b) tienen ese abono sin estar `otorgado`, o (c) tienen el regalo `entregado` sin abono `referral:<id>:referido`. La liberación está hecha para que no ocurra (el abono y el paso a `otorgado` van en la misma transacción), así que cualquier caso es un bug o una intervención manual en la base. Un negocio referido purgado (`purge_tenant`) no cuenta en el caso (c): sus abonos se borran con él.
 
 1. Obtener los ids con el dueño de la base:
 
@@ -116,7 +116,7 @@ Pasa cuando el proveedor revierte el pago de plan que calificó al referido **de
             WHERE g.tenant_id = r.referido_tenant_id AND g.origen = 'referral:' || r.id || ':referido')));
    ```
 
-2. **Abono existe y la fila no está `otorgado`** (lo que el cron alerta como «Referido con el abono inconsistente»): la transacción se deshizo y la fila sigue en espera, pero un abono previo existe, p. ej. de otro ciclo. No se reintenta solo. Verificar con el dueño si el referidor ya recibió su regalo; si sí, la fila debe pasar a `otorgado` por un arreglo manual auditado (no hay endpoint; como dueño de la base y acotado a la fila: `UPDATE referrals SET estado='otorgado', otorgado_en=now(), regalo_referido_estado='pendiente' WHERE tenant_id=:referidor AND id=:id AND estado='en_espera'` (el trigger de la tabla valida la transición), más una fila en `audit_log` del referidor) y no abonar de nuevo; si no, investigar quién escribió el abono.
+2. **Abono existe y la fila no está `otorgado`** (lo que el cron alerta como «Referido con el abono inconsistente»): la transacción se deshizo y la fila sigue en espera, pero un abono previo existe, p. ej. de otro ciclo. La corrida horaria vuelve a tomarla y vuelve a fallar (la alerta de Slack se deduplica a una por día), y como la fila sigue vencida también salta «Referido vencido sin liberar»: son dos alertas por el mismo problema. Verificar con el dueño si el referidor ya recibió su regalo; si sí, la fila debe pasar a `otorgado` por un arreglo manual auditado (no hay endpoint; como dueño de la base y acotado a la fila: `UPDATE referrals SET estado='otorgado', otorgado_en=now(), regalo_referido_estado='pendiente' WHERE tenant_id=:referidor AND id=:id AND estado='en_espera'` (el trigger de la tabla valida la transición), más una fila en `audit_log` del referidor) y no abonar de nuevo; si no, investigar quién escribió el abono. Una fila `anulado` o `rechazado` con abono no se puede devolver a `otorgado` (el trigger de inmutabilidad lo impide): ahí el abono ya está dado y no hay contra-abono; se deja constancia como en §5.
 3. **Fila `otorgado` sin abono:** el referidor no recibió el regalo. Con el dueño, abonar con la misma función del programa, bajo el negocio **referidor** (`r.tenant_id`, no el referido): `async with tenant_scope(referidor): async with get_session() as s: await acreditar_bonificacion_unica(s, referidor, f"referral:{id}:referidor", creditos)`. Es idempotente por `origen` y no duplica.
 4. Después de arreglar, `SELECT * FROM referral_salud();` debe volver a `inconsistentes = 0`.
 

@@ -126,6 +126,9 @@ async def _vendedor_del_programa() -> uuid.UUID | None:
     return elegido if elegido is not None and elegido in vendedores_configurados() else None
 
 
+vendedor_del_programa = _vendedor_del_programa  # público: lo usan las sondas de observabilidad
+
+
 async def _vendedor_por_slug(slug: Any) -> uuid.UUID | None:
     texto = str(slug or "").strip()
     if not texto:
@@ -287,15 +290,16 @@ async def _nacer(origen: _Origen, referido: uuid.UUID, nombre: str) -> uuid.UUID
                     .returning(Referral.id)
                 )
             ).scalar_one_or_none()
-            if nuevo is not None:
-                log.info("referral_nacido", referral_id=str(nuevo), via=origen.via)
-                metricas.referido_transicion("atribuido")
-                return nuevo
-            existente = (
-                await session.execute(
-                    select(Referral.id).where(Referral.tenant_id == origen.referidor, Referral.referido_tenant_id == referido)
-                )
-            ).scalar_one_or_none()
+            existente = nuevo
+            if nuevo is None:
+                existente = (
+                    await session.execute(
+                        select(Referral.id).where(Referral.tenant_id == origen.referidor, Referral.referido_tenant_id == referido)
+                    )
+                ).scalar_one_or_none()
+    if nuevo is not None:  # tras el commit: un reintento del evento tras un commit fallido no cuenta dos veces
+        log.info("referral_nacido", referral_id=str(nuevo), via=origen.via)
+        metricas.referido_transicion("atribuido")
     return existente
 
 

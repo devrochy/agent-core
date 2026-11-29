@@ -15,7 +15,7 @@ que corre en el hilo del lector, nunca toca la base ni Redis, y Grafana no se co
 | `referrals_overdue_oldest_age_seconds` | — | edad de la fila `en_espera` vencida más vieja que no espera por tope o ciclo (`referral_salud()`, HU-REF-16); 0 si no hay |
 | `referrals_gift_pending_oldest_age_seconds` | — | edad del regalo del referido `pendiente` más viejo; 0 si no hay |
 | `referrals_inconsistent_rows` | — | referidos cuyo estado no coincide con el abono (`referral_salud()`) |
-| `referrals_program_active` | — | 1 si el programa está encendido: apagado congela las filas, y sus alertas no deben saltar |
+| `referrals_program_active` | — | 1 si el programa está encendido (configuración del vendedor, medida aparte de `referral_salud()`): apagado congela las filas, y sus alertas no deben saltar |
 
 Solo con `AGENT_CORE_ROLE=api` y `OTEL_METRICS_ENABLED=true`: un solo proceso mide (worker, beat y
 conector no repiten las series) y, apagadas las métricas, no hay consultas extra. Si una medición
@@ -51,6 +51,7 @@ _valores: dict[str, Any] = {
     "crons": {},
     "feedback": {},
     "referidos": None,
+    "referidos_activo": None,
 }
 _ESTADOS_PENDIENTES = ("recibido", "en_revision")
 
@@ -94,23 +95,27 @@ async def _feedback_pendientes() -> dict[str, int]:
 
 
 async def _referidos() -> dict[str, float]:
-    """Salud del programa de referidos. Sin `tenant_scope`: `referral_salud()` es definer y devuelve solo números."""
+    """Edad de lo atascado e inconsistencias. Sin `tenant_scope`: `referral_salud()` es definer y devuelve solo números."""
     from sqlalchemy import text
 
     from core.db.session import get_session
-    from core.referrals import programa
-    from core.referrals.consumidores import _vendedor_del_programa
 
     async with get_session() as session:
         fila = (await session.execute(text("SELECT vencida_s, regalo_pendiente_s, inconsistentes FROM referral_salud()"))).one()
-    vendedor = await _vendedor_del_programa()
-    activo = vendedor is not None and bool((await programa.leer(vendedor))["activo"])
     return {
         "overdue": float(fila.vencida_s or 0),
         "gift": float(fila.regalo_pendiente_s or 0),
         "inconsistent": float(fila.inconsistentes or 0),
-        "active": 1.0 if activo else 0.0,
     }
+
+
+async def _referidos_activo() -> float:
+    """1 si el programa está encendido. Aparte de la salud: una configuración que falla no apaga la alerta crítica."""
+    from core.referrals import programa
+    from core.referrals.consumidores import vendedor_del_programa
+
+    vendedor = await vendedor_del_programa()
+    return 1.0 if vendedor is not None and await programa.activo(vendedor) else 0.0
 
 
 async def _con_tope(nombre: str, medicion: Any) -> Any:
@@ -122,13 +127,14 @@ async def _con_tope(nombre: str, medicion: Any) -> Any:
 
 
 async def medir() -> None:
-    dlq, inbound, latido, crons, feedback, referidos, db, redis = await asyncio.gather(
+    dlq, inbound, latido, crons, feedback, referidos, ref_activo, db, redis = await asyncio.gather(
         _con_tope("dlq", _dlq),
         _con_tope("inbound", _inbound_pendiente),
         _con_tope("latido", _latido),
         _con_tope("crons", _crons_fallidos),
         _con_tope("feedback", _feedback_pendientes),
         _con_tope("referidos", _referidos),
+        _con_tope("referidos_activo", _referidos_activo),
         salud._medir("db", salud.sonda_db),
         salud._medir("redis", salud.sonda_redis),
     )
@@ -139,7 +145,9 @@ async def medir() -> None:
         # Un cron que ya no corrió en 24 h queda en 0 (no desaparece) para que la alerta se resuelva.
         _valores["crons"] = {**dict.fromkeys(_valores["crons"], 0), **crons}
     _valores["feedback"] = feedback or {}
-    _valores["referidos"] = referidos  # None si la medición falló: los gauges no emiten (no inventan un 0)
+    # None si la medición falló: el gauge no emite (no inventa un 0 ni uno «sano»).
+    _valores["referidos"] = referidos
+    _valores["referidos_activo"] = ref_activo
     _valores["deps"] = {"db": 1 if db == salud.OK else 0, "redis": 1 if redis == salud.OK else 0}
 
 
@@ -178,6 +186,11 @@ def _referido(clave: str) -> Iterable[Observation]:
     return [] if valores is None else [Observation(valores[clave])]
 
 
+def _referido_activo() -> Iterable[Observation]:
+    valor = _valores.get("referidos_activo")
+    return [] if valor is None else [Observation(valor)]
+
+
 def _observar_ref_vencida(_opciones: CallbackOptions) -> Iterable[Observation]:
     return _referido("overdue")
 
@@ -191,7 +204,7 @@ def _observar_ref_inconsistentes(_opciones: CallbackOptions) -> Iterable[Observa
 
 
 def _observar_ref_activo(_opciones: CallbackOptions) -> Iterable[Observation]:
-    return _referido("active")
+    return _referido_activo()
 
 
 _meter = metrics.get_meter("agent-core")

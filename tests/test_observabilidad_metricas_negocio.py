@@ -231,7 +231,10 @@ def test_medir_llena_los_valores_y_los_gauges_solo_leen(monkeypatch, valores):
         return {"recibido": 4, "en_revision": 0}
 
     async def _referidos():
-        return {"overdue": 90000.0, "gift": 0.0, "inconsistent": 1.0, "active": 1.0}
+        return {"overdue": 90000.0, "gift": 0.0, "inconsistent": 1.0}
+
+    async def _referidos_activo():
+        return 1.0
 
     async def _ok():
         return None
@@ -245,6 +248,7 @@ def test_medir_llena_los_valores_y_los_gauges_solo_leen(monkeypatch, valores):
     monkeypatch.setattr(sondas, "_crons_fallidos", _crons)
     monkeypatch.setattr(sondas, "_feedback_pendientes", _feedback)
     monkeypatch.setattr(sondas, "_referidos", _referidos)
+    monkeypatch.setattr(sondas, "_referidos_activo", _referidos_activo)
     monkeypatch.setattr(sondas.salud, "sonda_db", _ok)
     monkeypatch.setattr(sondas.salud, "sonda_redis", _cae)
     valores["crons"] = {"core.viejo": 1}
@@ -268,7 +272,7 @@ def test_una_sonda_que_falla_queda_sin_dato(monkeypatch, valores):
     async def _cae():
         raise TimeoutError
 
-    for nombre in ("_dlq", "_inbound_pendiente", "_latido", "_crons_fallidos", "_feedback_pendientes", "_referidos"):
+    for nombre in ("_dlq", "_inbound_pendiente", "_latido", "_crons_fallidos", "_feedback_pendientes", "_referidos", "_referidos_activo"):
         monkeypatch.setattr(sondas, nombre, _cae)
     monkeypatch.setattr(sondas.salud, "sonda_db", _cae)
     monkeypatch.setattr(sondas.salud, "sonda_redis", _cae)
@@ -335,12 +339,13 @@ def test_con_el_sdk_real_salen_los_nombres_y_etiquetas():
         mn.referido_transicion("otorgado")
         mn.referido_transicion("anulado", "pago_revertido")
         mn.referido_creditos("referidor", "basic", 3000)
+        mn.referido_creditos("referidor", "00000000-aaaa-bbbb-cccc-111111111111", 1)
         mn.referido_antiabuso("mismo_dueno")
         mn.referido_tool("invalido")
         mn.referido_reversa_tras_otorgar()
         mn.referido_cron("liberar", 0.4, 2)
         sondas._valores.update(
-            referidos={"overdue": 5.0, "gift": 0.0, "inconsistent": 0.0, "active": 1.0},
+            referidos={"overdue": 5.0, "gift": 0.0, "inconsistent": 0.0}, referidos_activo=1.0,
             dlq=0, inbound=1, latido=12.0, deps={"db": 1, "redis": 1}, crons={"core.x": 0},
             feedback={"recibido": 2, "en_revision": 1},
         )
@@ -372,7 +377,8 @@ def test_con_el_sdk_real_salen_los_nombres_y_etiquetas():
     assert datos["agentcore_feedback_bandeja_pendientes"] == [{"estado": "recibido"}, {"estado": "en_revision"}]
     assert {"a_estado": "anulado", "motivo": "pago_revertido"} in datos["referrals_transitions_total"]
     assert {"a_estado": "otorgado", "motivo": "ok"} in datos["referrals_transitions_total"]
-    assert datos["referrals_credits_granted_total"] == [{"rol": "referidor", "plan": "basic"}]
+    # un plan fuera de la lista cerrada (p. ej. algo con forma de id) no es etiqueta
+    assert datos["referrals_credits_granted_total"] == [{"rol": "referidor", "plan": "basic"}, {"rol": "referidor", "plan": "otro"}]
     assert datos["referrals_antiabuso_rejections_total"] == [{"regla": "mismo_dueno"}]
     assert datos["referrals_tool_attempts_total"] == [{"resultado": "invalido"}]
     assert datos["referrals_release_run_seconds"] == [{"job": "liberar"}]

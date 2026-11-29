@@ -193,3 +193,13 @@ async def test_ref16_la_funcion_devuelve_solo_numeros_y_la_ejecuta_la_app_sin_sc
         fila = (await session.execute(text("select * from referral_salud()"))).one()
     assert len(fila) == 3
     assert all(v is None or isinstance(v, (int, float)) for v in fila)
+
+
+async def test_ref16_la_sonda_mide_con_la_base_real_y_la_configuracion_va_aparte() -> None:
+    from core.observability import sondas
+
+    medicion = await sondas._referidos()
+    assert set(medicion) == {"overdue", "gift", "inconsistent"}
+    assert all(isinstance(v, float) and v >= 0 for v in medicion.values())
+    # El vendedor del fixture tiene el programa encendido.
+    assert await sondas._referidos_activo() == 1.0
