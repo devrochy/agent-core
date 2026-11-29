@@ -22,6 +22,8 @@ La ventana de 90 días acota el costo del cotejo (el abono se busca por `(tenant
 
 from __future__ import annotations
 
+import sqlalchemy as sa
+
 from alembic import op
 
 revision = "0166"
@@ -30,9 +32,13 @@ branch_labels = None
 depends_on = None
 
 _FUNCION = "referral_salud()"
+_PUEDE_SALTAR_RLS = "select rolsuper or rolbypassrls from pg_roles where rolname = current_user"
 
 
 def upgrade() -> None:
+    # Sin BYPASSRLS la función devolvería ceros en silencio y los gauges de salud dirían «sano».
+    if not op.get_bind().execute(sa.text(_PUEDE_SALTAR_RLS)).scalar():
+        raise RuntimeError("0166: el rol de migraciones no puede saltar la RLS de referrals; usa el dueño.")
     op.execute(
         f"""
         CREATE OR REPLACE FUNCTION referral_salud()

@@ -717,6 +717,7 @@ async def test_trabajo_pendiente_reune_los_tres_motivos_y_devuelve_solo_ids() ->
         "referral_bandeja(text, uuid, timestamptz, uuid, integer)",
         "referral_creditos_otorgados_mes(timestamptz)",
         "referral_tenant_de(uuid)",  # 0165 (HU-REF-09): el master anula por id
+        "referral_salud()",  # 0166 (HU-REF-16): edad de lo atascado e inconsistencias, solo números
     ],
 )
 async def test_las_funciones_son_definer_de_solo_lectura_y_no_las_ejecuta_public(firma: str) -> None:
@@ -767,7 +768,7 @@ async def _vaciar_otorgados() -> None:
 
 
 async def test_la_migracion_0164_sube_y_baja() -> None:
-    assert await _existe_todo() == (3, 9)
+    assert await _existe_todo() == (3, 10)
     await _referido(uuid.uuid4(), estado="otorgado")
     try:
         # Con referidos otorgados la bajada se niega y no cambia nada (sus abonos quedarían sin dueño).
@@ -775,7 +776,7 @@ async def test_la_migracion_0164_sube_y_baja() -> None:
         assert bajada.returncode != 0
         assert "no se puede revertir" in bajada.stderr
         # La 0165 (cada migración en su transacción) sí bajó y soltó su función; la 0164 se negó y sigue entera.
-        assert await _existe_todo() == (3, 8)
+        assert await _existe_todo() == (3, 8)  # la 0166 y la 0165 bajaron y soltaron su función
         await _vaciar_otorgados()
         bajada = _alembic("downgrade", "0163")
         assert bajada.returncode == 0, bajada.stderr[-2000:]
@@ -783,7 +784,7 @@ async def test_la_migracion_0164_sube_y_baja() -> None:
     finally:
         subida = _alembic("upgrade", "head")
         assert subida.returncode == 0, subida.stderr[-2000:]
-    assert await _existe_todo() == (3, 9)
+    assert await _existe_todo() == (3, 10)
 
 
 async def _columna_y_funciones_0165() -> tuple[int, int]:
