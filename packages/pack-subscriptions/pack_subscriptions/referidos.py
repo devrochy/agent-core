@@ -42,9 +42,13 @@ class ReferidosSkill(BaseSkill):
             MCPTool(
                 name=TOOL_REGISTRAR_CODIGO,
                 description=(
-                    "Registra el código de referido que el cliente escribió en el chat (8 letras y números). "
-                    "Úsala solo si el cliente lo dijo con sus palabras; nunca inventes ni completes uno. Responde "
-                    "registrado, ya_registrado, invalido, no_disponible o limite: no digas quién lo recomendó."
+                    "Registra el código de referido que el cliente escribió en el chat: 8 caracteres, letras y números "
+                    "sin 0, O, 1, I ni L. Si su primer mensaje trae un código así, llámala en ese mismo turno y sigue "
+                    "con lo que pidió. Si no trae uno, pregúntale UNA sola vez «¿alguien te recomendó?» cuando pase a "
+                    "contratar un plan, y llámala solo si responde con un código; si dice que no, sigue sin insistir. "
+                    "Nunca inventes, completes ni sugieras un código, y no condiciones la venta a tenerlo. Responde "
+                    "registrado, ya_registrado, invalido, no_disponible o limite: si no quedó registrado di solo «no "
+                    "pude registrarlo»; nunca digas quién lo recomendó ni si el código existe."
                 ),
                 parameters={
                     "type": "object",
