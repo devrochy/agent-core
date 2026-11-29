@@ -40,6 +40,7 @@ Sin PII en logs: ids, estado y código del motivo; nunca nombres, correos ni tel
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -56,6 +57,7 @@ from core.db.models import AuditLog, Referral, SubscriptionPayment, Tenant
 from core.db.session import get_engine, get_session
 from core.notifications.catalog import referido_otorgado, regalo_de_bienvenida
 from core.notifications.service import notify
+from core.observability import metricas_negocio as metricas
 from core.referrals import programa
 from core.referrals.anulacion import (
     ANULA_PAGO_REVERTIDO,
@@ -302,6 +304,8 @@ async def _transaccion_a(referidor: uuid.UUID, referral_id: uuid.UUID, config: d
                 {"estado": "otorgado", "creditos": fila.recompensa_referidor, "config_version": fila.config_version},
             )
     log.info("referral_otorgado", referral_id=str(referral_id), plan_id=fila.plan_id)
+    metricas.referido_transicion("otorgado")
+    metricas.referido_creditos("referidor", fila.plan_id, fila.recompensa_referidor)
     return "otorgado"
 
 
@@ -332,6 +336,7 @@ async def _transaccion_b(fila: Referral, ahora: datetime, config: dict[str, Any]
     sin_ciclo = "sin_ciclo"
     if fila.otorgado_en is not None and ahora - fila.otorgado_en >= timedelta(days=int(config["espera_sin_ciclo_max_dias"])):
         sin_ciclo = "omitido"
+    acreditada = False
     async with tenant_scope(referido):
         async with get_session() as session:
             sub = await _suscripcion_bloqueada(session, referido, ahora)
@@ -344,6 +349,7 @@ async def _transaccion_b(fila: Referral, ahora: datetime, config: dict[str, Any]
             if abono == "sin_ciclo":
                 return sin_ciclo
             if abono == "acreditada":
+                acreditada = True
                 await notify(session, referido, regalo_de_bienvenida(fila.id, fila.recompensa_referido))
                 _auditar(
                     session,
@@ -353,6 +359,8 @@ async def _transaccion_b(fila: Referral, ahora: datetime, config: dict[str, Any]
                     {"creditos": fila.recompensa_referido},
                 )
             # `ya_acreditada` es el camino normal de recuperación tras una caída entre B y C, no una alerta.
+    if acreditada:  # tras el commit: un reintento que solo encuentra el abono hecho no cuenta dos veces
+        metricas.referido_creditos("referido", fila.plan_id, fila.recompensa_referido)
     return "entregado"
 
 
@@ -442,7 +450,16 @@ async def _liberar_una(item: _Trabajo, config: dict[str, Any], ahora: datetime, 
 
 
 # ------------------------------------------------------------------ entradas
-async def _correr(motivos: frozenset[str], ahora: datetime | None) -> dict[str, int]:
+async def _correr(job: str, motivos: frozenset[str], ahora: datetime | None) -> dict[str, int]:
+    inicio = time.monotonic()
+    resumen = await _correr_medido(motivos, ahora)
+    # Las corridas que no hicieron nada (programa apagado, serie ocupada) también miden: su ausencia es la señal de que
+    # el cron murió, y `referral_salud()` mide la edad real de la fila vencida.
+    metricas.referido_cron(job, time.monotonic() - inicio, resumen.get("fallidos", 0))
+    return resumen
+
+
+async def _correr_medido(motivos: frozenset[str], ahora: datetime | None) -> dict[str, int]:
     ahora = ahora or datetime.now(UTC)
     vendedor = await _vendedor_del_programa()
     if vendedor is None:
@@ -500,18 +517,18 @@ async def _vencer_si_pasó_la_vigencia(item: _Trabajo, config: dict[str, Any], a
 
 async def liberar(ahora: datetime | None = None) -> dict[str, int]:
     """Cron `core.referrals_liberar`: las esperas vencidas (y, a continuación de cada una, el regalo del referido)."""
-    return await _correr(frozenset({ESPERA_VENCIDA}), ahora)
+    return await _correr("liberar", frozenset({ESPERA_VENCIDA}), ahora)
 
 
 async def regalo_referido(ahora: datetime | None = None) -> dict[str, int]:
     """Cron `core.referrals_regalo`: reintenta el regalo de los `otorgado` que lo tienen `pendiente`."""
-    return await _correr(frozenset({REGALO_PENDIENTE}), ahora)
+    return await _correr("regalo_referido", frozenset({REGALO_PENDIENTE}), ahora)
 
 
 async def recalificar(ahora: datetime | None = None) -> dict[str, int]:
     """Cron `core.referrals_recalificar`: un pago que califica cuyo evento se perdió, y los `atribuido` sin pago que
     pasaron `vigencia_pago_dias`."""
-    return await _correr(frozenset({ATRIBUIDO_CON_PAGO, ATRIBUIDO_SIN_PAGO}), ahora)
+    return await _correr("recalificar", frozenset({ATRIBUIDO_CON_PAGO, ATRIBUIDO_SIN_PAGO}), ahora)
 
 
 __all__ = ["liberar", "recalificar", "regalo_referido"]

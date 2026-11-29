@@ -230,6 +230,9 @@ def test_medir_llena_los_valores_y_los_gauges_solo_leen(monkeypatch, valores):
     async def _feedback():
         return {"recibido": 4, "en_revision": 0}
 
+    async def _referidos():
+        return {"overdue": 90000.0, "gift": 0.0, "inconsistent": 1.0, "active": 1.0}
+
     async def _ok():
         return None
 
@@ -241,6 +244,7 @@ def test_medir_llena_los_valores_y_los_gauges_solo_leen(monkeypatch, valores):
     monkeypatch.setattr(sondas, "_latido", _latido)
     monkeypatch.setattr(sondas, "_crons_fallidos", _crons)
     monkeypatch.setattr(sondas, "_feedback_pendientes", _feedback)
+    monkeypatch.setattr(sondas, "_referidos", _referidos)
     monkeypatch.setattr(sondas.salud, "sonda_db", _ok)
     monkeypatch.setattr(sondas.salud, "sonda_redis", _cae)
     valores["crons"] = {"core.viejo": 1}
@@ -254,19 +258,25 @@ def test_medir_llena_los_valores_y_los_gauges_solo_leen(monkeypatch, valores):
     # el cron que ya no aparece queda en 0, no desaparece
     assert {o.attributes["job"]: o.value for o in sondas._observar_crons(None)} == {"core.viejo": 0, "core.billing_lifecycle": 2}
     assert {o.attributes["estado"]: o.value for o in sondas._observar_feedback(None)} == {"recibido": 4, "en_revision": 0}
+    assert [o.value for o in sondas._observar_ref_vencida(None)] == [90000.0]
+    assert [o.value for o in sondas._observar_ref_regalo(None)] == [0.0]
+    assert [o.value for o in sondas._observar_ref_inconsistentes(None)] == [1.0]
+    assert [o.value for o in sondas._observar_ref_activo(None)] == [1.0]
 
 
 def test_una_sonda_que_falla_queda_sin_dato(monkeypatch, valores):
     async def _cae():
         raise TimeoutError
 
-    for nombre in ("_dlq", "_inbound_pendiente", "_latido", "_crons_fallidos", "_feedback_pendientes"):
+    for nombre in ("_dlq", "_inbound_pendiente", "_latido", "_crons_fallidos", "_feedback_pendientes", "_referidos"):
         monkeypatch.setattr(sondas, nombre, _cae)
     monkeypatch.setattr(sondas.salud, "sonda_db", _cae)
     monkeypatch.setattr(sondas.salud, "sonda_redis", _cae)
     asyncio.run(sondas.medir())
     assert list(sondas._observar_dlq(None)) == [] and list(sondas._observar_latido(None)) == []
     assert list(sondas._observar_feedback(None)) == []
+    # sin dato no es 0: una alerta de «edad > 24 h» no puede resolverse porque la medición cayó
+    assert list(sondas._observar_ref_vencida(None)) == [] and list(sondas._observar_ref_activo(None)) == []
     assert {o.attributes["component"]: o.value for o in sondas._observar_deps(None)} == {"db": 0, "redis": 0}
 
 
@@ -322,7 +332,15 @@ def test_con_el_sdk_real_salen_los_nombres_y_etiquetas():
         mn.tarea_termino(task_id="a", task=SimpleNamespace(name="core.outbound_send"), state="SUCCESS")
         mn.feedback_aprobado("mejora", 3000, 7200.0)
         mn.feedback_rechazado(60.0)
+        mn.referido_transicion("otorgado")
+        mn.referido_transicion("anulado", "pago_revertido")
+        mn.referido_creditos("referidor", "basic", 3000)
+        mn.referido_antiabuso("mismo_dueno")
+        mn.referido_tool("invalido")
+        mn.referido_reversa_tras_otorgar()
+        mn.referido_cron("liberar", 0.4, 2)
         sondas._valores.update(
+            referidos={"overdue": 5.0, "gift": 0.0, "inconsistent": 0.0, "active": 1.0},
             dlq=0, inbound=1, latido=12.0, deps={"db": 1, "redis": 1}, crons={"core.x": 0},
             feedback={"recibido": 2, "en_revision": 1},
         )
@@ -352,7 +370,18 @@ def test_con_el_sdk_real_salen_los_nombres_y_etiquetas():
     assert {"decision": "aprobado"} in datos["agentcore_feedback_decision_seconds"]
     assert datos["agentcore_feedback_decision_seconds:bounds"] == [3600, 21600, 86400, 259200, 604800, 1209600, 2592000]
     assert datos["agentcore_feedback_bandeja_pendientes"] == [{"estado": "recibido"}, {"estado": "en_revision"}]
-    prohibidas = {"tenant_id", "agent_id", "conversation_id", "phone", "telefono", "http.route", "path"}
+    assert {"a_estado": "anulado", "motivo": "pago_revertido"} in datos["referrals_transitions_total"]
+    assert {"a_estado": "otorgado", "motivo": "ok"} in datos["referrals_transitions_total"]
+    assert datos["referrals_credits_granted_total"] == [{"rol": "referidor", "plan": "basic"}]
+    assert datos["referrals_antiabuso_rejections_total"] == [{"regla": "mismo_dueno"}]
+    assert datos["referrals_tool_attempts_total"] == [{"resultado": "invalido"}]
+    assert datos["referrals_release_run_seconds"] == [{"job": "liberar"}]
+    assert datos["referrals_release_failures_total"] == [{"job": "liberar"}]
+    assert datos["referrals_release_run_seconds:bounds"] == [0.1, 0.5, 1, 5, 15, 60, 300]
+    for nombre in ("referrals_overdue_oldest_age_seconds", "referrals_gift_pending_oldest_age_seconds",
+                   "referrals_inconsistent_rows", "referrals_program_active", "referrals_reversal_after_grant_total"):
+        assert datos[nombre] == [{}], nombre
+    prohibidas = {"tenant_id", "referral_id", "referido_id", "customer_id", "codigo", "correo", "email", "agent_id", "conversation_id", "phone", "telefono", "http.route", "path"}
     for nombre, puntos in datos.items():
         if not nombre.endswith(":bounds"):
             assert not any(prohibidas & set(p) for p in puntos), nombre

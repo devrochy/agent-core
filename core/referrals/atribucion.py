@@ -32,6 +32,7 @@ from sqlalchemy import or_, select, text
 
 from core.db.models import AuditLog, ProvisioningRequest
 from core.db.session import get_session
+from core.observability import metricas_negocio as metricas
 from core.provisioning.vendedores import es_vendedor
 from core.referrals import programa
 from core.security.rate_limit import Bucket, hit, record
@@ -228,6 +229,7 @@ async def registrar_atribucion(
 ) -> str:
     """Registra (o reemplaza) la atribución vigente del cliente. Devuelve siempre un valor de `RESULTADOS`."""
     resultado = await _decidir(vendedor, customer_id, conversation_id, codigo)
+    metricas.referido_tool(resultado)
     log.info(
         "referral_atribucion",
         tenant_id=str(vendedor),

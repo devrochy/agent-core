@@ -45,6 +45,7 @@ from core.db.models import (
 from core.db.session import get_session
 from core.notifications.catalog import referido_calificado
 from core.notifications.service import notify
+from core.observability import metricas_negocio as metricas
 from core.provisioning.antiabuso import huella_del_correo, pedido_de_alta
 from core.provisioning.vendedores import primer_vendedor, vendedores_configurados
 from core.referrals import programa
@@ -288,6 +289,7 @@ async def _nacer(origen: _Origen, referido: uuid.UUID, nombre: str) -> uuid.UUID
             ).scalar_one_or_none()
             if nuevo is not None:
                 log.info("referral_nacido", referral_id=str(nuevo), via=origen.via)
+                metricas.referido_transicion("atribuido")
                 return nuevo
             existente = (
                 await session.execute(
@@ -472,6 +474,7 @@ async def aplicar_reversa(referral_id: uuid.UUID, referidor: uuid.UUID, referido
         from core.shared.alerts import send_alert
 
         log.error("referral_reversa_tras_otorgar", referral_id=str(referral_id), tenant_id=str(referidor))
+        metricas.referido_reversa_tras_otorgar()
         # Fuera de la transacción y solo si la marca entró: un replay no repite la alerta.
         await send_alert(
             "Referido revertido después de otorgarse",
@@ -675,6 +678,7 @@ async def _congelar(fila: Referral, pago: SubscriptionPayment, config: dict[str,
                 )
             )
     log.info("referral_calificado", referral_id=str(fila.id), plan_id=pago.plan_id, espera_dias=espera)
+    metricas.referido_transicion("en_espera")
     return "en_espera"
 
 
@@ -707,6 +711,9 @@ async def _rechazar(fila: Referral, regla: str, pago_id: uuid.UUID) -> str:
                 )
             )
     log.warning("referral_rechazado", referral_id=str(fila.id), regla=regla)
+    metricas.referido_transicion("rechazado", regla)
+    if regla != MOTIVO_PLAN_SIN_RECOMPENSA:
+        metricas.referido_antiabuso(regla)
     return "rechazado"
 
 
