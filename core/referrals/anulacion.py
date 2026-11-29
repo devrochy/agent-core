@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.db.models import AuditLog, Referral
 from core.notifications.catalog import referido_anulado
 from core.notifications.service import notify
+from core.observability import metricas_negocio as metricas
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)
@@ -84,3 +85,6 @@ async def anular_en_sesion(
         )
     )
     log.warning("referral_anulado", referral_id=str(fila.id), desde=desde, motivo=motivo)
+    # Dentro de la transacción del llamador: si ésta se deshace después, la cuenta se pasa por una; el contador es de
+    # tendencia, no contable (lo contable es la tabla y `referral_salud()`).
+    metricas.referido_transicion("anulado", motivo)
