@@ -269,3 +269,43 @@ async def test_la_tool_en_el_canal_test_no_registra(monkeypatch) -> None:
     ctx = _ctx()
     ctx.channel = "test"
     assert await tool_mod.ReferidosSkill().registrar({"codigo": CODIGO}, ctx) == {"resultado": "no_disponible"}
+
+
+# ---------------------------------------------------------------------------- registro en el host (grabación de journeys 12-15)
+def test_activar_el_pack_registra_la_tool_de_referidos() -> None:
+    """`declared_skills` solo alimenta el catálogo: sin `register_skill` la tool no existía al ejecutar y el loop
+    respondía «no está disponible para este tenant» aunque el binding del agente la concediera."""
+    from pack_subscriptions.module import SubscriptionsModule
+
+    from core.mcp.host import MCPHost
+
+    host = MCPHost()
+    host.begin_activation("pack_subscriptions")
+    SubscriptionsModule().on_activate(host)
+    tool = host.get_tool(TOOL_REGISTRAR_CODIGO)
+    assert tool is not None and tool.plugin_id == "pack_subscriptions"
+
+
+def test_la_descripcion_de_la_tool_lleva_la_regla_de_conducta() -> None:
+    """La regla llega al turno por la tool (solo la ven los agentes con el binding), no por el playbook que se carga
+    bajo demanda ni por el procedimiento que comparten todos los negocios con el pack."""
+    (tool,) = tool_mod.ReferidosSkill().get_tools()
+    d = tool.description
+    for fragmento in ("primer mensaje", "¿alguien te recomendó?", "UNA sola vez", "Nunca inventes", "no condiciones la venta",
+                      "no pude registrarlo", "nunca digas quién lo recomendó"):
+        assert fragmento in d, fragmento
+
+
+def test_contratar_plan_ofrece_la_tool_solo_antes_de_confirmar() -> None:
+    """Con una tarea en foco el motor ofrece solo las acciones de la etapa: sin esto el modelo no podía registrar el
+    código ni preguntar «¿alguien te recomendó?» dentro de `contratar_plan`. Después del resumen ya no: `atribucion`
+    rechaza a un cliente con un alta en curso."""
+    import json
+    from pathlib import Path
+
+    import pack_subscriptions
+
+    ruta = Path(pack_subscriptions.__file__).parent.parent / "procedures" / "contratar_plan.json"
+    etapas = {e["id"]: e["actions"] for e in json.loads(ruta.read_text(encoding="utf-8"))["stages"]}
+    con_tool = {i for i, acciones in etapas.items() if TOOL_REGISTRAR_CODIGO in acciones}
+    assert con_tool == {"elegir_plan", "cotizar", "datos"}

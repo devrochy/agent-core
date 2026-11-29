@@ -33,6 +33,8 @@ from test_enrutamiento_especialistas import (
     _sql,
 )
 
+from core.qa.escenarios_aos import CONTRATAR_PLAN
+
 pytestmark = [
     pytest.mark.aislamiento,
     pytest.mark.asyncio(loop_scope="session"),
@@ -138,7 +140,7 @@ async def _escenario(*, clases: list[str], gobernadas: list[str] | None = None) 
     async with tenant_scope(tid):
         async with get_session() as s:
             await state.iniciar(
-                s, tenant_id=tid, conversation_id=conv, procedure_id=PLAN, procedure_version="2.2.0",
+                s, tenant_id=tid, conversation_id=conv, procedure_id=PLAN, procedure_version=CONTRATAR_PLAN[1],
                 stage="elegir_plan", actor="kernel", owner_instance_id=inst["ventas"],
             )
         async with get_session() as s:
