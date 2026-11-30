@@ -114,9 +114,17 @@ _EMAIL_SCHEMA: dict[str, Any] = {
             "writeOnly": True,
         },
         "from_address": {"type": "string", "title": "Remitente (email)"},
-        "use_tls": {"type": "boolean", "title": "Usar TLS", "default": True},
+        # HU-CONN-29: cifrado explícito. `use_tls` solo se lee en conexiones viejas (sin `security`).
+        "security": {
+            "type": "string",
+            "title": "Seguridad",
+            "enum": ["ssl", "starttls"],
+            "x-enumLabels": ["SSL (puerto 465)", "STARTTLS (puerto 587)"],
+            "description": "SSL (puerto 465) o STARTTLS (puerto 587)",
+        },
+        "use_tls": {"type": "boolean", "title": "Usar TLS", "default": True, "oculto": True},
     },
-    "required": ["host", "port", "username", "password", "from_address"],
+    "required": ["host", "port", "username", "password", "from_address", "security"],
 }
 
 _CALENDAR_SCHEMA: dict[str, Any] = {

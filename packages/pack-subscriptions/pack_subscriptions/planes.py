@@ -133,6 +133,7 @@ def snapshot(plan: Plan) -> PlanSnapshot:
         "periodicidad": plan.periodicidad,
         "trial_dias": int(plan.trial_dias or 0),
         "entitlements": dict(plan.entitlements or {}),
+        "plan_plataforma": plan.plan_plataforma,
     }
 
 
