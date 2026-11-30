@@ -60,11 +60,21 @@ class FakeRateLimitRedis:
         self._expire_due()
         return set(self.zsets) | set(self.strings)
 
-    async def set(self, key: str, value: str, ex: int) -> bool:
+    async def set(self, key: str, value: str, ex: int, nx: bool = False) -> bool | None:
         self._expire_due()
+        if nx and (key in self.strings or key in self.zsets):
+            return None
         self.strings[key] = value
         self.expires_at[key] = self.clock() + ex
         return True
+
+    async def delete(self, key: str) -> int:
+        self._expire_due()
+        existed = key in self.strings or key in self.zsets
+        self.strings.pop(key, None)
+        self.zsets.pop(key, None)
+        self.expires_at.pop(key, None)
+        return int(existed)
 
     def pipeline(self, transaction: bool = True) -> _FakePipeline:
         return _FakePipeline(self)

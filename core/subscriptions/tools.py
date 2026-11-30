@@ -17,8 +17,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any, ClassVar
 
+from core.datos_cliente.guardar import guardar as guardar_datos
 from core.kernel.oferta import sin_motor_activo, solo_con_motor_activo
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
+from core.memory.facts import HechoInvalido, NamespaceNoConcedido
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 from core.subscriptions import (
@@ -36,6 +38,44 @@ from core.subscriptions import (
 )
 
 log = get_logger(__name__)
+
+
+# Id de la acción registrada por el pack (`pack_subscriptions.datos.ACCION_INSCRIBIRSE`): el core no importa de un
+# pack; un test fija que las dos cadenas coinciden.
+ACCION_INSCRIBIRSE = "suscripciones.inscribirse"
+# Dato de la inscripción -> clave canónica del perfil del cliente (`core.memory.perfil`). El documento no entra: el
+# pack no lo guarda ni siquiera en la suscripción (solo alimenta la huella del antiabuso).
+_PERFIL_DE_DATO = {"nombre": "name", "email": "email", "telefono": "phone"}
+_TOPE_DE_DATO = {"nombre": 120, "email": 254, "telefono": 40}
+
+
+async def _guardar_en_perfil(ctx: ToolContext, datos: dict[str, Any]) -> None:
+    """Copia a la ficha del cliente lo que dio para inscribirse, por la puerta de los agentes (ADR-0179 §10, con los
+    `writeNamespaces` del agente, ADR-0114 §3). Se hace ANTES de inscribir: si la inscripción se rechaza o falla, lo
+    que el cliente ya dijo igual queda en su ficha y no se le vuelve a pedir. Nunca rompe la inscripción."""
+    valores = {}
+    for dato, clave in _PERFIL_DE_DATO.items():
+        # Mismos topes y minúsculas del correo que la suscripción (`inscripcion.validar_datos`): ficha y alta no difieren.
+        texto = " ".join(str(datos.get(dato) or "").split())[: _TOPE_DE_DATO[dato]]
+        if texto:
+            valores[clave] = texto.lower() if dato == "email" else texto
+    if not valores:
+        return
+    try:
+        await guardar_datos(
+            ctx.customer_id,
+            valores,
+            accion=ACCION_INSCRIBIRSE,
+            source="tool",
+            concedidos=ctx.write_namespaces,
+            agent_id=ctx.agent_id,
+        )
+    except NamespaceNoConcedido:
+        log.info("subs_perfil_no_concedido", n=len(valores))
+    except HechoInvalido:
+        log.warning("subs_perfil_dato_no_admitido", claves=sorted(valores))
+    except Exception:
+        log.warning("subs_perfil_no_guardado", exc_info=True)
 
 
 async def _capability(ctx: ToolContext) -> SubscriptionCapability:
@@ -508,6 +548,7 @@ class SubscriptionSkill(BaseSkill):
         datos = dict(datos) if isinstance(datos, dict) else {}
         acepta = datos.pop("acepta_terminos", None)
         terminos = {"acepta_terminos": acepta, "conversation_id": str(ctx.conversation_id), "canal": ctx.channel}
+        await _guardar_en_perfil(ctx, datos)
         vista = await cap.inscribir(
             customer_id=ctx.customer_id,
             plan_code=str(arguments.get("plan_code") or ""),

@@ -971,6 +971,30 @@ async def paso_verifica(ctx: Contexto, paso: dict[str, Any], registro: list[str]
         ctx.variables[datos["guardar_como"]] = {k: (str(v) if v is not None else None) for k, v in filas[0].items()}
 
 
+async def _poner_tipos_de_cita(tenant_id: uuid.UUID, tipos: list[dict[str, Any]]) -> None:
+    """Deja como únicos tipos de cita activos del negocio los dados (`[{"name", "duration_minutes"}]`, HU-CAL-09);
+    los que había se dan de baja (`deleted_at`). Con una lista vacía, el negocio queda sin tipos."""
+    from pack_calendar.models import AppointmentType
+    from sqlalchemy import update
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            await session.execute(
+                update(AppointmentType)
+                .where(AppointmentType.tenant_id == tenant_id, AppointmentType.deleted_at.is_(None))
+                .values(active=False, deleted_at=datetime.now(UTC))
+            )
+            for tipo in tipos:
+                session.add(
+                    AppointmentType(
+                        tenant_id=tenant_id, name=str(tipo["name"]), duration_minutes=int(tipo["duration_minutes"])
+                    )
+                )
+
+
 async def paso_accion(ctx: Contexto, paso: dict[str, Any], registro: list[str]) -> None:
     """Acciones del contrato del core, sin conversación (preparan estados largos)."""
     accion = paso["accion"]
@@ -1003,6 +1027,10 @@ async def paso_accion(ctx: Contexto, paso: dict[str, Any], registro: list[str]) 
             vista = await cap.get(sub.id)
         ctx.variables["suscripcion"] = dict(vista or {})
         registro.append(f"    acción activar_suscripcion: {(vista or {}).get('estado')}")
+        return
+    if accion == "tipos_de_cita":
+        await _poner_tipos_de_cita(ctx.tenant_id, list(datos.get("tipos") or []))
+        registro.append(f"    acción tipos_de_cita: {len(datos.get('tipos') or [])} tipo(s)")
         return
     raise FallaJourney(f"acción desconocida: {accion!r}")
 
