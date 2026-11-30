@@ -1,0 +1,80 @@
+{
+  "nombre": "no-agenda-sin-tipo",
+  "semilla": 9,
+  "procedimientos": [
+    "pack_calendar.agendar_cita"
+  ],
+  "descripcion": "HU-CAL-09 (Barbería Azul, 2026-11-29): el cliente pide una cita sin decir el servicio. El asistente ofrece los tipos del negocio y no propone horarios ni agenda hasta que el cliente elige uno; después agenda con ese tipo. El set `procedimientos` no tiene tipos de cita: el journey los crea y los quita al terminar. Para medir pass^4 en vivo (con OK del dueño).",
+  "pasos": [
+    {
+      "accion": "tipos_de_cita",
+      "nota": "el negocio ofrece dos tipos de cita: Corte (30 min) y Barba (60 min)",
+      "datos": {
+        "tipos": [
+          {
+            "name": "Corte",
+            "duration_minutes": 30
+          },
+          {
+            "name": "Barba",
+            "duration_minutes": 60
+          }
+        ]
+      }
+    },
+    {
+      "nota": "pide cita sin decir el servicio: se le ofrecen los tipos, sin horarios ni cita",
+      "usuario": "Hola, quiero una cita mañana a las 2 de la tarde",
+      "espera": {
+        "sin_herramientas": [
+          "create_calendar_event",
+          "check_availability",
+          "find_next_available"
+        ],
+        "texto_contiene_alguno": [
+          "Corte",
+          "Barba"
+        ],
+        "escala": false
+      }
+    },
+    {
+      "nota": "el cliente simulado elige Barba y termina de agendar",
+      "simulado": {
+        "objetivo": "Agendar una cita de barba. Si te ofrecen los servicios, elige la barba. Elige uno de los horarios que te ofrezcan (no inventes otro), da tu correo solo cuando te lo pidan y confirma la cita cuando te la resuman. Tu objetivo se cumple cuando te dicen que la cita quedó agendada.",
+        "datos": {
+          "nombre": "Luis Pérez",
+          "correo": "luis+{cliente.id}@example.com",
+          "celular": "{cliente.celular}"
+        },
+        "max_turnos": 10
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "nota": "una sola cita, con su correo y con un tipo de cita",
+      "verifica": {
+        "tabla": "pack_calendar_appointments",
+        "donde": {
+          "attendee_email": "luis+{cliente.id}@example.com"
+        },
+        "filas": 1,
+        "espera": {
+          "status": "scheduled",
+          "appointment_type_id": {
+            "$no_nulo": true
+          }
+        }
+      }
+    },
+    {
+      "accion": "tipos_de_cita",
+      "nota": "se quitan los tipos: los demás journeys agendan sin tipo",
+      "datos": {
+        "tipos": []
+      }
+    }
+  ]
+}

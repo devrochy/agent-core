@@ -18638,6 +18638,93 @@
         }
       }
     },
+    "/api/v1/admin/connections/email_smtp/test": {
+      "post": {
+        "tags": [
+          "api",
+          "admin · conexiones"
+        ],
+        "summary": "Probar Conexion Smtp",
+        "description": "Prueba una conexión SMTP: conecta, autentica y envía un correo real al correo de quien prueba.\n\nNo guarda nada. Falla cerrado ante límites (por negocio y usuario, por host y por plataforma).",
+        "operationId": "probar_conexion_smtp_api_v1_admin_connections_email_smtp_test_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmtpTestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmtpTestResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "demasiadas_pruebas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmtpTestResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/connections/manual": {
       "post": {
         "tags": [
@@ -88481,6 +88568,109 @@
           "message"
         ],
         "title": "SkippedPageOut"
+      },
+      "SmtpTestRequest": {
+        "properties": {
+          "host": {
+            "type": "string",
+            "maxLength": 253,
+            "title": "Host",
+            "description": "Servidor SMTP público, p. ej. smtp.gmail.com."
+          },
+          "port": {
+            "type": "integer",
+            "title": "Port",
+            "description": "25, 465, 587 o 2525."
+          },
+          "security": {
+            "type": "string",
+            "enum": [
+              "ssl",
+              "starttls"
+            ],
+            "title": "Security"
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 254,
+            "title": "Username"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 512,
+            "format": "password",
+            "title": "Password",
+            "writeOnly": true
+          },
+          "from_address": {
+            "type": "string",
+            "maxLength": 254,
+            "title": "From Address",
+            "description": "Correo remitente."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "host",
+          "port",
+          "security",
+          "username",
+          "password",
+          "from_address"
+        ],
+        "title": "SmtpTestRequest",
+        "description": "Datos a probar (HU-CONN-30). No lleva destinatario ni `connection_id`: el correo de prueba va solo\nal de quien prueba y nunca se reutiliza una contraseña guardada."
+      },
+      "SmtpTestResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "codigo": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "auth_requiere_app_password",
+              "auth_invalida",
+              "host_no_resuelve",
+              "host_no_permitido",
+              "puerto_no_permitido",
+              "puerto_bloqueado",
+              "tls_fallo",
+              "remitente_rechazado",
+              "remitente_invalido",
+              "tiempo_agotado",
+              "demasiadas_pruebas",
+              "envio_fallo"
+            ],
+            "title": "Codigo"
+          },
+          "mensaje": {
+            "type": "string",
+            "title": "Mensaje"
+          },
+          "espera_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Espera S",
+            "description": "Segundos de espera sugeridos (demasiadas_pruebas)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "codigo",
+          "mensaje"
+        ],
+        "title": "SmtpTestResponse"
       },
       "SpecPayload": {
         "properties": {
