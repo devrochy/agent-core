@@ -31,7 +31,7 @@ from typing import Any
 
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from core.db.models import Customer
 from core.db.session import get_session
@@ -118,7 +118,9 @@ async def _resolver(slug: str, ip: str) -> uuid.UUID | None:
 
 async def _config_rate_limited(slug: str, ip: str) -> bool:
     slug_part = slug if _slug_valido(slug) else "_invalid"
-    bucket = rate_limit.Bucket(f"{_CONFIG_KEY_PREFIX}:{slug_part}:{ip}", _CONFIG_LIMIT, _RATE_WINDOW_S)
+    bucket = rate_limit.Bucket(
+        f"{_CONFIG_KEY_PREFIX}:{slug_part}:{ip}", _CONFIG_LIMIT, _RATE_WINDOW_S
+    )
     return await rate_limit.hit(
         bucket, guards=(_miss_bucket(ip),), known_key=_known_key(slug), name="lead_intake_config"
     )
@@ -200,7 +202,7 @@ async def intake_lead(
         return JSONResponse({"error": "invalid_json"}, status_code=400)
 
     nombre = _norm(body.get("nombre"))
-    email = _norm(body.get("email"))
+    email = _norm(body.get("email")).lower()  # misma identidad que el alta pública (ADR-0215 §4)
     phone = _norm(body.get("whatsapp"))
     negocio = _norm(body.get("negocio"))
     origen = _norm(body.get("origen"))
@@ -230,8 +232,8 @@ async def intake_lead(
         if turnstile_secret and not await _verify_turnstile(turnstile_token, turnstile_secret, ip):
             return JSONResponse({"error": "turnstile_failed"}, status_code=403)
 
-        external_id = email or phone      # identidad del Customer (canal web)
-        idem = f"intake:{external_id}"    # idempotencia del Lead
+        external_id = email or phone  # identidad del Customer (canal web)
+        idem = f"intake:{external_id}"  # idempotencia del Lead
 
         async with get_session() as session:
             customer = (
@@ -239,7 +241,7 @@ async def intake_lead(
                     select(Customer).where(
                         Customer.tenant_id == tenant_id,
                         Customer.channel == "web",
-                        Customer.external_id == external_id,
+                        func.lower(Customer.external_id) == external_id.lower(),
                         Customer.deleted_at.is_(None),
                     )
                 )
@@ -270,8 +272,10 @@ async def intake_lead(
                     source="import",
                 )
             else:
-                customer.name = nombre or customer.name
-                customer.contact_phone = phone or customer.contact_phone
+                # Solo se llenan los vacíos: el intake no verifica el correo, así que no puede pisar los datos de un
+                # cliente que ya existe (ADR-0215 §4, hallazgo de la auditoría multitenant).
+                customer.name = customer.name or nombre
+                customer.contact_phone = customer.contact_phone or phone or None
 
             # El lead es del core (ADR-0193): si el cliente ya tiene uno vivo, el formulario lo completa.
             await leads_core.registrar_desde_intake(

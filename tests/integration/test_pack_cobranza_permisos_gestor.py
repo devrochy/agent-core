@@ -31,7 +31,7 @@ TODOS = (
     "registrar_prestamo", "registrar_pago", "registrar_abono", "registrar_gasto",
     "registrar_no_pago", "anotar_notas_cartera", "actualizar_cliente", "eliminar_prestamo",
     "eliminar_pago", "eliminar_abono", "eliminar_gasto", "registrar_inyeccion",
-    "ver_cartera", "generar_reporte",
+    "ver_cartera", "generar_reporte", "actualizar_cartera", "editar_cuota", "eliminar_cuota",
 )  # fmt: skip
 
 _ESCENARIOS: dict[str, Escenario] = {}
@@ -494,3 +494,97 @@ async def test_la_matriz_es_por_negocio_para_el_mismo_gestor(app_client) -> None
     r = await app_client.post(f"{a.ruta}/visitas/pago", json=_pago(a), headers=a.h(token_a))
 
     assert r.status_code == 403, r.text
+
+
+# ------------------------------------------------------------------ rutas sin permiso propio (agent-core#705, punto 1)
+async def test_editar_cartera_y_configuracion_exigen_actualizar_cartera(app_client) -> None:
+    from pack_cobranza.models import Cartera
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    esc = await _escenario(app_client, "cfg")
+    await _fijar_permisos(esc, set(TODOS) - {"actualizar_cartera"})
+
+    r = await app_client.patch(f"{esc.ruta}", json={"nombre": "Renombrada"}, headers=esc.h())
+    assert r.status_code == 403, r.text
+    assert r.json()["permiso"] == "actualizar_cartera"
+    r = await app_client.patch(f"{esc.ruta}/configuracion", json={"numCuotas": 7}, headers=esc.h())
+    assert r.status_code == 403, r.text
+    assert r.json()["permiso"] == "actualizar_cartera"
+    async with tenant_scope(esc.tid):
+        async with get_session() as session:
+            c = await session.get(Cartera, esc.cartera_id)
+            assert c is not None and c.nombre != "Renombrada" and c.num_cuotas != 7
+
+    await _fijar_permisos(esc, {"actualizar_cartera"})
+    r = await app_client.patch(f"{esc.ruta}", json={"nombre": "Renombrada"}, headers=esc.h())
+    assert r.status_code == 200, r.text
+    r = await app_client.patch(f"{esc.ruta}/configuracion", json={"numCuotas": 7}, headers=esc.h())
+    assert r.status_code == 200, r.text
+
+
+async def test_crear_cliente_exige_actualizar_cliente(app_client) -> None:
+    from pack_cobranza.models import Cliente
+
+    esc = await _escenario(app_client, "cfg")
+    await _fijar_permisos(esc, set(TODOS) - {"actualizar_cliente"})
+    antes = await _contar(esc, Cliente, cartera_id=esc.cartera_id)
+
+    r = await app_client.post(f"{esc.ruta}/clientes", data={"nombre": "Nuevo Cliente"}, headers=esc.h())
+    assert r.status_code == 403, r.text
+    assert r.json()["permiso"] == "actualizar_cliente"
+    assert await _contar(esc, Cliente, cartera_id=esc.cartera_id) == antes
+
+    await _fijar_permisos(esc, {"actualizar_cliente"})
+    r = await app_client.post(f"{esc.ruta}/clientes", data={"nombre": "Nuevo Cliente"}, headers=esc.h())
+    assert r.status_code in (200, 201), r.text
+    assert await _contar(esc, Cliente, cartera_id=esc.cartera_id) == antes + 1
+
+
+async def test_editar_cuota_exige_su_permiso_antes_de_la_contrasena(app_client) -> None:
+    from pack_cobranza.models import Cuota
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    esc = await _escenario(app_client, "cfg")
+    cuota = esc.cuota_ids[0]
+    await _fijar_permisos(esc, set(TODOS) - {"editar_cuota"})
+
+    # con la contraseña correcta igual se niega: el permiso va antes que la contraseña
+    r = await app_client.patch(f"{esc.ruta}/cuotas/{cuota}", json={"valorEsperado": 1234, "password": PW}, headers=esc.h())
+    assert r.status_code == 403, r.text
+    assert r.json()["permiso"] == "editar_cuota"
+    async with tenant_scope(esc.tid):
+        async with get_session() as session:
+            c = await session.get(Cuota, cuota)
+            assert c is not None and float(c.valor_esperado) != 1234
+
+    await _fijar_permisos(esc, {"editar_cuota"})
+    r = await app_client.patch(f"{esc.ruta}/cuotas/{cuota}", json={"valorEsperado": 1234, "password": PW}, headers=esc.h())
+    assert r.status_code == 200, r.text
+
+
+async def test_eliminar_cuota_exige_su_permiso(app_client) -> None:
+    from pack_cobranza.models import Cuota
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    esc = await _escenario(app_client, "cfg")
+    cuota = esc.cuota_ids[1]
+    await _fijar_permisos(esc, set(TODOS) - {"eliminar_cuota"})
+
+    r = await app_client.request("DELETE", f"{esc.ruta}/cuotas/{cuota}", json={"password": PW}, headers=esc.h())
+    assert r.status_code == 403, r.text
+    assert r.json()["permiso"] == "eliminar_cuota"
+    async with tenant_scope(esc.tid):
+        async with get_session() as session:
+            c = await session.get(Cuota, cuota)
+            assert c is not None and c.deleted_at is None
+
+    await _fijar_permisos(esc, {"eliminar_cuota"})
+    r = await app_client.request("DELETE", f"{esc.ruta}/cuotas/{cuota}", json={"password": PW}, headers=esc.h())
+    assert r.status_code == 200, r.text
+

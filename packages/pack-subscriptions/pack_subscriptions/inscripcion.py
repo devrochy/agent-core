@@ -63,7 +63,7 @@ log = get_logger(__name__)
 
 PLUGIN_ID = "pack_subscriptions"
 METODOS_DE_PAGO = ("pago_en_linea", "transferencia")
-ORIGENES = ("agente", "panel")
+ORIGENES = ("agente", "panel", "landing")
 CANAL_TRANSFERENCIA = "transferencia"
 # Estados que cuentan como «el cliente ya tiene algo» al inscribir (los mismos del único parcial).
 _VIVOS = (PENDIENTE_PAGO, "trialing", "activa", "pausada", "vencida")
@@ -99,7 +99,7 @@ def validar_datos(
 ) -> tuple[dict[str, str], str | None]:
     """Datos del alta que el servidor guarda, y el documento (solo para la huella del antiabuso).
 
-    Desde el chat (`origen='agente'`): faltan campos → `faltan_datos`; un enlace en el nombre del
+    Desde el chat o la landing (`origen='agente'|'landing'`): faltan campos → `faltan_datos`; un enlace en el nombre del
     negocio → `dato_invalido` (va en correos y avisos: sirve para phishing); un `vertical` que no es un
     preset → `dato_invalido` con las opciones. Desde el panel (`origen='panel'`) no se exige nada: el
     operador completa lo que sabe y el alta pasa por revisión humana. El documento NO se guarda."""
@@ -112,7 +112,7 @@ def validar_datos(
         "vertical": str(crudos.get("vertical") or "").strip()[: _LIMITES_DATOS["vertical"]],
     }
     documento = _texto(crudos.get("documento"), 40) or None
-    if origen == "agente":
+    if origen != "panel":  # agente y landing exigen campos y validan; el operador del panel completa lo que sabe
         faltan = [c for c in campos_requeridos if not (documento if c == "documento" else datos.get(c))]
         if faltan:
             raise SubscriptionError(
@@ -555,7 +555,7 @@ async def _antiabuso(
 ):  # type: ignore[no-untyped-def]
     """Antiabuso del core (HU-SH-07, ADR-0125): términos, cupo por origen y un Free por persona. Solo
     desde el chat; el core decide y solo actúa si el negocio vende planes de la plataforma."""
-    if origen != "agente":
+    if origen not in ("agente", "landing"):
         return None
     from core.provisioning.antiabuso import (
         FreeNoDisponible,
@@ -574,6 +574,8 @@ async def _antiabuso(
         documento=documento,
         gratis=precio == 0,
         acepta_terminos=contexto.get("acepta_terminos"),
+        aceptacion_externa=contexto.get("aceptacion_externa") if origen == "landing" else None,
+        clave_cupo=contexto.get("clave_cupo") if origen == "landing" else None,
     )
     if preparado is None or isinstance(preparado, PedidoPreparado):
         return preparado
