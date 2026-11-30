@@ -189,6 +189,12 @@ def _google_skill(monkeypatch, tokens: list[Any]):  # type: ignore[no-untyped-de
     monkeypatch.setattr(skill, "_source", _source)
     monkeypatch.setattr(skill, "_tenant_config", _config)
     monkeypatch.setattr(skills, "get_access_token", _token)
+
+    # Bloqueos y citas locales (BD) se suman siempre; estos tests solo miran la llamada a Google.
+    async def _sin_locales(*_a, **_k):
+        return [], []
+
+    monkeypatch.setattr(skill, "_local_busy", _sin_locales)
     return skill
 
 
