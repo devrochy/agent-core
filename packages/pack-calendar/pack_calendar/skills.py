@@ -862,9 +862,11 @@ class CalendarSkill(BaseSkill):
                 "types": [_tipo_json(t) for t in tipos],
                 "faltan_datos": await sobre_faltan_datos({}, context.agent_id),
             }
-        duration = int(arguments.get("duration_minutes") or 0)
+        # Con un tipo, su duración manda (HU-CAL-09: dos citas no se pisan por un `duration_minutes`
+        # que el modelo reescribe); sin tipo, la que pida el modelo o la configurada.
+        duration = int(getattr(appt_type, "duration_minutes", 0) or 0)
         if duration <= 0:
-            duration = int(getattr(appt_type, "duration_minutes", 0) or 0) or config.event_duration_minutes
+            duration = int(arguments.get("duration_minutes") or 0) or config.event_duration_minutes
         end = start + timedelta(minutes=duration)
         title = str(arguments.get("title") or (getattr(appt_type, "name", "") or "Cita"))
 

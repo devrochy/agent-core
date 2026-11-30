@@ -336,6 +336,25 @@ async def test_con_tipos_activos_el_tipo_va_antes_del_horario_y_su_duracion_mand
     assert (tarea.slots["appointment_type_id"] or {}).get("value") == str(ids["Barba"])
     assert (tarea.slots["start_datetime"] or {}).get("value", "").startswith(f"{dia}T17:00:00")
 
+    # La cita se crea con la duración del tipo aunque el modelo pase otra, y sin un tipo válido no se crea.
+    from pack_calendar.models import Appointment
+
+    args = {"title": "Barba con Ana", "start_datetime": f"{dia}T17:00:00", "attendee_email": "ana@example.com",
+            "appointment_type_id": str(ids["Barba"]), "duration_minutes": 15}
+    guion = _Guion([
+        ("actualizar_tarea", {"slots": {"attendee_email": "ana@example.com"}}),
+        ("create_calendar_event", args),
+        "Te agendo la barba a las 5, ¿confirmas?",
+    ])
+    resultado = await _turno(conv, guion, monkeypatch, "mi correo es ana@example.com")
+    await _tocar_boton(conv, resultado)
+    guion = _Guion([("create_calendar_event", args), "Listo, quedó agendada."])
+    await _turno(conv, guion, monkeypatch, "Confirmar")
+    async with _scope(tid) as s:
+        cita = (await s.execute(select(Appointment).where(Appointment.tenant_id == tid))).scalars().one()
+    assert cita.appointment_type_id == ids["Barba"]
+    assert cita.end_at - cita.start_at == timedelta(minutes=60)
+
 
 async def test_con_un_tipo_dicho_de_entrada_no_se_vuelve_a_preguntar(packs_registrados, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     """«Quiero un corte mañana a las 2»: el tipo y la hora llegan juntos; el horario se valida con la
