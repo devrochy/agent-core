@@ -27,10 +27,12 @@ from pack_cobranza.models import (
     Abono,
     Cartera,
     CarteraApertura,
+    CarteraConfig,
     CarteraEstadisticasSnapshot,
     Cliente,
     Cuota,
     Gasto,
+    Gestor,
     Pago,
     Prestamo,
     ReporteDiario,
@@ -45,6 +47,7 @@ PACK_ID = "pack_cobranza"
 CRON_MORA = f"{PACK_ID}.marcar_mora"
 CRON_CIERRE = f"{PACK_ID}.cierre_diario"
 CRON_CARGOS = f"{PACK_ID}.generar_cargos_suscripcion"
+CRON_AVISOS = f"{PACK_ID}.avisos_de_cobro"
 
 
 async def _tenant_ids() -> list[uuid.UUID]:
@@ -260,3 +263,61 @@ async def generar_cargos_suscripcion() -> None:
                 resumen=f"{len(subs)} cargos generados",
             )
             log.info("cobranza_cargos_suscripcion", tenant_id=str(tenant_id), generadas=len(subs))
+
+
+async def _notificar_avisos(tenant_id: uuid.UUID, cartera: Cartera, avisos, admin_gestor: uuid.UUID | None, dias: int) -> int:
+    """Una notificación por aviso; el dedupe del centro de notificaciones evita repetirla si el cron corre dos veces."""
+    from core.notifications.service import notify_standalone
+    from core.notifications.spec import NotificationSpec
+    from pack_cobranza import avisos as _avisos
+
+    enviados = 0
+    for aviso in avisos:
+        titulo, cuerpo = _avisos.texto(aviso, dias)
+        nid = await notify_standalone(
+            tenant_id,
+            NotificationSpec(
+                event_key=f"cobranza.aviso_{aviso.tipo}",
+                category="cobros",
+                severity="warning" if aviso.tipo == _avisos.MORA else "info",
+                title=titulo,
+                body=f"{cartera.nombre}: {cuerpo}",
+                dedupe_key=aviso.clave,
+                section="pack_cobranza",
+                audience_admin_id=admin_gestor,
+                data={"type": f"cobranza.aviso_{aviso.tipo}", "carteraId": str(cartera.id), "cuotas": aviso.cuotas, "clientes": aviso.clientes},
+                target={"entity": "cobranza", "id": None, "section": "pack_cobranza"},
+            ),
+        )
+        enviados += 1 if nid is not None else 0
+    return enviados
+
+
+@register_cron("pack_cobranza", "20 * * * *")
+async def avisos_de_cobro() -> None:
+    """Avisos internos del ciclo de cobro según la configuración de cada cartera (HU-COB-10)."""
+    from pack_cobranza import avisos as _avisos
+
+    hoy = await hoy_del_negocio()
+    for tenant_id in await _tenant_ids():
+        async with tenant_scope(tenant_id):
+            if not await debe_correr(tenant_id, CRON_AVISOS):
+                continue
+            pendientes: list[tuple[Cartera, list, uuid.UUID | None, int]] = []
+            async with get_session() as session:
+                carteras = (await session.execute(select(Cartera).where(Cartera.tenant_id == tenant_id, Cartera.deleted_at.is_(None)))).scalars().all()
+                for cartera in carteras:
+                    cfg = (await session.execute(select(CarteraConfig).where(CarteraConfig.tenant_id == tenant_id, CarteraConfig.cartera_id == cartera.id))).scalar_one_or_none()
+                    avisos = await _avisos.avisos_de_cartera(session, tenant_id, cartera, cfg, hoy)
+                    if not avisos:
+                        continue
+                    admin_gestor = None
+                    if cartera.gestor_id is not None:
+                        gestor = await session.get(Gestor, cartera.gestor_id)
+                        admin_gestor = gestor.admin_id if gestor is not None else None
+                    pendientes.append((cartera, avisos, admin_gestor, int(cfg.dias_anticipacion_notificacion or 0)))
+            enviados = 0
+            for cartera, avisos, admin_gestor, dias in pendientes:
+                enviados += await _notificar_avisos(tenant_id, cartera, avisos, admin_gestor, dias)
+            await registrar(tenant_id, CRON_AVISOS, acciones=enviados, resumen=f"{enviados} avisos de cobro")
+            log.info("cobranza_avisos_de_cobro", tenant_id=str(tenant_id), avisos=enviados)
