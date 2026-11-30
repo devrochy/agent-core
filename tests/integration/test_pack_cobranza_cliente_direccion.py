@@ -161,3 +161,64 @@ async def test_ruta_sin_clientes_ubicados_no_es_error(app_client) -> None:
     assert plan["orden"] == []
     assert plan["sin_ubicar"] == [str(cliente_id)]
     assert plan["distancia_km"] == 0
+
+
+async def test_importar_con_direccion_ubica_hasta_el_limite_y_el_resto_queda_pendiente(
+    app_client, proveedor_falso, monkeypatch
+) -> None:
+    from pack_cobranza import importacion
+    from pack_cobranza.importacion import ClienteImportado, importar
+    from pack_cobranza.models import Cliente
+    from sqlalchemy import select
+
+    from core.db.session import get_session
+    from core.qa.contrato_importacion import ContextoDeImportacion
+    from core.shared.tenant import tenant_scope
+
+    monkeypatch.setattr(importacion, "LIMITE_GEOCODIFICAR_AL_IMPORTAR", 2)
+    slug = f"imp-dir-{uuid.uuid4().hex[:6]}"
+    tid = await _tenant(f"{slug}@test.local", slug)
+    filas = [
+        ClienteImportado(cartera="Cartera I", numero_documento=f"20000000{i}", nombre=f"Cli{i}", direccion=f"Calle {i} #1")
+        for i in range(4)
+    ] + [ClienteImportado(cartera="Cartera I", numero_documento="300000000", nombre="SinDir")]
+    res = await importar(tid, "clientes_y_prestamos", filas, ContextoDeImportacion(moneda="COP", zona_horaria="America/Bogota"), simular=False)
+    assert len(res.nuevas) == 5
+
+    async with tenant_scope(tid):
+        async with get_session() as s:
+            por_doc = {
+                c.numero_documento: c
+                for c in (await s.execute(select(Cliente).where(Cliente.tenant_id == tid))).scalars()
+            }
+    estados = [por_doc[f"20000000{i}"].geo_estado for i in range(4)]
+    assert estados.count("ubicado") == 2 and estados.count("pendiente") == 2
+    assert por_doc["300000000"].geo_estado == "sin_direccion"
+    assert len(proveedor_falso) == 2  # solo se llamó al proveedor por el límite
+
+
+async def test_geolocate_ubica_los_pendientes_de_la_cartera(app_client, proveedor_falso) -> None:
+    from pack_cobranza.models import Cartera, Cliente
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    slug = f"geoloc-{uuid.uuid4().hex[:6]}"
+    email = f"{slug}@test.local"
+    tid = await _tenant(email, slug)
+    h = await _headers(app_client, email, tid)
+    async with tenant_scope(tid):
+        async with get_session() as s:
+            cartera = Cartera(tenant_id=tid, nombre="Cartera G")
+            s.add(cartera)
+            await s.flush()
+            for i in range(3):
+                s.add(Cliente(tenant_id=tid, cartera_id=cartera.id, nombre=f"P{i}", direccion_negocio=f"Calle {i}", geo_estado="pendiente"))
+            await s.commit()
+            cartera_id = cartera.id
+    r = await app_client.post(f"{BASE}/portfolios/{cartera_id}/clients/geolocate", headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"ubicados": 3, "sin_ubicar": 0, "pendientes": 0}
+    # Una cartera de otro negocio no existe para este.
+    r = await app_client.post(f"{BASE}/portfolios/{uuid.uuid4()}/clients/geolocate", headers=h)
+    assert r.status_code == 404

@@ -51442,6 +51442,82 @@
           }
         }
       }
+    },
+    "/api/v1/pack/cobranza/portfolios/{cartera_id}/clients/geolocate": {
+      "post": {
+        "tags": [
+          "pack · cobranza"
+        ],
+        "summary": "Geolocate Clients",
+        "description": "Ubica en el mapa a los clientes de la cartera que quedaron `pendiente` (p. ej. tras importar).",
+        "operationId": "geolocate_clients_api_v1_pack_cobranza_portfolios__cartera_id__clients_geolocate_post",
+        "parameters": [
+          {
+            "name": "cartera_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Cartera Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeolocateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -93999,6 +94075,29 @@
           "fecha_hora"
         ],
         "title": "Payment"
+      },
+      "GeolocateOut": {
+        "properties": {
+          "ubicados": {
+            "type": "integer",
+            "title": "Ubicados"
+          },
+          "sin_ubicar": {
+            "type": "integer",
+            "title": "Sin Ubicar"
+          },
+          "pendientes": {
+            "type": "integer",
+            "title": "Pendientes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ubicados",
+          "sin_ubicar",
+          "pendientes"
+        ],
+        "title": "GeolocateOut"
       }
     }
   }

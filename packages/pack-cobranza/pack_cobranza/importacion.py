@@ -35,7 +35,9 @@ from core.qa.contrato_importacion import (
 )
 from core.shared.tenant import tenant_scope
 from pack_cobranza.models import Cartera, Cliente
+from pack_cobranza.ubicacion import geolocalizar_pendientes
 
+LIMITE_GEOCODIFICAR_AL_IMPORTAR = 40
 _CAMPOS_DE_PRESTAMO = ("valor", "num_cuotas", "interes_porcentaje", "fecha_desembolso")
 
 
@@ -49,6 +51,7 @@ class ClienteImportado(FilaDeImportacion):
     nombre: Annotated[str, Field(min_length=2, max_length=60)]
     apellido: Annotated[str, Field(max_length=60)] = ""
     negocio: Annotated[str, Field(max_length=80)] = ""
+    direccion: Annotated[str, Field(max_length=200)] = ""
     riesgo: Literal["blanco", "azul", "rojo"] = "blanco"
     valor: Decimal | None = None
     num_cuotas: int | None = None
@@ -62,7 +65,7 @@ class ClienteImportado(FilaDeImportacion):
     def _documento(cls, valor: Any) -> str:
         return "".join(c for c in str(valor or "") if c not in ". ,")
 
-    @field_validator("apellido", "negocio", mode="before")
+    @field_validator("apellido", "negocio", "direccion", mode="before")
     @classmethod
     def _sin_nulo(cls, valor: Any) -> str:
         return _texto_o_vacio(valor)
@@ -163,6 +166,10 @@ def plantillas() -> list[PlantillaDeImportacion]:
                 ColumnaDeImportacion("nombre", "Nombre del cliente.", obligatoria=True),
                 ColumnaDeImportacion("apellido", "Apellido (opcional)."),
                 ColumnaDeImportacion("negocio", "Negocio del cliente (opcional)."),
+                ColumnaDeImportacion(
+                    "direccion",
+                    "Dirección del negocio con barrio y ciudad (opcional): se ubica en el mapa para armar la ruta.",
+                ),
                 ColumnaDeImportacion("riesgo", "blanco, azul o rojo (opcional, blanco si se omite)."),
                 ColumnaDeImportacion("valor", "Valor prestado. Déjalo vacío si el cliente no tiene préstamo."),
                 ColumnaDeImportacion("num_cuotas", "Número de cuotas, de 1 a 60."),
@@ -178,6 +185,7 @@ def plantillas() -> list[PlantillaDeImportacion]:
                     "nombre": "Juana",
                     "apellido": "Pérez",
                     "negocio": "Tienda La Esquina",
+                    "direccion": "Cra 7 #10-20, Chapinero, Bogotá",
                     "riesgo": "rojo",
                     "valor": "500000",
                     "num_cuotas": "20",
@@ -253,6 +261,7 @@ def _a_seed(nuevas: list[ClienteImportado], carteras_vivas: dict[str, tuple[uuid
                 "apellido": c.apellido,
                 "numero_documento": c.numero_documento,
                 "negocio": c.negocio,
+                "direccion_negocio": c.direccion or None,
                 "color_riesgo": c.riesgo,
             }
             if c.tiene_prestamo and c.fecha_desembolso is not None:
@@ -295,4 +304,8 @@ async def importar(
         creados: list[tuple[str, uuid.UUID]] = []
         await sembrar_cartera(tenant_id, _a_seed(nuevas, carteras, contexto.moneda), creados=creados)
         resultado.creados = [RegistroSembrado(kind=k, ref=r) for k, r in creados]
+        # Se ubican los primeros; el resto queda `pendiente` y se ubica al pedirlo (tope por la cuota diaria).
+        await geolocalizar_pendientes(
+            tenant_id, cliente_ids=[r for k, r in creados if k == "cliente"], limite=LIMITE_GEOCODIFICAR_AL_IMPORTAR
+        )
     return resultado

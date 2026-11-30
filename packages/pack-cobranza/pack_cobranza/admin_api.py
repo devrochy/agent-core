@@ -43,7 +43,7 @@ from core.shared.audit import record_audit
 from pack_cobranza.acceso import adoptar_legado
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
 from pack_cobranza.permisos import GESTOR_PERMISOS
-from pack_cobranza.ubicacion import geolocalizar_cliente, limpiar_direccion
+from pack_cobranza.ubicacion import geolocalizar_cliente, geolocalizar_pendientes, limpiar_direccion
 
 # Registra los providers de búsqueda global del pack (ADR-0096).
 from . import search as _search  # noqa: F401
@@ -1938,6 +1938,25 @@ async def create_client(
         await enlazar_cliente(session, cliente)
         _audit(session, tid, "cliente", cliente.id, "crear", despues={"nombre": values["nombre"]})
         return _as_client(cliente, await _cartera_nombre(session, cliente.cartera_id, tid))
+
+
+class GeolocateOut(BaseModel):
+    ubicados: int
+    sin_ubicar: int
+    pendientes: int
+
+
+@router.post("/portfolios/{cartera_id}/clients/geolocate", response_model=GeolocateOut)
+async def geolocate_clients(
+    cartera_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require("pack_cobranza:clientes", write=True))],
+) -> GeolocateOut:
+    """Ubica en el mapa a los clientes de la cartera que quedaron `pendiente` (p. ej. tras importar)."""
+    tid = principal.tenant_id
+    async with get_session() as session:
+        if await _get_active(session, Cartera, cartera_id, tid) is None:
+            raise ApiError.not_found("Cartera no encontrada.")
+    return GeolocateOut(**await geolocalizar_pendientes(tid, cartera_id=cartera_id, limite=40))
 
 
 @router.put("/clients/{client_id}", response_model=ClientRow)

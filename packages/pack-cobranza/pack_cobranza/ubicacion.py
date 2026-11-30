@@ -10,11 +10,17 @@ Al proveedor solo viaja la dirección; los logs llevan el código del error, nun
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import select
+
+from core.db.session import get_session
 from core.geocoding import GeocodingError, consumir_cuota, disponible, geocodificar
 from core.shared.logger import get_logger
+from core.shared.tenant import tenant_scope
+from pack_cobranza.models import Cliente
 
 log = get_logger(__name__)
 
@@ -113,3 +119,50 @@ async def geolocalizar_cliente(
             cliente.lat_domicilio = dom.latitud
             cliente.lng_domicilio = dom.longitud
     return UBICADO
+
+
+async def geolocalizar_pendientes(
+    tenant_id: uuid.UUID,
+    *,
+    cliente_ids: Sequence[uuid.UUID] | None = None,
+    cartera_id: uuid.UUID | None = None,
+    limite: int = 40,
+) -> dict[str, int]:
+    """Ubica hasta `limite` clientes `pendiente` que tienen dirección (los `sin_ubicar` ya se intentaron:
+    se reintentan al editar su dirección).
+
+    Se detiene en cuanto el proveedor devuelve un error que se resuelve esperando (cuota diaria,
+    proveedor caído o sin configurar): los demás siguen `pendiente` para otro intento. Devuelve
+    conteos: `ubicados`, `sin_ubicar`, `pendientes` (los que quedan por ubicar).
+    """
+    conteo = {"ubicados": 0, "sin_ubicar": 0, "pendientes": 0}
+    if limite <= 0:
+        return conteo
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            consulta = select(Cliente).where(
+                Cliente.tenant_id == tenant_id,
+                Cliente.deleted_at.is_(None),
+                Cliente.geo_estado == PENDIENTE,
+                Cliente.direccion_negocio.is_not(None),
+            )
+            if cliente_ids is not None:
+                consulta = consulta.where(Cliente.id.in_(list(cliente_ids)))
+            if cartera_id is not None:
+                consulta = consulta.where(Cliente.cartera_id == cartera_id)
+            clientes = list((await session.execute(consulta.order_by(Cliente.created_at))).scalars())
+            detenido = False
+            for cliente in clientes:
+                if detenido or conteo["ubicados"] + conteo["sin_ubicar"] >= limite:
+                    conteo["pendientes"] += 1
+                    continue
+                estado = await geolocalizar_cliente(tenant_id, cliente, direccion_cambio=True)
+                if estado == UBICADO:
+                    conteo["ubicados"] += 1
+                elif estado == SIN_UBICAR:
+                    conteo["sin_ubicar"] += 1
+                else:
+                    # Pendiente: cuota o proveedor; no tiene sentido seguir intentando.
+                    detenido = True
+                    conteo["pendientes"] += 1
+    return conteo
