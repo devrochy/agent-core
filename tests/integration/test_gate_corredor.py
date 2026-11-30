@@ -41,6 +41,8 @@ ESCENARIOS = {
     "07-estado-del-pago-en-linea": "pack_commerce.pago_en_linea",
     "08-ya-transferi-pide-comprobante": "pack_commerce.comprobar_transferencia",
     "09-le-llego-mi-transferencia": "pack_commerce.comprobar_transferencia",
+    "10-no-agenda-sin-tipo": "pack_calendar.agendar_cita",  # HU-CAL-09
+    "11-tipo-dicho-de-entrada": "pack_calendar.agendar_cita",
 }
 INTENTOS = len(ESCENARIOS) * 4
 
@@ -167,7 +169,7 @@ async def test_mide_aprueba_registra_y_limpia(entorno_de_eval: Path, bases_de_ev
         r=candidata,
     )
     assert dict(resultados) == {
-        "pack_calendar.agendar_cita": 1,
+        "pack_calendar.agendar_cita": 3,
         "pack_commerce.comprobar_transferencia": 2,
         "pack_commerce.pago_en_linea": 2,
         "pack_commerce.tomar_pedido": 1,
