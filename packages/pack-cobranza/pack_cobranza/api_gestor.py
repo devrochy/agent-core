@@ -76,6 +76,7 @@ from pack_cobranza.models import (
     Visita,
 )
 from pack_cobranza.permisos import GESTOR_PERMISOS
+from pack_cobranza.ubicacion import geolocalizar_cliente, limpiar_direccion
 
 log = get_logger(__name__)
 
@@ -1124,6 +1125,7 @@ def _cliente_gestor(c: Cliente, num_prestamos: int, dias_mora: int, foto: str | 
         "id": str(c.id), "carteraId": str(c.cartera_id), "nombre": c.nombre, "apellido": c.apellido or "",
         "negocio": c.negocio, "telefonoWhatsapp": c.telefono_whatsapp or "",
         "latitud": c.lat, "longitud": c.lng, "latitudDomicilio": c.lat_domicilio, "longitudDomicilio": c.lng_domicilio,
+        "direccionNegocio": c.direccion_negocio, "direccionDomicilio": c.direccion_domicilio, "geoEstado": c.geo_estado,
         "topeMaximoDeuda": _f(c.tope_maximo_deuda) if c.tope_maximo_deuda is not None else None,
         "estatus": c.estatus, "colorRiesgo": c.color_riesgo, "fotoUrl": foto,
         "tipoDocumento": c.tipo_documento, "numeroDocumento": c.numero_documento,
@@ -1200,6 +1202,7 @@ async def tarjeta(cartera_id: str, cliente_id: str, authorization: str | None = 
         "documentoReversoUrl": await _foto(session, tenant_id, c.id, "documento_reverso"),
         "tipoDocumento": c.tipo_documento, "numeroDocumento": c.numero_documento, "latitud": c.lat, "longitud": c.lng,
         "latitudDomicilio": c.lat_domicilio, "longitudDomicilio": c.lng_domicilio, "tipoPago": None,
+        "direccionNegocio": c.direccion_negocio, "direccionDomicilio": c.direccion_domicilio, "geoEstado": c.geo_estado,
         "saldoPendiente": saldo, "diasMora": mora,
     })
 
@@ -1605,7 +1608,9 @@ async def generar_trayecto(cartera_id: str, authorization: str | None = Header(d
             puntos = [{"id": str(c.id), "lat": c.lat, "lng": c.lng} for c in clientes if c.lat is not None and c.lng is not None]
             orden, km = _ordenar_trayecto(puntos, None)
             if not orden:
-                return JSONResponse({"error": "sin clientes con ubicación"}, status_code=400)
+                # Sin ubicación no es un error: plan vacío y la lista de clientes por ubicar.
+                sin_ubicar = [str(c.id) for c in clientes if c.lat is None or c.lng is None]
+                return JSONResponse({"carteraId": str(cid), "fecha": _d(date.today()), "ordenClientes": [], "waypoints": [], "distanciaEstimadaKm": 0.0, "tiempoEstimadoMin": 0, "tipo": "planificada", "sinUbicar": sin_ubicar}, status_code=201)
             tiempo = int(km / 20 * 60) + len(orden) * 5
             log = CarteraOptimizadaLog(tenant_id=tenant_id, cartera_id=cid, fecha=date.today(), orden_clientes=orden, distancia_estimada_km=Decimal(str(round(km, 2))), tiempo_estimado_min=tiempo, tipo="planificada")
             session.add(log)
@@ -1659,9 +1664,16 @@ async def editar_cliente(cartera_id: str, cliente_id: str, request: Request, aut
             c = await _cliente_o_404(session, tenant_id, cid, clid)
             if c is None:
                 return JSONResponse({"error": "cliente no encontrado"}, status_code=404)
+            coords_manuales = False
             for key, col in (("latitud", "lat"), ("longitud", "lng"), ("latitudDomicilio", "lat_domicilio"), ("longitudDomicilio", "lng_domicilio")):
                 if key in body:
                     setattr(c, col, body.get(key))
+                    coords_manuales = coords_manuales or col in ("lat", "lng")
+            direccion_anterior = c.direccion_negocio
+            for key, col in (("direccionNegocio", "direccion_negocio"), ("direccionDomicilio", "direccion_domicilio")):
+                if key in body:
+                    setattr(c, col, limpiar_direccion(body.get(key)))
+            await geolocalizar_cliente(tenant_id, c, direccion_cambio=c.direccion_negocio != direccion_anterior, coordenadas_manuales=coords_manuales)
             data = await _cliente_publico(session, tenant_id, c)
     return JSONResponse(data)
 
@@ -1691,7 +1703,9 @@ async def crear_cliente(cartera_id: str, request: Request, authorization: str | 
                 tipo_documento=str(form.get("tipoDocumento") or "").strip() or None, numero_documento=str(form.get("numeroDocumento") or "").strip() or None,
                 lat=_num(form.get("latitud")), lng=_num(form.get("longitud")), lat_domicilio=_num(form.get("latitudDomicilio")), lng_domicilio=_num(form.get("longitudDomicilio")),
                 tope_maximo_deuda=Decimal(str(tope)) if tope is not None else None,
+                direccion_negocio=limpiar_direccion(form.get("direccionNegocio")), direccion_domicilio=limpiar_direccion(form.get("direccionDomicilio")),
             )
+            await geolocalizar_cliente(tenant_id, c, direccion_cambio=True, coordenadas_manuales=c.lat is not None and c.lng is not None)
             session.add(c)
             await session.flush()
             await enlazar_cliente(session, c)

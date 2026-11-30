@@ -330,6 +330,14 @@ class Cliente(TenantMixin, Base):
     lng: Mapped[float | None] = mapped_column(Float, default=None)
     lat_domicilio: Mapped[float | None] = mapped_column(Float, default=None)
     lng_domicilio: Mapped[float | None] = mapped_column(Float, default=None)
+    # Dirección en texto y estado de la geocodificación (HU-COB-01, SPEC-56).
+    direccion_negocio: Mapped[str | None] = mapped_column(Text, default=None)
+    direccion_domicilio: Mapped[str | None] = mapped_column(Text, default=None)
+    geo_estado: Mapped[str] = mapped_column(Text, default="sin_direccion")
+    geo_motivo: Mapped[str | None] = mapped_column(Text, default=None)
+    geo_precision: Mapped[str | None] = mapped_column(Text, default=None)
+    geo_proveedor: Mapped[str | None] = mapped_column(Text, default=None)
+    geo_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     tope_maximo_deuda: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
     color_riesgo: Mapped[str] = mapped_column(Text, default="blanco")  # blanco|azul|rojo
     estatus: Mapped[str] = mapped_column(Text, default="activo")
