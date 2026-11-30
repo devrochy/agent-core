@@ -664,6 +664,7 @@ async def test_agenda_captura_el_lead_del_prospecto_y_agenda_la_demo(_ruteo: Non
         ("crear_lead", {"name": "Ana", "interest": "demo para la tienda Flores Ana"}),
         ("crear_pedido", {}),  # fuera de lo que declara Agenda: el runtime la rechaza
         ("iniciar_procedimiento", {"procedure_id": CITA}),
+        ("list_appointment_types", {}),  # HU-CAL-09: la etapa de tipo sale tras consultar la lista (sin tipos, sola)
         ("actualizar_tarea", {"slots": {"start_datetime": f"{dia}T10:00:00"}}),
         "Perfecto, Ana. ¿A qué correo te envío la confirmación?",
     ], PRESENTACION)

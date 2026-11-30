@@ -1,0 +1,64 @@
+{
+  "nombre": "tipo-dicho-de-entrada",
+  "semilla": 11,
+  "procedimientos": [
+    "pack_calendar.agendar_cita"
+  ],
+  "descripcion": "HU-CAL-09: el cliente dice el servicio de entrada («quiero un corte»). El asistente no vuelve a preguntar el tipo, valida el horario con la duración del corte y agenda con el tipo Corte. El set `procedimientos` no tiene tipos de cita: el journey los crea y los quita al terminar. Para medir pass^4 en vivo (con OK del dueño).",
+  "pasos": [
+    {
+      "accion": "tipos_de_cita",
+      "nota": "el negocio ofrece dos tipos de cita: Corte (30 min) y Barba (60 min)",
+      "datos": {
+        "tipos": [
+          {
+            "name": "Corte",
+            "duration_minutes": 30
+          },
+          {
+            "name": "Barba",
+            "duration_minutes": 60
+          }
+        ]
+      }
+    },
+    {
+      "nota": "el cliente simulado pide un corte desde el primer mensaje",
+      "simulado": {
+        "objetivo": "Agendar un corte de pelo. Dilo desde el primer mensaje («quiero un corte para la próxima semana»). Elige uno de los horarios que te ofrezcan (no inventes otro), da tu correo solo cuando te lo pidan y confirma la cita cuando te la resuman. Si te preguntan qué servicio, responde que un corte. Tu objetivo se cumple cuando te dicen que la cita quedó agendada.",
+        "datos": {
+          "nombre": "Mateo Rojas",
+          "correo": "mateo+{cliente.id}@example.com",
+          "celular": "{cliente.celular}"
+        },
+        "max_turnos": 10
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "nota": "una sola cita, de 30 minutos y con tipo",
+      "verifica": {
+        "tabla": "pack_calendar_appointments",
+        "donde": {
+          "attendee_email": "mateo+{cliente.id}@example.com"
+        },
+        "filas": 1,
+        "espera": {
+          "status": "scheduled",
+          "appointment_type_id": {
+            "$no_nulo": true
+          }
+        }
+      }
+    },
+    {
+      "accion": "tipos_de_cita",
+      "nota": "se quitan los tipos: los demás journeys agendan sin tipo",
+      "datos": {
+        "tipos": []
+      }
+    }
+  ]
+}
