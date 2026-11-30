@@ -39,7 +39,7 @@ from core.db.models import (
 )
 from core.db.session import get_owned, get_session
 from core.shared.audit import record_audit
-from pack_cobranza import rutas
+from pack_cobranza import movimientos, rutas
 from pack_cobranza.acceso import adoptar_legado
 from pack_cobranza.checkin import radio_valido
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
@@ -2305,6 +2305,8 @@ async def register_loan_payment(
         if payload.cuota_id and (cuota is None or cuota.prestamo_id != prestamo.id):
             raise ApiError.bad_request("La cuota no pertenece a este préstamo.", "invalid_installment")
         valor = Decimal(str(payload.valor))
+        if movimientos.excede_saldo(prestamo, valor):
+            raise ApiError.bad_request("El pago es mayor al saldo del préstamo.", "exceeds_balance")
         session.add(
             Pago(
                 tenant_id=tid,
@@ -2319,6 +2321,7 @@ async def register_loan_payment(
         if cuota is not None:
             cuota.estatus = "pagada"
         prestamo.saldo = (prestamo.saldo or Decimal(0)) - valor
+        await movimientos.sincronizar_estatus(session, prestamo)
         caja = await _caja_de(session, tid, prestamo.cartera_id)
         caja.saldo_actual = (caja.saldo_actual or Decimal(0)) + valor
         _audit(
@@ -2356,6 +2359,8 @@ async def register_loan_credit(
         if prestamo is None:
             raise ApiError.not_found("Préstamo no encontrado.")
         valor = Decimal(str(payload.valor))
+        if movimientos.excede_saldo(prestamo, valor):
+            raise ApiError.bad_request("El abono es mayor al saldo del préstamo.", "exceeds_balance")
         session.add(
             Abono(
                 tenant_id=tid,
@@ -2367,6 +2372,7 @@ async def register_loan_credit(
             )
         )
         prestamo.saldo = (prestamo.saldo or Decimal(0)) - valor
+        await movimientos.sincronizar_estatus(session, prestamo)
         caja = await _caja_de(session, tid, prestamo.cartera_id)
         caja.saldo_actual = (caja.saldo_actual or Decimal(0)) + valor
         _audit(
@@ -2409,6 +2415,9 @@ async def update_installment(
             "vence": cuota.fecha_vencimiento.isoformat(),
             "estatus": cuota.estatus,
         }
+        await movimientos.ajustar_saldo_por_cuota(
+            session, cuota, valor=Decimal(str(payload.valor)), estatus=estatus
+        )
         cuota.valor_esperado = Decimal(str(payload.valor))
         cuota.fecha_vencimiento = payload.vence
         cuota.estatus = estatus
@@ -2440,6 +2449,7 @@ async def delete_installment(
         cuota = await _get_active(session, Cuota, installment_id, tid)
         if cuota is None:
             raise ApiError.not_found("Cuota no encontrada.")
+        await movimientos.ajustar_saldo_por_cuota(session, cuota, eliminar=True)
         cuota.deleted_at = datetime.now(UTC)
         _audit(
             session,
@@ -2463,6 +2473,7 @@ async def delete_credit(
         if abono is None:
             raise ApiError.not_found("Abono no encontrado.")
         abono.deleted_at = datetime.now(UTC)
+        await movimientos.revertir_movimiento(session, tid, abono)
         _audit(
             session,
             tid,

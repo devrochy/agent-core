@@ -36,7 +36,7 @@ from core.db.models import AccountDevice, Admin, Tenant, TenantUser
 from core.db.session import get_owned, get_session
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
-from pack_cobranza import acceso, checkin, rutas
+from pack_cobranza import acceso, checkin, movimientos, rutas
 from pack_cobranza.auth import (
     acceso_de_campo,
     actor_del_token,
@@ -1803,6 +1803,7 @@ async def _aplicar_visita(session, tenant_id: uuid.UUID, cid: uuid.UUID, data: d
             if cuota is not None and cuota_id:
                 cuota.estatus = "pagada"
         p.saldo = p.saldo - valor
+        await movimientos.sincronizar_estatus(session, p)
         caja = await _caja(session, tenant_id, p.cartera_id)
         caja.saldo_actual = caja.saldo_actual + valor
         await session.flush()
@@ -1847,6 +1848,8 @@ async def visita_pago(cartera_id: str, request: Request, authorization: str | No
             if p is None or p.cartera_id != cid or p.cliente_id != clid:
                 return JSONResponse({"error": "préstamo no encontrado"}, status_code=404)
             try:
+                if str(body.get("resultado") or "no_pago") == "pago" and movimientos.excede_saldo(p, Decimal(str(body.get("valor") or 0))):
+                    return JSONResponse({"error": "el pago es mayor al saldo del préstamo", "code": "exceeds_balance"}, status_code=400)
                 visita = await _aplicar_visita(session, tenant_id, cid, body)
             except ValueError:
                 return JSONResponse({"error": "datos inválidos"}, status_code=400)
@@ -1998,6 +2001,7 @@ async def editar_cuota(cartera_id: str, cuota_id: str, request: Request, authori
             cuota, _ = encontrada
             antes = {"valor": _f(cuota.valor_esperado)}
             if body.get("valorEsperado") is not None:
+                await movimientos.ajustar_saldo_por_cuota(session, cuota, valor=Decimal(str(body["valorEsperado"])))
                 cuota.valor_esperado = Decimal(str(body["valorEsperado"]))
             _auditar(session, tenant_id, "cuota", cuota.id, "editar", antes=antes, despues={"valor": _f(cuota.valor_esperado)}, motivo=body.get("motivo"))
             await session.flush()
@@ -2026,6 +2030,7 @@ async def eliminar_cuota(cartera_id: str, cuota_id: str, request: Request, autho
             if encontrada is None:
                 return JSONResponse({"error": "cuota no encontrada"}, status_code=404)
             cuota, _ = encontrada
+            await movimientos.ajustar_saldo_por_cuota(session, cuota, eliminar=True)
             cuota.deleted_at = datetime.now(UTC)
             _auditar(session, tenant_id, "cuota", cuota.id, "eliminar", antes={"valor": _f(cuota.valor_esperado)}, motivo=body.get("motivo"))
     return JSONResponse({"id": str(quid)})
@@ -2054,6 +2059,7 @@ async def _eliminar_movimiento(request: Request, authorization: str | None, cart
             if obj is None or cliente is None or cliente.cartera_id != cid:
                 return JSONResponse({"error": "no encontrado"}, status_code=404)  # también el de otra cartera (agent-core#701)
             obj.deleted_at = datetime.now(UTC)
+            await movimientos.revertir_movimiento(session, tenant_id, obj)
             _auditar(session, tenant_id, entidad, obj.id, "eliminar", antes={"valor": _f(obj.valor)}, motivo=body.get("motivo"))
     return JSONResponse({"id": str(rid)})
 
