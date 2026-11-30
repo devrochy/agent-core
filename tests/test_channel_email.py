@@ -89,7 +89,7 @@ def test_send_sync_seguridad_explicita_y_conexiones_viejas(monkeypatch):
     _send_sync({**_CRED, "port": "465"}, "c@ejemplo.com", "A", "B")  # vieja: el 465 implica ssl
     assert calls["security"] == "ssl"
     _send_sync({**_CRED, "use_tls": "false"}, "c@ejemplo.com", "A", "B")  # vieja sin cifrado: sigue enviando
-    assert calls["security"] == "sin_cifrado"
+    assert calls["security"] == "none"
 
 
 def test_send_sync_rechaza_un_host_guardado_que_apunta_a_la_red_interna(monkeypatch):

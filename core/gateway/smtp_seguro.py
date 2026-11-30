@@ -181,12 +181,12 @@ def abrir_cliente(
 ) -> smtplib.SMTP:
     """Abre y asegura la conexión: `ssl` (TLS desde el inicio) o `starttls` (se exige, sin degradar).
 
-    `sin_cifrado` existe solo para que las conexiones viejas guardadas con `use_tls` apagado sigan
+    `none` existe solo para que las conexiones viejas guardadas con `use_tls` apagado sigan
     enviando (ADR-0215 §2): ninguna entrada nueva puede pedirlo."""
     if security == "ssl":
         return SmtpSslIpFija(destino, timeout=timeout, al_abrir=al_abrir)
     cliente = SmtpIpFija(destino, timeout=timeout, al_abrir=al_abrir)
-    if security == "sin_cifrado":
+    if security == "none":
         return cliente
     try:
         cliente.starttls(context=contexto_tls())

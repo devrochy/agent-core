@@ -17,6 +17,7 @@ from email.utils import getaddresses, make_msgid
 from typing import Any
 
 from core.gateway.channels.base import OutboundAdapter
+from core.gateway.email_providers import seguridad_efectiva
 from core.gateway.smtp_seguro import EHLO_NOMBRE, DestinoNoPermitido, abrir_cliente, validar_destino
 from core.shared.logger import get_logger
 
@@ -85,7 +86,7 @@ def _send_sync(
     username = str(credentials.get("username", "") or "")
     password = str(credentials.get("password", "") or "")
     from_address = str(credentials.get("from_address", "") or "") or username
-    use_tls = _truthy(credentials.get("use_tls", "true"))
+    security = seguridad_efectiva(credentials)
     if not host or not from_address:
         raise ValueError("Conexión de correo incompleta (falta host o remitente)")
 
@@ -104,10 +105,6 @@ def _send_sync(
         destino = validar_destino(host, port)
     except DestinoNoPermitido as exc:
         raise ValueError(f"Destino de correo no permitido ({exc.codigo})") from None
-    security = str(credentials.get("security", "") or "")
-    if security not in ("ssl", "starttls"):
-        # Conexiones viejas sin `security`: el 465 es SSL y el resto sigue `use_tls`.
-        security = "ssl" if port == 465 else "starttls" if use_tls else "sin_cifrado"
     smtp = abrir_cliente(destino, security, timeout=30)
     try:
         if username:

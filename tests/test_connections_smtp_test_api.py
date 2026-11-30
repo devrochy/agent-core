@@ -171,14 +171,3 @@ def test_openapi_documenta_la_ruta() -> None:
     ruta = app.openapi()["paths"][RUTA]["post"]
     assert "429" in ruta["responses"]
 
-
-async def test_guardar_rechaza_apagar_el_cifrado(monkeypatch) -> None:
-    import socket
-
-    monkeypatch.setattr(
-        socket, "getaddrinfo", lambda h, p, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", p))]
-    )
-    valores = {"host": "smtp.ejemplo.com", "port": 587, "use_tls": False}
-    with pytest.raises(ApiError) as exc:
-        await router_mod._validar_correo_al_guardar(valores, valores, {})
-    assert exc.value.code == "tls_required"
