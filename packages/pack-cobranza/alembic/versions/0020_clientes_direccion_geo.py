@@ -11,6 +11,8 @@ Create Date: 2026-11-29
 """
 from __future__ import annotations
 
+import sqlalchemy as sa
+
 from alembic import op
 
 revision = "pack_cobranza_0020"
@@ -19,6 +21,7 @@ branch_labels = None
 depends_on = None
 
 TABLA = "pack_cobranza_clientes"
+_PUEDE_SALTAR_RLS = "select rolsuper or rolbypassrls from pg_roles where rolname = current_user"
 
 
 def upgrade() -> None:
@@ -39,6 +42,9 @@ def upgrade() -> None:
         f"ALTER TABLE {TABLA} ADD CONSTRAINT ck_pack_cobranza_clientes_geo_estado "
         "CHECK (geo_estado IN ('sin_direccion','pendiente','ubicado','sin_ubicar','manual'))"
     )
+    # La tabla tiene RLS forzada: sin BYPASSRLS el UPDATE tocaría 0 filas en silencio.
+    if not op.get_bind().execute(sa.text(_PUEDE_SALTAR_RLS)).scalar():
+        raise RuntimeError("0020: el rol de migraciones no puede saltar la RLS de clientes; usa el dueño.")
     op.execute(
         f"UPDATE {TABLA} SET geo_estado = 'manual', geo_proveedor = 'manual' "
         "WHERE lat IS NOT NULL AND lng IS NOT NULL AND geo_estado = 'sin_direccion'"

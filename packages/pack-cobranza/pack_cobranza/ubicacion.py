@@ -71,6 +71,12 @@ async def geolocalizar_cliente(
         elif cliente.geo_estado in (None, SIN_DIRECCION):
             cliente.geo_estado = MANUAL
             cliente.geo_proveedor = MANUAL
+        elif cliente.geo_estado == UBICADO and direccion_cambio:
+            # Se borró la dirección que originó las coordenadas: no quedan coordenadas viejas.
+            cliente.lat = cliente.lng = None
+            cliente.lat_domicilio = cliente.lng_domicilio = None
+            cliente.geo_estado = SIN_DIRECCION
+            cliente.geo_precision = cliente.geo_proveedor = cliente.geo_en = None
         return cliente.geo_estado
 
     if not direccion_cambio and cliente.geo_estado in (UBICADO, MANUAL):

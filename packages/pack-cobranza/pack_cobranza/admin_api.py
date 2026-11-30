@@ -1877,10 +1877,11 @@ async def _client_values(session: Any, payload: ClientIn, *, tid: uuid.UUID) -> 
     return values
 
 
-async def _cartera_nombre(session: Any, cartera_id: uuid.UUID) -> str:
-    cartera = (
-        await session.execute(select(Cartera).where(Cartera.id == cartera_id))
-    ).scalar_one_or_none()
+async def _cartera_nombre(session: Any, cartera_id: uuid.UUID, tid: uuid.UUID | None = None) -> str:
+    consulta = select(Cartera).where(Cartera.id == cartera_id)
+    if tid is not None:
+        consulta = consulta.where(Cartera.tenant_id == tid)
+    cartera = (await session.execute(consulta)).scalar_one_or_none()
     return cartera.nombre if cartera else "—"
 
 
@@ -1936,7 +1937,7 @@ async def create_client(
         await session.flush()
         await enlazar_cliente(session, cliente)
         _audit(session, tid, "cliente", cliente.id, "crear", despues={"nombre": values["nombre"]})
-        return _as_client(cliente, await _cartera_nombre(session, cliente.cartera_id))
+        return _as_client(cliente, await _cartera_nombre(session, cliente.cartera_id, tid))
 
 
 @router.put("/clients/{client_id}", response_model=ClientRow)
@@ -1958,7 +1959,7 @@ async def update_client(
             tid, cliente, direccion_cambio=cliente.direccion_negocio != direccion_anterior
         )
         _audit(session, tid, "cliente", cliente.id, "editar", despues={"nombre": values["nombre"]})
-        return _as_client(cliente, await _cartera_nombre(session, cliente.cartera_id))
+        return _as_client(cliente, await _cartera_nombre(session, cliente.cartera_id, tid))
 
 
 @router.delete("/clients/{client_id}", status_code=204)

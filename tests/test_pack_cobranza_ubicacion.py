@@ -130,3 +130,11 @@ async def test_domicilio_distinto_se_geocodifica_aparte(proveedor):
 async def test_coordenadas_previas_sin_direccion_quedan_manual(proveedor):
     c = _cliente(lat=1.0, lng=2.0)
     assert await ubicacion.geolocalizar_cliente(TENANT, c, direccion_cambio=False) == "manual"
+
+
+@pytest.mark.asyncio
+async def test_borrar_la_direccion_limpia_las_coordenadas_geocodificadas(proveedor):
+    c = _cliente(lat=4.65, lng=-74.05, geo_estado="ubicado", geo_proveedor="locationiq")
+    estado = await ubicacion.geolocalizar_cliente(TENANT, c, direccion_cambio=True)
+    assert estado == "sin_direccion"
+    assert c.lat is None and c.lng is None and c.geo_proveedor is None
