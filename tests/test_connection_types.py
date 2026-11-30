@@ -6,6 +6,7 @@ from core.gateway.connection_types import (
     CATEGORY_CALENDAR,
     CATEGORY_COMMUNICATION,
     CATEGORY_EMAIL,
+    CATEGORY_PAYMENTS,
     CONNECTION_TYPES,
     external_id_for,
     get_connection_type,
@@ -36,6 +37,19 @@ def test_catalogo_ids_unicos_y_clasificacion():
     assert calendar.category == CATEGORY_CALENDAR
     # No produce conversaciones: es una capacidad, no un canal de mensajería.
     assert calendar.produces_conversations is False
+
+
+def test_wompi_es_un_tipo_de_pagos_que_no_es_canal():
+    wompi = get_connection_type("wompi_payments")
+    assert wompi is not None
+    assert wompi.category == CATEGORY_PAYMENTS
+    assert wompi.available is True
+    assert wompi.produces_conversations is False
+    assert wompi.setup_path == "/conexiones/pagos"
+    assert "wompi_payments" not in messaging_type_ids()
+    grupos = {g["category"]: g for g in types_by_category()}
+    assert [t.id for t in grupos["pagos"]["items"]] == ["wompi_payments"]
+    assert grupos["pagos"]["label"] == "Pagos"
 
 
 def test_solo_mensajeria_puede_ser_primaria():
@@ -87,7 +101,7 @@ def test_external_id_por_tipo():
 def test_types_by_category_agrupa_y_ordena():
     groups = types_by_category()
     labels = [g["label"] for g in groups]
-    assert labels == ["Comunicación", "Correo", "Calendario"]
+    assert labels == ["Comunicación", "Correo", "Calendario", "Pagos"]
     # Los no disponibles también están (para "Próximamente").
     comm = next(g for g in groups if g["category"] == CATEGORY_COMMUNICATION)
     ids = [t.id for t in comm["items"]]
