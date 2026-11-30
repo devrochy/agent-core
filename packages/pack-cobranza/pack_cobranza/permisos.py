@@ -2,7 +2,7 @@
 
 El **propietario es el tenant** (ADR-0062): sus permisos los resuelve el RBAC del
 core (owner → write, colaborador → read), así que no hay catálogo propio de
-propietario. El gestor (usuario del pack) sí tiene su matriz de 14 permisos en
+propietario. El gestor (usuario del pack) sí tiene su matriz de 17 permisos en
 `pack_cobranza_gestor_permisos` (pivot permiso + habilitado).
 """
 
@@ -23,4 +23,7 @@ GESTOR_PERMISOS: tuple[str, ...] = (
     "registrar_inyeccion",
     "ver_cartera",
     "generar_reporte",
+    "actualizar_cartera",
+    "editar_cuota",
+    "eliminar_cuota",
 )

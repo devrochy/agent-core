@@ -1462,6 +1462,8 @@ async def editar_cartera(cartera_id: str, request: Request, authorization: str |
             c = await _cartera_visible(session, tenant_id, payload, cid)
             if c is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "actualizar_cartera")) is not None:
+                return denegado
             if body.get("nombre"):
                 c.nombre = str(body["nombre"]).strip()
             if "descripcion" in body:
@@ -1485,6 +1487,8 @@ async def editar_configuracion(cartera_id: str, request: Request, authorization:
             c = await _cartera_visible(session, tenant_id, payload, cid)
             if c is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "actualizar_cartera")) is not None:
+                return denegado
             if body.get("tipoInteres") is not None:
                 c.tipo_interes = Decimal(str(body["tipoInteres"]))
             if body.get("numCuotas") is not None:
@@ -1696,6 +1700,8 @@ async def crear_cliente(cartera_id: str, request: Request, authorization: str | 
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "actualizar_cliente")) is not None:
+                return denegado
             tope = _num(form.get("topeMaximoDeuda"))
             c = Cliente(
                 tenant_id=tenant_id, cartera_id=cid, nombre=nombre, apellido=str(form.get("apellido") or "").strip() or None,
@@ -1955,6 +1961,8 @@ async def editar_cuota(cartera_id: str, cuota_id: str, request: Request, authori
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "editar_cuota")) is not None:
+                return denegado
             if not await _password_ok(session, payload, str(body.get("password") or "")):
                 return JSONResponse({"error": "contraseña incorrecta"}, status_code=403)
             encontrada = await _cuota_de_cartera(session, cid, quid)
@@ -1985,6 +1993,8 @@ async def eliminar_cuota(cartera_id: str, cuota_id: str, request: Request, autho
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "eliminar_cuota")) is not None:
+                return denegado
             if not await _password_ok(session, payload, str(body.get("password") or "")):
                 return JSONResponse({"error": "contraseña incorrecta"}, status_code=403)
             encontrada = await _cuota_de_cartera(session, cid, quid)

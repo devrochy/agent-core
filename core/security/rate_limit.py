@@ -57,9 +57,11 @@ async def hit(
     guards: Sequence[Bucket] = (),
     known_key: str | None = None,
     name: str,
+    fail_closed: bool = False,
 ) -> bool:
     """Suma un hit a `bucket`. True si superó su cupo o si un guard está lleno
-    (los guards no aplican si `known_key` existe).
+    (los guards no aplican si `known_key` existe). Si Redis no responde, deja pasar (False), salvo con
+    `fail_closed=True` (alta pública: un cupo que no se puede medir se trata como excedido).
 
     Los hits rechazados también cuentan. `name` identifica la ruta en el log.
     """
@@ -81,7 +83,7 @@ async def hit(
             results = await pipe.execute()
     except RedisError as exc:
         log.warning("rate_limit_unavailable", name=name, error=str(exc))
-        return False
+        return fail_closed
     if int(results[3]) > bucket.limit:
         return True
     counts = results[5:]
