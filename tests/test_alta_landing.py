@@ -48,7 +48,9 @@ class FakeRedis:
             raise RedisConnectionError("caído")
         return True
 
-    async def set(self, key: str, value: str, ex: int | None = None) -> bool:
+    async def set(self, key: str, value: str, ex: int | None = None, nx: bool = False) -> bool:
+        if nx and key in self.data:
+            return False
         self.data[key] = value
         return True
 
@@ -71,14 +73,16 @@ class FakeCap:
     async def listar_planes(self) -> list[dict[str, Any]]:
         return [
             {
-                "plan_code": "free",
+                "plan_code": "FREE-1",
+                "plan_plataforma": "free",
                 "nombre": "Free",
                 "precio": 0,
                 "moneda": "COP",
                 "periodicidad": "mensual",
             },
             {
-                "plan_code": "basic",
+                "plan_code": "BASIC-1",
+                "plan_plataforma": "basic",
                 "nombre": "Basic",
                 "precio": 200000,
                 "moneda": "COP",
@@ -507,3 +511,91 @@ async def test_landing_un_free_por_persona(antiabuso_mundo) -> None:
     antiabuso_mundo.free_previo = True
     assert isinstance(await _preparar(), antiabuso.FreeNoDisponible)
     assert isinstance(await _preparar(gratis=False), antiabuso.PedidoPreparado)
+
+
+# ------------------------------------------------------------------ endurecimiento (revisión de seguridad)
+@pytest.mark.parametrize(
+    "email",
+    [
+        "x1,yo@dominio.com",
+        "a;b@dominio.com",
+        "<a@dominio.com>",
+        '"a"@dominio.com',
+        "ñandú@dominio.com",
+        "a@b",
+        "a@@b.co",
+    ],
+)
+async def test_un_correo_con_separadores_o_no_ascii_no_pasa(mundo, email: str) -> None:
+    r = await _solicitar(mundo, {**BODY, "email": email})
+    assert r.status_code == 422 and r.json()["campo"] == "email" and not mundo.correos
+
+
+@pytest.mark.parametrize("campo", ["nombre", "negocio", "vertical", "plan_code", "whatsapp"])
+async def test_un_valor_que_no_es_texto_no_se_convierte_en_texto(mundo, campo: str) -> None:
+    r = await _solicitar(mundo, {**BODY, campo: {"x": 1}})
+    assert r.status_code == 422 and not mundo.correos
+
+
+async def test_los_caracteres_de_control_se_descartan(mundo) -> None:
+    r = await _solicitar(mundo, {**BODY, "nombre": "Ana\u0000 Pérez\u0007"})
+    assert r.status_code == 202
+    guardado = json.loads(next(iter(mundo.redis.data.values())))
+    assert guardado["datos"]["nombre"] == "Ana Pérez"
+
+
+async def test_un_cuerpo_enorme_es_413(mundo) -> None:
+    r = await mundo.client.post(
+        f"/api/public/altas/{SLUG}",
+        content=b"{" + b" " * 20000 + b"}",
+        headers={**H, "content-type": "application/json"},
+    )
+    assert r.status_code == 413
+
+
+async def test_el_cupo_por_correo_se_cuenta_antes_que_el_diario(
+    mundo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claves: list[str] = []
+
+    async def hit(bucket, **_k):
+        claves.append(bucket.key)
+        return bucket.key.startswith("rl:alta_landing_mail:")
+
+    monkeypatch.setattr(landing.rate_limit, "hit", hit)
+    assert (await _solicitar(mundo)).status_code == 429
+    assert not any(k.startswith("rl:alta_landing_dia:") for k in claves)
+
+
+async def test_los_cupos_fallan_cerrado(mundo, monkeypatch: pytest.MonkeyPatch) -> None:
+    vistos: list[bool] = []
+
+    async def hit(bucket, **k):
+        vistos.append(k.get("fail_closed", False))
+        return False
+
+    monkeypatch.setattr(landing.rate_limit, "hit", hit)
+    await _solicitar(mundo)
+    assert vistos and all(vistos)
+
+
+async def test_un_fallo_transitorio_repone_el_enlace_del_correo(mundo) -> None:
+    await _solicitar(mundo)
+    token = _token(mundo)
+    mundo.cap.error = SubscriptionError("x", code="limite_de_altas")
+    assert (await _confirmar(mundo, token)).status_code == 429
+    mundo.cap.error = None
+    assert (await _confirmar(mundo, token)).status_code == 200  # el mismo enlace sirve
+
+
+async def test_un_error_inesperado_da_500_controlado_y_repone_el_enlace(mundo) -> None:
+    await _solicitar(mundo)
+    token = _token(mundo)
+
+    async def roto(**_k):
+        raise RuntimeError("boom")
+
+    mundo.cap.inscribir = roto
+    r = await _confirmar(mundo, token)
+    assert r.status_code == 500 and r.json()["error"] == "error_interno"
+    assert any(k.startswith("alta_landing:solicitud:") for k in mundo.redis.data)

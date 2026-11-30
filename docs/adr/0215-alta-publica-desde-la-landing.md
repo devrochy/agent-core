@@ -105,7 +105,11 @@ los riesgos aceptados:
   el navegador llama directo.
 - **Costo:** el negocio nace solo tras confirmar y sin LLM.
 - **Free con teléfono ajeno:** riesgo ya aceptado en ADR-0125.
+- **Conocido y aceptado por ahora:** «un Free por persona» se evalúa antes del candado por cliente (`inscribir`); dos confirmaciones simultáneas con el mismo teléfono y correos distintos podrían crear dos Free. Se cierra con un candado por huella o un índice único parcial (seguimiento).
 - **Fuera de alcance:** `huella_del_correo` es SHA-256 sin clave.
+
+## Endurecimiento tras la revisión de seguridad (2026-11-29)
+Correo en ASCII estricto (sin `,` `;` `<` `>`), valores solo escalares y sin caracteres de control, cuerpo ≤ 16 KB, cupos que fallan cerrado (`rate_limit.hit(fail_closed=True)`), cupo por correo antes que el diario, y el enlace del correo se repone si la confirmación falla por algo transitorio.
 
 ## Pruebas obligatorias
 La ruta no llega al consumidor sin LLM; cross-tenant (slug no vendedor → 404, token de un vendedor inválido en otro,

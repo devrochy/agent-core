@@ -54,7 +54,7 @@ log = get_logger(__name__)
 router = APIRouter(prefix="/api/public/altas", tags=["altas-publicas"])
 
 _CLAVE_SOLICITUD = "alta_landing:solicitud"
-_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
 _URL_RE = re.compile(
     r"(https?://|www\.|[a-z0-9-]+\.(com|co|net|org|io|site|app|me|ly)\b)", re.IGNORECASE
 )
@@ -63,6 +63,8 @@ _RATE_WINDOW_S = 3600
 # Cupos de lectura y de confirmación por (slug, IP); los de solicitud salen de `core.config` (ALTA_LANDING_*).
 _LECTURA_LIMITE = 120
 _CONFIRMAR_LIMITE = 30
+_MAX_BODY = 16 * 1024
+_MAX_TURNSTILE = 2048
 
 
 def _resp(status: int, error: str, **extra: Any) -> JSONResponse:
@@ -95,6 +97,7 @@ async def _cupo(clave: str, limite: int, ventana_s: int, *, ip: str, slug: str) 
         guards=(_miss_bucket(ip),),
         known_key=None,
         name="alta_landing",
+        fail_closed=True,
     )
 
 
@@ -192,14 +195,23 @@ async def planes(
 
 
 # ----------------------------------------------------------------------------- POST (solicitar)
+def _texto(valor: Any, limite: int) -> str:
+    """Solo texto o números: un dict o una lista no se convierten en texto. Sin caracteres de control (un NUL rompe
+    Postgres) y con los espacios colapsados."""
+    if not isinstance(valor, str | int) or isinstance(valor, bool):
+        return ""
+    limpio = "".join(c for c in str(valor) if c.isprintable() or c.isspace())
+    return " ".join(limpio.split())[:limite]
+
+
 def _validar(body: dict[str, Any]) -> tuple[dict[str, str], str | None]:
     """(datos limpios, campo inválido). El servidor decide: nada de lo que llega se usa tal cual."""
-    nombre = " ".join(str(body.get("nombre") or "").split())[:120]
-    email = str(body.get("email") or "").strip().lower()[:254]
-    whatsapp = str(body.get("whatsapp") or "").strip()[:40]
-    negocio = " ".join(str(body.get("negocio") or "").split())[:120]
-    vertical = str(body.get("vertical") or "").strip()[:60]
-    plan_code = str(body.get("plan_code") or "").strip()[:100]
+    nombre = _texto(body.get("nombre"), 120)
+    email = _texto(body.get("email"), 254).lower()
+    whatsapp = _texto(body.get("whatsapp"), 40)
+    negocio = _texto(body.get("negocio"), 120)
+    vertical = _texto(body.get("vertical"), 60)
+    plan_code = _texto(body.get("plan_code"), 100)
     if len(nombre) < 2:
         return {}, "nombre"
     if not _EMAIL_RE.fullmatch(email) or antiabuso.dominio_desechable(email):
@@ -252,6 +264,8 @@ async def solicitar(
         slug=slug,
     ):
         return _resp(429, "rate_limited")
+    if int(request.headers.get("content-length") or 0) > _MAX_BODY:
+        return _resp(413, "payload_too_large")
     try:
         body: dict[str, Any] = await request.json()
     except Exception:
@@ -268,9 +282,9 @@ async def solicitar(
     turnstile = config.lead_intake_turnstile.get_secret_value()
     if not turnstile:
         return _resp(503, "alta_apagada")
-    token_turnstile = str(
-        body.get("turnstile_token") or body.get("cf_turnstile_response") or ""
-    ).strip()
+    token_turnstile = _texto(
+        body.get("turnstile_token") or body.get("cf_turnstile_response"), _MAX_TURNSTILE
+    )
     if not await _verify_turnstile(token_turnstile, turnstile, ip):
         return _resp(403, "turnstile_failed")
 
@@ -296,16 +310,17 @@ async def solicitar(
     if huella_correo is None:
         return _resp(422, "validation", campo="email")
     # Tope diario del vendedor y cupo por correo: acotan los correos a terceros (ADR-0215 §Riesgos).
-    if await _cupo(
-        f"rl:alta_landing_dia:{vendedor}", ajustes.alta_landing_por_dia, 86400, ip=ip, slug=slug
-    ):
-        return _resp(429, "rate_limited")
+    # El del correo va primero: una solicitud que ese cupo rebota no gasta el cupo diario de los demás.
     if await _cupo(
         f"rl:alta_landing_mail:{vendedor}:{huella_correo}",
         ajustes.alta_landing_por_hora,
         _RATE_WINDOW_S,
         ip=ip,
         slug=slug,
+    ):
+        return _resp(429, "rate_limited")
+    if await _cupo(
+        f"rl:alta_landing_dia:{vendedor}", ajustes.alta_landing_por_dia, 86400, ip=ip, slug=slug
     ):
         return _resp(429, "rate_limited")
 
@@ -334,12 +349,16 @@ async def solicitar(
     asunto, cuerpo = _cuerpo_del_correo(url)
     try:
         enviado = await send_system_email(datos["email"], asunto, cuerpo)
-    except (OSError, smtplib.SMTPException):
-        log.warning("alta_landing_correo_fallo", tenant_id=str(vendedor), exc_info=True)
+    except (OSError, smtplib.SMTPException, ValueError) as exc:
+        # Solo el tipo: el mensaje de `SMTPRecipientsRefused` trae la dirección (PII en logs).
+        log.warning("alta_landing_correo_fallo", tenant_id=str(vendedor), error=type(exc).__name__)
         enviado = None
     if enviado is None:
         # Sin correo no hay verificación: no se deja una solicitud huérfana.
-        await get_redis().delete(f"{_CLAVE_SOLICITUD}:{_hash_token(token)}")
+        try:
+            await get_redis().delete(f"{_CLAVE_SOLICITUD}:{_hash_token(token)}")
+        except RedisError:
+            log.warning("alta_landing_solicitud_huerfana", tenant_id=str(vendedor))
         return _resp(503, "correo_no_disponible")
     return JSONResponse(
         {
@@ -382,6 +401,14 @@ async def _cliente_web(vendedor: uuid.UUID, datos: dict[str, str]) -> uuid.UUID:
     raise RuntimeError("no se pudo crear el cliente del alta")
 
 
+async def _reponer(clave: str, crudo: str | bytes) -> None:
+    """Devuelve la solicitud a Redis tras un fallo transitorio (NX: no pisa una reposición ni un token ya repuesto)."""
+    try:
+        await get_redis().set(clave, crudo, ex=3600, nx=True)
+    except RedisError:
+        log.warning("alta_landing_no_se_pudo_reponer")
+
+
 _ERRORES_DE_INSCRIPCION: dict[str, tuple[int, str]] = {
     "terminos_pendientes": (409, "terminos_desactualizados"),
     "limite_de_altas": (429, "rate_limited"),
@@ -421,13 +448,17 @@ async def confirmar(
     vendedor, _ = auth
 
     # Un solo uso: GETDEL. Un token de otro vendedor se consume pero no sirve aquí.
+    clave = f"{_CLAVE_SOLICITUD}:{_hash_token(token)}"
     try:
-        crudo = await get_redis().getdel(f"{_CLAVE_SOLICITUD}:{_hash_token(token)}")
+        crudo = await get_redis().getdel(clave)
     except RedisError:
         return _resp(503, "alta_apagada")
     if not crudo:
         return _resp(410, "token_invalido")
-    solicitud = json.loads(crudo)
+    try:
+        solicitud = json.loads(crudo)
+    except ValueError:
+        return _resp(410, "token_invalido")
     if solicitud.get("vendedor") != str(vendedor):
         return _resp(410, "token_invalido")
 
@@ -437,6 +468,7 @@ async def confirmar(
 
     cap = await _capacidad(vendedor)
     if cap is None:
+        await _reponer(clave, crudo)
         return _resp(503, "alta_apagada")
     datos = solicitud["datos"]
     try:
@@ -470,7 +502,14 @@ async def confirmar(
             extra = {"documentos": documentos, "version_legal": version}
         if error == "free_ya_usado":
             extra = {"sugerir_plan_pago": True}
+        if estado == 429:  # transitorio: el enlace del correo sigue sirviendo más tarde
+            await _reponer(clave, crudo)
         return _resp(estado, error, **extra)
+    except Exception:
+        # Un fallo inesperado no debe quemar el enlace del correo ni dejar un 500 sin forma.
+        log.exception("alta_landing_error", tenant_id=str(vendedor))
+        await _reponer(clave, crudo)
+        return _resp(500, "error_interno")
 
     cargo = vista.get("cargo_inscripcion") or {}
     estado_sub = str(vista.get("estado") or "")

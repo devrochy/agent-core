@@ -471,7 +471,7 @@ async def _limite_landing(vendedor: uuid.UUID, clave: str) -> bool:
         limit=get_settings().alta_landing_por_hora,
         window_s=3600,
     )
-    return await hit(cupo, name="alta_landing")
+    return await hit(cupo, name="alta_landing", fail_closed=True)
 
 
 @dataclass(frozen=True)
