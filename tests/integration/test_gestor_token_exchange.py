@@ -106,7 +106,7 @@ async def test_gestor_intercambia_y_requiere_vinculacion(app_client) -> None:
     assert body["gestor"]["nombre"] == "Gestor Ex"
     assert body["requiereVinculacion"] is True
     assert body["estadoDispositivo"] == "pendiente"
-    assert len(body["permisos"]) == 14
+    assert len(body["permisos"]) == 17
     assert all(not p["habilitado"] for p in body["permisos"])
 
 

@@ -91,7 +91,7 @@ def test_skill_expone_tools_de_cliente() -> None:
 def test_permisos_gestor() -> None:
     from pack_cobranza.permisos import GESTOR_PERMISOS
 
-    assert len(GESTOR_PERMISOS) == 14
+    assert len(GESTOR_PERMISOS) == 17
     assert "registrar_pago" in GESTOR_PERMISOS
 
 

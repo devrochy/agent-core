@@ -19,7 +19,7 @@ from sqlalchemy import select
 from core.admin.permissions import effective_access
 from core.api.deps import Principal, require, require_owner_or_master
 from core.api.errors import ApiError
-from core.api.forms import coerce_schema_values, redact_secrets
+from core.api.forms import coerce_schema_values, hide_fields, redact_secrets
 from core.api.plan_limits import plan_conexion_responses, plan_limit_error
 from core.billing.enforcement import PlanNoIncluye, QuotaExceeded
 from core.db.models import AuditLog, PhoneNumber, utcnow
@@ -440,6 +440,10 @@ class ConnectionCredentialsResponse(BaseModel):
     type_id: str
     label: str
     fields: list[CredentialField]
+    avisos: list[str] = Field(
+        default_factory=list,
+        description="Avisos de la ficha (p. ej. una conexión de correo vieja que envía sin cifrar).",
+    )
 
 
 class RevealCredentialsRequest(BaseModel):
@@ -487,6 +491,52 @@ async def connections_catalog(
     return CatalogResponse(categories=categories)
 
 
+class PasoGuia(BaseModel):
+    texto: str
+    enlace: str | None = None
+
+
+class ProveedorCorreo(BaseModel):
+    id: str
+    nombre: str
+    host: str = Field(description="Vacío en «Otro»: se llena a mano.")
+    port: int | None = Field(description="Nulo en «Otro».")
+    security: Literal["ssl", "starttls"] | None = Field(description="Nulo en «Otro».")
+    usuario: str = Field(description="Qué va en el campo de usuario.")
+    usuario_literal: str | None = Field(
+        description="Valor literal del usuario cuando no es la cuenta del dueño (apikey, resend)."
+    )
+    contrasena: str = Field(description="Qué va en el campo de contraseña.")
+    pasos: list[PasoGuia]
+    aviso: str
+    remitente_libre: bool = Field(
+        description="False: solo deja enviar desde una dirección o dominio verificado."
+    )
+    host_editable: bool = Field(description="True: el servidor depende de la cuenta (región, dominio).")
+    docs_url: str
+    revisado_el: str = Field(description="Fecha AAAA-MM-DD de la última revisión de la guía.")
+
+
+class EmailProvidersResponse(BaseModel):
+    providers: list[ProveedorCorreo]
+
+
+@router.get("/email-providers", response_model=EmailProvidersResponse)
+async def connections_email_providers(
+    principal: Annotated[Principal, Depends(require("connections"))],
+) -> EmailProvidersResponse:
+    """Catálogo de proveedores SMTP (HU-CONN-29): servidor, puerto, seguridad y guía en español.
+
+    Es el mismo para todos los negocios y no lleva credenciales ni datos de ninguno."""
+    from dataclasses import asdict
+
+    from core.gateway.email_providers import PROVEEDORES_SMTP
+
+    return EmailProvidersResponse(
+        providers=[ProveedorCorreo(**asdict(p)) for p in PROVEEDORES_SMTP]
+    )
+
+
 @router.get("/manual/{type_id}", response_model=ManualFormResponse)
 async def connection_manual_form(
     type_id: str,
@@ -514,7 +564,7 @@ async def connection_manual_form(
             raise ApiError.not_found("Conexión no encontrada.")
         values = credentials_of(existing)
 
-    schema = ctype.credentials_schema or {}
+    schema, values = hide_fields(ctype.credentials_schema or {}, values)
     redacted, configured = redact_secrets(schema, values)
     return ManualFormResponse(
         type_id=ctype.id,
@@ -556,9 +606,10 @@ async def connection_credentials(
     principal: Annotated[Principal, Depends(require("connections"))],
 ) -> ConnectionCredentialsResponse:
     """Datos de registro de una conexión manual; los secretos solo indican si están cargados."""
-    from core.api.forms import is_secret
+    from core.api.forms import is_hidden, is_secret
     from core.gateway.connection_types import get_connection_type
     from core.gateway.connections import credentials_of
+    from core.gateway.email_providers import aviso_de_conexion
 
     existing = await _manual_connection_of(principal, connection_id)
     ctype = get_connection_type(existing.type_id) if existing.type_id else None
@@ -567,7 +618,7 @@ async def connection_credentials(
     values = credentials_of(existing)
     fields: list[CredentialField] = []
     for name, prop in (ctype.credentials_schema.get("properties") or {}).items():
-        if not isinstance(prop, dict):
+        if not isinstance(prop, dict) or is_hidden(prop):
             continue
         secreto = is_secret(prop)
         fields.append(
@@ -585,6 +636,7 @@ async def connection_credentials(
         type_id=ctype.id,
         label=existing.label,
         fields=fields,
+        avisos=[a for a in [aviso_de_conexion(values) if ctype.id == "email_smtp" else None] if a],
     )
 
 
@@ -645,6 +697,15 @@ async def save_manual_connection(
 
     schema = ctype.credentials_schema or {}
     values = coerce_schema_values(schema, payload.values, previous)
+    if ctype.id == "email_smtp":
+        from core.gateway.email_providers import resolver_seguridad_al_guardar
+
+        # `use_tls` es oculto: coerce lo ignora, así que la derivación mira lo que llegó en crudo.
+        crudos = {**values, **{k: payload.values[k] for k in ("security", "use_tls") if k in payload.values}}
+        try:
+            values = {**values, **resolver_seguridad_al_guardar(crudos, previous)}
+        except ValueError as exc:
+            raise ApiError.bad_request(str(exc), "email_sin_cifrado") from exc
     missing = [k for k in schema.get("required", []) if not values.get(k)]
     if missing:
         raise ApiError.bad_request(f"Faltan campos: {', '.join(missing)}", "missing_fields")
