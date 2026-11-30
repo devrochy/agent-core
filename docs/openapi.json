@@ -51596,6 +51596,82 @@
           }
         }
       }
+    },
+    "/api/v1/pack/cobranza/portfolios/{cartera_id}/clients/geolocate": {
+      "post": {
+        "tags": [
+          "pack · cobranza"
+        ],
+        "summary": "Geolocate Clients",
+        "description": "Ubica en el mapa a los clientes de la cartera que quedaron `pendiente` (p. ej. tras importar).",
+        "operationId": "geolocate_clients_api_v1_pack_cobranza_portfolios__cartera_id__clients_geolocate_post",
+        "parameters": [
+          {
+            "name": "cartera_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Cartera Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeolocateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -59000,6 +59076,28 @@
             "type": "string",
             "title": "Color Riesgo",
             "default": "blanco"
+          },
+          "direccion_negocio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direccion Negocio"
+          },
+          "direccion_domicilio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direccion Domicilio"
           }
         },
         "type": "object",
@@ -59090,6 +59188,54 @@
           "color_riesgo": {
             "type": "string",
             "title": "Color Riesgo"
+          },
+          "direccion_negocio": {
+            "type": "string",
+            "title": "Direccion Negocio",
+            "default": ""
+          },
+          "direccion_domicilio": {
+            "type": "string",
+            "title": "Direccion Domicilio",
+            "default": ""
+          },
+          "geo_estado": {
+            "type": "string",
+            "title": "Geo Estado",
+            "default": "sin_direccion"
+          },
+          "geo_motivo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Geo Motivo"
+          },
+          "latitud": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latitud"
+          },
+          "longitud": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longitud"
           }
         },
         "type": "object",
@@ -87683,6 +87829,15 @@
           "fecha": {
             "type": "string",
             "title": "Fecha"
+          },
+          "sin_ubicar": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Sin Ubicar",
+            "default": []
           }
         },
         "type": "object",
@@ -94340,6 +94495,29 @@
           "fecha_hora"
         ],
         "title": "Payment"
+      },
+      "GeolocateOut": {
+        "properties": {
+          "ubicados": {
+            "type": "integer",
+            "title": "Ubicados"
+          },
+          "sin_ubicar": {
+            "type": "integer",
+            "title": "Sin Ubicar"
+          },
+          "pendientes": {
+            "type": "integer",
+            "title": "Pendientes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ubicados",
+          "sin_ubicar",
+          "pendientes"
+        ],
+        "title": "GeolocateOut"
       }
     }
   }

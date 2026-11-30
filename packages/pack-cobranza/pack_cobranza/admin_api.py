@@ -43,6 +43,7 @@ from core.shared.audit import record_audit
 from pack_cobranza.acceso import adoptar_legado
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
 from pack_cobranza.permisos import GESTOR_PERMISOS
+from pack_cobranza.ubicacion import geolocalizar_cliente, geolocalizar_pendientes, limpiar_direccion
 
 # Registra los providers de búsqueda global del pack (ADR-0096).
 from . import search as _search  # noqa: F401
@@ -1798,6 +1799,9 @@ class ClientIn(BaseModel):
     cartera_id: uuid.UUID
     tope_maximo_deuda: float = 0.0
     color_riesgo: str = "blanco"
+    # None = no tocar; "" = borrar (HU-COB-01).
+    direccion_negocio: str | None = None
+    direccion_domicilio: str | None = None
 
 
 class ClientRow(BaseModel):
@@ -1812,6 +1816,12 @@ class ClientRow(BaseModel):
     cartera_id: uuid.UUID
     tope_maximo_deuda: float
     color_riesgo: str
+    direccion_negocio: str = ""
+    direccion_domicilio: str = ""
+    geo_estado: str = "sin_direccion"
+    geo_motivo: str | None = None
+    latitud: float | None = None
+    longitud: float | None = None
 
 
 def _as_client(row: Cliente, cartera: str) -> ClientRow:
@@ -1827,6 +1837,12 @@ def _as_client(row: Cliente, cartera: str) -> ClientRow:
         cartera_id=row.cartera_id,
         tope_maximo_deuda=float(row.tope_maximo_deuda or 0),
         color_riesgo=row.color_riesgo or "blanco",
+        direccion_negocio=row.direccion_negocio or "",
+        direccion_domicilio=row.direccion_domicilio or "",
+        geo_estado=row.geo_estado or "sin_direccion",
+        geo_motivo=row.geo_motivo,
+        latitud=row.lat,
+        longitud=row.lng,
     )
 
 
@@ -1843,7 +1859,7 @@ async def _client_values(session: Any, payload: ClientIn, *, tid: uuid.UUID) -> 
         )
     if payload.tope_maximo_deuda < 0:
         raise ApiError.bad_request("El tope de deuda no puede ser negativo.", "invalid_amount")
-    return {
+    values: dict[str, Any] = {
         "nombre": nombre,
         "apellido": payload.apellido.strip(),
         "telefono_whatsapp": payload.telefono.strip(),
@@ -1854,12 +1870,18 @@ async def _client_values(session: Any, payload: ClientIn, *, tid: uuid.UUID) -> 
         "tope_maximo_deuda": Decimal(str(payload.tope_maximo_deuda)),
         "color_riesgo": payload.color_riesgo,
     }
+    if payload.direccion_negocio is not None:
+        values["direccion_negocio"] = limpiar_direccion(payload.direccion_negocio)
+    if payload.direccion_domicilio is not None:
+        values["direccion_domicilio"] = limpiar_direccion(payload.direccion_domicilio)
+    return values
 
 
-async def _cartera_nombre(session: Any, cartera_id: uuid.UUID) -> str:
-    cartera = (
-        await session.execute(select(Cartera).where(Cartera.id == cartera_id))
-    ).scalar_one_or_none()
+async def _cartera_nombre(session: Any, cartera_id: uuid.UUID, tid: uuid.UUID | None = None) -> str:
+    consulta = select(Cartera).where(Cartera.id == cartera_id)
+    if tid is not None:
+        consulta = consulta.where(Cartera.tenant_id == tid)
+    cartera = (await session.execute(consulta)).scalar_one_or_none()
     return cartera.nombre if cartera else "—"
 
 
@@ -1910,11 +1932,31 @@ async def create_client(
         values = await _client_values(session, payload, tid=tid)
         values["telefono_whatsapp"] = telefono_para_guardar(values["telefono_whatsapp"]) or ""
         cliente = Cliente(tenant_id=tid, **values)
+        await geolocalizar_cliente(tid, cliente, direccion_cambio=True)
         session.add(cliente)
         await session.flush()
         await enlazar_cliente(session, cliente)
         _audit(session, tid, "cliente", cliente.id, "crear", despues={"nombre": values["nombre"]})
-        return _as_client(cliente, await _cartera_nombre(session, cliente.cartera_id))
+        return _as_client(cliente, await _cartera_nombre(session, cliente.cartera_id, tid))
+
+
+class GeolocateOut(BaseModel):
+    ubicados: int
+    sin_ubicar: int
+    pendientes: int
+
+
+@router.post("/portfolios/{cartera_id}/clients/geolocate", response_model=GeolocateOut)
+async def geolocate_clients(
+    cartera_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require("pack_cobranza:clientes", write=True))],
+) -> GeolocateOut:
+    """Ubica en el mapa a los clientes de la cartera que quedaron `pendiente` (p. ej. tras importar)."""
+    tid = principal.tenant_id
+    async with get_session() as session:
+        if await _get_active(session, Cartera, cartera_id, tid) is None:
+            raise ApiError.not_found("Cartera no encontrada.")
+    return GeolocateOut(**await geolocalizar_pendientes(tid, cartera_id=cartera_id, limite=40))
 
 
 @router.put("/clients/{client_id}", response_model=ClientRow)
@@ -1929,10 +1971,14 @@ async def update_client(
         if cliente is None:
             raise ApiError.not_found("Cliente no encontrado.")
         values = await _client_values(session, payload, tid=tid)
+        direccion_anterior = cliente.direccion_negocio
         for campo, valor in values.items():
             setattr(cliente, campo, valor)
+        await geolocalizar_cliente(
+            tid, cliente, direccion_cambio=cliente.direccion_negocio != direccion_anterior
+        )
         _audit(session, tid, "cliente", cliente.id, "editar", despues={"nombre": values["nombre"]})
-        return _as_client(cliente, await _cartera_nombre(session, cliente.cartera_id))
+        return _as_client(cliente, await _cartera_nombre(session, cliente.cartera_id, tid))
 
 
 @router.delete("/clients/{client_id}", status_code=204)
@@ -3297,6 +3343,8 @@ class RoutePlan(BaseModel):
     distancia_km: float
     tiempo_min: int
     fecha: str
+    # Clientes del día sin coordenadas: quedan fuera del plan (HU-COB-01).
+    sin_ubicar: list[uuid.UUID] = []
 
 
 class RouteOut(BaseModel):
@@ -3474,12 +3522,14 @@ async def optimize_route(
             else None
         )
         orden, km = _ordenar_trayecto(clientes, inicio)
+        hoy = date.today()
+        sin_ubicar = [c.id for c in clientes if c.lat is None or c.lng is None]
         if not orden:
-            raise ApiError.bad_request(
-                "Sin clientes con ubicación para optimizar.", "no_located_clients"
+            # Sin ubicación no es un error: se devuelve el plan vacío y la lista de pendientes.
+            return RoutePlan(
+                orden=[], distancia_km=0.0, tiempo_min=0, fecha=hoy.isoformat(), sin_ubicar=sin_ubicar
             )
         tiempo = int(km / 20 * 60) + len(orden) * 5
-        hoy = date.today()
         session.add(
             CarteraOptimizadaLog(
                 tenant_id=tid,
@@ -3504,6 +3554,7 @@ async def optimize_route(
             distancia_km=round(km, 2),
             tiempo_min=tiempo,
             fecha=hoy.isoformat(),
+            sin_ubicar=sin_ubicar,
         )
 
 
