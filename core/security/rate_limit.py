@@ -62,11 +62,10 @@ async def hit(
     fail_closed: bool = False,
 ) -> bool:
     """Suma un hit a `bucket`. True si superó su cupo o si un guard está lleno
-    (los guards no aplican si `known_key` existe).
+    (los guards no aplican si `known_key` existe). Si Redis no responde, deja pasar (False), salvo con
+    `fail_closed=True` (alta pública: un cupo que no se puede medir se trata como excedido).
 
     Los hits rechazados también cuentan. `name` identifica la ruta en el log.
-    Con `fail_closed`, si Redis no responde también devuelve True (corta): para las rutas que
-    gastan recursos ajenos o abren conexiones salientes, donde dejar pasar no es aceptable.
     """
     now = _clock()
     try:
