@@ -19,6 +19,7 @@ from email.utils import getaddresses, make_msgid
 from typing import Any
 
 from core.gateway.channels.base import OutboundAdapter
+from core.gateway.email_providers import seguridad_efectiva
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)
@@ -86,7 +87,7 @@ def _send_sync(
     username = str(credentials.get("username", "") or "")
     password = str(credentials.get("password", "") or "")
     from_address = str(credentials.get("from_address", "") or "") or username
-    use_tls = _truthy(credentials.get("use_tls", "true"))
+    security = seguridad_efectiva(credentials)
     if not host or not from_address:
         raise ValueError("Conexión de correo incompleta (falta host o remitente)")
 
@@ -99,14 +100,14 @@ def _send_sync(
     if html:
         msg.add_alternative(html, subtype="html")
 
-    if port == 465:
+    if security == "ssl":
         with smtplib.SMTP_SSL(host, port, timeout=30) as smtp:
             if username:
                 smtp.login(username, password)
             smtp.send_message(msg)
     else:
         with smtplib.SMTP(host, port, timeout=30) as smtp:
-            if use_tls:
+            if security == "starttls":
                 smtp.starttls(context=ssl.create_default_context())
             if username:
                 smtp.login(username, password)
