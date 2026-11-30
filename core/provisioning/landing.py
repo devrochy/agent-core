@@ -31,7 +31,7 @@ from typing import Any
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from core.config import get_settings
@@ -39,7 +39,7 @@ from core.db.models import Customer
 from core.db.session import get_session
 from core.gateway.webhook_verify import constant_time_equal
 from core.leads import config as config_leads
-from core.leads.intake import _miss_bucket, _resolver, _slug_valido, _verify_turnstile
+from core.leads.intake import _known_key, _miss_bucket, _resolver, _slug_valido, _verify_turnstile
 from core.memory.working import get_redis
 from core.provisioning import antiabuso, interruptor, legal
 from core.provisioning.vendedores import es_vendedor
@@ -75,6 +75,11 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _clave_solicitud(vendedor: uuid.UUID, token: str) -> str:
+    """La clave lleva al vendedor: un token de otro vendedor no consume ni destruye la solicitud ajena."""
+    return f"{_CLAVE_SOLICITUD}:{vendedor}:{_hash_token(token)}"
+
+
 def _correo_enmascarado(email: str) -> str:
     local, _, dominio = email.partition("@")
     return f"{local[:1]}***@{dominio}"
@@ -95,7 +100,7 @@ async def _cupo(clave: str, limite: int, ventana_s: int, *, ip: str, slug: str) 
     return await rate_limit.hit(
         rate_limit.Bucket(clave, limite, ventana_s),
         guards=(_miss_bucket(ip),),
-        known_key=None,
+        known_key=_known_key(slug),
         name="alta_landing",
         fail_closed=True,
     )
@@ -338,7 +343,7 @@ async def solicitar(
     }
     try:
         await get_redis().set(
-            f"{_CLAVE_SOLICITUD}:{_hash_token(token)}",
+            _clave_solicitud(vendedor, token),
             json.dumps(solicitud),
             ex=ajustes.alta_landing_token_ttl_s,
         )
@@ -356,7 +361,7 @@ async def solicitar(
     if enviado is None:
         # Sin correo no hay verificación: no se deja una solicitud huérfana.
         try:
-            await get_redis().delete(f"{_CLAVE_SOLICITUD}:{_hash_token(token)}")
+            await get_redis().delete(_clave_solicitud(vendedor, token))
         except RedisError:
             log.warning("alta_landing_solicitud_huerfana", tenant_id=str(vendedor))
         return _resp(503, "correo_no_disponible")
@@ -377,7 +382,7 @@ async def _cliente_web(vendedor: uuid.UUID, datos: dict[str, str]) -> uuid.UUID:
     consulta = select(Customer).where(
         Customer.tenant_id == vendedor,
         Customer.channel == "web",
-        Customer.external_id == datos["email"],
+        func.lower(Customer.external_id) == datos["email"],
         Customer.deleted_at.is_(None),
     )
     async with tenant_scope(vendedor):
@@ -448,7 +453,7 @@ async def confirmar(
     vendedor, _ = auth
 
     # Un solo uso: GETDEL. Un token de otro vendedor se consume pero no sirve aquí.
-    clave = f"{_CLAVE_SOLICITUD}:{_hash_token(token)}"
+    clave = _clave_solicitud(vendedor, token)
     try:
         crudo = await get_redis().getdel(clave)
     except RedisError:

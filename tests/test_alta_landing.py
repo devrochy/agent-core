@@ -599,3 +599,33 @@ async def test_un_error_inesperado_da_500_controlado_y_repone_el_enlace(mundo) -
     r = await _confirmar(mundo, token)
     assert r.status_code == 500 and r.json()["error"] == "error_interno"
     assert any(k.startswith("alta_landing:solicitud:") for k in mundo.redis.data)
+
+
+# ------------------------------------------------------------------ auditoría multitenant
+async def test_la_solicitud_vive_bajo_la_clave_del_vendedor(mundo) -> None:
+    await _solicitar(mundo)
+    (clave,) = mundo.redis.data
+    assert clave.startswith(f"alta_landing:solicitud:{VENDEDOR}:")
+
+
+async def test_el_token_de_otro_vendedor_no_consume_la_solicitud(mundo) -> None:
+    await _solicitar(mundo)
+    clave = next(iter(mundo.redis.data))
+    # La clave de otro vendedor no existe: 410 y la solicitud original sigue intacta.
+    mundo.redis.data[clave.replace(str(VENDEDOR), str(uuid.uuid4()))] = mundo.redis.data.pop(clave)
+    assert (await _confirmar(mundo, _token(mundo))).status_code == 410
+    assert len(mundo.redis.data) == 1
+
+
+async def test_el_cupo_no_cuenta_contra_el_limite_de_slugs_inexistentes(
+    mundo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vistos: list[Any] = []
+
+    async def hit(bucket, **k):
+        vistos.append(k.get("known_key"))
+        return False
+
+    monkeypatch.setattr(landing.rate_limit, "hit", hit)
+    await _solicitar(mundo)
+    assert vistos and all(k and k.endswith(SLUG) for k in vistos)

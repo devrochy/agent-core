@@ -1,7 +1,7 @@
 # ADR-0215 — Alta pública desde la landing: correo verificado antes de crear nada, origen `landing` y endpoint en el core
 
 - **Estado:** propuesto (2026-11-29). Pasa a aceptado cuando el dueño lo firme. Vive en esta carpeta de SPEC-12 (solvershub-docs)
-  hasta copiarlo a `docs/adr/` del backend. Revisado por el agente `arquitecto` el mismo día. Sin código todavía; el
+  hasta copiarlo a `docs/adr/` del backend. Revisado por el agente `arquitecto` el mismo día; auditoría multitenant y revisión de seguridad aplicadas. Sin código todavía; el
   código va en HU-UX-06.
 - **Fecha:** 2026-11-29
 - **Contexto:** el dueño pidió un botón «Comprar ahora» en cada plan de `/precios` que lleve a un formulario de alta
