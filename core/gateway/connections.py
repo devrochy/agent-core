@@ -328,6 +328,11 @@ async def save_connection_in(
         previous = _decrypt_raw(connection)
 
     clean = normalize_credentials(ctype, credentials, previous)
+    if type_id == "email_smtp":
+        # HU-CONN-29: misma regla para toda vía de guardado (API, panel SSR): sin cifrado no se guarda.
+        from core.gateway.email_providers import resolver_seguridad_al_guardar
+
+        clean = resolver_seguridad_al_guardar(clean, previous)
     if external_id_override is not None and (
         type_id != WHATSAPP_TWILIO
         or external_id_override != f"sandbox:{clean.get('account_sid', '')}"

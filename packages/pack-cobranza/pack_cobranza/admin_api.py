@@ -3289,7 +3289,7 @@ async def save_collector_permissions(
     payload: CollectorPermissionsUpdate,
     principal: Annotated[Principal, Depends(require("pack_cobranza:gestores", write=True))],
 ) -> CollectorPermissions:
-    """Marca/desmarca la matriz del gestor (14 permisos; los desconocidos se ignoran)."""
+    """Marca/desmarca la matriz del gestor (17 permisos; los desconocidos se ignoran)."""
     marcados = {p for p in payload.permisos if p in GESTOR_PERMISOS}
     tid = principal.tenant_id
     async with get_session() as session:
