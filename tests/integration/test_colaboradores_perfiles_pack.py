@@ -72,7 +72,7 @@ async def test_el_gestor_aparece_con_estatus_carteras_y_permisos(app_client) -> 
     resumen = perfil["resumen"]
     assert resumen["estatus"] == "activo"
     assert [c["nombre"] for c in resumen["carteras"]] == ["Ruta A", "Ruta B"]
-    assert resumen["permisos_activos"] == 2 and resumen["permisos_total"] == 14
+    assert resumen["permisos_activos"] == 2 and resumen["permisos_total"] == 17
     assert perfil["edit"] == {"kind": "cobranza_gestor_permisos", "ref_id": str(gid)}
     assert _perfil(r.json(), owner_email) == []  # quien no es gestor no muestra nada
 
