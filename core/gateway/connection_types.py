@@ -119,6 +119,7 @@ _EMAIL_SCHEMA: dict[str, Any] = {
             "type": "string",
             "title": "Seguridad",
             "enum": ["ssl", "starttls"],
+            "x-enumLabels": ["SSL (puerto 465)", "STARTTLS (puerto 587)"],
             "description": "SSL (puerto 465) o STARTTLS (puerto 587)",
         },
         "use_tls": {"type": "boolean", "title": "Usar TLS", "default": True, "oculto": True},
