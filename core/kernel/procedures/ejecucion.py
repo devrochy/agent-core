@@ -1066,6 +1066,14 @@ class ContextoMotor:
                             h,
                         )
                         return gobernada
+                if (
+                    motor.fallos_de_accion_en_el_turno(await _eventos(s, foco), accion, turno_vigente.turno_id())
+                    >= motor.MAX_FALLOS_DE_ACCION_POR_TURNO
+                ):
+                    # Sigue fallando igual en este turno: no se ejecuta otra vez. El modelo explica lo que faltó
+                    # (el error de la acción lo trae) y espera al cliente en vez de agotar el tope y escalar.
+                    log.info("motor_accion_repetida_sin_exito", accion=accion)
+                    return Previo(Decision({"error": mensaje("accion_repetida", accion=accion)}, "denied", h))
                 await _registrar(s, foco.fila, "action_requested", {"action": accion, "args_hash": h}, "llm")
                 await _borrar_args_pedidos(s, foco, accion)
             return gobernada
