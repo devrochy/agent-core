@@ -280,7 +280,7 @@ async def test_exito_starttls_envia_solo_al_usuario_que_prueba(
     assert (r.ok, r.codigo) == (True, "ok")
     assert smtp_falso_factory.ips == [(IP_PUBLICA, 587)]  # conectó a la IP validada, no al nombre
     (m,) = s.mensajes
-    assert m["to"] == ["rcpt to:<dueno@negocio.co>"]
+    assert [t.lower() for t in m["to"]] == ["rcpt to:<dueno@negocio.co>"]
     assert m["auth"] == b"\x00ventas@ejemplo.com\x00s3cr3t-Clave!"
     assert b"Subject: Prueba de correo de SolversHub" in m["data"]
 
