@@ -18,7 +18,7 @@ description: Reglas de agendado, reagendado y cancelación de citas
 ## Agendar
 - Consultá con `check_availability` (la fecha que pidió el cliente) u `find_next_available`
   (sin fecha). Ofrecé SOLO horarios de `free_slots`; nunca inventes horas.
-- Si hay varios servicios, elegí el tipo con `list_appointment_types`.
+- Antes de ofrecer horarios, el tipo de cita: consultá `list_appointment_types`. Con varios tipos, ofrecelos y esperá a que el cliente elija (si ya dijo el servicio, usalo sin volver a preguntar); con uno solo, usalo y mencionalo; sin tipos, no preguntes. La duración del tipo manda los horarios libres.
 - Creá con `create_calendar_event` solo cuando el cliente confirmó fecha/hora exactas y tenés su email.
 
 ## Varias agendas
