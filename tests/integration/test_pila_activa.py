@@ -157,7 +157,7 @@ async def test_al_cerrar_el_foco_se_retoma_la_pausa_y_atiende_su_dueno(_ruteo: N
     d = await _decision(tid, conv)
     assert d["route_source"] == "task" and d["active_instance_id"] == str(inst["agenda"])
     assert await _dueno(tid, conv) == inst["agenda"]
-    assert "check_availability" in g.tools[0]
+    assert "list_appointment_types" in g.tools[0]  # HU-CAL-09: la tarea retomada abre en `elegir_tipo`
 
 
 async def test_cancelar_en_el_turno_retoma_la_de_otro_sin_sus_acciones(_ruteo: None, monkeypatch: Any) -> None:

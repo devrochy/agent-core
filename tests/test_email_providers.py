@@ -124,7 +124,7 @@ def test_editar_una_conexion_vieja_sin_cifrado_exige_elegir_la_seguridad():
 
 
 def test_editar_sin_enviar_security_conserva_la_guardada():
-    previa = {"port": 2465, "security": "ssl"}
+    previa = {"port": 587, "security": "ssl"}
     assert resolver_seguridad_al_guardar({"host": "nuevo.ejemplo.com"}, previa)["security"] == "ssl"
 
 
@@ -167,6 +167,9 @@ class _Fake:
     def send_message(self, msg):
         self.llamadas.append("send")
 
+    def quit(self):
+        return None
+
 
 class _FakeSMTP(_Fake):
     pass
@@ -177,15 +180,24 @@ class _FakeSSL(_Fake):
 
 
 def _enviar(monkeypatch, creds) -> list[str]:
-    monkeypatch.setattr(mod.smtplib, "SMTP", _FakeSMTP)
-    monkeypatch.setattr(mod.smtplib, "SMTP_SSL", _FakeSSL)
+    """Envía con `_send_sync` y devuelve las llamadas del cliente SMTP (el destino se da por validado)."""
+    from core.gateway.smtp_seguro import DestinoValidado
+
+    def abrir(destino, security, *, timeout):
+        cliente = (_FakeSSL if security == "ssl" else _FakeSMTP)()
+        if security == "starttls":
+            cliente.starttls()
+        return cliente
+
+    monkeypatch.setattr(mod, "validar_destino", lambda h, p: DestinoValidado(host=h, ip="93.184.216.34", port=p))
+    monkeypatch.setattr(mod, "abrir_cliente", abrir)
     base = {"host": "smtp.ejemplo.com", "username": "u", "password": "p", "from_address": "a@b.com"}
     mod._send_sync({**base, **creds}, "c@d.com", "Asunto", "Cuerpo")
     return (_FakeSSL if seguridad_efectiva(creds) == "ssl" else _FakeSMTP).ultimo.llamadas
 
 
 def test_envio_ssl_explicito_fuera_del_465(monkeypatch):
-    assert _enviar(monkeypatch, {"port": 2465, "security": "ssl"}) == ["_FakeSSL", "login", "send"]
+    assert _enviar(monkeypatch, {"port": 587, "security": "ssl"}) == ["_FakeSSL", "login", "send"]
 
 
 def test_envio_starttls_explicito_en_el_465_no_usa_ssl_implicito(monkeypatch):

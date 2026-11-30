@@ -69,6 +69,15 @@ CANAL_TRANSFERENCIA = "transferencia"
 _VIVOS = (PENDIENTE_PAGO, "trialing", "activa", "pausada", "vencida")
 
 _LIMITES_DATOS = {"nombre": 120, "email": 254, "telefono": 40, "negocio": 120, "vertical": 60}
+# Cómo se le nombra al cliente cada dato que falta (el mensaje de `faltan_datos` lo lee el modelo).
+_ROTULO_DE_DATO = {
+    "nombre": "nombre completo",
+    "email": "correo",
+    "telefono": "teléfono",
+    "documento": "documento de identidad",
+    "negocio": "nombre del negocio",
+    "vertical": "tipo de negocio",
+}
 
 
 # ----------------------------------------------------------------------------- datos del alta
@@ -115,8 +124,12 @@ def validar_datos(
     if origen != "panel":  # agente y landing exigen campos y validan; el operador del panel completa lo que sabe
         faltan = [c for c in campos_requeridos if not (documento if c == "documento" else datos.get(c))]
         if faltan:
+            # Con los campos por nombre: el modelo reintentaba a ciegas con «Faltan datos del cliente».
             raise SubscriptionError(
-                "Faltan datos del cliente.", code="faltan_datos", data={"faltan": faltan}
+                "Faltan datos del cliente: " + ", ".join(_ROTULO_DE_DATO.get(c, c) for c in faltan)
+                + ". Pídeselos al cliente antes de volver a inscribir.",
+                code="faltan_datos",
+                data={"faltan": faltan},
             )
         if datos["negocio"] and contiene_url(datos["negocio"]):
             if "negocio" in campos_requeridos:
@@ -209,6 +222,21 @@ async def _advisory_lock(session, customer_id: uuid.UUID) -> None:  # type: igno
     )
 
 
+async def _requeridos_del_turno(config) -> list[str]:  # type: ignore[no-untyped-def]
+    """Datos que se exigen al inscribir en ESTE turno: la lista del módulo con la política de datos del agente
+    en foco aplicada (HU-CRM-13). Es la única fuente: la cotización (`pide_*` del procedimiento) y `inscribir` la
+    usan las dos, así lo que se le pide al cliente nunca difiere de lo que el servidor valida. Sin ajustes del
+    dueño, o si la política no se puede leer, devuelve la lista del módulo."""
+    requeridos = list(config.campos_de_inscripcion)
+    try:
+        return await requeridos_efectivos(
+            ACCION_INSCRIBIRSE, requeridos, A_LEGADO, agent_id=_agente_del_turno()
+        )
+    except Exception:
+        log.warning("subs_politica_datos_no_aplicada", exc_info=True)
+        return requeridos
+
+
 # ----------------------------------------------------------------------------- cotizar
 async def cotizar(
     plan_code: str, codigo_promocion: str | None = None, *, customer_id: uuid.UUID | None = None
@@ -247,7 +275,7 @@ async def cotizar(
         "periodicidad": plan.periodicidad,
         "trial_dias": int(plan.trial_dias or 0),
         "requiere_pago": precio > 0,
-        "datos_requeridos": list(config.campos_de_inscripcion),
+        "datos_requeridos": await _requeridos_del_turno(config),
     }
     if etiqueta is not None:
         salida["promocion"] = etiqueta
@@ -316,13 +344,7 @@ async def inscribir(
     config = await _config()
     plan = await _plan_o_error(plan_code)
     precio = Decimal(plan.precio or 0)
-    requeridos = list(config.campos_de_inscripcion)
-    try:  # política de datos del cliente (HU-CRM-13): sin ajustes del dueño la lista no cambia
-        requeridos = await requeridos_efectivos(
-            ACCION_INSCRIBIRSE, requeridos, A_LEGADO, agent_id=_agente_del_turno()
-        )
-    except Exception:
-        log.warning("subs_politica_datos_no_aplicada", exc_info=True)
+    requeridos = await _requeridos_del_turno(config)  # la misma lista que dijo la cotización
     try:
         datos, documento = validar_datos(requeridos, datos_alta, origen=origen)
     except SubscriptionError as error:

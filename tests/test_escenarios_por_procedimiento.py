@@ -21,7 +21,6 @@ PENDIENTES = {
     "pack_subscriptions.cambiar_plan": 0,
     "pack_cobranza.promesa_de_pago": 0,
     "pack_commerce.tomar_pedido": 1,
-    "pack_calendar.agendar_cita": 1,
 }
 
 

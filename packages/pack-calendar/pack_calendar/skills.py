@@ -234,6 +234,10 @@ def _slot_conflict(
     return None
 
 
+def _tipo_json(r: Any) -> dict[str, Any]:
+    return {"appointment_type_id": str(r.id), "name": r.name, "duration_minutes": r.duration_minutes}
+
+
 class CalendarSkill(BaseSkill):
     name = "calendar_skill"
     description = "Agendamiento de citas (agenda interna o Google Calendar)"
@@ -547,8 +551,9 @@ class CalendarSkill(BaseSkill):
                     "en la conversación (o que ya esté en su perfil): NUNCA lo inventes. Si no lo "
                     "tenés, pedíselo antes de llamar esta tool (sin email la tool devuelve "
                     "needs_data y no crea nada). "
-                    "Si sabés el tipo de cita (ej. una demo), pasá appointment_type_id; si no, "
-                    "pasá duration_minutes."
+                    "Si el negocio tiene tipos de cita (list_appointment_types), appointment_type_id "
+                    "es OBLIGATORIO: sin él la tool devuelve needs_data y no crea nada. Si no tiene "
+                    "tipos, pasá duration_minutes."
                 ),
                 parameters={
                     "type": "object",
@@ -557,7 +562,7 @@ class CalendarSkill(BaseSkill):
                         "start_datetime": {"type": "string", "description": "Inicio ISO 8601 (hora local del negocio)"},
                         "description": {"type": "string", "description": "Detalle de la cita"},
                         "attendee_email": {"type": "string", "description": "Email del cliente (obligatorio; pedíselo si no lo tenés)"},
-                        "appointment_type_id": {"type": "string", "description": "ID del tipo de cita (opcional)"},
+                        "appointment_type_id": {"type": "string", "description": "ID del tipo de cita (obligatorio si el negocio tiene tipos; ver list_appointment_types)"},
                         "duration_minutes": {"type": "integer", "description": "Duración en minutos (opcional; si no, la del tipo o la configurada)"},
                         "calendar": {
                             "type": "string",
@@ -792,38 +797,37 @@ class CalendarSkill(BaseSkill):
             ),
         ]
 
-    async def list_appointment_types(
-        self, arguments: dict[str, Any], context: ToolContext
-    ) -> dict[str, Any]:
+    async def _tipos_activos(self) -> list[Any]:
+        """Tipos de cita activos del negocio (HU-CAL-09: los que se ofrecen y los únicos válidos)."""
         from sqlalchemy import select
 
         from core.db.session import get_session
         from pack_calendar.models import AppointmentType
 
-        tenant_id = get_current_tenant_id()
         async with get_session() as session:
-            rows = (
-                await session.execute(
-                    select(AppointmentType)
-                    .where(
-                        AppointmentType.tenant_id == tenant_id,
-                        AppointmentType.active.is_(True),
-                        AppointmentType.deleted_at.is_(None),
+            return list(
+                (
+                    await session.execute(
+                        select(AppointmentType)
+                        .where(
+                            AppointmentType.tenant_id == get_current_tenant_id(),
+                            AppointmentType.active.is_(True),
+                            AppointmentType.deleted_at.is_(None),
+                        )
+                        .order_by(AppointmentType.name.asc())
                     )
-                    .order_by(AppointmentType.name.asc())
                 )
-            ).scalars().all()
-        return {
-            "types": [
-                {
-                    "appointment_type_id": str(r.id),
-                    "name": r.name,
-                    "duration_minutes": r.duration_minutes,
-                }
-                for r in rows
-            ],
-            "total": len(rows),
-        }
+                .scalars()
+                .all()
+            )
+
+    async def list_appointment_types(
+        self, arguments: dict[str, Any], context: ToolContext
+    ) -> dict[str, Any]:
+        rows = await self._tipos_activos()
+        # `hay_tipos` lo fija el motor como dato de `agendar_cita` (setBy action:list_appointment_types):
+        # con tipos activos, `appointment_type_id` pasa a ser obligatorio (HU-CAL-09).
+        return {"types": [_tipo_json(r) for r in rows], "total": len(rows), "hay_tipos": bool(rows)}
 
     # ------------------------------------------------------------ handlers
     async def create_event(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
@@ -842,9 +846,27 @@ class CalendarSkill(BaseSkill):
             start = start.replace(tzinfo=tz)
 
         appt_type = await self._appointment_type(arguments.get("appointment_type_id"))
-        duration = int(arguments.get("duration_minutes") or 0)
+        # HU-CAL-09: con tipos activos el tipo es obligatorio y debe ser uno de ellos (guardrail del
+        # servidor para el modelo que se salte la etapa `elegir_tipo`).
+        tipos = await self._tipos_activos()
+        if tipos and (appt_type is None or appt_type.id not in {t.id for t in tipos}):
+            return {
+                "error": (
+                    "Falta el tipo de cita o no es uno de los activos del negocio: ofrécele al cliente "
+                    "estos tipos y no agendes hasta que elija uno."
+                    if appt_type is None
+                    else "Ese tipo de cita no existe o no está activo: ofrécele de nuevo los tipos del negocio."
+                ),
+                "status": "needs_data",
+                "missing": ["appointment_type_id"],
+                "types": [_tipo_json(t) for t in tipos],
+                "faltan_datos": await sobre_faltan_datos({}, context.agent_id),
+            }
+        # Con un tipo, su duración manda (HU-CAL-09: dos citas no se pisan por un `duration_minutes`
+        # que el modelo reescribe); sin tipo, la que pida el modelo o la configurada.
+        duration = int(getattr(appt_type, "duration_minutes", 0) or 0)
         if duration <= 0:
-            duration = int(getattr(appt_type, "duration_minutes", 0) or 0) or config.event_duration_minutes
+            duration = int(arguments.get("duration_minutes") or 0) or config.event_duration_minutes
         end = start + timedelta(minutes=duration)
         title = str(arguments.get("title") or (getattr(appt_type, "name", "") or "Cita"))
 
