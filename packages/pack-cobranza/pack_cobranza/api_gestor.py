@@ -36,7 +36,7 @@ from core.db.models import AccountDevice, Admin, Tenant, TenantUser
 from core.db.session import get_owned, get_session
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
-from pack_cobranza import acceso
+from pack_cobranza import acceso, checkin
 from pack_cobranza.auth import (
     acceso_de_campo,
     actor_del_token,
@@ -968,6 +968,7 @@ def _config_public(cartera_id: uuid.UUID, cfg: CarteraConfig | None) -> dict[str
         "diasAnticipacionNotificacion": int(g("dias_anticipacion_notificacion", 0)),
         "avisoDiaCobro": bool(g("aviso_dia_cobro", False)),
         "umbralMoraNotificacion": int(g("umbral_mora_notificacion", 0)),
+        "radioZonaM": checkin.radio_valido(g("radio_zona_m", checkin.RADIO_ZONA_M_DEFECTO)),
     }
 
 
@@ -1429,7 +1430,7 @@ def _prestamo_public(p: Prestamo, cuotas: list[Cuota]) -> dict[str, Any]:
 
 
 def _visita_public(v: Visita, prestamo_id: uuid.UUID | None) -> dict[str, Any]:
-    return {"id": str(v.id), "carteraId": str(v.cartera_id), "clienteId": str(v.cliente_id), "prestamoPrincipalId": str(prestamo_id) if prestamo_id else "", "fecha": _d(v.fecha), "resultado": v.resultado, "motivoNoPago": v.motivo_no_pago, "valorPagado": _f(v.valor_pagado) if v.valor_pagado is not None else None, "metodoPago": v.metodo_pago}
+    return {"id": str(v.id), "carteraId": str(v.cartera_id), "clienteId": str(v.cliente_id), "prestamoPrincipalId": str(prestamo_id) if prestamo_id else "", "fecha": _d(v.fecha), "resultado": v.resultado, "motivoNoPago": v.motivo_no_pago, "valorPagado": _f(v.valor_pagado) if v.valor_pagado is not None else None, "metodoPago": v.metodo_pago, "zonaEstado": v.zona_estado, "distanciaM": v.distancia_m}
 
 
 def _gasto_public(g: Gasto, evidencias: list[GastoEvidencia]) -> dict[str, Any]:
@@ -1748,6 +1749,42 @@ async def agregar_evidencias(cartera_id: str, cliente_id: str, request: Request,
     return JSONResponse({"clienteId": str(clid)}, status_code=201)
 
 
+async def _checkin_de_visita(session, tenant_id: uuid.UUID, cid: uuid.UUID, clid: uuid.UUID, data: dict[str, Any]) -> checkin.CheckIn:
+    """Zona de la visita según la posición que mandó el gestor y el radio de la cartera (HU-COB-03)."""
+    cli = await get_owned(session, Cliente, clid)
+    cfg = (await session.execute(select(CarteraConfig).where(CarteraConfig.tenant_id == tenant_id, CarteraConfig.cartera_id == cid))).scalar_one_or_none()
+    return checkin.evaluar(data, cli.lat if cli else None, cli.lng if cli else None, cfg.radio_zona_m if cfg else None)
+
+
+async def _avisar_fuera_de_zona(tenant_id: uuid.UUID, visitas: list[Visita]) -> None:
+    """Aviso al propietario por cada visita registrada fuera de zona. No bloquea ni afecta al cobro:
+    un fallo del aviso se ignora (HU-COB-03, D-84)."""
+    from core.notifications.service import notify_standalone
+    from core.notifications.spec import NotificationSpec
+
+    for v in visitas:
+        if v.zona_estado != checkin.FUERA_DE_ZONA:
+            continue
+        try:
+            metros = round(v.distancia_m or 0)
+            await notify_standalone(
+                tenant_id,
+                NotificationSpec(
+                    event_key="cobranza.visita_fuera_de_zona",
+                    category="cobros",
+                    severity="warning",
+                    title="Visita fuera de zona",
+                    body=f"Un gestor registró {'un pago' if v.resultado == 'pago' else 'una visita sin pago'} a {metros} m del cliente.",
+                    dedupe_key=f"cobranza_fuera_zona:{v.id}",
+                    section="pack_cobranza",
+                    data={"type": "cobranza.fuera_de_zona", "visitaId": str(v.id), "clienteId": str(v.cliente_id), "distanciaM": metros},
+                    target={"entity": "cobranza", "id": None, "section": "pack_cobranza"},
+                ),
+            )
+        except Exception as exc:  # el aviso nunca afecta al cobro
+            log.warning("aviso_fuera_de_zona_error", error=type(exc).__name__)
+
+
 async def _aplicar_visita(session, tenant_id: uuid.UUID, cid: uuid.UUID, data: dict[str, Any]) -> Visita:
     """Aplica una visita (pago o no-pago). Usado por el endpoint y el sync offline."""
     pid = uuid.UUID(str(data.get("prestamoId")))
@@ -1757,6 +1794,7 @@ async def _aplicar_visita(session, tenant_id: uuid.UUID, cid: uuid.UUID, data: d
     p = await _prestamo_abierto(session, pid)
     if p is None or p.cartera_id != cid or p.cliente_id != clid:
         raise ValueError("préstamo no encontrado")
+    ci = await _checkin_de_visita(session, tenant_id, cid, clid, data)
     if str(data.get("resultado") or "no_pago") == "pago":
         valor = Decimal(str(data.get("valor") or 0))
         if valor <= 0:
@@ -1767,12 +1805,12 @@ async def _aplicar_visita(session, tenant_id: uuid.UUID, cid: uuid.UUID, data: d
         cuota = await _vivo(session, Cuota, cuota_id) if cuota_id else None
         if cuota is None or cuota.prestamo_id != pid:
             cuota_id = None  # una cuota que no es de este préstamo no se enlaza ni se marca pagada
-        visita = Visita(tenant_id=tenant_id, cartera_id=cid, cliente_id=clid, fecha=date.today(), resultado="pago", valor_pagado=valor, metodo_pago=metodo, creado_por="gestor")
+        visita = Visita(tenant_id=tenant_id, cartera_id=cid, cliente_id=clid, fecha=date.today(), resultado="pago", valor_pagado=valor, metodo_pago=metodo, creado_por="gestor", **ci.columnas())
         session.add(visita)
         if tipo_pago == "abono":
             session.add(Abono(tenant_id=tenant_id, prestamo_id=pid, cliente_id=clid, valor=valor, metodo_pago=metodo, registrado_por="gestor"))
         else:
-            session.add(Pago(tenant_id=tenant_id, cliente_id=clid, prestamo_id=pid, cuota_id=cuota_id, valor=valor, metodo_pago=metodo, registrado_por="gestor"))
+            session.add(Pago(tenant_id=tenant_id, cliente_id=clid, prestamo_id=pid, cuota_id=cuota_id, valor=valor, metodo_pago=metodo, registrado_por="gestor", **ci.columnas()))
             if cuota is not None and cuota_id:
                 cuota.estatus = "pagada"
         p.saldo = p.saldo - valor
@@ -1785,7 +1823,7 @@ async def _aplicar_visita(session, tenant_id: uuid.UUID, cid: uuid.UUID, data: d
     if data.get("fechaPrometida") and data.get("valorPrometido"):
         # Se valida antes de crear la visita: un dato mal formado no deja la visita a medias.
         promesa = (date.fromisoformat(str(data["fechaPrometida"])), Decimal(str(data["valorPrometido"])))
-    visita = Visita(tenant_id=tenant_id, cartera_id=cid, cliente_id=clid, fecha=date.today(), resultado="no_pago", motivo_no_pago=data.get("motivoNoPago"), creado_por="gestor")
+    visita = Visita(tenant_id=tenant_id, cartera_id=cid, cliente_id=clid, fecha=date.today(), resultado="no_pago", motivo_no_pago=data.get("motivoNoPago"), creado_por="gestor", **ci.columnas())
     session.add(visita)
     if promesa is not None:
         session.add(Promesa(tenant_id=tenant_id, prestamo_id=pid, cliente_id=clid, fecha_prometida=promesa[0], valor_prometido=promesa[1], creado_por="gestor"))
@@ -1824,6 +1862,7 @@ async def visita_pago(cartera_id: str, request: Request, authorization: str | No
             except ValueError:
                 return JSONResponse({"error": "datos inválidos"}, status_code=400)
             out = _visita_public(visita, pid)
+    await _avisar_fuera_de_zona(tenant_id, [visita])
     return JSONResponse(out, status_code=201)
 
 
@@ -1857,6 +1896,7 @@ async def visita_no_pago(cartera_id: str, request: Request, authorization: str |
             except ValueError:
                 return JSONResponse({"error": "datos inválidos"}, status_code=400)
             out = _visita_public(visita, pid)
+    await _avisar_fuera_de_zona(tenant_id, [visita])
     return JSONResponse(out, status_code=201)
 
 
@@ -2199,7 +2239,7 @@ def _exigir_habilitado(habilitados: frozenset[str] | None, permiso: str) -> None
         raise SinPermiso(permiso)
 
 
-async def _aplicar_evento_offline(session, tenant_id: uuid.UUID, payload: dict[str, Any], tipo: str, data: dict[str, Any], habilitados: frozenset[str] | None = None) -> None:
+async def _aplicar_evento_offline(session, tenant_id: uuid.UUID, payload: dict[str, Any], tipo: str, data: dict[str, Any], habilitados: frozenset[str] | None = None) -> Visita | None:
     if tipo in ("visita", "pago", "abono"):
         d = dict(data)
         if tipo == "pago":
@@ -2212,7 +2252,7 @@ async def _aplicar_evento_offline(session, tenant_id: uuid.UUID, payload: dict[s
         cid = await _cartera_de_evento(session, tenant_id, payload, data)
         if cid is None:
             raise ValueError("no se pudo resolver la cartera del evento")
-        await _aplicar_visita(session, tenant_id, cid, d)
+        return await _aplicar_visita(session, tenant_id, cid, d)
     elif tipo == "gasto":
         _exigir_habilitado(habilitados, "registrar_gasto")
         cid = await _cartera_de_evento(session, tenant_id, payload, data)
@@ -2246,6 +2286,7 @@ async def _aplicar_evento_offline(session, tenant_id: uuid.UUID, payload: dict[s
         session.add(CambioCliente(tenant_id=tenant_id, cliente_id=clid, campos_propuestos=campos, estado="pendiente", solicitado_por_rol="gestor"))
     else:
         raise ValueError(f"tipo de evento no soportado: {tipo}")
+    return None
 
 
 @router.post("/sync-offline/eventos")
@@ -2259,6 +2300,7 @@ async def sync_offline(request: Request, authorization: str | None = Header(defa
     eventos = body.get("eventos") or []
     acks: list[dict[str, Any]] = []
     tipos_aplicados: list[str] = []
+    visitas_aplicadas: list[Visita] = []
     async with tenant_scope(tenant_id):
         async with get_session() as session:
             habilitados = await _permisos_habilitados(session, tenant_id, payload) if payload.get("rol") == "gestor" else None
@@ -2278,7 +2320,9 @@ async def sync_offline(request: Request, authorization: str | None = Header(defa
                     continue
                 try:
                     async with session.begin_nested():
-                        await _aplicar_evento_offline(session, tenant_id, payload, tipo, data, habilitados)
+                        aplicada = await _aplicar_evento_offline(session, tenant_id, payload, tipo, data, habilitados)
+                    if aplicada is not None:
+                        visitas_aplicadas.append(aplicada)
                     session.add(SyncEvento(tenant_id=tenant_id, actor=actor, evento_id_cliente=eid, tipo=tipo, payload=data))
                     acks.append(_ack(eid, "sincronizado"))
                     tipos_aplicados.append(tipo)
@@ -2291,6 +2335,7 @@ async def sync_offline(request: Request, authorization: str | None = Header(defa
                     log.warning("sync_offline_error", tipo=tipo, error=type(exc).__name__)
                     acks.append(_ack(eid, "error", str(exc)))
     await _notificar_actividad_campo(tenant_id, payload, tipos_aplicados)
+    await _avisar_fuera_de_zona(tenant_id, visitas_aplicadas)
     return JSONResponse(acks)
 
 

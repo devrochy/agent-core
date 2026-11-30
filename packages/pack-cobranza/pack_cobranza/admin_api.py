@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Header, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from core.access import devices as accesos
 from core.access.devices import AccesoError
@@ -41,6 +41,7 @@ from core.db.models import (
 from core.db.session import get_owned, get_session
 from core.shared.audit import record_audit
 from pack_cobranza.acceso import adoptar_legado
+from pack_cobranza.checkin import radio_valido
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
 from pack_cobranza.permisos import GESTOR_PERMISOS
 from pack_cobranza.ubicacion import geolocalizar_cliente, geolocalizar_pendientes, limpiar_direccion
@@ -3018,6 +3019,7 @@ CARTERA_CONFIG_FIELDS: list[tuple[str, str]] = [
     ("aviso_dia_cobro", "bool"),
     ("umbral_mora_notificacion", "int"),
     ("ruta_habilitada", "bool"),
+    ("radio_zona_m", "int"),
 ]
 
 
@@ -3031,6 +3033,8 @@ def _config_values(cfg: CarteraConfig | None) -> dict[str, Any]:
         actual = getattr(cfg, nombre, None) if cfg is not None else None
         if tipo == "bool":
             values[nombre] = bool(actual) if actual is not None else False
+        elif nombre == "radio_zona_m":
+            values[nombre] = radio_valido(actual)
         elif tipo == "int":
             values[nombre] = int(actual) if actual is not None else 0
         elif tipo == "text":
@@ -3090,6 +3094,8 @@ async def save_portfolio_config(
                 setattr(cfg, nombre, bool(bruto))
             elif tipo == "text":
                 setattr(cfg, nombre, str(bruto or ""))
+            elif nombre == "radio_zona_m":
+                setattr(cfg, nombre, radio_valido(bruto))
             elif tipo == "int":
                 try:
                     setattr(cfg, nombre, int(bruto or 0))
@@ -3102,6 +3108,75 @@ async def save_portfolio_config(
                     continue
         await session.flush()
         return PortfolioConfig(values=_config_values(cfg))
+
+
+class CheckInRow(BaseModel):
+    id: uuid.UUID
+    fecha: str
+    cliente_id: uuid.UUID
+    cliente: str
+    resultado: str
+    zona_estado: str | None
+    distancia_m: float | None
+    precision_m: float | None
+    capturado_en: str | None
+
+
+class CheckIns(BaseModel):
+    radio_m: int
+    fuera_de_zona: int
+    sin_posicion: int
+    total: int
+    items: list[CheckInRow]
+
+
+@router.get("/portfolios/{cartera_id}/checkins", response_model=CheckIns)
+async def list_checkins(
+    cartera_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require("pack_cobranza:carteras"))],
+    solo_fuera_de_zona: bool = False,
+    limit: int = 100,
+) -> CheckIns:
+    """Dónde estaba el gestor al registrar cada visita (HU-COB-03). Solo las coordenadas del
+    cliente cuentan como dato de negocio: aquí no se devuelven las del gestor."""
+    tid = principal.tenant_id
+    limit = max(1, min(limit, 500))
+    async with get_session() as session:
+        cartera = await _get_active(session, Cartera, cartera_id, tid)
+        if cartera is None:
+            raise ApiError.not_found("Cartera no encontrada.")
+        cfg = (await session.execute(select(CarteraConfig).where(CarteraConfig.tenant_id == tid, CarteraConfig.cartera_id == cartera.id))).scalar_one_or_none()
+        base = [Visita.tenant_id == tid, Visita.cartera_id == cartera.id, Visita.deleted_at.is_(None), Visita.created_at >= datetime.now(UTC) - timedelta(days=30)]
+        conteo = dict(
+            (await session.execute(select(Visita.zona_estado, func.count()).where(*base).group_by(Visita.zona_estado))).all()
+        )
+        filtro = [*base, Visita.zona_estado == "fuera_de_zona"] if solo_fuera_de_zona else base
+        filas = (
+            await session.execute(
+                select(Visita, Cliente.nombre).join(Cliente, and_(Cliente.id == Visita.cliente_id, Cliente.tenant_id == tid)).where(*filtro).order_by(Visita.created_at.desc()).limit(limit)
+            )
+        ).all()
+        items = [
+            CheckInRow(
+                id=v.id,
+                fecha=v.fecha.isoformat(),
+                cliente_id=v.cliente_id,
+                cliente=nombre or "",
+                resultado=v.resultado,
+                zona_estado=v.zona_estado,
+                distancia_m=v.distancia_m,
+                precision_m=v.precision_m,
+                capturado_en=v.capturado_en.isoformat() if v.capturado_en else None,
+            )
+            for v, nombre in filas
+        ]
+        return CheckIns(
+            radio_m=radio_valido(cfg.radio_zona_m if cfg else None),
+            fuera_de_zona=int(conteo.get("fuera_de_zona", 0)),
+            sin_posicion=int(conteo.get("sin_posicion", 0)) + int(conteo.get(None, 0)),
+            total=sum(int(n) for n in conteo.values()),
+            items=items,
+        )
 
 
 class NoteIn(BaseModel):
