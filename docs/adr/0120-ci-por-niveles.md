@@ -174,3 +174,26 @@ siembra) que `integracion` ya paga. Con 3 jobs para 2 runners, además, el terce
   fuera antes dejaría filas en la plantilla y los clones las heredarían.
 - **Qué haría que revisáramos esto:** que el replay dé un resultado distinto al del job aparte (se vuelve al job
   separado: es revertir un commit), o que alguien haga que un test escriba en `agent_core` sin clonar.
+
+## Adenda (2026-11-30): núcleo de aislamiento y selección por rutas en el nivel rápido
+
+Medido en el run 46416653424 (PR #981): `-m aislamiento` corrió **2602 tests en 13 min 22 s** con el host en carga 21 sobre
+8 núcleos. El marker ya estaba en 273 de 306 archivos de integración (el ADR lo definió para 12): la regla «un test nuevo de
+aislamiento lleva este marker» lo fue extendiendo a casi todo, y dejó de ser un subconjunto. El tiempo no se concentra
+(el archivo más pesado es el 2 %), así que no había un culpable que quitar. Con 7 PRs apiladas y 2 runners, la cola pasaba
+de 45 min.
+
+- **Núcleo fijo** (`tests/integration/nucleo_aislamiento.txt`, 34 archivos, ~350 tests, ~1 min con 3 workers): RLS forzada,
+  aislamiento entre tenants, IDOR, webhooks por negocio y por slug, RBAC, ciclo de vida del tenant. Curado a mano por nombre
+  y contenido, no por palabras clave (una búsqueda por texto no separa bien: probada con varios umbrales). Corre siempre.
+- **Selección por rutas** (`scripts/seleccion_integracion.py`): además del núcleo, corre los tests que la PR toca y los que
+  citan `core.<módulo>` o el paquete del pack/canal que la PR toca. Si un módulo lo citan más de 60 archivos es transversal
+  y se corre todo.
+- **Cambios transversales → `completa`:** `alembic/`, `pyproject.toml`, `uv.lock`, `.github/`, `docker/postgres/`, los
+  conftest, `packages/contracts`, `plugins/` y `cli/` corren todo lo marcado `aislamiento`, como antes de esta adenda.
+- **El marker `aislamiento` no se toca:** sigue sirviendo para correrlo en local y para el caso `completa`.
+- **Qué se pierde:** una PR que rompe algo fuera de su módulo y fuera del núcleo lo verá en el push a develop (integración
+  completa), no antes del merge. Es el mismo trato que ya hacía este ADR, con un corte más fino.
+- **Qué haría que revisáramos esto:** dos roturas en develop en el mismo mes que la selección hubiera podido ver; entonces
+  se baja `MAX_TESTS_POR_MODULO` o se amplía el núcleo.
+- **Mantenimiento:** un test nuevo de aislamiento se agrega a `nucleo_aislamiento.txt` además de llevar el marker.

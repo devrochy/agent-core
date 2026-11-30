@@ -222,3 +222,60 @@ async def test_geolocate_ubica_los_pendientes_de_la_cartera(app_client, proveedo
     # Una cartera de otro negocio no existe para este.
     r = await app_client.post(f"{BASE}/portfolios/{uuid.uuid4()}/clients/geolocate", headers=h)
     assert r.status_code == 404
+
+
+async def test_datos_de_prueba_traen_ubicacion_sin_llamar_al_proveedor_y_la_ruta_funciona(
+    app_client, monkeypatch
+) -> None:
+    from pack_cobranza import ubicacion
+    from pack_cobranza.datos_de_prueba import CobranzaDePrueba, sembrar
+    from pack_cobranza.models import Cliente
+    from sqlalchemy import select
+
+    from core.db.session import get_session
+    from core.qa.contrato_datos import ContextoDeNegocio
+    from core.shared.tenant import tenant_scope
+
+    async def no_debe_llamarse(*_a, **_k):
+        raise AssertionError("los datos de prueba no deben llamar al proveedor de mapas")
+
+    monkeypatch.setattr(ubicacion, "geocodificar", no_debe_llamarse)
+    monkeypatch.setattr(ubicacion, "consumir_cuota", no_debe_llamarse)
+
+    slug = f"datos-ub-{uuid.uuid4().hex[:6]}"
+    email = f"{slug}@test.local"
+    tid = await _tenant(email, slug)
+    h = await _headers(app_client, email, tid)
+    prestamo = {"valor": 100000, "num_cuotas": 10, "tipo_interes": 10, "dias_entre_cuotas": 1, "hace_dias": 5, "cuotas_pagadas": 1}
+    datos = CobranzaDePrueba.model_validate(
+        {
+            "carteras": [
+                {
+                    "nombre": "Cartera U",
+                    "tipo_interes": 10,
+                    "num_cuotas": 10,
+                    "saldo_caja": 1000000,
+                    "clientes": [
+                        {"nombre": f"Cliente{i}", "numero_documento": f"90000000{i}", "prestamo": prestamo}
+                        for i in range(10)
+                    ],
+                }
+            ]
+        }
+    )
+    registros = await sembrar(tid, "cartera", datos, ContextoDeNegocio(moneda="COP", zona_horaria="America/Bogota", sufijo="t1"))
+    cartera_id = next(r.ref for r in registros if r.kind == "cartera")
+
+    async with tenant_scope(tid):
+        async with get_session() as s:
+            clientes = list((await s.execute(select(Cliente).where(Cliente.tenant_id == tid))).scalars())
+    estados = sorted(c.geo_estado for c in clientes)
+    assert estados == ["sin_ubicar"] + ["ubicado"] * 9
+    assert all(c.direccion_negocio for c in clientes)
+    assert all(c.lat is not None for c in clientes if c.geo_estado == "ubicado")
+
+    r = await app_client.post(f"{BASE}/portfolios/{cartera_id}/route/optimize", headers=h)
+    assert r.status_code == 201, r.text
+    plan = r.json()
+    assert len(plan["orden"]) == 9 and len(plan["sin_ubicar"]) == 1
+    assert plan["distancia_km"] > 0

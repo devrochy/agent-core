@@ -363,8 +363,10 @@ class CobranzaModule(BaseModule):
         import uuid as _uuid
 
         from pack_cobranza.seed import sembrar_cartera
+        from pack_cobranza.ubicaciones_de_prueba import con_ubicaciones
 
-        return await sembrar_cartera(_uuid.UUID(str(tenant_id)), data)
+        # Son datos de ejemplo: se les da ubicación ficticia para que la ruta del día funcione.
+        return await sembrar_cartera(_uuid.UUID(str(tenant_id)), con_ubicaciones(data))
 
     def formas_de_datos_de_prueba(self) -> list[FormaDeDatos]:
         """Datos de prueba del agente (HU-QA-10, ADR-0146)."""
