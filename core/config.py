@@ -393,6 +393,11 @@ class Settings(BaseSettings):
     alta_pedidos_por_hora: int = Field(default=3, ge=1, le=100, alias="ALTA_PEDIDOS_POR_HORA")
     # Pedidos de alta de la misma persona (cliente, teléfono o documento) en 24 h a partir de
     # los cuales el alta va a revisión humana («muchos intentos»). Va en el worker.
+    # Alta pública desde la landing (ADR-0215): cupos propios, no `ALTA_PEDIDOS_POR_HORA` (la landing llega por una IP).
+    alta_landing_por_hora: int = Field(default=3, ge=1, le=100, alias="ALTA_LANDING_POR_HORA")
+    alta_landing_por_ip_hora: int = Field(default=20, ge=1, le=1000, alias="ALTA_LANDING_POR_IP_HORA")
+    alta_landing_por_dia: int = Field(default=300, ge=1, le=100000, alias="ALTA_LANDING_POR_DIA")
+    alta_landing_token_ttl_s: int = Field(default=24 * 3600, ge=300, le=7 * 24 * 3600, alias="ALTA_LANDING_TOKEN_TTL_S")
     alta_intentos_revision: int = Field(default=3, ge=2, le=100, alias="ALTA_INTENTOS_REVISION")
     # Crédito mensual (HU-BILL-04/06, ADR-0144): COP por USD con que se convierten los costos de
     # proveedor a créditos AL ESCRIBIR el ledger. Cada fila guarda la tasa que usó

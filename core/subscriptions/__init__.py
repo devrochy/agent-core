@@ -69,6 +69,7 @@ class PlanSnapshot(TypedDict, total=False):
     # (nadie lo rellenaba ni lo consumía).
     entitlements: dict[str, Any]
     plan_id: str       # id del plan del catálogo de suscripciones (SPEC-43)
+    plan_plataforma: str | None  # plan de la plataforma que vende (free|basic|…); None en un plan propio del vendedor
     descripcion: str
 
 

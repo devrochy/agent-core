@@ -36,6 +36,7 @@ from core.observability.salud import router as salud_router
 from core.orchestrator.consumer import consume_loop
 from core.orchestrator.debounce import poll_debounce_loop, recover_orphaned_conversations
 from core.plugin_manager import plugin_manager
+from core.provisioning.landing import router as altas_publicas_router
 from core.shared.logger import configure_logging, get_logger
 from core.shared.tenant import negocios_de_cuenta, tenant_scope
 from core.tools.core_skill import register_core_skills
@@ -151,6 +152,8 @@ app.include_router(salud_router)
 # (`/api/pack/pack_commerce/leads|intake-config`), para todo negocio, tenga o no comercio. Se autentica solo.
 app.include_router(leads_intake_router)
 app.include_router(leads_intake_alias_router)
+# Alta pública desde la landing (ADR-0215): `/api/public/altas/{slug}`, en dos pasos con el correo verificado. Se autentica sola.
+app.include_router(altas_publicas_router)
 app.include_router(admin_router)
 # API JSON unificada (ADR-0076/0077): se autentica sola por realms.
 app.include_router(api_router)
@@ -227,6 +230,7 @@ async def tenant_context_middleware(request: Request, call_next):
             "/healthz",
             "/api/pack",  # API pública de packs (ADR-0057): se autentica sola
             "/api/public/leads",  # intake público de leads del core (ADR-0193 §5): se autentica solo
+            "/api/public/altas",  # alta pública desde la landing (ADR-0215): se autentica sola
             "/api/v1",  # API unificada (ADR-0077): resuelve identidad y tenant en `deps`
             "/admin/login",
             "/admin/logout",
