@@ -416,7 +416,7 @@ async def test_planes_lista_el_catalogo_sin_ids(mundo) -> None:
     assert (
         r.status_code == 200 and cuerpo["version_legal"] == VERSION and cuerpo["documentos"] == DOCS
     )
-    assert [p["plan_code"] for p in cuerpo["planes"]] == ["free", "basic"]
+    assert [p["plan_plataforma"] for p in cuerpo["planes"]] == ["free", "basic"]
     assert [p["requiere_pago"] for p in cuerpo["planes"]] == [False, True]
     assert all("plan_id" not in p and "id" not in p for p in cuerpo["planes"])
 

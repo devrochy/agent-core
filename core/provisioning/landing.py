@@ -173,6 +173,7 @@ async def planes(
             "planes": [
                 {
                     "plan_code": p.get("plan_code"),
+                    "plan_plataforma": p.get("plan_plataforma"),
                     "nombre": p.get("nombre"),
                     "precio": p.get("precio", 0),
                     "moneda": p.get("moneda"),
