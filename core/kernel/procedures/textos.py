@@ -49,6 +49,8 @@ MENSAJES = {
     "correo_dudoso": ("dato", "sugerido"),
     # Adenda 2026-11-22 de ADR-0113: la acción confirmada corre con los args que vio el cliente.
     "accion_con_lo_confirmado": ("accion",),
+    # Smoke de test 2026-11-30: la misma acción fallando en bucle hasta escalar por `max_iterations`.
+    "accion_repetida": ("accion",),
 }
 _SECCION = re.compile(r"^## ([a-z_]+)$")
 _MAX_ERROR_RESOLVER = 300

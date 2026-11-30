@@ -27,6 +27,7 @@ class _Cap:
     def __init__(self) -> None:
         self.cotizaciones: list[tuple[Any, ...]] = []
         self.inscripciones: list[dict[str, Any]] = []
+        self.perfil: list[tuple[Any, dict[str, Any], dict[str, Any]]] = []  # lo que se copió a la ficha
 
     async def list_for_customer(self, customer_id):
         return []
@@ -72,6 +73,11 @@ def cap(monkeypatch):
         return None
 
     monkeypatch.setattr(tools_mod, "_token_de_terminos_aceptados", _sin_token)
+
+    async def _guardar(customer_id, valores, **kwargs):
+        c.perfil.append((customer_id, dict(valores), kwargs))
+
+    monkeypatch.setattr(tools_mod, "guardar_datos", _guardar)
     return c
 
 
@@ -79,6 +85,7 @@ def _ctx(customer_id: uuid.UUID | None = None) -> SimpleNamespace:
     return SimpleNamespace(
         conversation_id=uuid.uuid4(), customer_id=customer_id or uuid.uuid4(),
         idempotency_key=str(uuid.uuid4()), channel="whatsapp",
+        write_namespaces=frozenset({"perfil"}), agent_id=uuid.uuid4(),
     )
 
 
@@ -228,3 +235,81 @@ def test_la_consulta_trae_el_estado_en_palabras_del_cliente() -> None:
     r = tools_mod._view_como_resultado({"estado": "trialing", "plan": "Free"})  # type: ignore[typeddict-item]
     assert r["estado"] == "trialing" and r["estado_para_el_cliente"] == "en período de prueba"
     assert "estado_para_el_cliente" not in tools_mod._view_como_resultado({"estado": "otro"})  # type: ignore[typeddict-item]
+
+
+# ---- datos del cliente en su ficha (smoke de test 2026-11-30: «tampoco registró los datos que ya le dimos»)
+_DATOS = {"nombre": "Juanita Castaño", "email": "Juanita@X.co", "telefono": "3125478933", "documento": "1020304050"}
+
+
+async def test_inscribir_copia_nombre_correo_y_telefono_a_la_ficha_y_nunca_el_documento(cap) -> None:
+    cliente = uuid.uuid4()
+    ctx = _ctx(cliente)
+    await tools_mod.SubscriptionSkill().inscribir(
+        {"plan_code": "PREMIUM", "monto_a_pagar": 80000, "customer_data": dict(_DATOS)}, ctx
+    )
+    [(quien, valores, kwargs)] = cap.perfil
+    assert quien == cliente
+    assert valores == {"name": "Juanita Castaño", "email": "juanita@x.co", "phone": "3125478933"}  # correo en minúsculas
+    # Por la puerta de los agentes: con los namespaces y el agente del turno, bajo la acción de la política.
+    assert kwargs["accion"] == "suscripciones.inscribirse" and kwargs["source"] == "tool"
+    assert kwargs["concedidos"] == ctx.write_namespaces and kwargs["agent_id"] == ctx.agent_id
+
+
+async def test_inscribir_rechazada_deja_igual_los_datos_en_la_ficha(cap) -> None:
+    """Lo que el cliente ya dijo no se pierde porque la inscripción falle (en test falló 5 veces por el documento)."""
+
+    async def _rechaza(**kwargs):
+        raise SubscriptionError("Faltan datos del cliente: documento", code="faltan_datos", data={"faltan": ["documento"]})
+
+    cap.inscribir = _rechaza  # type: ignore[method-assign]
+    with pytest.raises(SubscriptionError):
+        await tools_mod.SubscriptionSkill().inscribir(
+            {"plan_code": "PREMIUM", "monto_a_pagar": 80000, "customer_data": {k: v for k, v in _DATOS.items() if k != "documento"}},
+            _ctx(),
+        )
+    assert len(cap.perfil) == 1 and cap.perfil[0][1]["name"] == "Juanita Castaño"
+
+
+async def test_inscribir_no_copia_vacios_ni_toca_la_ficha_sin_datos(cap) -> None:
+    await tools_mod.SubscriptionSkill().inscribir(
+        {"plan_code": "PREMIUM", "monto_a_pagar": 80000, "customer_data": {"nombre": " ", "email": "", "telefono": None}},
+        _ctx(),
+    )
+    assert cap.perfil == [] and len(cap.inscripciones) == 1
+
+
+@pytest.mark.parametrize("falla", ["no_concedido", "no_admitido", "inesperado"])
+async def test_un_fallo_al_copiar_a_la_ficha_nunca_rompe_la_inscripcion(cap, monkeypatch, falla) -> None:
+    from core.memory.facts import HechoInvalido, NamespaceNoConcedido
+
+    error = {"no_concedido": NamespaceNoConcedido("perfil"), "no_admitido": HechoInvalido("x"), "inesperado": RuntimeError("bd")}[falla]
+
+    async def _falla(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(tools_mod, "guardar_datos", _falla)
+    r = await tools_mod.SubscriptionSkill().inscribir(
+        {"plan_code": "PREMIUM", "monto_a_pagar": 80000, "customer_data": dict(_DATOS)}, _ctx()
+    )
+    assert r["numero_publico"] == "SUB-1" and len(cap.inscripciones) == 1
+
+
+def test_la_accion_de_la_ficha_es_la_que_registra_el_pack() -> None:
+    from pack_subscriptions.datos import ACCION_INSCRIBIRSE
+
+    assert tools_mod.ACCION_INSCRIBIRSE == ACCION_INSCRIBIRSE
+
+
+# ---- el error de inscripción le dice al modelo qué corregir (antes solo veía «Faltan datos del cliente»)
+def test_faltan_datos_llega_al_modelo_con_los_campos_y_sin_el_token_de_terminos() -> None:
+    faltan = SubscriptionError("Faltan datos del cliente: documento.", code="faltan_datos", data={"faltan": ["documento"], "interno": 1})
+    assert faltan.as_result() == {
+        "error": "Faltan datos del cliente: documento.", "status": "faltan_datos", "faltan": ["documento"],
+    }
+    terminos = SubscriptionError(
+        "Falta que el cliente acepte los términos.", code="terminos_pendientes",
+        data={"documentos": [{"url": "u"}], "token": "secreto", "enlaces_enviados": True},
+    )
+    assert terminos.as_result() == {"error": "Falta que el cliente acepte los términos.", "status": "terminos_pendientes"}
+    assert SubscriptionError("x", code="plan_invalido").as_result() == {"error": "x", "status": "plan_invalido"}
+    assert SubscriptionError("x", escalate=True).as_result()["escalate"] is True

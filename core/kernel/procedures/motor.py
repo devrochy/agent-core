@@ -598,6 +598,31 @@ def accion_confirmada(eventos: Sequence[Evento], accion: str, h: str) -> bool:
     return False
 
 
+# Cuántas veces puede fallar una misma acción en un turno antes de que el motor deje de ejecutarla. Un fallo
+# aislado (red, un dato que el modelo corrige) se reintenta; tres seguidos sin que cambie nada del recorrido es un
+# bucle que termina escalando por `max_iterations` (smoke de test 2026-11-30, `sub_inscribir` con `faltan_datos`).
+MAX_FALLOS_DE_ACCION_POR_TURNO = 3
+
+_CAMBIAN_EL_ESTADO = frozenset(
+    {"started", "slot_set", "slot_cleared", "stage_entered", "revalidated", "confirmed", "resumed", "owner_changed"}
+)
+
+
+def fallos_de_accion_en_el_turno(eventos: Sequence[Evento], accion: str, turn_id: Any) -> int:
+    """Veces que `accion` falló en el turno `turn_id` desde el último cambio del recorrido (un dato nuevo, otra
+    etapa, una confirmación): con algo distinto un reintento ya no es el mismo intento. Cuenta por acción y no por
+    hash de args porque el modelo varía los argumentos (un campo vacío más) y el fallo es el mismo."""
+    if turn_id is None:
+        return 0
+    fallos = 0
+    for e in reversed(eventos):
+        if e.turn_id != turn_id or e.type in _CAMBIAN_EL_ESTADO:
+            break
+        if e.type == "action_failed" and e.data.get("action") == accion:
+            fallos += 1
+    return fallos
+
+
 def hash_confirmado(eventos: Sequence[Evento], accion: str) -> str | None:
     """El hash de args del `confirmed` de esa acción que ninguna ejecución consumió en la visita
     vigente a la etapa (el mismo recorrido que `accion_confirmada`), o None."""

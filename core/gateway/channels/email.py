@@ -12,14 +12,13 @@ Sin dependencias nuevas: usa `smtplib` de la stdlib en un hilo.
 from __future__ import annotations
 
 import asyncio
-import smtplib
-import ssl
 from email.message import EmailMessage
 from email.utils import getaddresses, make_msgid
 from typing import Any
 
 from core.gateway.channels.base import OutboundAdapter
 from core.gateway.email_providers import seguridad_efectiva
+from core.gateway.smtp_seguro import EHLO_NOMBRE, DestinoNoPermitido, abrir_cliente, validar_destino
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)
@@ -95,23 +94,27 @@ def _send_sync(
     msg["From"] = from_address
     msg["To"] = to_external_id
     msg["Subject"] = subject
-    msg["Message-ID"] = make_msgid()
+    msg["Message-ID"] = make_msgid(domain=EHLO_NOMBRE)
     msg.set_content(body)
     if html:
         msg.add_alternative(html, subtype="html")
 
-    if security == "ssl":
-        with smtplib.SMTP_SSL(host, port, timeout=30) as smtp:
-            if username:
-                smtp.login(username, password)
-            smtp.send_message(msg)
-    else:
-        with smtplib.SMTP(host, port, timeout=30) as smtp:
-            if security == "starttls":
-                smtp.starttls(context=ssl.create_default_context())
-            if username:
-                smtp.login(username, password)
-            smtp.send_message(msg)
+    # Misma validación de destino que la prueba (HU-CONN-30): un host guardado que apunte a la red
+    # interna no se alcanza, y se conecta a la IP ya validada (sin segunda resolución de DNS).
+    try:
+        destino = validar_destino(host, port)
+    except DestinoNoPermitido as exc:
+        raise ValueError(f"Destino de correo no permitido ({exc.codigo})") from None
+    smtp = abrir_cliente(destino, security, timeout=30)
+    try:
+        if username:
+            smtp.login(username, password)
+        smtp.send_message(msg)
+    finally:
+        try:
+            smtp.quit()
+        except Exception:  # cerrar no puede cambiar el resultado del envío
+            smtp.close()
     return str(msg["Message-ID"])
 
 
