@@ -1,0 +1,6 @@
+## Probar la conexión SMTP con un correo real (2026-11-29)
+
+- HU-CONN-30 (SPEC-56, ADR-0215 §3). `POST /api/v1/admin/connections/email_smtp/test` conecta, saluda, asegura (`ssl` o `starttls`), autentica y envía un correo fijo solo al correo de quien prueba. Devuelve `{ok, codigo, mensaje}` con códigos estables y mensajes en español (Gmail pide contraseña de aplicación, puerto bloqueado, remitente no autorizado…). No guarda nada ni registra la contraseña, el usuario ni el texto del servidor.
+- Anti-SSRF en `core/gateway/smtp_seguro.py`: una sola resolución, todas las IP públicas (`is_global`, `ipv4_mapped`, sin NAT64/6to4/Teredo), conexión a la IP validada, TLS con `server_hostname`, puertos 25/465/587/2525, sin IP literales ni formas numéricas.
+- Límites por capas con falla cerrada (`rate_limit.hit(..., fail_closed=True)`, `acquire_slot`): por negocio y usuario, por host y usuario SMTP hasheados, por host en la plataforma y tope diario; una prueba a la vez por negocio; plazo total de 20 s.
+- La misma validación de destino corre al guardar (`POST /manual`) y al enviar (`EmailSmtpOutbound`), que ahora conecta a la IP validada. Cambiar host, puerto o usuario de una conexión exige reescribir la contraseña.
