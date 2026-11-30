@@ -300,3 +300,12 @@ def test_alta_con_security_invalida_se_rechaza(guardado):
     )
     assert r.status_code == 400
     assert guardado == {}
+
+
+def test_save_connection_in_aplica_la_misma_regla_que_la_api():
+    # La regla vive en el guardado compartido: el panel SSR viejo no puede saltársela.
+    import inspect
+
+    from core.gateway import connections
+
+    assert "resolver_seguridad_al_guardar" in inspect.getsource(connections.save_connection_in)
