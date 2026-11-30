@@ -12,4 +12,5 @@
   devuelven el plan vacío con la lista `sin_ubicar` / `sinUbicar` en vez de 400.
 - `ClientIn`, `ClientRow` y `RoutePlan` suman campos opcionales; el gestor recibe `direccionNegocio`,
   `direccionDomicilio` y `geoEstado`.
-- Pendiente de esta HU: formularios del panel y la APK, e importación de clientes con dirección.
+- El alta del gestor acepta `direccionNegocio` y `ubicacionManual=1`: con dirección y sin esa marca, el pin que manda la APK (por defecto el centro del mapa) no cuenta y se geocodifica la dirección. Sin dirección se conserva el comportamiento de siempre.
+- Pendiente de esta HU: importación de clientes con dirección.

@@ -1705,6 +1705,10 @@ async def crear_cliente(cartera_id: str, request: Request, authorization: str | 
                 tope_maximo_deuda=Decimal(str(tope)) if tope is not None else None,
                 direccion_negocio=limpiar_direccion(form.get("direccionNegocio")), direccion_domicilio=limpiar_direccion(form.get("direccionDomicilio")),
             )
+            # La APK siempre manda un pin (por defecto, el centro del mapa): con dirección y sin
+            # `ubicacionManual` ese pin no cuenta como ubicación y se geocodifica la dirección.
+            if c.direccion_negocio and str(form.get("ubicacionManual") or "") != "1":
+                c.lat = c.lng = None
             await geolocalizar_cliente(tenant_id, c, direccion_cambio=True, coordenadas_manuales=c.lat is not None and c.lng is not None)
             session.add(c)
             await session.flush()
