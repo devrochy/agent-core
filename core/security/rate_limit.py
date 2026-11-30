@@ -18,7 +18,9 @@ Operaciones:
   sí existe), para que un guard lleno de fallos ajenos no lo corte.
 
 Si Redis no responde, deja pasar (fail-open): el límite es una barrera
-complementaria y una caída de Redis no debe tumbar la ruta que protege.
+complementaria y una caída de Redis no debe tumbar la ruta que protege. Las rutas que abren
+conexiones salientes a destinos que elige el usuario piden `fail_closed=True` en `hit` y usan
+`acquire_slot` (HU-CONN-30, ADR-0215 §3b): sin Redis no se concede nada.
 """
 
 from __future__ import annotations
@@ -57,11 +59,14 @@ async def hit(
     guards: Sequence[Bucket] = (),
     known_key: str | None = None,
     name: str,
+    fail_closed: bool = False,
 ) -> bool:
     """Suma un hit a `bucket`. True si superó su cupo o si un guard está lleno
     (los guards no aplican si `known_key` existe).
 
     Los hits rechazados también cuentan. `name` identifica la ruta en el log.
+    Con `fail_closed`, si Redis no responde también devuelve True (corta): para las rutas que
+    gastan recursos ajenos o abren conexiones salientes, donde dejar pasar no es aceptable.
     """
     now = _clock()
     try:
@@ -80,8 +85,8 @@ async def hit(
                 pipe.zcount(guard.key, f"({now - guard.window_s}", "+inf")
             results = await pipe.execute()
     except RedisError as exc:
-        log.warning("rate_limit_unavailable", name=name, error=str(exc))
-        return False
+        log.warning("rate_limit_unavailable", name=name, error=str(exc), fail_closed=fail_closed)
+        return fail_closed
     if int(results[3]) > bucket.limit:
         return True
     counts = results[5:]
@@ -111,5 +116,23 @@ async def remember(known_key: str, ttl_s: int, *, name: str) -> None:
     """Marca `known_key` como conocida por `ttl_s` segundos (ver `hit`)."""
     try:
         await get_redis().set(known_key, "1", ex=ttl_s)
+    except RedisError as exc:
+        log.warning("rate_limit_unavailable", name=name, error=str(exc))
+
+
+async def acquire_slot(key: str, ttl_s: int, *, name: str) -> bool:
+    """Toma un cupo exclusivo (`SET NX EX`): False si ya está tomado o si Redis no responde
+    (fail-closed). El vencimiento libera el cupo si el proceso muere sin `release_slot`."""
+    try:
+        return bool(await get_redis().set(key, "1", ex=ttl_s, nx=True))
+    except RedisError as exc:
+        log.warning("rate_limit_unavailable", name=name, error=str(exc), fail_closed=True)
+        return False
+
+
+async def release_slot(key: str, *, name: str) -> None:
+    """Libera un cupo de `acquire_slot`; si Redis falla, vence solo."""
+    try:
+        await get_redis().delete(key)
     except RedisError as exc:
         log.warning("rate_limit_unavailable", name=name, error=str(exc))
