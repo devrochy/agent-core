@@ -26,13 +26,20 @@ log = get_logger(__name__)
 CATEGORY_COMMUNICATION = "comunicacion"
 CATEGORY_EMAIL = "correo"
 CATEGORY_CALENDAR = "calendario"
+CATEGORY_PAYMENTS = "pagos"
 
-CATEGORY_ORDER: tuple[str, ...] = (CATEGORY_COMMUNICATION, CATEGORY_EMAIL, CATEGORY_CALENDAR)
+CATEGORY_ORDER: tuple[str, ...] = (
+    CATEGORY_COMMUNICATION,
+    CATEGORY_EMAIL,
+    CATEGORY_CALENDAR,
+    CATEGORY_PAYMENTS,
+)
 
 CATEGORY_LABELS: dict[str, str] = {
     CATEGORY_COMMUNICATION: "Comunicación",
     CATEGORY_EMAIL: "Correo",
     CATEGORY_CALENDAR: "Calendario",
+    CATEGORY_PAYMENTS: "Pagos",
 }
 
 # Forma en que el panel configura el tipo.
@@ -353,6 +360,22 @@ CONNECTION_TYPES: tuple[ConnectionType, ...] = (
         setup_kind=SETUP_WIZARD,
         sort_order=50,
     ),
+    ConnectionType(
+        # Cuentas Wompi del negocio (ADR-0190, HU-AOS-66). No es un canal ni crea filas en `connections`: el alta
+        # lleva a la pantalla de cuentas del panel (Conexiones › Pagos), donde se guardan las llaves.
+        id="wompi_payments",
+        category=CATEGORY_PAYMENTS,
+        channel="",
+        label="Wompi",
+        provider="wompi",
+        icon="bi-credit-card",
+        description="Cobros en línea: registra tus llaves de Wompi",
+        setup_path="/conexiones/pagos",
+        produces_conversations=False,
+        available=True,
+        setup_kind=SETUP_WIZARD,
+        sort_order=60,
+    ),
 )
 
 BY_ID: dict[str, ConnectionType] = {t.id: t for t in CONNECTION_TYPES}
@@ -672,6 +695,7 @@ __all__ = [
     "CATEGORY_EMAIL",
     "CATEGORY_LABELS",
     "CATEGORY_ORDER",
+    "CATEGORY_PAYMENTS",
     "CONNECTION_TYPES",
     "PLAYGROUND",
     "SETUP_MANUAL",
