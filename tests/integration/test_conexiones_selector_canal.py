@@ -118,7 +118,7 @@ async def test_formulario_generico_guarda_conexion_de_correo(app_client):
                 "username": "usuario",
                 "password": "secreto",
                 "from_address": from_address,
-                "use_tls": "on",
+                "use_tls": "on", "security": "starttls",
             },
         )
         assert r.status_code == 303
@@ -176,7 +176,7 @@ async def test_editar_conexion_manual_conserva_secretos(app_client):
         data={
             "type_id": "email_smtp", "label": "Correo", "host": "smtp.viejo.com",
             "port": "587", "username": "u", "password": "secreto1",
-            "from_address": original, "use_tls": "on",
+            "from_address": original, "use_tls": "on", "security": "starttls",
         },
     )
     async with tenant_scope(tid):
@@ -199,7 +199,7 @@ async def test_editar_conexion_manual_conserva_secretos(app_client):
         data={
             "type_id": "email_smtp", "connection_id": str(connection_id),
             "label": "Correo editado", "host": "smtp.nuevo.com", "port": "587",
-            "username": "u", "password": "", "from_address": nuevo, "use_tls": "on",
+            "username": "u", "password": "", "from_address": nuevo, "use_tls": "on", "security": "starttls",
         },
     )
     assert r.status_code == 303
