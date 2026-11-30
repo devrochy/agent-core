@@ -36,7 +36,7 @@ from core.db.models import AccountDevice, Admin, Tenant, TenantUser
 from core.db.session import get_owned, get_session
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
-from pack_cobranza import acceso, checkin
+from pack_cobranza import acceso, checkin, rutas
 from pack_cobranza.auth import (
     acceso_de_campo,
     actor_del_token,
@@ -1067,14 +1067,15 @@ async def _trayecto_data(session, tenant_id: uuid.UUID, cid: uuid.UUID) -> dict[
         promesa = (await session.execute(select(Promesa).where(Promesa.tenant_id == tenant_id, Promesa.cliente_id == c.id, Promesa.estado == "pendiente", Promesa.deleted_at.is_(None)).order_by(Promesa.fecha_prometida.desc()).limit(1))).scalar_one_or_none()
         color = "rojo" if mora > 0 else ("verde" if (visita_hoy and visita_hoy.resultado == "pago") else "blanco")
         out.append({"clienteId": str(c.id), "nombre": f"{c.nombre} {c.apellido or ''}".strip(), "latitud": c.lat, "longitud": c.lng, "enTrayecto": True, "color": color, "visitaRegistrada": visita_hoy is not None, "diasMora": mora, "compromisoValor": _f(promesa.valor_prometido) if promesa else None})
-    log = (await session.execute(select(CarteraOptimizadaLog).where(CarteraOptimizadaLog.tenant_id == tenant_id, CarteraOptimizadaLog.cartera_id == cid).order_by(CarteraOptimizadaLog.created_at.desc()).limit(1))).scalar_one_or_none()
+    log = (await session.execute(select(CarteraOptimizadaLog).where(CarteraOptimizadaLog.tenant_id == tenant_id, CarteraOptimizadaLog.cartera_id == cid, CarteraOptimizadaLog.tipo == "planificada").order_by(CarteraOptimizadaLog.created_at.desc()).limit(1))).scalar_one_or_none()
     trayecto = None
     if log is not None:
         por_id = {str(c.id): c for c in clientes}
-        ids = [i for i in (log.orden_clientes or []) if isinstance(i, str) and i in por_id]
-        orden = [{"clienteId": i, "latitud": por_id[i].lat, "longitud": por_id[i].lng} for i in ids]
-        # La APK tipa `ordenClientes` como lista de trayectos (ParadaGeo[][]).
-        trayecto = {"id": str(log.id), "carteraId": str(cid), "fecha": _d(log.fecha), "ordenClientes": [orden] if orden else [], "waypoints": [{"latitud": p["latitud"], "longitud": p["longitud"]} for p in orden if p["latitud"] is not None and p["longitud"] is not None], "distanciaEstimadaKm": _f(log.distancia_estimada_km), "tiempoEstimadoMin": int(log.tiempo_estimado_min or 0), "tipo": log.tipo}
+        # La APK tipa `ordenClientes` como lista de trayectos (ParadaGeo[][]); HU-COB-04 los parte de verdad.
+        grupos = [[{"clienteId": i, "latitud": por_id[i].lat, "longitud": por_id[i].lng} for i in t if i in por_id] for t in rutas.trayectos_de(log)]
+        grupos = [g for g in grupos if g]
+        orden = [p for g in grupos for p in g]
+        trayecto = {"id": str(log.id), "carteraId": str(cid), "fecha": _d(log.fecha), "ordenClientes": grupos, "waypoints": [{"latitud": p["latitud"], "longitud": p["longitud"]} for p in orden if p["latitud"] is not None and p["longitud"] is not None], "distanciaEstimadaKm": _f(log.distancia_estimada_km), "tiempoEstimadoMin": int(log.tiempo_estimado_min or 0), "tipo": log.tipo}
     return {"clientes": out, "trayectos": trayecto}
 
 
@@ -1603,26 +1604,20 @@ async def generar_trayecto(cartera_id: str, authorization: str | None = Header(d
         cid = uuid.UUID(cartera_id)
     except ValueError:
         return JSONResponse({"error": "cartera inválida"}, status_code=400)
-    from pack_cobranza.admin import _ordenar_trayecto
-
     async with tenant_scope(tenant_id):
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
-            clientes = (await session.execute(select(Cliente).where(Cliente.tenant_id == tenant_id, Cliente.cartera_id == cid, Cliente.deleted_at.is_(None)))).scalars().all()
-            puntos = [{"id": str(c.id), "lat": c.lat, "lng": c.lng} for c in clientes if c.lat is not None and c.lng is not None]
-            orden, km = _ordenar_trayecto(puntos, None)
-            if not orden:
+            # Mismo módulo y mismos clientes que el panel (HU-COB-04): el orden no depende de quién lo pide.
+            plan, clientes, sin_ubicar = await rutas.planificar_cartera(session, tenant_id, cid)
+            if not plan.orden:
                 # Sin ubicación no es un error: plan vacío y la lista de clientes por ubicar.
-                sin_ubicar = [str(c.id) for c in clientes if c.lat is None or c.lng is None]
                 return JSONResponse({"carteraId": str(cid), "fecha": _d(date.today()), "ordenClientes": [], "waypoints": [], "distanciaEstimadaKm": 0.0, "tiempoEstimadoMin": 0, "tipo": "planificada", "sinUbicar": sin_ubicar}, status_code=201)
-            tiempo = int(km / 20 * 60) + len(orden) * 5
-            log = CarteraOptimizadaLog(tenant_id=tenant_id, cartera_id=cid, fecha=date.today(), orden_clientes=orden, distancia_estimada_km=Decimal(str(round(km, 2))), tiempo_estimado_min=tiempo, tipo="planificada")
-            session.add(log)
+            log = rutas.guardar_plan(session, tenant_id, cid, plan)
             await session.flush()
-            por_id = {str(c.id): c for c in clientes}
-            orden_pub = [{"clienteId": i, "latitud": por_id[i].lat, "longitud": por_id[i].lng} for i in orden]
-            out = {"id": str(log.id), "carteraId": str(cid), "fecha": _d(log.fecha), "ordenClientes": [orden_pub], "waypoints": [{"latitud": o["latitud"], "longitud": o["longitud"]} for o in orden_pub], "distanciaEstimadaKm": float(round(km, 2)), "tiempoEstimadoMin": tiempo, "tipo": "planificada"}
+            por_id = {str(c["id"]): c for c in clientes}
+            trayectos = [[{"clienteId": i, "latitud": por_id[i]["lat"], "longitud": por_id[i]["lng"]} for i in t.ids] for t in plan.trayectos]
+            out = {"id": str(log.id), "carteraId": str(cid), "fecha": _d(log.fecha), "ordenClientes": trayectos, "waypoints": [{"latitud": p["latitud"], "longitud": p["longitud"]} for t in trayectos for p in t], "distanciaEstimadaKm": plan.km, "tiempoEstimadoMin": plan.minutos, "tipo": "planificada", "sinUbicar": sin_ubicar}
     return JSONResponse(out, status_code=201)
 
 

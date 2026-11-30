@@ -87895,6 +87895,16 @@
                 "type": "null"
               }
             ]
+          },
+          "real": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteReal"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -87933,6 +87943,18 @@
             },
             "type": "array",
             "title": "Sin Ubicar",
+            "default": []
+          },
+          "trayectos": {
+            "items": {
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Trayectos",
             "default": []
           }
         },
@@ -94733,6 +94755,51 @@
           "items"
         ],
         "title": "CheckIns"
+      },
+      "RoutePoint": {
+        "properties": {
+          "lat": {
+            "type": "number",
+            "title": "Lat"
+          },
+          "lng": {
+            "type": "number",
+            "title": "Lng"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lat",
+          "lng"
+        ],
+        "title": "RoutePoint"
+      },
+      "RouteReal": {
+        "properties": {
+          "fecha": {
+            "type": "string",
+            "title": "Fecha"
+          },
+          "km": {
+            "type": "number",
+            "title": "Km"
+          },
+          "puntos": {
+            "items": {
+              "$ref": "#/components/schemas/RoutePoint"
+            },
+            "type": "array",
+            "title": "Puntos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fecha",
+          "km",
+          "puntos"
+        ],
+        "title": "RouteReal",
+        "description": "Recorrido real del gestor contra el plan (HU-COB-04)."
       }
     }
   }

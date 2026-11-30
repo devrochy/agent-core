@@ -682,6 +682,7 @@ class CarteraOptimizadaLog(TenantMixin, Base):
     cartera_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     fecha: Mapped[date] = mapped_column(Date, nullable=False)
     orden_clientes: Mapped[list[Any] | None] = mapped_column(JSONB, default=None)
+    trayectos: Mapped[list[Any] | None] = mapped_column(JSONB, default=None)  # HU-COB-04: [[id, …], …]
     distancia_estimada_km: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), default=None)
     tiempo_estimado_min: Mapped[int | None] = mapped_column(Integer, default=None)
     recalculado: Mapped[bool] = mapped_column(Boolean, default=False)
