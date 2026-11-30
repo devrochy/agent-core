@@ -120,6 +120,26 @@ def huella_del_correo(email: str) -> str:
     return hashlib.sha256(email.encode()).hexdigest()
 
 
+def normalizar_correo(valor: Any) -> str | None:
+    """Correo canónico para reconocer a la misma persona (alta desde la landing, ADR-0215): minúsculas, sin `+etiqueta`
+    y, en Gmail, sin puntos. None si no parece un correo."""
+    texto = str(valor or "").strip().lower()
+    local, arroba, dominio = texto.partition("@")
+    if not arroba or not local or "." not in dominio or " " in texto or "@" in dominio:
+        return None
+    local = local.split("+", 1)[0]
+    if dominio in ("gmail.com", "googlemail.com"):
+        local = local.replace(".", "")
+        dominio = "gmail.com"
+    return f"{local}@{dominio}" if local else None
+
+
+def huella_de_correo_normalizado(valor: Any) -> str | None:
+    """`mail:<HMAC>` del correo canónico (con clave, a diferencia de `huella_del_correo`), para la huella de la landing."""
+    normal = normalizar_correo(valor)
+    return huella("mail", normal) if normal else None
+
+
 def telefono_del_canal(cliente: Customer | None) -> str | None:
     """El número del que escribe (WhatsApp): el origen que cuesta rotar."""
     if cliente is None:
@@ -432,6 +452,28 @@ async def _limite_por_origen(vendedor: uuid.UUID, origen: str) -> bool:
     return await hit(cupo, name="alta_pedidos")
 
 
+async def _limite_landing(vendedor: uuid.UUID, clave: str) -> bool:
+    """True si la clave (huella del correo) superó el cupo de altas desde la landing de la última hora. A diferencia de
+    `hit`, que deja pasar si Redis no responde, aquí falla cerrado: un alta pública sin freno es el abuso que el cupo evita."""
+    from redis.exceptions import RedisError
+
+    from core.config import get_settings
+    from core.memory.working import get_redis
+    from core.security.rate_limit import Bucket, hit
+
+    try:
+        await get_redis().ping()
+    except RedisError:
+        log.warning("alta_landing_sin_redis", tenant_id=str(vendedor))
+        return True
+    cupo = Bucket(
+        key=f"rl:alta_landing:{vendedor}:{clave}",
+        limit=get_settings().alta_landing_por_hora,
+        window_s=3600,
+    )
+    return await hit(cupo, name="alta_landing")
+
+
 @dataclass(frozen=True)
 class TerminosDelResumen:
     """Los documentos que el cliente acepta junto con el resumen que confirma (adenda 2026-10-13
@@ -475,6 +517,8 @@ async def preparar_pedido_de_alta(
     documento: Any,
     gratis: bool,
     acepta_terminos: Any,
+    aceptacion_externa: dict[str, Any] | None = None,
+    clave_cupo: str | None = None,
 ) -> PedidoPreparado | Frenado | None:
     """Antes de crear el pedido de un plan en el negocio actual.
 
@@ -484,6 +528,11 @@ async def preparar_pedido_de_alta(
     - `PedidoPreparado`: el pedido sigue; se registra con `registrar_pedido_de_alta`.
 
     `gratis` lo decide quien llama según el plan de la plataforma de la línea (no el total).
+
+    Alta desde la landing (ADR-0215): no hay conversación. `aceptacion_externa` trae la evidencia que el router público
+    reunió (`version_legal` aceptada, `huella_correo`, IP y UA ya con huella); con ella no se busca el mensaje que acepta,
+    pero sí se exige `acepta_terminos is True` y que la versión coincida con la vigente. `clave_cupo` es el origen del
+    cupo (IP o huella del correo), con su propio límite por hora y fallando cerrado.
     """
     vendedor = get_current_tenant_id()
     if vendedor is None or not await es_vendedor(vendedor):
@@ -494,36 +543,59 @@ async def preparar_pedido_de_alta(
     vigentes = await legal.documentos_vigentes(vendedor)
     faltan = legal.faltantes(vigentes)
     aceptacion: dict[str, Any] | None = None
+    huella_correo: str | None = None
+    if aceptacion_externa is not None:
+        huella_correo = str(aceptacion_externa.get("huella_correo") or "") or None
     if not faltan:
         version = legal.version_legal(vigentes)
-        token = token_de_terminos(conversation_id, version)
-        mensaje_id = None
-        if hmac.compare_digest(str(acepta_terminos or "").strip().encode(), token.encode()):
-            mensaje_id = await _mensaje_que_acepta(vendedor, conversation_id, version)
-        if mensaje_id is None:
-            await _anotar_terminos_mostrados(vendedor, conversation_id, version)
-            return TerminosPendientes(
-                documentos=[vigentes[tipo].para_aceptar() for tipo in legal.TIPOS],
-                token=token,
-                enlaces_enviados=await _hora_de_envio(vendedor, conversation_id, version) is not None,
-            )
-        aceptacion = {
-            "documentos": [vigentes[tipo].para_aceptar() for tipo in legal.TIPOS],
-            "version_legal": version,
-            "mensaje_id": mensaje_id,
-        }
+        documentos = [vigentes[tipo].para_aceptar() for tipo in legal.TIPOS]
+        if aceptacion_externa is not None:
+            # Landing: sin conversación ni mensaje. El checkbox solo vale si es `True` (no un texto) y para la versión vigente.
+            if acepta_terminos is not True or aceptacion_externa.get("version_legal") != version:
+                return TerminosPendientes(documentos=documentos, token="", enlaces_enviados=True)
+            aceptacion = {
+                "documentos": documentos,
+                "version_legal": version,
+                "via": "landing",
+                **{k: v for k, v in aceptacion_externa.items() if k not in ("huella_correo", "version_legal")},
+            }
+        else:
+            token = token_de_terminos(conversation_id, version)
+            mensaje_id = None
+            if hmac.compare_digest(str(acepta_terminos or "").strip().encode(), token.encode()):
+                mensaje_id = await _mensaje_que_acepta(vendedor, conversation_id, version)
+            if mensaje_id is None:
+                await _anotar_terminos_mostrados(vendedor, conversation_id, version)
+                return TerminosPendientes(
+                    documentos=documentos,
+                    token=token,
+                    enlaces_enviados=await _hora_de_envio(vendedor, conversation_id, version) is not None,
+                )
+            aceptacion = {
+                "documentos": documentos,
+                "version_legal": version,
+                "mensaje_id": mensaje_id,
+            }
     else:
         log.warning("alta_sin_documentos_legales", tenant_id=str(vendedor), faltan=faltan)
 
-    # 2. Cupo por origen (el cliente del chat). Cuenta cada pedido que llega hasta acá. Sin
-    #    origen no hay cupo propio: se frena (falla cerrado) en vez de compartir uno.
-    origen = customer_id or conversation_id
-    if origen is None or await _limite_por_origen(vendedor, str(origen)):
-        log.warning("alta_limite_por_origen", tenant_id=str(vendedor), customer_id=str(customer_id))
-        return LimiteDeAltas()
+    # 2. Cupo por origen. Chat: el cliente o la conversación, con `ALTA_PEDIDOS_POR_HORA`. Landing: la clave que
+    #    pone el router (huella del correo) con su propio límite. Sin origen no hay cupo propio: se frena (falla
+    #    cerrado) en vez de compartir uno.
+    if aceptacion_externa is not None:
+        if not clave_cupo or await _limite_landing(vendedor, clave_cupo):
+            log.warning("alta_limite_landing", tenant_id=str(vendedor))
+            return LimiteDeAltas()
+    else:
+        origen = customer_id or conversation_id
+        if origen is None or await _limite_por_origen(vendedor, str(origen)):
+            log.warning("alta_limite_por_origen", tenant_id=str(vendedor), customer_id=str(customer_id))
+            return LimiteDeAltas()
 
     cliente = await _cliente(vendedor, customer_id)
     huellas, senales = _huellas_y_senales(telefono_del_canal(cliente), telefono, documento)
+    if huella_correo:
+        huellas = sorted({*huellas, huella_correo})
 
     # 3. Un Free por persona (12 meses). La respuesta no dice qué dato coincidió.
     if gratis and await free_previo(vendedor, huellas=huellas, customer_id=customer_id):

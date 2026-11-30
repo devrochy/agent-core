@@ -112,7 +112,7 @@ class Subscription(Base):
     # Sin documento: solo alimenta la huella del antiabuso del core. {negocio, vertical, email, telefono, nombre}.
     # `none_as_null`: sin datos el valor es NULL de SQL, no el JSON `null` (que el CHECK de objeto rechaza).
     datos_alta: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), default=None)
-    origen: Mapped[str] = mapped_column(Text, nullable=False, default="agente", server_default="agente")  # agente|panel
+    origen: Mapped[str] = mapped_column(Text, nullable=False, default="agente", server_default="agente")  # agente|panel|landing
     motivo_cancelacion: Mapped[str | None] = mapped_column(Text, default=None)  # cliente|pago_no_recibido|reemplazada|admin
     concepto: Mapped[str] = mapped_column(Text, nullable=False, default="")
     estado: Mapped[str] = mapped_column(Text, nullable=False, default="trialing")  # pendiente_pago|trialing|activa|pausada|cancelada|vencida

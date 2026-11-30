@@ -200,7 +200,7 @@ async def intake_lead(
         return JSONResponse({"error": "invalid_json"}, status_code=400)
 
     nombre = _norm(body.get("nombre"))
-    email = _norm(body.get("email"))
+    email = _norm(body.get("email")).lower()  # misma identidad que el alta pública (ADR-0215 §4)
     phone = _norm(body.get("whatsapp"))
     negocio = _norm(body.get("negocio"))
     origen = _norm(body.get("origen"))
