@@ -402,3 +402,45 @@ async def test_un_suscriptor_que_paga_su_periodo_recibe_el_link_desde_elegir_pla
     assert "sin_pasarela" in vistos or "pasarela" in vistos.lower(), vistos[-800:]
     _, estado = await _tarea(conv, PROC)
     assert estado == "cancelled", estado
+
+
+async def test_una_inscripcion_que_el_servidor_rechaza_en_bucle_se_frena_sin_escalar(packs_registrados, monkeypatch) -> None:  # noqa: F811
+    """Smoke de test 2026-11-30 (Gimnasio Pollito): `sub_inscribir` falló cinco veces con `faltan_datos` y el turno
+    escaló por `max_iterations` («Loop sin resolución»). El motor niega la acción tras tres fallos en el turno, el
+    modelo responde al cliente lo que falta (el error ya lo trae) y la conversación sigue abierta, con la tarea en
+    `pagar` esperando la respuesta."""
+    from core.subscriptions import SubscriptionError
+
+    tid, conv = await _listo()
+    await _hasta_confirmar(conv, monkeypatch)
+    intentos: list[int] = []
+
+    async def _rechaza(**kwargs: Any) -> None:
+        intentos.append(1)
+        raise SubscriptionError(
+            "Faltan datos del cliente: documento de identidad. Pídeselos al cliente antes de volver a inscribir.",
+            code="faltan_datos", data={"faltan": ["documento"]},
+        )
+
+    monkeypatch.setattr("pack_subscriptions.inscripcion.inscribir", _rechaza)
+    inscribir = ("sub_inscribir", {"plan_code": "PREMIUM", "monto_a_pagar": 600000, "customer_data": {}})
+    guion = _Guion([
+        ("confirmar_tarea", {}),
+        ("sub_confirmar_inscripcion", {"plan_code": "PREMIUM", "monto_a_pagar": 600000}),
+        inscribir, inscribir, inscribir, inscribir,
+        "Me falta tu documento de identidad para terminar. ¿Me lo compartes?",
+    ])
+    resultado = await _turno(conv, guion, monkeypatch, "Sí, confirmo")
+
+    assert len(intentos) == 3  # el cuarto no llegó al servidor
+    assert "no la vuelvas a llamar" in guion.vistos[-1]
+    assert '"faltan": ["documento"]' in guion.vistos[-1] or "'faltan': ['documento']" in guion.vistos[-1]
+    assert resultado is not None and not resultado.escalated
+    assert "documento" in resultado.text
+    tarea, _ = await _tarea(conv, PROC)
+    assert tarea.stage == "pagar" and tarea.status == "active"
+    async with _scope(tid) as s:
+        escaladas = (await s.execute(
+            text("select count(*) from escalations where tenant_id = :t and conversation_id = :c"), {"t": tid, "c": conv.id}
+        )).scalar_one()
+    assert escaladas == 0 and await _inscripciones(tid) == []

@@ -52,3 +52,5 @@ La acción {accion} no está disponible para este agente en esta conexión. No i
 El correo de {dato} parece tener el dominio mal escrito. Antes de seguir, pregúntale al cliente si quiso decir @{sugerido}. Si dice que sí, guarda el correo con @{sugerido}; si confirma que está bien como lo escribió, vuelve a guardarlo tal cual.
 ## accion_con_lo_confirmado
 El cliente ya había confirmado {accion} con los datos de su resumen, así que se ejecutó con esos datos y no con los que enviaste ahora. Cuéntale el resultado tal como lo devolvió la herramienta.
+## accion_repetida
+La acción {accion} ya falló varias veces en este turno y repetirla no cambia el resultado: no la vuelvas a llamar ahora. Dile al cliente, en palabras simples, qué falta o qué pasó (el error anterior lo dice), pídele lo que necesites y espera su respuesta; no prometas que quedó hecho.

@@ -25,25 +25,21 @@ def test_registry_resuelve_el_adaptador_smtp():
     assert adapter.provider == "smtp"
 
 
-def test_send_sync_usa_starttls_y_login(monkeypatch):
-    from core.gateway.channels import email as mod
+_CRED = {
+    "host": "smtp.ejemplo.com",
+    "port": "587",
+    "username": "u",
+    "password": "p",
+    "from_address": "negocio@ejemplo.com",
+    "use_tls": "true",
+}
 
-    calls: dict[str, object] = {}
+
+def _parchea_envio(monkeypatch, calls: dict):
+    from core.gateway.channels import email as mod
+    from core.gateway.smtp_seguro import DestinoValidado
 
     class _FakeSMTP:
-        def __init__(self, host, port, timeout=30):
-            calls["host"] = host
-            calls["port"] = port
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def starttls(self, context=None):
-            calls["starttls"] = True
-
         def login(self, user, password):
             calls["login"] = (user, password)
 
@@ -52,27 +48,63 @@ def test_send_sync_usa_starttls_y_login(monkeypatch):
             calls["to"] = msg["To"]
             calls["from"] = msg["From"]
 
-    monkeypatch.setattr(mod.smtplib, "SMTP", _FakeSMTP)
+        def quit(self):
+            calls["quit"] = True
 
-    message_id = _send_sync(
-        {
-            "host": "smtp.ejemplo.com",
-            "port": "587",
-            "username": "u",
-            "password": "p",
-            "from_address": "negocio@ejemplo.com",
-            "use_tls": "true",
-        },
-        "cliente@ejemplo.com",
-        "Asunto",
-        "Cuerpo",
-    )
+    def validar(host, port):
+        calls["host"], calls["port"] = host, port
+        return DestinoValidado(host=host, ip="93.184.216.34", port=port)
 
-    assert calls["host"] == "smtp.ejemplo.com"
-    assert calls["port"] == 587
-    assert calls["starttls"] is True
+    def abrir(destino, security, *, timeout):
+        calls["ip"], calls["security"] = destino.ip, security
+        return _FakeSMTP()
+
+    monkeypatch.setattr(mod, "validar_destino", validar)
+    monkeypatch.setattr(mod, "abrir_cliente", abrir)
+
+
+def test_send_sync_conecta_a_la_ip_validada_con_starttls_y_login(monkeypatch):
+    calls: dict[str, object] = {}
+    _parchea_envio(monkeypatch, calls)
+
+    message_id = _send_sync(_CRED, "cliente@ejemplo.com", "Asunto", "Cuerpo")
+
+    assert (calls["host"], calls["port"]) == ("smtp.ejemplo.com", 587)
+    assert calls["ip"] == "93.184.216.34"
+    assert calls["security"] == "starttls"
     assert calls["login"] == ("u", "p")
     assert calls["to"] == "cliente@ejemplo.com"
     assert calls["from"] == "negocio@ejemplo.com"
     assert calls["subject"] == "Asunto"
+    assert calls["quit"] is True
     assert message_id.startswith("<")
+
+
+def test_send_sync_seguridad_explicita_y_conexiones_viejas(monkeypatch):
+    calls: dict[str, object] = {}
+    _parchea_envio(monkeypatch, calls)
+
+    _send_sync({**_CRED, "security": "ssl", "port": "465"}, "c@ejemplo.com", "A", "B")
+    assert calls["security"] == "ssl"
+    _send_sync({**_CRED, "port": "465"}, "c@ejemplo.com", "A", "B")  # vieja: el 465 implica ssl
+    assert calls["security"] == "ssl"
+    _send_sync({**_CRED, "use_tls": "false"}, "c@ejemplo.com", "A", "B")  # vieja sin cifrado: sigue enviando
+    assert calls["security"] == "none"
+
+
+def test_send_sync_rechaza_un_host_guardado_que_apunta_a_la_red_interna(monkeypatch):
+    import socket
+
+    import pytest
+
+    from core.gateway.channels import email as mod
+
+    llamadas: list = []
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda h, p, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.7", p))]
+    )
+    monkeypatch.setattr(mod, "abrir_cliente", lambda *a, **k: llamadas.append(a))
+    for cred in ({**_CRED, "host": "interno.ejemplo.com"}, {**_CRED, "host": "169.254.169.254"}, {**_CRED, "port": "6379"}):
+        with pytest.raises(ValueError, match="no permitido"):
+            _send_sync(cred, "c@ejemplo.com", "A", "B")
+    assert llamadas == []

@@ -1,7 +1,7 @@
 {
   "contract": "procedure/1",
   "id": "pack_calendar.agendar_cita",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "title": "Agendar una cita",
   "triggers": {
     "description": "El cliente quiere agendar una cita, una demo o una reunión en un horario disponible",
@@ -14,7 +14,8 @@
     ]
   },
   "slots": {
-    "appointment_type_id": { "type": "string", "resolver": "pack_calendar.tipo_de_cita" },
+    "hay_tipos": { "type": "boolean", "setBy": "action:list_appointment_types" },
+    "appointment_type_id": { "type": "string", "requiredWhen": { "slot": "hay_tipos", "equals": true }, "resolver": "pack_calendar.tipo_de_cita" },
     "start_datetime": { "type": "datetime", "required": true, "resolver": "pack_calendar.horario_ofrecido" },
     "attendee_email": { "type": "string", "format": "email", "required": true, "dataClass": "pii" },
     "nombre": { "type": "string", "dataClass": "pii" },
@@ -23,9 +24,15 @@
   },
   "stages": [
     {
+      "id": "elegir_tipo",
+      "goal": "Consultar los tipos de cita del negocio con list_appointment_types y fijar el tipo ANTES de ofrecer horarios, porque cada tipo tiene su duración. Si el negocio tiene varios tipos, ofrécelos y que el cliente elija uno (si ya dijo el servicio, por ejemplo «un corte», úsalo sin volver a preguntar). Si tiene un solo tipo, úsalo sin preguntar y menciónalo en el resumen. Si no tiene tipos, sigue sin preguntar.",
+      "actions": ["list_appointment_types"],
+      "exitWhen": { "action": "list_appointment_types", "slots": ["appointment_type_id"] }
+    },
+    {
       "id": "elegir_horario",
-      "goal": "Ofrecer solo horarios libres reales de la agenda y que el cliente elija uno",
-      "actions": ["list_appointment_types", "list_calendars", "check_availability", "find_next_available"],
+      "goal": "Ofrecer solo horarios libres reales de la agenda, con la duración del tipo elegido, y que el cliente elija uno",
+      "actions": ["list_calendars", "check_availability", "find_next_available"],
       "exitWhen": { "slots": ["start_datetime"] }
     },
     {
@@ -46,5 +53,5 @@
   "claims": [
     { "kind": "status", "phrases": ["quedó agendada", "tu cita está confirmada"], "requires": "slot:event_id" }
   ],
-  "evals": ["agenda-horario-no-ofrecido", "agenda-feliz-con-boton"]
+  "evals": ["agenda-horario-no-ofrecido", "agenda-feliz-con-boton", "agenda-no-agenda-sin-tipo"]
 }

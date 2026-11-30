@@ -18314,6 +18314,73 @@
         }
       }
     },
+    "/api/v1/admin/connections/email-providers": {
+      "get": {
+        "tags": [
+          "api",
+          "admin · conexiones"
+        ],
+        "summary": "Connections Email Providers",
+        "description": "Catálogo de proveedores SMTP (HU-CONN-29): servidor, puerto, seguridad y guía en español.\n\nEs el mismo para todos los negocios y no lleva credenciales ni datos de ninguno.",
+        "operationId": "connections_email_providers_api_v1_admin_connections_email_providers_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailProvidersResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/connections/manual/{type_id}": {
       "get": {
         "tags": [
@@ -18554,6 +18621,93 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RevealedSecretsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/connections/email_smtp/test": {
+      "post": {
+        "tags": [
+          "api",
+          "admin · conexiones"
+        ],
+        "summary": "Probar Conexion Smtp",
+        "description": "Prueba una conexión SMTP: conecta, autentica y envía un correo real al correo de quien prueba.\n\nNo guarda nada. Falla cerrado ante límites (por negocio y usuario, por host y por plataforma).",
+        "operationId": "probar_conexion_smtp_api_v1_admin_connections_email_smtp_test_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmtpTestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmtpTestResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "demasiadas_pruebas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmtpTestResponse"
                 }
               }
             }
@@ -50662,7 +50816,7 @@
           "pack · cobranza"
         ],
         "summary": "Save Collector Permissions",
-        "description": "Marca/desmarca la matriz del gestor (14 permisos; los desconocidos se ignoran).",
+        "description": "Marca/desmarca la matriz del gestor (17 permisos; los desconocidos se ignoran).",
         "operationId": "save_collector_permissions_api_v1_pack_cobranza_collectors__collector_id__permissions_put",
         "parameters": [
           {
@@ -60486,6 +60640,14 @@
             },
             "type": "array",
             "title": "Fields"
+          },
+          "avisos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Avisos",
+            "description": "Avisos de la ficha (p. ej. una conexión de correo vieja que envía sin cifrar)."
           }
         },
         "type": "object",
@@ -64670,6 +64832,22 @@
           "warnings"
         ],
         "title": "EditorPublishOut"
+      },
+      "EmailProvidersResponse": {
+        "properties": {
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/ProveedorCorreo"
+            },
+            "type": "array",
+            "title": "Providers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "providers"
+        ],
+        "title": "EmailProvidersResponse"
       },
       "EmbeddedSignupRequirements": {
         "properties": {
@@ -77233,6 +77411,30 @@
         ],
         "title": "PagoRegistradoOut"
       },
+      "PasoGuia": {
+        "properties": {
+          "texto": {
+            "type": "string",
+            "title": "Texto"
+          },
+          "enlace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enlace"
+          }
+        },
+        "type": "object",
+        "required": [
+          "texto"
+        ],
+        "title": "PasoGuia"
+      },
       "PasoOut": {
         "properties": {
           "clave": {
@@ -81145,6 +81347,121 @@
           "seccion"
         ],
         "title": "Propuesta"
+      },
+      "ProveedorCorreo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "host": {
+            "type": "string",
+            "title": "Host",
+            "description": "Vacío en «Otro»: se llena a mano."
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port",
+            "description": "Nulo en «Otro»."
+          },
+          "security": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ssl",
+                  "starttls"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Security",
+            "description": "Nulo en «Otro»."
+          },
+          "usuario": {
+            "type": "string",
+            "title": "Usuario",
+            "description": "Qué va en el campo de usuario."
+          },
+          "usuario_literal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usuario Literal",
+            "description": "Valor literal del usuario cuando no es la cuenta del dueño (apikey, resend)."
+          },
+          "contrasena": {
+            "type": "string",
+            "title": "Contrasena",
+            "description": "Qué va en el campo de contraseña."
+          },
+          "pasos": {
+            "items": {
+              "$ref": "#/components/schemas/PasoGuia"
+            },
+            "type": "array",
+            "title": "Pasos"
+          },
+          "aviso": {
+            "type": "string",
+            "title": "Aviso"
+          },
+          "remitente_libre": {
+            "type": "boolean",
+            "title": "Remitente Libre",
+            "description": "False: solo deja enviar desde una dirección o dominio verificado."
+          },
+          "host_editable": {
+            "type": "boolean",
+            "title": "Host Editable",
+            "description": "True: el servidor depende de la cuenta (región, dominio)."
+          },
+          "docs_url": {
+            "type": "string",
+            "title": "Docs Url"
+          },
+          "revisado_el": {
+            "type": "string",
+            "title": "Revisado El",
+            "description": "Fecha AAAA-MM-DD de la última revisión de la guía."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "nombre",
+          "host",
+          "port",
+          "security",
+          "usuario",
+          "usuario_literal",
+          "contrasena",
+          "pasos",
+          "aviso",
+          "remitente_libre",
+          "host_editable",
+          "docs_url",
+          "revisado_el"
+        ],
+        "title": "ProveedorCorreo"
       },
       "ProveedorSuscripcion": {
         "properties": {
@@ -88000,6 +88317,109 @@
           "message"
         ],
         "title": "SkippedPageOut"
+      },
+      "SmtpTestRequest": {
+        "properties": {
+          "host": {
+            "type": "string",
+            "maxLength": 253,
+            "title": "Host",
+            "description": "Servidor SMTP público, p. ej. smtp.gmail.com."
+          },
+          "port": {
+            "type": "integer",
+            "title": "Port",
+            "description": "25, 465, 587 o 2525."
+          },
+          "security": {
+            "type": "string",
+            "enum": [
+              "ssl",
+              "starttls"
+            ],
+            "title": "Security"
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 254,
+            "title": "Username"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 512,
+            "format": "password",
+            "title": "Password",
+            "writeOnly": true
+          },
+          "from_address": {
+            "type": "string",
+            "maxLength": 254,
+            "title": "From Address",
+            "description": "Correo remitente."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "host",
+          "port",
+          "security",
+          "username",
+          "password",
+          "from_address"
+        ],
+        "title": "SmtpTestRequest",
+        "description": "Datos a probar (HU-CONN-30). No lleva destinatario ni `connection_id`: el correo de prueba va solo\nal de quien prueba y nunca se reutiliza una contraseña guardada."
+      },
+      "SmtpTestResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "codigo": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "auth_requiere_app_password",
+              "auth_invalida",
+              "host_no_resuelve",
+              "host_no_permitido",
+              "puerto_no_permitido",
+              "puerto_bloqueado",
+              "tls_fallo",
+              "remitente_rechazado",
+              "remitente_invalido",
+              "tiempo_agotado",
+              "demasiadas_pruebas",
+              "envio_fallo"
+            ],
+            "title": "Codigo"
+          },
+          "mensaje": {
+            "type": "string",
+            "title": "Mensaje"
+          },
+          "espera_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Espera S",
+            "description": "Segundos de espera sugeridos (demasiadas_pruebas)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "codigo",
+          "mensaje"
+        ],
+        "title": "SmtpTestResponse"
       },
       "SpecPayload": {
         "properties": {

@@ -43,6 +43,19 @@ class SubscriptionError(BusinessError):
         # documentos y el token de los términos, las opciones de vertical…). Nunca secretos.
         self.data = dict(data or {})
 
+    # Lo de `data` que el modelo SÍ necesita para corregir el intento. El token y los documentos de los términos
+    # (`terminos_pendientes`) no entran: los lleva el resumen del procedimiento, no el modelo.
+    _DATA_PARA_EL_MODELO = ("faltan", "faltan_datos", "campo", "opciones")
+
+    def as_result(self) -> dict:
+        """El resultado de siempre más los campos de `data` que dicen qué corregir (antes se perdían: el modelo
+        solo veía «Faltan datos del cliente» y reintentaba a ciegas hasta agotar el tope de iteraciones)."""
+        resultado = super().as_result()
+        for clave in self._DATA_PARA_EL_MODELO:
+            if clave in self.data:
+                resultado[clave] = self.data[clave]
+        return resultado
+
 
 class SubscriptionProviderAmbiguity(SubscriptionError):
     """Dos proveedores habilitados sin elección explícita (config del tenant)."""
@@ -69,6 +82,7 @@ class PlanSnapshot(TypedDict, total=False):
     # (nadie lo rellenaba ni lo consumía).
     entitlements: dict[str, Any]
     plan_id: str       # id del plan del catálogo de suscripciones (SPEC-43)
+    plan_plataforma: str | None  # plan de la plataforma que vende (free|basic|…); None en un plan propio del vendedor
     descripcion: str
 
 
