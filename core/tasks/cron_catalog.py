@@ -201,6 +201,10 @@ CATALOGO: dict[str, CronMeta] = dict(
            "Cierra el día de cobranza de cada negocio.", "55 * * * *",
            ambito="negocio", configurable=True, pack="pack_cobranza", hora_local=True,
            hora_local_por_defecto=18),
+        _m("pack_cobranza.avisos_de_cobro", "Cobranza", "Avisos de cobro",
+           "Avisa al propietario y al gestor de las cuotas por vencer, las del día y los clientes en mora.", "20 * * * *",
+           ambito="negocio", configurable=True, pack="pack_cobranza", hora_local=True,
+           hora_local_por_defecto=7),
         # ---- Comercio y CRM (pack)
         _m("pack_commerce.follow_up_quotes", "Comercio y CRM", "Seguimiento de cotizaciones",
            "Escribe a los clientes con cotizaciones sin cerrar.", "30 9,15,20 * * *", sensitive=True,
