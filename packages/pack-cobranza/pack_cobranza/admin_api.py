@@ -13,7 +13,6 @@ import secrets
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from math import asin, cos, radians, sin, sqrt
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Request, Response
@@ -40,6 +39,7 @@ from core.db.models import (
 )
 from core.db.session import get_owned, get_session
 from core.shared.audit import record_audit
+from pack_cobranza import rutas
 from pack_cobranza.acceso import adoptar_legado
 from pack_cobranza.checkin import radio_valido
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
@@ -3420,115 +3420,46 @@ class RoutePlan(BaseModel):
     fecha: str
     # Clientes del día sin coordenadas: quedan fuera del plan (HU-COB-01).
     sin_ubicar: list[uuid.UUID] = []
+    # Trayectos de hasta 9 paradas agrupadas por cercanía (HU-COB-04); `orden` es su concatenación.
+    trayectos: list[list[uuid.UUID]] = []
+
+
+class RoutePoint(BaseModel):
+    lat: float
+    lng: float
+
+
+class RouteReal(BaseModel):
+    """Recorrido real del gestor contra el plan (HU-COB-04)."""
+
+    fecha: str
+    km: float
+    puntos: list[RoutePoint]
 
 
 class RouteOut(BaseModel):
     clientes: list[RouteClient]
     plan: RoutePlan | None
+    real: RouteReal | None = None
 
 
 async def _clientes_del_dia(
     session: Any, tid: uuid.UUID, cartera_id: uuid.UUID
 ) -> list[RouteClient]:
-    """Clientes a visitar: préstamo vigente con cuotas pendientes o atrasadas."""
-    clientes = (
-        (
-            await session.execute(
-                select(Cliente).where(
-                    Cliente.tenant_id == tid,
-                    Cliente.cartera_id == cartera_id,
-                    Cliente.deleted_at.is_(None),
-                )
-            )
+    """Clientes a visitar: préstamo vigente con cuotas pendientes o atrasadas (rutas.py, HU-COB-04)."""
+    return [
+        RouteClient(
+            id=uuid.UUID(c["id"]),
+            cliente=c["cliente"],
+            telefono=c["telefono"],
+            saldo=c["saldo"],
+            mora=c["mora"],
+            riesgo=c["riesgo"] or "blanco",
+            lat=float(c["lat"]) if c["lat"] is not None else None,
+            lng=float(c["lng"]) if c["lng"] is not None else None,
         )
-        .scalars()
-        .all()
-    )
-    out: list[RouteClient] = []
-    hoy = date.today()
-    for c in clientes:
-        prestamos = (
-            (
-                await session.execute(
-                    select(Prestamo.id).where(
-                        Prestamo.tenant_id == tid,
-                        Prestamo.cliente_id == c.id,
-                        Prestamo.estatus == "vigente",
-                        Prestamo.deleted_at.is_(None),
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if not prestamos:
-            continue
-        cuotas = (
-            (
-                await session.execute(
-                    select(Cuota).where(
-                        Cuota.tenant_id == tid,
-                        Cuota.prestamo_id.in_(prestamos),
-                        Cuota.estatus.in_(("pendiente", "atrasada")),
-                        Cuota.deleted_at.is_(None),
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        saldo = sum((q.valor_esperado for q in cuotas), Decimal(0))
-        mora = max(
-            ((hoy - q.fecha_vencimiento).days for q in cuotas if q.fecha_vencimiento < hoy),
-            default=0,
-        )
-        out.append(
-            RouteClient(
-                id=c.id,
-                cliente=f"{c.nombre} {c.apellido or ''}".strip(),
-                telefono=c.telefono_whatsapp or "",
-                saldo=float(saldo),
-                mora=mora,
-                riesgo=c.color_riesgo or "blanco",
-                lat=float(c.lat) if c.lat is not None else None,
-                lng=float(c.lng) if c.lng is not None else None,
-            )
-        )
-    out.sort(key=lambda r: r.mora, reverse=True)
-    return out
-
-
-def _haversine_km(a: tuple[float, float], b: tuple[float, float]) -> float:
-    r = 6371.0
-    dlat = radians(b[0] - a[0])
-    dlng = radians(b[1] - a[1])
-    h = sin(dlat / 2) ** 2 + cos(radians(a[0])) * cos(radians(b[0])) * sin(dlng / 2) ** 2
-    return 2 * r * asin(sqrt(h))
-
-
-def _ordenar_trayecto(
-    clientes: list[RouteClient], inicio: tuple[float, float] | None
-) -> tuple[list[uuid.UUID], float]:
-    """Orden de visita por vecino más cercano (misma heurística que el clásico)."""
-    puntos = [c for c in clientes if c.lat is not None and c.lng is not None]
-    if not puntos:
-        return [], 0.0
-    restantes = list(puntos)
-    orden: list[uuid.UUID] = []
-    km = 0.0
-    if inicio is None:
-        primero = restantes.pop(0)
-        orden.append(primero.id)
-        actual = (primero.lat or 0.0, primero.lng or 0.0)
-    else:
-        actual = inicio
-    while restantes:
-        sig = min(restantes, key=lambda c: _haversine_km(actual, (c.lat or 0.0, c.lng or 0.0)))
-        km += _haversine_km(actual, (sig.lat or 0.0, sig.lng or 0.0))
-        orden.append(sig.id)
-        actual = (sig.lat or 0.0, sig.lng or 0.0)
-        restantes.remove(sig)
-    return orden, km
+        for c in await rutas.clientes_para_ruta(session, tid, cartera_id)
+    ]
 
 
 async def _ultimo_plan(session: Any, tid: uuid.UUID, cartera_id: uuid.UUID) -> RoutePlan | None:
@@ -3538,6 +3469,7 @@ async def _ultimo_plan(session: Any, tid: uuid.UUID, cartera_id: uuid.UUID) -> R
             .where(
                 CarteraOptimizadaLog.tenant_id == tid,
                 CarteraOptimizadaLog.cartera_id == cartera_id,
+                CarteraOptimizadaLog.tipo == "planificada",
             )
             .order_by(CarteraOptimizadaLog.created_at.desc())
             .limit(1)
@@ -3550,6 +3482,45 @@ async def _ultimo_plan(session: Any, tid: uuid.UUID, cartera_id: uuid.UUID) -> R
         distancia_km=float(row.distancia_estimada_km or 0),
         tiempo_min=int(row.tiempo_estimado_min or 0),
         fecha=row.fecha.isoformat(),
+        trayectos=[[uuid.UUID(i) for i in t] for t in rutas.trayectos_de(row)],
+    )
+
+
+_MAX_PUNTOS_REAL = 300
+
+
+async def _recorrido_real(session: Any, tid: uuid.UUID, cartera_id: uuid.UUID) -> RouteReal | None:
+    """Última trayectoria real del gestor de hoy: kilómetros y puntos (reducidos para el mapa)."""
+    row = (
+        await session.execute(
+            select(CarteraOptimizadaLog)
+            .where(
+                CarteraOptimizadaLog.tenant_id == tid,
+                CarteraOptimizadaLog.cartera_id == cartera_id,
+                CarteraOptimizadaLog.tipo == "real",
+                CarteraOptimizadaLog.fecha == date.today(),
+            )
+            .order_by(CarteraOptimizadaLog.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return None
+    puntos = [
+        (float(p["latitud"]), float(p["longitud"]))
+        for p in (row.orden_clientes or [])
+        if isinstance(p, dict) and p.get("latitud") is not None and p.get("longitud") is not None
+    ]
+    if len(puntos) < 2:
+        return None
+    paso = max(1, len(puntos) // _MAX_PUNTOS_REAL)
+    visibles = puntos[::paso]
+    if visibles[-1] != puntos[-1]:
+        visibles.append(puntos[-1])
+    return RouteReal(
+        fecha=row.fecha.isoformat(),
+        km=round(rutas.km_de_recorrido(puntos), 2),
+        puntos=[RoutePoint(lat=lat, lng=lng) for lat, lng in visibles],
     )
 
 
@@ -3558,7 +3529,7 @@ async def get_route(
     cartera_id: uuid.UUID,
     principal: Annotated[Principal, Depends(require("pack_cobranza:carteras"))],
 ) -> RouteOut:
-    """Clientes del día (mora desc) y el último plan de trayecto guardado."""
+    """Clientes del día (mora desc), el último plan con sus trayectos y el recorrido real de hoy."""
     tid = principal.tenant_id
     async with get_session() as session:
         cartera = await _get_active(session, Cartera, cartera_id, tid)
@@ -3566,7 +3537,8 @@ async def get_route(
             raise ApiError.not_found("Cartera no encontrada.")
         clientes = await _clientes_del_dia(session, tid, cartera.id)
         plan = await _ultimo_plan(session, tid, cartera.id)
-    return RouteOut(clientes=clientes, plan=plan)
+        real = await _recorrido_real(session, tid, cartera.id)
+    return RouteOut(clientes=clientes, plan=plan, real=real)
 
 
 @router.post("/portfolios/{cartera_id}/route/optimize", response_model=RoutePlan, status_code=201)
@@ -3574,62 +3546,34 @@ async def optimize_route(
     cartera_id: uuid.UUID,
     principal: Annotated[Principal, Depends(require("pack_cobranza:carteras", write=True))],
 ) -> RoutePlan:
-    """Optimiza el trayecto (vecino más cercano), guarda el plan y lo audita."""
+    """Optimiza la ruta (trayectos por cercanía, módulo `rutas`), guarda el plan y lo audita."""
     tid = principal.tenant_id
     async with get_session() as session:
         cartera = await _get_active(session, Cartera, cartera_id, tid)
         if cartera is None:
             raise ApiError.not_found("Cartera no encontrada.")
-        clientes = await _clientes_del_dia(session, tid, cartera.id)
-        apertura = (
-            await session.execute(
-                select(CarteraApertura)
-                .where(
-                    CarteraApertura.tenant_id == tid, CarteraApertura.cartera_id == cartera.id
-                )
-                .order_by(CarteraApertura.created_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        inicio = (
-            (float(apertura.lat), float(apertura.lng))
-            if apertura is not None and apertura.lat is not None and apertura.lng is not None
-            else None
-        )
-        orden, km = _ordenar_trayecto(clientes, inicio)
+        plan, _clientes, sin_ubicar = await rutas.planificar_cartera(session, tid, cartera.id)
         hoy = date.today()
-        sin_ubicar = [c.id for c in clientes if c.lat is None or c.lng is None]
-        if not orden:
+        sin = [uuid.UUID(i) for i in sin_ubicar]
+        if not plan.orden:
             # Sin ubicación no es un error: se devuelve el plan vacío y la lista de pendientes.
-            return RoutePlan(
-                orden=[], distancia_km=0.0, tiempo_min=0, fecha=hoy.isoformat(), sin_ubicar=sin_ubicar
-            )
-        tiempo = int(km / 20 * 60) + len(orden) * 5
-        session.add(
-            CarteraOptimizadaLog(
-                tenant_id=tid,
-                cartera_id=cartera.id,
-                fecha=hoy,
-                orden_clientes=[str(c) for c in orden],
-                distancia_estimada_km=Decimal(str(round(km, 2))),
-                tiempo_estimado_min=tiempo,
-                tipo="planificada",
-            )
-        )
+            return RoutePlan(orden=[], distancia_km=0.0, tiempo_min=0, fecha=hoy.isoformat(), sin_ubicar=sin)
+        rutas.guardar_plan(session, tid, cartera.id, plan)
         _audit(
             session,
             tid,
             "trayecto",
             cartera.id,
             "crear",
-            despues={"clientes": len(orden), "km": round(km, 2)},
+            despues={"clientes": len(plan.orden), "trayectos": len(plan.trayectos), "km": plan.km},
         )
         return RoutePlan(
-            orden=orden,
-            distancia_km=round(km, 2),
-            tiempo_min=tiempo,
+            orden=[uuid.UUID(i) for i in plan.orden],
+            distancia_km=plan.km,
+            tiempo_min=plan.minutos,
             fecha=hoy.isoformat(),
-            sin_ubicar=sin_ubicar,
+            sin_ubicar=sin,
+            trayectos=[[uuid.UUID(i) for i in t.ids] for t in plan.trayectos],
         )
 
 

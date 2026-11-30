@@ -15,7 +15,6 @@ import secrets
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from math import asin, cos, radians, sin, sqrt
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +30,7 @@ from core.db.models import Admin, Conversation, Escalation, TenantInvitation, Te
 from core.db.session import get_owned, get_session
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
+from pack_cobranza import rutas
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
 from pack_cobranza.evidencias import ruta_evidencia
 from pack_cobranza.models import (
@@ -1606,51 +1606,8 @@ async def cartera_cierre(request: Request, record_id: str) -> RedirectResponse:
 
 
 async def _clientes_del_dia(session, cartera_id: uuid.UUID) -> list[dict[str, Any]]:
-    """Clientes con préstamo vigente (trayecto: cobro de cuota / cuota en mora)."""
-    tid = get_current_tenant_id()
-    clientes = (await session.execute(select(Cliente).where(Cliente.tenant_id == tid, Cliente.cartera_id == cartera_id, Cliente.deleted_at.is_(None)))).scalars().all()
-    out: list[dict[str, Any]] = []
-    for c in clientes:
-        prestamos = (await session.execute(select(Prestamo.id).where(Prestamo.tenant_id == tid, Prestamo.cliente_id == c.id, Prestamo.estatus == "vigente", Prestamo.deleted_at.is_(None)))).scalars().all()
-        if not prestamos:
-            continue
-        cuotas = (await session.execute(select(Cuota).where(Cuota.tenant_id == tid, Cuota.prestamo_id.in_(prestamos), Cuota.estatus.in_(("pendiente", "atrasada")), Cuota.deleted_at.is_(None)))).scalars().all()
-        saldo = sum((q.valor_esperado for q in cuotas), Decimal(0))
-        mora = max(((date.today() - q.fecha_vencimiento).days for q in cuotas if q.fecha_vencimiento < date.today()), default=0)
-        out.append({"id": str(c.id), "cliente": f"{c.nombre} {c.apellido or ''}".strip(), "telefono": c.telefono_whatsapp or "", "lat": c.lat, "lng": c.lng, "saldo": float(saldo), "mora": mora, "riesgo": c.color_riesgo})
-    out.sort(key=lambda r: r["mora"], reverse=True)
-    return out
-
-
-def _haversine_km(a: tuple[float, float], b: tuple[float, float]) -> float:
-    r = 6371.0
-    dlat = radians(b[0] - a[0])
-    dlng = radians(b[1] - a[1])
-    h = sin(dlat / 2) ** 2 + cos(radians(a[0])) * cos(radians(b[0])) * sin(dlng / 2) ** 2
-    return 2 * r * asin(sqrt(h))
-
-
-def _ordenar_trayecto(clientes: list[dict[str, Any]], inicio: tuple[float, float] | None) -> tuple[list[str], float]:
-    """Orden de visita por vecino más cercano. Devuelve ids ordenados + km estimados."""
-    puntos = [c for c in clientes if c.get("lat") is not None and c.get("lng") is not None]
-    if not puntos:
-        return [], 0.0
-    restantes = list(puntos)
-    orden: list[str] = []
-    km = 0.0
-    if inicio is None:
-        primero = restantes.pop(0)
-        orden.append(primero["id"])
-        actual = (primero["lat"], primero["lng"])
-    else:
-        actual = inicio
-    while restantes:
-        sig = min(restantes, key=lambda c: _haversine_km(actual, (c["lat"], c["lng"])))
-        km += _haversine_km(actual, (sig["lat"], sig["lng"]))
-        orden.append(sig["id"])
-        actual = (sig["lat"], sig["lng"])
-        restantes.remove(sig)
-    return orden, km
+    """Clientes con préstamo vigente (trayecto: cobro de cuota / cuota en mora). Ver `rutas.py`."""
+    return await rutas.clientes_para_ruta(session, get_current_tenant_id(), cartera_id)
 
 
 @router.get("/carteras/{record_id}/trayecto", response_class=HTMLResponse)
@@ -1669,7 +1626,7 @@ async def cartera_trayecto(request: Request, record_id: str) -> HTMLResponse:
         clientes = await _clientes_del_dia(session, cartera.id)
         aperturas = (await session.execute(select(CarteraApertura).where(CarteraApertura.tenant_id == tid, CarteraApertura.cartera_id == cartera.id).order_by(CarteraApertura.fecha.desc()).limit(10))).scalars().all()
         posiciones = (await session.execute(select(PosicionGestor).where(PosicionGestor.tenant_id == tid, PosicionGestor.cartera_id == cartera.id).order_by(PosicionGestor.registrada_en.desc()).limit(50))).scalars().all()
-        optimo = (await session.execute(select(CarteraOptimizadaLog).where(CarteraOptimizadaLog.tenant_id == tid, CarteraOptimizadaLog.cartera_id == cartera.id).order_by(CarteraOptimizadaLog.created_at.desc()).limit(1))).scalar_one_or_none()
+        optimo = (await session.execute(select(CarteraOptimizadaLog).where(CarteraOptimizadaLog.tenant_id == tid, CarteraOptimizadaLog.cartera_id == cartera.id, CarteraOptimizadaLog.tipo == "planificada").order_by(CarteraOptimizadaLog.created_at.desc()).limit(1))).scalar_one_or_none()
         por_id = {c["id"]: c for c in clientes}
         plan = [por_id[cid] for cid in (optimo.orden_clientes or []) if cid in por_id] if optimo else []
         ctx.update(
@@ -1694,17 +1651,12 @@ async def cartera_optimizar(request: Request, record_id: str) -> RedirectRespons
         cartera = await get_owned(session, Cartera, rid) if rid else None
         if cartera is None:
             return RedirectResponse("/cobranza/carteras?flash=No encontrada&flash_type=danger", status_code=303)
-        clientes = await _clientes_del_dia(session, cartera.id)
-        apertura = (
-            await session.execute(select(CarteraApertura).where(CarteraApertura.tenant_id == get_current_tenant_id(), CarteraApertura.cartera_id == cartera.id).order_by(CarteraApertura.created_at.desc()).limit(1))
-        ).scalar_one_or_none()
-        inicio = (apertura.lat, apertura.lng) if apertura is not None and apertura.lat is not None and apertura.lng is not None else None
-        orden, km = _ordenar_trayecto(clientes, inicio)
-        if not orden:
+        tid = get_current_tenant_id()
+        plan, _clientes, _sin = await rutas.planificar_cartera(session, tid, cartera.id)
+        if not plan.orden:
             return RedirectResponse(f"/cobranza/carteras/{record_id}/trayecto?flash=Sin clientes con ubicación&flash_type=danger", status_code=303)
-        tiempo = int(km / 20 * 60) + len(orden) * 5
-        session.add(CarteraOptimizadaLog(tenant_id=get_current_tenant_id(), cartera_id=cartera.id, fecha=date.today(), orden_clientes=orden, distancia_estimada_km=Decimal(str(round(km, 2))), tiempo_estimado_min=tiempo, tipo="planificada"))
-        _auditar(session, "trayecto", cartera.id, "crear", despues={"clientes": len(orden), "km": round(km, 2)})
+        rutas.guardar_plan(session, tid, cartera.id, plan)
+        _auditar(session, "trayecto", cartera.id, "crear", despues={"clientes": len(plan.orden), "trayectos": len(plan.trayectos), "km": plan.km})
     return RedirectResponse(f"/cobranza/carteras/{record_id}/trayecto?flash=Trayecto optimizado&flash_type=success", status_code=303)
 
 

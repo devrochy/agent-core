@@ -350,18 +350,14 @@ def test_modulo_declara_rol_gestor() -> None:
 
 def test_trayecto_vecino_mas_cercano() -> None:
     """El orden del trayecto encadena por vecino más cercano desde el inicio."""
-    from pack_cobranza.admin import _haversine_km, _ordenar_trayecto
+    from pack_cobranza.rutas import Parada, distancia_km, planificar
 
-    clientes = [
-        {"id": "a", "lat": 4.60, "lng": -74.08},
-        {"id": "b", "lat": 4.70, "lng": -74.08},
-        {"id": "c", "lat": 4.601, "lng": -74.0801},
-    ]
-    orden, km = _ordenar_trayecto(clientes, (4.60, -74.08))
-    assert orden[0] == "a"  # el inicio coincide con "a"
-    assert orden[1] == "c"  # el más cercano a "a"
-    assert km > 0
-    assert _haversine_km((4.60, -74.08), (4.60, -74.08)) == 0
+    paradas = [Parada("a", 4.60, -74.08), Parada("b", 4.70, -74.08), Parada("c", 4.601, -74.0801)]
+    plan = planificar(paradas, (4.60, -74.08))
+    assert plan.orden[0] == "a"  # el inicio coincide con "a"
+    assert plan.orden[1] == "c"  # el más cercano a "a"
+    assert plan.km > 0
+    assert distancia_km((4.60, -74.08), (4.60, -74.08)) == 0
 
 
 def test_evidencias_valida_slug_y_mime() -> None:
