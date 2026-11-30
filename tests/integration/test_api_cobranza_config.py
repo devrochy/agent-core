@@ -32,7 +32,7 @@ CAMPOS_NUEVOS = {
     "ruta_habilitada": True,
 }
 
-TOTAL_CAMPOS = 32
+TOTAL_CAMPOS = 33  # +radio_zona_m (HU-COB-03)
 
 
 async def _tenant_con_cartera() -> tuple[uuid.UUID, uuid.UUID]:

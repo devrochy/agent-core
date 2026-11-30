@@ -51518,6 +51518,102 @@
           }
         }
       }
+    },
+    "/api/v1/pack/cobranza/portfolios/{cartera_id}/checkins": {
+      "get": {
+        "tags": [
+          "pack · cobranza"
+        ],
+        "summary": "List Checkins",
+        "description": "Dónde estaba el gestor al registrar cada visita (HU-COB-03). Solo las coordenadas del\ncliente cuentan como dato de negocio: aquí no se devuelven las del gestor.",
+        "operationId": "list_checkins_api_v1_pack_cobranza_portfolios__cartera_id__checkins_get",
+        "parameters": [
+          {
+            "name": "cartera_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Cartera Id"
+            }
+          },
+          {
+            "name": "solo_fuera_de_zona",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Solo Fuera De Zona"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckIns"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -94098,6 +94194,125 @@
           "pendientes"
         ],
         "title": "GeolocateOut"
+      },
+      "CheckInRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "fecha": {
+            "type": "string",
+            "title": "Fecha"
+          },
+          "cliente_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Cliente Id"
+          },
+          "cliente": {
+            "type": "string",
+            "title": "Cliente"
+          },
+          "resultado": {
+            "type": "string",
+            "title": "Resultado"
+          },
+          "zona_estado": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zona Estado"
+          },
+          "distancia_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distancia M"
+          },
+          "precision_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision M"
+          },
+          "capturado_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capturado En"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "fecha",
+          "cliente_id",
+          "cliente",
+          "resultado",
+          "zona_estado",
+          "distancia_m",
+          "precision_m",
+          "capturado_en"
+        ],
+        "title": "CheckInRow"
+      },
+      "CheckIns": {
+        "properties": {
+          "radio_m": {
+            "type": "integer",
+            "title": "Radio M"
+          },
+          "fuera_de_zona": {
+            "type": "integer",
+            "title": "Fuera De Zona"
+          },
+          "sin_posicion": {
+            "type": "integer",
+            "title": "Sin Posicion"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CheckInRow"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "radio_m",
+          "fuera_de_zona",
+          "sin_posicion",
+          "total",
+          "items"
+        ],
+        "title": "CheckIns"
       }
     }
   }

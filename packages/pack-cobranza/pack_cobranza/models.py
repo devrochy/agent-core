@@ -226,6 +226,7 @@ class CarteraConfig(TenantMixin, Base):
     aviso_dia_cobro: Mapped[bool] = mapped_column(Boolean, default=False)
     umbral_mora_notificacion: Mapped[int] = mapped_column(Integer, default=0)
     ruta_habilitada: Mapped[bool] = mapped_column(Boolean, default=False)
+    radio_zona_m: Mapped[int] = mapped_column(Integer, default=150)  # HU-COB-03
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
@@ -446,6 +447,12 @@ class Pago(TenantMixin, Base):
     registrado_por: Mapped[str | None] = mapped_column(Text, default=None)  # gestor|propietario|agente|ia
     idempotency_key: Mapped[str | None] = mapped_column(Text, default=None)
     fecha_hora: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    gestor_lat: Mapped[float | None] = mapped_column(Float, default=None)
+    gestor_lng: Mapped[float | None] = mapped_column(Float, default=None)
+    precision_m: Mapped[float | None] = mapped_column(Float, default=None)
+    capturado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    distancia_m: Mapped[float | None] = mapped_column(Float, default=None)
+    zona_estado: Mapped[str | None] = mapped_column(Text, default=None)  # en_zona|fuera_de_zona|sin_posicion|sin_referencia
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -485,6 +492,12 @@ class Visita(TenantMixin, Base):
     valor_pagado: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
     metodo_pago: Mapped[str | None] = mapped_column(Text, default=None)
     creado_por: Mapped[str | None] = mapped_column(Text, default=None)
+    gestor_lat: Mapped[float | None] = mapped_column(Float, default=None)
+    gestor_lng: Mapped[float | None] = mapped_column(Float, default=None)
+    precision_m: Mapped[float | None] = mapped_column(Float, default=None)
+    capturado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    distancia_m: Mapped[float | None] = mapped_column(Float, default=None)
+    zona_estado: Mapped[str | None] = mapped_column(Text, default=None)  # en_zona|fuera_de_zona|sin_posicion|sin_referencia
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
