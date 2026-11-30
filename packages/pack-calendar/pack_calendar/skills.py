@@ -19,6 +19,7 @@ pasadas (HU-CAL-05): una fecha anterior a hoy devuelve `in_past` y
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -55,6 +56,16 @@ _NEXT_AVAILABLE_MAX_RESULTS = 5
 _RECENT_PAST = timedelta(hours=24)
 # Varias agendas: tope de espera por agenda al consultar disponibilidad en paralelo.
 _AGENDA_TIMEOUT_SECONDS = 8.0
+# Motivo del rechazo duro → texto para el modelo. Le dice qué hacer, no solo que falló.
+_MOTIVO_MSG = {
+    "occupied": (
+        "Ese horario está bloqueado u ocupado. Ofrecé uno de free_slots (si hoy no queda "
+        "ninguno, usá next_days)."
+    ),
+    "outside_hours": "Ese horario está fuera del horario de atención. Ofrecé uno de free_slots.",
+    "in_past": "Esa fecha/hora ya pasó. Ofrecé uno de free_slots o de next_days.",
+    "invalid_range": "El fin debe ser posterior al inicio.",
+}
 
 
 def _long_date(value: date) -> str:
@@ -880,25 +891,23 @@ class CalendarSkill(BaseSkill):
                 "missing": ["attendee_email"],
             }
 
-        # Validación DURA en el servidor (HU-CAL-02): no confiar en que el LLM
-        # haya llamado antes a check_availability. Solo agenda interna; en modo
-        # google manda la disponibilidad de Google.
-        if source != "google":
-            if multi:
-                conflict = await self._validate_internal_slot(config, start, end, agenda=agenda)
-            else:
-                conflict = await self._validate_internal_slot(config, start, end)
-            if conflict is not None:
-                return {
-                    "status": "rejected",
-                    "reason": conflict,
-                    "message": {
-                        "occupied": "Ese horario ya está ocupado. Ofrecé otro de free_slots.",
-                        "outside_hours": "Ese horario está fuera del horario de atención.",
-                        "in_past": "Esa fecha/hora ya pasó.",
-                        "invalid_range": "El fin debe ser posterior al inicio.",
-                    }.get(conflict, "Horario inválido."),
-                }
+        # Validación DURA en el servidor (HU-CAL-02), en los DOS modos: los bloqueos y las
+        # citas locales viven solo en la BD (nunca se empujan a Google), así que Google no
+        # puede rechazarlos. Antes `source == "google"` saltaba toda la validación y la
+        # agenda quedaba abierta en un "fuera de oficina".
+        conflict = await self._validate_internal_slot(
+            config, start, end, agenda=agenda if multi else None
+        )
+        if conflict is not None:
+            alternativas = await self._sugerencias(
+                config, context, start, duration, agenda if multi else None
+            )
+            return {
+                "status": "rejected",
+                "reason": conflict,
+                "message": _MOTIVO_MSG.get(conflict, "Horario inválido."),
+                **alternativas,
+            }
 
         google_event_id: str | None = None
         business = await self._business_name()
@@ -1411,22 +1420,25 @@ class CalendarSkill(BaseSkill):
         end = start + timedelta(minutes=duration)
 
         # Validación DURA al reagendar (HU-CAL-02): el nuevo horario no puede
-        # chocar con otra cita/bloqueo. Se excluye la propia cita.
-        if source != "google":
-            conflict = await self._validate_internal_slot(
-                config, start, end, exclude_appt_id=appt.id, **({"agenda": agenda_cita} if multi else {})
+        # chocar con otra cita/bloqueo. Se excluye la propia cita. Aplica en los DOS
+        # modos: los bloqueos son locales y Google no los conoce.
+        conflict = await self._validate_internal_slot(
+            config,
+            start,
+            end,
+            exclude_appt_id=appt.id,
+            agenda=agenda_cita if multi else None,
+        )
+        if conflict is not None:
+            alternativas = await self._sugerencias(
+                config, context, start, duration, agenda_cita if multi else None
             )
-            if conflict is not None:
-                return {
-                    "status": "rejected",
-                    "reason": conflict,
-                    "message": {
-                        "occupied": "Ese horario ya está ocupado. Ofrecé otro de free_slots.",
-                        "outside_hours": "Ese horario está fuera del horario de atención.",
-                        "in_past": "Esa fecha/hora ya pasó.",
-                        "invalid_range": "El fin debe ser posterior al inicio.",
-                    }.get(conflict, "Horario inválido."),
-                }
+            return {
+                "status": "rejected",
+                "reason": conflict,
+                "message": _MOTIVO_MSG.get(conflict, "Horario inválido."),
+                **alternativas,
+            }
 
         calendar_link = _calendar_link(
             start, end, appt.title or "Cita", f"Cita agendada con {await self._business_name()}", config.timezone
@@ -1723,12 +1735,17 @@ class CalendarSkill(BaseSkill):
         calendar_id: uuid.UUID | None = None,
         agenda: Agenda | None = None,
     ) -> str | None:
-        """Validación DURA del horario en modo interno (HU-CAL-02).
+        """Validación DURA del horario contra la data LOCAL (HU-CAL-02).
 
-        Recalcula los ocupados reales del día y rechaza solapamiento, fuera de
-        horario o fecha pasada. Devuelve el motivo o None. No aplica a `google`
-        (allí manda la disponibilidad de Google Calendar). Con varias agendas
-        (`agenda` o `calendar_id`) solo cuentan las citas y bloqueos de esa agenda.
+        Recalcula los ocupados reales del día y rechaza solapamiento con citas o
+        bloqueos, fuera de horario o fecha pasada. Devuelve el motivo o `None`.
+
+        Aplica en los dos modos: los bloqueos y las citas locales viven solo en la
+        BD y nunca se empujan a Google, así que Google no puede rechazarlos. En modo
+        `google` no reemplaza la disponibilidad de Google (los eventos nativos de la
+        cuenta no se consultan aquí), pero sí cierra la agenda en los bloqueos y en
+        el horario configurado. Con varias agendas (`agenda` o `calendar_id`) solo
+        cuentan las citas y bloqueos de esa agenda.
         """
         tz = ZoneInfo(config.timezone)
         if end <= start:
@@ -1747,6 +1764,47 @@ class CalendarSkill(BaseSkill):
             end,
             buffer_minutes=config.buffer_minutes,
         )
+
+    async def _sugerencias(
+        self,
+        config: CalendarConfig,
+        context: ToolContext,
+        start: datetime,
+        duration_minutes: int,
+        agenda: Agenda | None = None,
+        *,
+        dias: int = 3,
+    ) -> dict[str, Any]:
+        """Alternativas reales para un rechazo (HU-CAL-02).
+
+        Devuelve los libres del día pedido y, si no queda ninguno, los próximos
+        días con cupo. El modelo ofrece una alternativa en vez de solo decir
+        "ocupado". Fail-open: si el calendario no responde, el rechazo sigue
+        saliendo sin alternativas.
+        """
+        tz = ZoneInfo(config.timezone)
+        dia = start.astimezone(tz).date().isoformat()
+        consulta: dict[str, Any] = {"date": dia, "duration_minutes": duration_minutes}
+        proximos_args: dict[str, Any] = {"days": dias, "duration_minutes": duration_minutes}
+        if agenda is not None:
+            consulta["calendar"] = str(agenda.id)
+            proximos_args["calendar"] = str(agenda.id)
+
+        async def _calcular() -> tuple[list[str], list[dict[str, Any]]]:
+            mismo_dia = await self.check_availability(consulta, context)
+            libres = [str(h) for h in (mismo_dia.get("free_slots") or [])]
+            if libres:
+                return libres, []
+            proximos = await self.find_next_available(proximos_args, context)
+            return [], list(proximos.get("days") or [])
+
+        try:
+            # Tope de espera: un rechazo nunca debe colgar el turno si Google no responde.
+            libres, siguientes = await asyncio.wait_for(_calcular(), timeout=_AGENDA_TIMEOUT_SECONDS)
+        except Exception:
+            log.warning("calendar_sugerencias_failed", exc_info=True)
+            return {"date": dia, "free_slots": [], "next_days": []}
+        return {"date": dia, "free_slots": libres, "next_days": siguientes}
 
     async def _busy_for_day(
         self,
@@ -1788,10 +1846,12 @@ class CalendarSkill(BaseSkill):
             for e in events
         ]
         intervals = [iv for iv in (_google_interval(e, tz) for e in events) if iv is not None]
-        if agenda is not None:
-            locales, locales_iv = await self._local_busy(day, tz, agenda=agenda, solo_sin_google=True)
-            busy += locales
-            intervals += locales_iv
+        # Los bloqueos y las citas locales cuentan SIEMPRE, también con una sola agenda: los
+        # bloqueos se crean solo en la BD (nunca se empujan a Google), y sin esto el asistente
+        # ofrecía y reservaba encima de un "fuera de oficina" del panel.
+        locales, locales_iv = await self._local_busy(day, tz, agenda=agenda, solo_sin_google=True)
+        busy += locales
+        intervals += locales_iv
         return busy, intervals
 
     async def _consulta_dia(
@@ -1842,7 +1902,6 @@ class CalendarSkill(BaseSkill):
         context: ToolContext,
     ) -> list[tuple[Agenda, dict[str, Any]]]:
         """Disponibilidad del día en varias agendas, en paralelo. Una que falla se marca `unavailable`."""
-        import asyncio
 
         async def una(agenda: Agenda) -> dict[str, Any]:
             cfg = agendas.config_de(agenda, config)
