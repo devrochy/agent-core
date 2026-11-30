@@ -170,6 +170,10 @@ async def _sembrar_cliente(session, tenant_id: uuid.UUID, cartera: Cartera, caja
             cliente.lat, cliente.lng = float(lat), float(lng)
             cliente.geo_estado = "ubicado"
             cliente.geo_proveedor = str(cli.get("geo_proveedor") or "importado")
+        elif cliente.direccion_negocio and cli.get("geo_estado") == "sin_ubicar":
+            # Caso límite de los datos de prueba: dirección que el proveedor no encontraría.
+            cliente.geo_estado = "sin_ubicar"
+            cliente.geo_motivo = "dato_de_prueba"
         elif cliente.direccion_negocio:
             cliente.geo_estado = "pendiente"
             cliente.geo_motivo = "en_cola"

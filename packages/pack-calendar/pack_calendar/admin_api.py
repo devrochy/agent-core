@@ -213,6 +213,22 @@ class CalendarPatch(BaseModel):
     is_default: bool | None = None
 
 
+# Rechazo duro de horario (HU-CAL-02) → (mensaje, código estable) del alta desde el panel/API.
+_RECHAZO_DE_HORARIO = {
+    "occupied": ("Ese horario está bloqueado u ocupado por otra cita.", "horario_ocupado"),
+    "outside_hours": ("Ese horario está fuera del horario de atención.", "fuera_de_horario"),
+    "in_past": ("Esa fecha y hora ya pasaron.", "fecha_pasada"),
+    "invalid_range": ("La hora de fin debe ser posterior al inicio.", "invalid_range"),
+}
+
+
+def _con_zona(valor: datetime, timezone: str) -> datetime:
+    """Un datetime ingenuo del panel se interpreta en la zona de la agenda."""
+    from zoneinfo import ZoneInfo
+
+    return valor if valor.tzinfo else valor.replace(tzinfo=ZoneInfo(timezone))
+
+
 def _validar_horario(valor: str | None) -> str | None:
     if valor is None or not valor.strip():
         return None
@@ -917,6 +933,22 @@ async def create_appointment(
     agenda = await _agenda_de_alta(payload.calendar_id, config, _lista)
     if config is not None:
         config = _agendas.config_de(agenda, config)
+    # Validación dura también desde el panel/API (HU-CAL-02): el bloqueo y el horario
+    # viven en la BD local y la restricción de solape solo cubre cita-vs-cita.
+    from pack_calendar.config import CalendarConfig
+
+    if isinstance(config, CalendarConfig):
+        from pack_calendar.skills import CalendarSkill
+
+        conflict = await CalendarSkill()._validate_internal_slot(
+            config,
+            _con_zona(payload.start_at, config.timezone),
+            _con_zona(payload.end_at, config.timezone),
+            agenda=agenda,
+        )
+        if conflict is not None:
+            mensaje, codigo = _RECHAZO_DE_HORARIO.get(conflict, ("Horario inválido.", "horario_invalido"))
+            raise ApiError(400, codigo, mensaje, details={"reason": conflict})
     # Solo se empuja a Google si la agenda es de Google; en `interno` la cita es local
     # (antes se intentaba Google aunque el modo fuera interno → error 400).
     if config is not None and getattr(config, "source", "interno") == "google":
@@ -1468,7 +1500,8 @@ async def patch_appointment(
         raise ApiError.bad_request("El fin debe ser posterior al inicio.", "invalid_range")
 
     moved = new_start != old_start or new_end != old_end
-    # Validación dura (solo agenda interna): no doble reserva al mover.
+    # Validación dura al mover, en los dos modos: los bloqueos son locales y Google no
+    # los conoce, así que arrastrar una cita encima de un bloqueo se rechaza igual.
     from core.plugin_manager import plugin_manager
 
     try:
@@ -1481,9 +1514,13 @@ async def patch_appointment(
         from pack_calendar import agendas
 
         config = await agendas.config_para(cita_calendar_id, config)
-    if moved and isinstance(config, CalendarConfig) and getattr(config, "source", "interno") != "google":
+    if moved and isinstance(config, CalendarConfig):
         conflict = await CalendarSkill()._validate_internal_slot(
-            config, new_start, new_end, exclude_appt_id=appointment_id, calendar_id=cita_calendar_id
+            config,
+            _con_zona(new_start, config.timezone),
+            _con_zona(new_end, config.timezone),
+            exclude_appt_id=appointment_id,
+            calendar_id=cita_calendar_id,
         )
         if conflict is not None:
             raise ApiError.bad_request(
