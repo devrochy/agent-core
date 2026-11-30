@@ -8,7 +8,7 @@ La disponibilidad y el catálogo de agendas/tipos se leen reales (solo lectura).
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from core.mcp.sandbox import SandboxPrueba
@@ -25,6 +25,53 @@ async def _citas(context: ToolContext) -> list[dict[str, Any]]:
     return await (await _sandbox(context)).listar("appointments")
 
 
+async def _chequear(
+    arguments: dict[str, Any], context: ToolContext, inicio: datetime
+) -> tuple[dict[str, Any] | None, datetime, datetime]:
+    """Valida el horario contra la agenda REAL antes de simular (HU-CAL-02).
+
+    El simulador no miraba la disponibilidad y la prueba del panel "agendaba" encima
+    de un bloqueo. Devuelve `(rechazo, inicio, fin)`: el rechazo listo para el modelo
+    (con `free_slots`/`next_days`) o `None` y el rango resuelto. Sin configuración del
+    pack no hay agenda contra la que validar y se mantiene abierto.
+    """
+    from zoneinfo import ZoneInfo
+
+    from pack_calendar import agendas
+    from pack_calendar.skills import _MOTIVO_MSG, CalendarSkill
+
+    skill = CalendarSkill()
+    duracion = int(arguments.get("duration_minutes") or 0)
+    try:
+        config = await skill._tenant_config()
+    except Exception:
+        return None, inicio, inicio + timedelta(minutes=duracion or 30)
+    if inicio.tzinfo is None:
+        inicio = inicio.replace(tzinfo=ZoneInfo(config.timezone))
+    tipo = await skill._appointment_type(arguments.get("appointment_type_id"))
+    if duracion <= 0:
+        duracion = int(getattr(tipo, "duration_minutes", 0) or 0) or config.event_duration_minutes
+    fin = inicio + timedelta(minutes=duracion)
+    lista, multi = await skill._agendas(config)
+    agenda, error = await skill._elegir_agenda(
+        arguments.get("calendar"), config, lista, multi, context, requerida=False
+    )
+    if error is not None:
+        return error, inicio, fin
+    cfg = agendas.config_de(agenda, config) if agenda is not None else config
+    agenda_multi = agenda if multi else None
+    conflict = await skill._validate_internal_slot(cfg, inicio, fin, agenda=agenda_multi)
+    if conflict is None:
+        return None, inicio, fin
+    alternativas = await skill._sugerencias(cfg, context, inicio, duracion, agenda_multi)
+    return {
+        "status": "rejected",
+        "reason": conflict,
+        "message": _MOTIVO_MSG.get(conflict, "Horario inválido."),
+        **alternativas,
+    }, inicio, fin
+
+
 async def simular_create_event(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     email = str(arguments.get("attendee_email") or "").strip()
     if not email:
@@ -33,15 +80,14 @@ async def simular_create_event(arguments: dict[str, Any], context: ToolContext) 
             "status": "needs_data",
             "missing": ["attendee_email"],
         }
-    from datetime import datetime
-
     start = str(arguments.get("start_datetime") or "")
     try:
         inicio = datetime.fromisoformat(start)
     except ValueError:
         return {"error": "La fecha/hora de la cita no es válida.", "status": "failed"}
-    duracion = int(arguments.get("duration_minutes") or 30)
-    fin = inicio + timedelta(minutes=duracion)
+    rechazo, inicio, fin = await _chequear(arguments, context, inicio)
+    if rechazo is not None:
+        return rechazo
     event_id = str(uuid.uuid4())
     cita = {
         "event_id": event_id,
@@ -69,7 +115,20 @@ async def simular_update_event(arguments: dict[str, Any], context: ToolContext) 
     cita = await sandbox.leer("appointments", event_id) if event_id else None
     if cita is None:
         return {"status": "not_found", "message": "No encontré una cita simulada para reagendar."}
-    cita["start"] = str(arguments.get("start_datetime") or cita["start"])
+    try:
+        inicio = datetime.fromisoformat(str(arguments.get("start_datetime") or cita["start"]))
+        anterior = datetime.fromisoformat(str(cita["start"]))
+        fin_anterior = datetime.fromisoformat(str(cita.get("end") or cita["start"]))
+    except (TypeError, ValueError):
+        return {"error": "La fecha/hora de la cita no es válida.", "status": "failed"}
+    # Conserva la duración de la cita simulada si el modelo no manda otra.
+    previa = int((fin_anterior - anterior).total_seconds() // 60)
+    args = {**arguments, "duration_minutes": int(arguments.get("duration_minutes") or previa or 0)}
+    rechazo, inicio, fin = await _chequear(args, context, inicio)
+    if rechazo is not None:
+        return rechazo
+    cita["start"] = inicio.isoformat()
+    cita["end"] = fin.isoformat()
     cita["status"] = "reagendada"
     await sandbox.guardar("appointments", event_id, cita)
     return {
