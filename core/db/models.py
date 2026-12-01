@@ -3542,7 +3542,9 @@ class ReferralAttribution(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
-    conversation_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # NULL solo con `origen = 'formulario'` (0167): el código llegó en el alta de la landing, no en un chat.
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    origen: Mapped[str] = mapped_column(Text, nullable=False, default="chat", server_default="chat")  # chat | formulario
     codigo: Mapped[str] = mapped_column(Text, nullable=False)
     referidor_tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     estado: Mapped[str] = mapped_column(Text, nullable=False, default="vigente")  # vigente | consumida | descartada
@@ -3569,7 +3571,7 @@ class Referral(Base):
     referido_tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     referido_nombre: Mapped[str] = mapped_column(Text, nullable=False)
     alta_referencia: Mapped[str] = mapped_column(Text, nullable=False)
-    via: Mapped[str] = mapped_column(Text, nullable=False)  # asistente | revision | manual
+    via: Mapped[str] = mapped_column(Text, nullable=False)  # asistente | revision | manual | landing
     codigo: Mapped[str] = mapped_column(Text, nullable=False)
     estado: Mapped[str] = mapped_column(Text, nullable=False, default="atribuido")
     motivo_codigo: Mapped[str | None] = mapped_column(Text)

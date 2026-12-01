@@ -666,3 +666,73 @@ async def test_el_cupo_no_cuenta_contra_el_limite_de_slugs_inexistentes(
     monkeypatch.setattr(landing.rate_limit, "hit", hit)
     await _solicitar(mundo)
     assert vistos and all(k and k.endswith(SLUG) for k in vistos)
+
+
+# ------------------------------------------------------------------ HU-REF-18: código de referido en el alta
+CODIGO = "K7M3PQ2X"
+
+
+@pytest.fixture
+def referidos(mundo, monkeypatch: pytest.MonkeyPatch):
+    llamadas: list[dict[str, Any]] = []
+    mundo.referido = SimpleNamespace(resultado="registrado", falla=False, llamadas=llamadas)
+
+    async def registrar(*, vendedor, customer_id, codigo):
+        llamadas.append({"vendedor": vendedor, "customer_id": customer_id, "codigo": codigo})
+        if mundo.referido.falla:
+            raise RuntimeError(f"boom {codigo}")
+        return mundo.referido.resultado
+
+    monkeypatch.setattr(landing.atribucion, "registrar_desde_alta", registrar)
+    return mundo
+
+
+async def test_el_codigo_solo_se_guarda_normalizado_y_no_se_resuelve_al_solicitar(referidos) -> None:
+    r = await _solicitar(referidos, {**BODY, "codigo_referido": "k7m3-pq2x"})
+    assert r.status_code == 202 and referidos.referido.llamadas == []
+    assert json.loads(referidos.redis.data[next(iter(referidos.redis.data))])["codigo_referido"] == CODIGO
+
+
+@pytest.mark.parametrize("valor", ["", "no es un codigo", "K7M3PQ20", 12345, {"x": 1}, None])
+async def test_un_codigo_mal_formado_se_ignora_sin_422(referidos, valor: Any) -> None:
+    r = await _solicitar(referidos, {**BODY, "codigo_referido": valor})
+    assert r.status_code == 202
+    assert (await _confirmar(referidos, _token(referidos))).json().get("referido") is None
+    assert referidos.referido.llamadas == []
+
+
+@pytest.mark.parametrize(
+    ("resultado", "esperado"),
+    [("registrado", "registrado"), ("ya_registrado", "registrado"), ("invalido", "no_aplicado"),
+     ("limite", "no_aplicado"), ("no_disponible", "no_aplicado")],
+)
+async def test_confirmar_registra_antes_de_inscribir_y_responde_neutro(referidos, resultado: str, esperado: str) -> None:
+    referidos.referido.resultado = resultado
+    await _solicitar(referidos, {**BODY, "codigo_referido": CODIGO})
+    r = await _confirmar(referidos, _token(referidos))
+    assert r.status_code == 200 and r.json()["referido"] == esperado
+    (llamada,) = referidos.referido.llamadas
+    assert llamada["codigo"] == CODIGO and llamada["vendedor"] == VENDEDOR
+    assert referidos.cap.llamadas  # y la inscripción siguió
+
+
+async def test_sin_codigo_no_hay_registro_ni_clave_referido(referidos) -> None:
+    await _solicitar(referidos)
+    r = await _confirmar(referidos, _token(referidos))
+    assert "referido" not in r.json() and referidos.referido.llamadas == []
+
+
+async def test_un_fallo_de_referidos_no_frena_la_compra_ni_filtra_el_codigo(referidos, caplog) -> None:
+    referidos.referido.falla = True
+    await _solicitar(referidos, {**BODY, "codigo_referido": CODIGO})
+    r = await _confirmar(referidos, _token(referidos))
+    assert r.status_code == 200 and r.json()["referido"] == "no_aplicado"
+    assert referidos.cap.llamadas
+    assert CODIGO not in caplog.text and CODIGO not in r.text
+
+
+async def test_el_rechazo_de_la_inscripcion_no_entrega_el_bit_del_referido(referidos) -> None:
+    referidos.cap.error = SubscriptionError("x", code="free_no_disponible")
+    await _solicitar(referidos, {**BODY, "codigo_referido": CODIGO})
+    r = await _confirmar(referidos, _token(referidos))
+    assert r.status_code != 200 and "referido" not in r.json()

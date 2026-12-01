@@ -196,7 +196,12 @@ async def _origen_automatico(referido: uuid.UUID, payload: dict[str, Any]) -> _O
             ).scalar_one_or_none()
             if atribucion is None:
                 return None
-            via = "revision" if (registro.detalle or {}).get("aprobacion") else "asistente"
+            if atribucion.origen == "formulario":
+                # El código vino en el alta de la landing (HU-REF-18); manda sobre `aprobacion`: un alta de la landing
+                # que pasó por revisión sigue siendo de la landing.
+                via = "landing"
+            else:
+                via = "revision" if (registro.detalle or {}).get("aprobacion") else "asistente"
             # Se usa el referidor GUARDADO: si el owner regeneró su código, el viejo ya está `retirado`.
             return _Origen(
                 referidor=atribucion.referidor_tenant_id,
