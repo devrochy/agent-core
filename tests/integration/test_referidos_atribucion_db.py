@@ -58,6 +58,8 @@ async def vendedor(monkeypatch: pytest.MonkeyPatch):
     get_settings.cache_clear()
     await programa.fijar_activo(vid, encender=True, motivo="prueba", por="test")
     yield vid
+    # El programa se despliega apagado y otros tests (`mi-codigo`) lo esperan así: no se deja encendido.
+    await programa.fijar_activo(vid, encender=False, motivo="prueba", por="test")
     get_settings.cache_clear()
 
 
