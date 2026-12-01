@@ -236,11 +236,11 @@ Columnas A/W/B: la variable va en la API, el worker o el beat. Fuente de verdad 
 | `SENTRY_ENVIRONMENT` | ✓ | ✓ | ✓ | fijo: `production`. La lee `sentry-sdk`, no `core/config.py`; su valor por defecto ya es `production`, por eso **test** tiene que fijar `test` |
 | `OTEL_ENABLED` | ✓ | ✓ | ✓ | fijo: `true` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | ✓ | ✓ | ✓ | proveedor: URL **completa** de trazas, terminada en `/v1/traces`: el core la pasa tal cual al exportador (`core/observability/tracing.py:36-38`) |
-| `OTEL_EXPORTER_OTLP_HEADERS` | ✓ | ✓ | ✓ | proveedor: credencial del servicio OTLP (la lee el SDK de OpenTelemetry del entorno, no `core/config.py`) |
+| `OTEL_EXPORTER_OTLP_HEADERS` | ✓ | ✓ | ✓ | **no se define** con Alloy (ADR-0188): el backend habla con `http://alloy:4318` sin credencial y las credenciales de Grafana Cloud viven solo en Alloy. Solo aplicaría si se exportara directo a un proveedor OTLP |
 | `OTEL_SERVICE_NAME` | ✓ | ✓ | ✓ | fijo: `agent-core-api`, `agent-core-worker`, `agent-core-beat` |
 | `OTEL_METRICS_ENABLED` | ✓ | ✓ | ✓ | fijo: `true` cuando Alloy está arriba (ADR-0188); por defecto `false` = sin métricas. También en el conector |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | ✓ | ✓ | ✓ | fijo: `http://alloy:4318/v1/metrics`, URL **completa** (el core la pasa tal cual al exportador, `core/observability/metricas.py`). Sin ella, las métricas no se configuran aunque `OTEL_METRICS_ENABLED=true` |
-| `OTEL_RESOURCE_ATTRIBUTES` | ✓ | ✓ | ✓ | fijo: `deployment.environment=production` (test: `deployment.environment=test`). La lee el SDK de OpenTelemetry; distingue test de producción en Grafana |
+| `OTEL_RESOURCE_ATTRIBUTES` | ✓ | ✓ | ✓ | fijo: `deployment.environment=prod` (test: `deployment.environment=test`). **`prod`, no `production`**: Alloy, los tableros y el enrutado de alertas (`#alertas-prod`) filtran por ese valor. La lee el SDK de OpenTelemetry; distingue test de producción en Grafana |
 | `SLACK_ALERTS_WEBHOOK_URL` | ✓ | ✓ | ✓ | proveedor, opcional |
 
 Coolify inyecta `SOURCE_COMMIT` y `COOLIFY_BRANCH`: los usa el checklist de producción para decir
