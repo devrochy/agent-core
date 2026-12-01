@@ -7,15 +7,15 @@ los que las crean: quien las crea las borra al terminar, como dueño y con el tr
 
 from __future__ import annotations
 
+import os
+
 
 async def vaciar_formulario() -> None:
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine
 
-    from core.config import get_settings
-
-    settings = get_settings()
-    engine = create_async_engine(settings.migrations_database_url or settings.database_url)
+    # Sin `get_settings()`: llamarla acá (tras el teardown de la fixture del vendedor) fija en su caché el entorno de otro test.
+    engine = create_async_engine(os.environ.get("MIGRATIONS_DATABASE_URL") or os.environ["DATABASE_URL"])
     try:
         async with engine.begin() as conn:
             for tabla, trigger, donde in (
