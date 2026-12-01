@@ -79,6 +79,8 @@ producción, y el token de Coolify lo da el usuario en el momento (no se guarda)
    app `ggzjdyc7zsemt6kzafx5rg7m`, y si cambió código de tareas, worker
    `wv6kycjeae0lmfj11dprkasq` y beat `hwh7s5gscnn1k3yqf88xceja`. En Coolify la app de
    producción todavía se llama `agent-core-test`: guiarse por el UUID.
+   Los comandos exactos, el orden, el respaldo, la verificación (`coolify.sh verificar-prod`) y el
+   rollback están en la skill `desplegar-produccion`; el deploy lo corre el dueño.
 4. Verificación:
    - `docker ps --format '{{.Names}}\t{{.Status}}' | grep ggzjdyc` → `Up … (healthy)`;
    - `curl -s https://app.solvershub.site/healthz` → `{"status":"ok"}`;
