@@ -173,9 +173,9 @@ async def atender(
         return await send_to_conversation(conversation_id, cuerpo)
 
     async def enviar_confirmacion(interactivo: dict[str, Any]) -> bool:
-        # Un botón solo existe en los canales con botones (WhatsApp Cloud y el playground, que los pinta él) dentro
-        # de los topes de Meta: si no se puede mostrar, la confirmación no se pide (un texto no confirma nada) y
-        # el resolver avisa que no se hizo nada. Qué canal admite botones: `connection_types.CAPACIDADES_POR_TIPO`.
+        # Un botón solo existe en los canales con botones (WhatsApp Cloud, el chat web y el playground, que los pintan
+        # ellos) dentro de los topes de Meta: si no se puede mostrar, la confirmación no se pide (un texto no confirma
+        # nada) y el resolver avisa que no se hizo nada. Qué canal admite botones: `connection_types.CAPACIDADES_POR_TIPO`.
         if not capacidades_del_canal(conversation.channel).botones or not interactivo_valido(interactivo):
             return False
         return await send_interactive_to_conversation(

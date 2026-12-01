@@ -3,9 +3,10 @@ HU-OPC-02). La parte con base y cola está en `core/gateway/opciones_envio.py`; 
 
 **Cascada** (`decidir_via`):
 
-0. Playground (canal `test`): interactivo si cabe en los topes de Meta, texto si no; sin ventana ni plantilla. El
-   navegador pinta los botones y el toque pasa por el mismo resolver y la misma firma que en WhatsApp.
-1. Canal sin botones (web, WhatsApp Web, Messenger, Instagram, correo; o un WhatsApp cuya conexión no es de Meta):
+0. Playground (canal `test`) y chat web (canal `web`, C3): interactivo si cabe en los topes de Meta, texto si no;
+   sin ventana ni plantilla. El navegador pinta los botones y el toque pasa por el mismo resolver y la misma firma
+   que en WhatsApp (en la web, `POST /api/v1/public/web-chat/{key}/tap`).
+1. Canal sin botones (WhatsApp Web, Messenger, Instagram, correo; o un WhatsApp cuya conexión no es de Meta):
    texto numerado con las opciones y SIN ejecución directa del envío (ni botón ni payload): si el canal declara
    `respuesta_numerica`, la respuesta «1» o el título la resuelve el consumer (pista C2), no este envío.
 2. WhatsApp Cloud con la ventana de 24 h ABIERTA (conocida y vigente: desconocida cuenta como cerrada, ADR-0108):
@@ -122,7 +123,7 @@ def decidir_via(
     if not cap.botones:
         return Decision(TEXTO, CANAL_SIN_BOTONES)
     if ventana_abierta or not cap.ventana_24h:
-        # Sin ventana de 24 h (playground: el navegador pinta los botones) siempre se puede escribir.
+        # Sin ventana de 24 h (playground y chat web: el navegador pinta los botones) siempre se puede escribir.
         return Decision(INTERACTIVO) if interactivo_valido else Decision(TEXTO, FUERA_DE_TOPES)
     if cap.plantilla_aprobada and plantilla_utilizable:
         return Decision(PLANTILLA)

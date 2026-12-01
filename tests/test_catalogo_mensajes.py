@@ -60,10 +60,10 @@ def test_canales_de_usa_la_marca_o_la_constante_del_tipo() -> None:
     assert svc.canales_de("texto_pack", "email") == ["email"]
     assert svc.canales_de("texto_pack", "algo_raro") == ["whatsapp"]
     # Salen de la tabla de capacidades por canal (C1). Plantillas aprobadas, solo WhatsApp; las opciones (botones)
-    # también salen por Telegram (ADR-0199). El playground no cuenta.
+    # también salen por Telegram (ADR-0199) y por el chat web (ADR-0172, C3). El playground no cuenta.
     for tipo in ("meta", "evento", "texto_pack"):
         assert svc.canales_de(tipo) == ["whatsapp"]
-    assert svc.canales_de("opciones") == ["whatsapp", "telegram"]
+    assert svc.canales_de("opciones") == ["whatsapp", "telegram", "web"]
 
 
 def test_llaves_y_resumen() -> None:

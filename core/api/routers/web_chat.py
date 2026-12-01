@@ -3,6 +3,9 @@
 `POST /api/v1/public/web-chat/{key}/messages` — un visitante envía un mensaje.
 `GET  /api/v1/public/web-chat/{key}/messages?after=<iso|seq>` — el widget
 recoge la respuesta del asistente por polling.
+`POST /api/v1/public/web-chat/{key}/tap` — el visitante toca un botón interactivo
+(plantilla con opciones, confirmación del motor o dato de un procedimiento); se
+encola con `interactive_id` al mismo stream y el consumer lo atiende como en WhatsApp.
 `GET  /api/v1/public/web-chat/{key}/config` — config no sensible para el widget (incluye
 `marca_propia`: con `true` el widget no muestra «SolversHub», HU-BILL-25).
 
@@ -20,7 +23,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
@@ -28,7 +31,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import or_, select, text
 
-from core.db.models import Conversation, Customer, Message
+from core.db.models import Conversation, Customer, Message, utcnow
 from core.db.session import get_session
 from core.gateway.webhooks import INBOUND_STREAM
 from core.memory.working import get_redis
@@ -64,6 +67,16 @@ _MISS_KEY_PREFIX = "rl:web_chat:misses"
 _KNOWN_KEY_PREFIX = "rl:web_chat:known"
 _KNOWN_TTL_S = 900
 _WIDGET_KEY_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")  # `secrets.token_urlsafe`
+
+# El widget muestra «escribiendo» mientras la última entrada del visitante no tiene respuesta. La ventana acota
+# el globo cuando el turno se cae sin contestar (p. ej. escalado sin mensaje o pausa): nunca queda infinito.
+_TYPING_WINDOW = timedelta(seconds=90)
+_MAX_PAYLOAD = 256  # = `kernel/opciones/payload` y el `max_length` del playground
+_MAX_TITULO_BOTON = 200  # solo para el texto visible de la burbuja del visitante
+# El id de un botón puede ser el payload de una opción (`opt:`/`optc:`/`optn:`), el de una
+# confirmación del motor (`confirmar:`) o el de un dato (`plan:premium`): todos son `algo:algo`
+# sin espacios. La forma se valida aquí; quien decide si el toque se ejecuta es el consumer.
+_PAYLOAD_BOTON = re.compile(r"^[^\s\x00-\x1f\x7f]{1,256}$")
 
 
 def _rate_key(key: str, ip: str) -> str:
@@ -200,6 +213,67 @@ async def _secreto_turnstile(tenant_id: uuid.UUID, config: dict[str, Any]) -> st
         return ""
 
 
+async def _conversacion_del_visitante(
+    tenant_id: uuid.UUID, config: dict[str, Any], visitor_id: str
+) -> Conversation | None:
+    """La conversación viva del visitante en ESTE widget (o la de antes del backfill, sin conexión).
+
+    El widget no tiene sesión: la identidad es el `visitor_id` aleatorio que guarda en el navegador.
+    GET y el toque de un botón usan la misma búsqueda, así el payload de un visitante nunca cae en la
+    conversación de otro (`resolver` lo vuelve a comprobar con `foreign_conversation`).
+    """
+    query = (
+        select(Conversation)
+        .join(Customer, Customer.id == Conversation.customer_id)
+        .where(
+            Conversation.tenant_id == tenant_id,
+            Conversation.channel == "web",
+            Conversation.deleted_at.is_(None),
+            Customer.channel == "web",
+            Customer.external_id == f"web:{visitor_id}",
+            Customer.deleted_at.is_(None),
+        )
+    )
+    connection_id = config.get("connection_id")
+    if connection_id is not None:
+        # Chat web como conexión (ADR-0115 §4): solo la conversación de ESTE widget. Con dos
+        # widgets del negocio, un visitante no ve la del otro. Las de antes del backfill (sin
+        # conexión) son del mismo visitante y negocio: se siguen viendo.
+        query = query.where(
+            or_(Conversation.connection_id == connection_id, Conversation.connection_id.is_(None))
+        )
+    async with get_session() as session:
+        return (
+            await session.execute(query.order_by(Conversation.started_at.desc()).limit(1))
+        ).scalar_one_or_none()
+
+
+async def _esta_escribiendo(
+    tenant_id: uuid.UUID, conversation_id: uuid.UUID
+) -> bool:
+    """True si la última entrada del visitante sigue sin respuesta (el turno está en curso).
+
+    No hay websocket ni un contador fiable del orquestador: se deriva del propio historial. Un
+    saliente (aunque esté `queued`) ya apaga el globo; la ventana de `_TYPING_WINDOW` evita que un
+    turno caído lo deje encendido para siempre."""
+    async with get_session() as session:
+        fila = (
+            await session.execute(
+                select(Message.direction, Message.created_at)
+                .where(
+                    Message.tenant_id == tenant_id,
+                    Message.conversation_id == conversation_id,
+                    Message.deleted_at.is_(None),
+                )
+                .order_by(Message.created_at.desc())
+                .limit(1)
+            )
+        ).first()
+    if fila is None or fila[0] != "inbound":
+        return False
+    return utcnow() - fila[1] <= _TYPING_WINDOW
+
+
 @router.get("/{key}/config")
 async def web_chat_config(key: str) -> JSONResponse:
     """Config no sensible para el widget. Nunca expone el secreto de Turnstile."""
@@ -322,33 +396,11 @@ async def get_messages(key: str, request: Request, after: str | None = None) -> 
         except ValueError:
             return JSONResponse({"error": "invalid_cursor"}, status_code=400)
 
-    query = (
-        select(Conversation)
-        .join(Customer, Customer.id == Conversation.customer_id)
-        .where(
-            Conversation.tenant_id == tenant_id,
-            Conversation.channel == "web",
-            Conversation.deleted_at.is_(None),
-            Customer.channel == "web",
-            Customer.external_id == f"web:{visitor_id}",
-            Customer.deleted_at.is_(None),
-        )
-    )
-    connection_id = config.get("connection_id")
-    if connection_id is not None:
-        # Chat web como conexión (ADR-0115 §4): solo la conversación de ESTE widget. Con dos
-        # widgets del negocio, un visitante no ve la del otro. Las de antes del backfill (sin
-        # conexión) son del mismo visitante y negocio: se siguen viendo.
-        query = query.where(
-            or_(Conversation.connection_id == connection_id, Conversation.connection_id.is_(None))
-        )
     async with tenant_scope(tenant_id):
+        conversation = await _conversacion_del_visitante(tenant_id, config, visitor_id)
+        if conversation is None:
+            return JSONResponse({"items": [], "typing": False})
         async with get_session() as session:
-            conversation = (
-                await session.execute(query.order_by(Conversation.started_at.desc()).limit(1))
-            ).scalar_one_or_none()
-            if conversation is None:
-                return JSONResponse({"items": []})
             query = select(Message).where(
                 Message.conversation_id == conversation.id,
                 Message.tenant_id == tenant_id,
@@ -359,14 +411,98 @@ async def get_messages(key: str, request: Request, after: str | None = None) -> 
             rows = (
                 await session.execute(query.order_by(Message.created_at).limit(50))
             ).scalars().all()
+        escribiendo = await _esta_escribiendo(tenant_id, conversation.id)
 
     items = [
         {
             "id": str(m.id),
             "direction": m.direction,
             "content": m.content,
+            # Botones/listas de una plantilla con opciones (C3): el widget los pinta y el toque vuelve
+            # por `POST /tap` con el `id` firmado. `None` en un mensaje de texto normal.
+            "interactive": dict(m.interactive) if isinstance(m.interactive, dict) else None,
             "created_at": m.created_at.isoformat(),
         }
         for m in rows
     ]
-    return JSONResponse({"items": items})
+    return JSONResponse({"items": items, "typing": escribiendo})
+
+
+@router.post("/{key}/tap")
+async def tap_option(key: str, request: Request) -> JSONResponse:
+    """Toque de un botón o fila en el chat web (ADR-0172, C3).
+
+    Misma superficie que los mensajes: clave pública del widget, `Origin` permitido, rate limit y
+    Turnstile si el negocio lo configuró. El `payload` lo firmó el servidor al enviar (opciones
+    directas, confirmación del motor o un dato de la tarea). El toque se encola al MISMO stream que
+    un mensaje del visitante con `interactive_id`, así el consumer aplica el mismo camino que en
+    WhatsApp: el resolver de opciones (`opt:`/`optc:`/`optn:`), la confirmación firmada del motor
+    (`confirmar:`) o el dato del procedimiento. Ni el `visitor_id` ni el payload permiten tocar otra
+    conversación, y un payload manipulado se descarta sin ejecutar nada."""
+    ip = client_ip(request)
+    if await _rate_limited(key, ip):
+        return JSONResponse({"error": "rate_limited"}, status_code=429)
+
+    found = await _resolve_by_key(key)
+    if found is None:
+        await rate_limit.record(_miss_bucket(ip), name="web_chat")
+        return JSONResponse({"error": "unknown_key"}, status_code=404)
+    if known := _known_key(key):
+        await rate_limit.remember(known, _KNOWN_TTL_S, name="web_chat")
+    tenant_id, config = found
+    if not config.get("enabled"):
+        return JSONResponse({"error": "disabled"}, status_code=403)
+
+    origin = request.headers.get("origin") or ""
+    if not origin_allowed(origin, list(config.get("allowed_origins", []))):
+        log.warning("web_chat_origin_rejected", key=key, origin=origin)
+        return JSONResponse({"error": "origin_not_allowed"}, status_code=403)
+
+    try:
+        body: dict[str, Any] = await request.json()
+    except Exception:
+        return JSONResponse({"error": "invalid_json"}, status_code=400)
+
+    payload_firmado = _norm(body.get("payload"))
+    visitor_id = _norm(body.get("visitor_id"))
+    # El título es solo el texto visible de la burbuja: una línea, sin controles ni saltos.
+    titulo = re.sub(r"\s+", " ", _norm(body.get("titulo")))[:_MAX_TITULO_BOTON]
+    turnstile_token = _norm(body.get("turnstile_token") or body.get("cf_turnstile_response"))
+    if (
+        not visitor_id
+        or len(visitor_id) > 128
+        or not payload_firmado
+        or len(payload_firmado) > _MAX_PAYLOAD
+        or not _PAYLOAD_BOTON.fullmatch(payload_firmado)
+    ):
+        return JSONResponse({"error": "invalid_payload"}, status_code=422)
+
+    turnstile_secret = await _secreto_turnstile(tenant_id, config)
+    if config.get("turnstile") and not turnstile_secret:
+        return JSONResponse({"error": "turnstile_failed"}, status_code=403)
+    if turnstile_secret and not await _verify_turnstile(turnstile_token, turnstile_secret, ip):
+        return JSONResponse({"error": "turnstile_failed"}, status_code=403)
+
+    async with tenant_scope(tenant_id):
+        if await _conversacion_del_visitante(tenant_id, config, visitor_id) is None:
+            return JSONResponse({"error": "unknown_conversation"}, status_code=404)
+
+    external_message_id = f"web:{uuid.uuid4()}"
+    fields = {
+        "tenant_id": str(tenant_id),
+        "provider": "web",
+        "channel": "web",
+        "external_message_id": external_message_id,
+        "customer_external_id": f"web:{visitor_id}",
+        "customer_name": "",
+        # Texto visible en la burbuja del visitante: el título del botón (el consumer no lo usa para
+        # decidir el toque; manda `interactive_id`).
+        "content": titulo or "Botón",
+        "interactive_id": payload_firmado,
+        "connection_external_id": key,
+        "media": json.dumps([]),
+        "media_context": "",
+    }
+    await get_redis().xadd(INBOUND_STREAM, fields)
+    log.info("web_chat_tap", key=key, tenant_id=str(tenant_id), visitor_id_present=True)
+    return JSONResponse({"ok": True, "message_id": external_message_id})

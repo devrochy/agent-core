@@ -83,7 +83,7 @@ def test_ventana_cerrada_sin_plantilla_utilizable_no_envia_nada(motivo: str) -> 
 
 @pytest.mark.parametrize(
     ("canal", "proveedor"),
-    [("web", ""), ("instagram", ""), ("messenger", ""), ("email", ""), ("whatsapp", "waweb"), ("whatsapp", "")],
+    [("instagram", ""), ("messenger", ""), ("email", ""), ("whatsapp", "waweb"), ("whatsapp", "")],
 )
 def test_canal_sin_botones_sale_texto_aunque_haya_ventana_y_plantilla(canal: str, proveedor: str) -> None:
     assert decidir(canal=canal, proveedor=proveedor, plantilla_utilizable=True) == envio.Decision(envio.TEXTO, envio.CANAL_SIN_BOTONES)
@@ -94,6 +94,15 @@ def test_playground_es_un_canal_con_botones_sin_ventana_ni_plantilla(ventana: bo
     """El canal `test` (playground) decide solo por los topes de Meta: ni ventana de 24 h ni plantilla (SPEC-40, B1)."""
     assert decidir(canal="test", proveedor="", ventana_abierta=ventana) == envio.Decision(envio.INTERACTIVO)
     assert decidir(canal="test", proveedor="", ventana_abierta=ventana, interactivo_valido=False) == envio.Decision(
+        envio.TEXTO, envio.FUERA_DE_TOPES
+    )
+
+
+@pytest.mark.parametrize("ventana", [True, False])
+def test_chat_web_pinta_botones_sin_ventana_ni_plantilla(ventana: bool) -> None:
+    """C3: el chat web también pinta botones. Solo los topes de Meta deciden: si el interactivo no cabe, texto."""
+    assert decidir(canal="web", proveedor="", ventana_abierta=ventana) == envio.Decision(envio.INTERACTIVO)
+    assert decidir(canal="web", proveedor="", ventana_abierta=ventana, interactivo_valido=False) == envio.Decision(
         envio.TEXTO, envio.FUERA_DE_TOPES
     )
 

@@ -398,21 +398,22 @@ async def test_plantilla_de_otra_cuenta_o_distinta_de_la_version_no_se_usa(negoc
     assert cola == [] and await envios(a.tid, conv) == []
 
 
-# ---------------------------------------------------------------- canal sin botones
-async def test_canal_web_recibe_el_texto_numerado_sin_boton_y_se_contesta_por_texto(negocios, cola) -> None:
+# ---------------------------------------------------------------- chat web con botones (C3)
+async def test_canal_web_recibe_el_interactivo_con_los_botones_firmados(negocios, cola) -> None:
     a, _, _ = negocios
     clave = await publicar(a.tid, definicion(3))
     conv = await conversacion(a.tid, canal="web", ventana=None)
 
     r = await enviar(a.tid, conv, clave)
 
-    # Sin botón, pero el chat web interpreta «1»/el título (pista C2): el cliente puede elegir una opción.
-    assert (r.enviado, r.via, r.degradado, r.ejecucion_directa, r.motivo) == (True, "text", True, True, "canal_sin_botones")
+    assert (r.enviado, r.via, r.degradado, r.ejecucion_directa) == (True, "interactive", False, True)
     [msg] = await mensajes(a.tid, conv)
-    assert msg["content"] == "Hola Ana, ¿qué hacemos?\n\n1. Opción 1\n2. Opción 2\n3. Opción 3"
-    assert msg["interactive"] is None and "opt:" not in msg["content"]
+    assert msg["content"] == "Hola Ana, ¿qué hacemos?"
+    assert msg["interactive"]["type"] == "button"
+    assert [b["title"] for b in msg["interactive"]["buttons"]] == ["Opción 1", "Opción 2", "Opción 3"]
+    assert all(b["id"].startswith("opt:") for b in msg["interactive"]["buttons"])
     [(_, via, *_)] = await envios(a.tid, conv)
-    assert via == "text"
+    assert via == "interactive"
 
 
 async def test_whatsapp_que_no_es_de_meta_recibe_texto(negocios, cola, monkeypatch) -> None:
