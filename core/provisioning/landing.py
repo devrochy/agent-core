@@ -44,6 +44,7 @@ from core.leads.intake import _known_key, _miss_bucket, _resolver, _slug_valido,
 from core.memory.working import get_redis
 from core.provisioning import antiabuso, interruptor, legal
 from core.provisioning.vendedores import es_vendedor
+from core.referrals import atribucion
 from core.security import rate_limit
 from core.security.login_lockout import client_ip
 from core.shared.logger import get_logger
@@ -336,6 +337,8 @@ async def solicitar(
         "datos": datos,
         "version_legal": version,
         "huella_correo": huella_correo,
+        # Solo la FORMA del código; no se resuelve ni cuenta intentos hasta que el correo se verifique (HU-REF-18).
+        "codigo_referido": atribucion.codigo_con_forma(body.get("codigo_referido")),
         "evidencia": {
             "aceptado_en": datetime.now(UTC).isoformat(),
             "ip": antiabuso.huella("ip", ip),
@@ -423,6 +426,22 @@ async def _agente_de_cobro(vendedor: uuid.UUID) -> uuid.UUID | None:
     return agentes[0]
 
 
+async def _registrar_referido(vendedor: uuid.UUID, customer_id: uuid.UUID, codigo: Any) -> str | None:
+    """`registrado` si el código quedó atribuido, `no_aplicado` si venía uno y no se pudo, `None` si no venía.
+
+    La respuesta es neutra a propósito (no distingue código inexistente de límite o programa apagado: no revela nada
+    del referidor). El reintento con el mismo código (`ya_registrado`) cuenta como registrado.
+    """
+    if not isinstance(codigo, str) or not codigo:
+        return None
+    try:
+        resultado = await atribucion.registrar_desde_alta(vendedor=vendedor, customer_id=customer_id, codigo=codigo)
+    except Exception as exc:
+        log.error("referral_alta_landing_fallo", tenant_id=str(vendedor), error=type(exc).__name__)
+        return "no_aplicado"
+    return "registrado" if resultado in (atribucion.REGISTRADO, atribucion.YA_REGISTRADO) else "no_aplicado"
+
+
 async def _reponer(clave: str, crudo: str | bytes) -> None:
     """Devuelve la solicitud a Redis tras un fallo transitorio (NX: no pisa una reposición ni un token ya repuesto)."""
     try:
@@ -494,8 +513,12 @@ async def confirmar(
         return _resp(503, "alta_apagada")
     datos = solicitud["datos"]
     agente_de_cobro = await _agente_de_cobro(vendedor)
+    referido: str | None = None
     try:
         customer_id = await _cliente_web(vendedor, datos)
+        # Antes de inscribir: con un plan Free el alta puede completarse sin pausa y el referido nace en
+        # `negocio_completado`, que lee la atribución vigente. Con su propio `try`: nunca frena la compra.
+        referido = await _registrar_referido(vendedor, customer_id, solicitud.get("codigo_referido"))
         async with tenant_scope(vendedor):
             vista = await cap.inscribir(
                 customer_id=customer_id,
@@ -553,5 +576,7 @@ async def confirmar(
     }
     if cargo.get("link"):
         salida["link"] = cargo["link"]
+    if referido is not None:
+        salida["referido"] = referido
     log.info("alta_landing_confirmada", tenant_id=str(vendedor), estado=estado_alta)
     return JSONResponse(salida)

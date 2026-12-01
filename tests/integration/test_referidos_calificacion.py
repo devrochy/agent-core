@@ -336,6 +336,7 @@ async def test_ref07_el_mismo_dueno_queda_rechazado_con_un_motivo_publico_generi
 async def _alta_automatica(
     vendedor: uuid.UUID, referidor: uuid.UUID, referido: uuid.UUID, *, detalle: dict[str, Any] | None = None,
     huellas: list[str] | None = None, vence_en: datetime | None = None, referencia: str | None = None,
+    formulario: bool = False,
 ) -> tuple[uuid.UUID, dict[str, Any]]:
     """Un alta automática del vendedor: pedido, registro completado y atribución vigente del cliente."""
     from core.db.models import PedidoDeAlta, ProvisioningRequest, ReferralAttribution, Tenant
@@ -357,8 +358,9 @@ async def _alta_automatica(
             session.add(PedidoDeAlta(tenant_id=vendedor, referencia=referencia, customer_id=cliente, huellas=huellas or []))
             session.add(
                 ReferralAttribution(
-                    tenant_id=vendedor, customer_id=cliente, conversation_id=uuid.uuid4(), codigo=codigo,
-                    referidor_tenant_id=referidor, vence_en=vence_en or datetime.now(UTC) + timedelta(days=30),
+                    tenant_id=vendedor, customer_id=cliente, codigo=codigo,
+                    conversation_id=None if formulario else uuid.uuid4(),
+                    origen="formulario" if formulario else "chat", referidor_tenant_id=referidor, vence_en=vence_en or datetime.now(UTC) + timedelta(days=30),
                 )
             )
     return registro, {
@@ -404,6 +406,24 @@ async def test_ref07_un_alta_aprobada_en_revision_nace_con_via_revision(vendedor
     _, payload = await _alta_automatica(vendedor, referidor, referido, detalle={"aprobacion": {"por": "master"}})
     await _alta_con_payload(referido, payload)
     assert (await _fila(referidor, referido)).via == "revision"
+
+
+async def test_ref18_un_codigo_del_formulario_de_la_landing_nace_con_via_landing(vendedor) -> None:
+    referidor, referido = await _negocio(), await _negocio()
+    _, payload = await _alta_automatica(vendedor, referidor, referido, formulario=True)
+    await _alta_con_payload(referido, payload)
+    fila = await _fila(referidor, referido)
+    assert fila is not None and fila.via == "landing"
+    assert await _estado_atribucion(vendedor, payload) == "consumida"
+
+
+async def test_ref18_un_alta_aprobada_en_revision_con_codigo_del_formulario_sigue_siendo_landing(vendedor) -> None:
+    referidor, referido = await _negocio(), await _negocio()
+    _, payload = await _alta_automatica(
+        vendedor, referidor, referido, detalle={"aprobacion": {"por": "master"}}, formulario=True
+    )
+    await _alta_con_payload(referido, payload)
+    assert (await _fila(referidor, referido)).via == "landing"
 
 
 async def test_ref07_una_atribucion_vencida_o_ajena_no_da_a_luz_nada(vendedor) -> None:

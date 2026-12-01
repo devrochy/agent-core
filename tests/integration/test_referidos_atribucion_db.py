@@ -111,7 +111,7 @@ async def _atribuciones(tenant: uuid.UUID, cid: uuid.UUID) -> list:
                 (
                     await session.execute(
                         text(
-                            "select codigo, estado, referidor_tenant_id, vence_en, conversation_id "
+                            "select codigo, estado, referidor_tenant_id, vence_en, conversation_id, origen "
                             "from referral_attributions where customer_id = :c order by created_at"
                         ),
                         {"c": cid},
@@ -302,3 +302,149 @@ async def test_alta_en_curso_del_cliente_tampoco_se_reemplaza(vendedor, referido
                 ProvisioningRequest(tenant_id=vendedor, referencia=f"ref-{uuid.uuid4().hex[:8]}", customer_id=cid, estado="en_curso")
             )
     assert await _registrar(vendedor, cid, vid, codigo) == "no_disponible"
+
+
+# ---------------------------------------------------------------- HU-REF-18: el código llega en el alta de la landing
+async def _cliente_sin_chat(tenant: uuid.UUID) -> uuid.UUID:
+    from core.db.models import Customer
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    cid = uuid.uuid4()
+    async with tenant_scope(tenant):
+        async with get_session() as session:
+            session.add(Customer(id=cid, tenant_id=tenant, channel="web", external_id=f"web:{cid}"))
+    return cid
+
+
+async def _desde_alta(vendedor, cid, codigo):
+    from core.referrals.atribucion import registrar_desde_alta
+
+    return await registrar_desde_alta(vendedor=vendedor, customer_id=cid, codigo=codigo)
+
+
+async def test_ref18_registra_sin_conversacion_con_origen_formulario(vendedor, referidor) -> None:
+    rid, codigo = referidor
+    cid = await _cliente_sin_chat(vendedor)
+    assert await _desde_alta(vendedor, cid, f"{codigo[:4].lower()}-{codigo[4:]}") == "registrado"
+    (fila,) = await _atribuciones(vendedor, cid)
+    assert (fila.codigo, fila.estado, fila.referidor_tenant_id) == (codigo, "vigente", rid)
+    assert (fila.conversation_id, fila.origen) == (None, "formulario")
+
+
+async def test_ref18_el_reintento_del_mismo_codigo_es_ya_registrado_y_no_duplica(vendedor, referidor) -> None:
+    _, codigo = referidor
+    cid = await _cliente_sin_chat(vendedor)
+    assert await _desde_alta(vendedor, cid, codigo) == "registrado"
+    assert await _desde_alta(vendedor, cid, codigo) == "ya_registrado"
+    assert len(await _atribuciones(vendedor, cid)) == 1
+
+
+async def test_ref18_un_codigo_inexistente_o_mal_formado_es_invalido_y_no_registra(vendedor, referidor) -> None:
+    cid = await _cliente_sin_chat(vendedor)
+    assert await _desde_alta(vendedor, cid, _codigo()) == "invalido"
+    assert await _desde_alta(vendedor, cid, "no es un codigo") == "invalido"
+    assert await _desde_alta(vendedor, cid, None) == "invalido"
+    assert await _atribuciones(vendedor, cid) == []
+
+
+async def test_ref18_programa_apagado_cliente_con_negocio_y_no_vendedor_no_registran(vendedor, referidor) -> None:
+    from core.db.models import ProvisioningRequest
+    from core.db.session import get_session
+    from core.referrals import programa
+    from core.shared.tenant import tenant_scope
+
+    _, codigo = referidor
+    cid = await _cliente_sin_chat(vendedor)
+    await programa.fijar_activo(vendedor, encender=False, motivo="prueba", por="test")
+    assert await _desde_alta(vendedor, cid, codigo) == "no_disponible"
+    await programa.fijar_activo(vendedor, encender=True, motivo="prueba", por="test")
+
+    async with tenant_scope(vendedor):
+        async with get_session() as session:
+            session.add(
+                ProvisioningRequest(
+                    tenant_id=vendedor, referencia=f"ref-{uuid.uuid4().hex[:8]}", customer_id=cid, estado="en_curso"
+                )
+            )
+    # Igual con código real que con uno inventado: no se confirma si existe.
+    assert await _desde_alta(vendedor, cid, codigo) == "no_disponible"
+    assert await _desde_alta(vendedor, cid, _codigo()) == "no_disponible"
+    assert await _atribuciones(vendedor, cid) == []
+    assert await _desde_alta(uuid.uuid4(), cid, codigo) == "no_disponible"  # no es vendedor
+
+
+async def test_ref18_los_mismos_limites_que_el_chat(vendedor, referidor) -> None:
+    _, codigo = referidor
+    cid = await _cliente_sin_chat(vendedor)
+    for _ in range(5):
+        assert await _desde_alta(vendedor, cid, _codigo()) == "invalido"
+    assert await _desde_alta(vendedor, cid, codigo) == "limite"
+    for _ in range(10):
+        assert await _desde_alta(vendedor, await _cliente_sin_chat(vendedor), codigo) == "registrado"
+    assert await _desde_alta(vendedor, await _cliente_sin_chat(vendedor), codigo) == "limite"
+
+
+async def test_ref18_un_segundo_codigo_reemplaza_al_primero_y_pasa_a_descartada(vendedor, referidor) -> None:
+    _, codigo = referidor
+    otro = await _tenant("referidor-b-ref18")
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    segundo = _codigo()
+    async with tenant_scope(otro):
+        async with get_session() as session:
+            await session.execute(
+                text("insert into referral_codes (tenant_id, codigo) values (:t, :c)"), {"t": otro, "c": segundo}
+            )
+    cid = await _cliente_sin_chat(vendedor)
+    assert await _desde_alta(vendedor, cid, codigo) == "registrado"
+    assert await _desde_alta(vendedor, cid, segundo) == "registrado"
+    assert [(f.codigo, f.estado) for f in await _atribuciones(vendedor, cid)] == [
+        (codigo, "descartada"),
+        (segundo, "vigente"),
+    ]
+
+
+async def test_ref18_aislamiento_la_atribucion_del_formulario_vive_en_el_vendedor(vendedor, referidor) -> None:
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    _, codigo = referidor
+    cid = await _cliente_sin_chat(vendedor)
+    assert await _desde_alta(vendedor, cid, codigo) == "registrado"
+    ajeno = await _tenant("ajeno-ref18")
+    async with tenant_scope(ajeno):
+        async with get_session() as session:
+            assert (await session.execute(text("select count(*) from referral_attributions"))).scalar_one() == 0
+    assert [f.estado for f in await _atribuciones(vendedor, cid)] == ["vigente"]
+
+
+async def test_ref18_la_base_no_admite_un_chat_sin_conversacion(vendedor, referidor) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    rid, codigo = referidor
+    cid = await _cliente_sin_chat(vendedor)
+    with pytest.raises(IntegrityError, match="ck_referral_attributions_conversacion"):
+        async with tenant_scope(vendedor):
+            async with get_session() as session:
+                await session.execute(
+                    text(
+                        "insert into referral_attributions (tenant_id, customer_id, codigo, referidor_tenant_id, "
+                        "estado, vence_en, origen) values (:t, :c, :k, :r, 'vigente', now() + interval '1 day', 'chat')"
+                    ),
+                    {"t": vendedor, "c": cid, "k": codigo, "r": rid},
+                )
+
+
+async def test_ref18_la_tool_sin_conversacion_sigue_siendo_invalida(vendedor, referidor) -> None:
+    """La evidencia del chat no es opcional: sin conversación la tool no registra (invariante 7)."""
+    from core.referrals.atribucion import registrar_atribucion
+
+    _, codigo = referidor
+    cid = await _cliente_sin_chat(vendedor)
+    resultado = await registrar_atribucion(vendedor=vendedor, customer_id=cid, conversation_id=None, codigo=codigo)
+    assert resultado == "invalido" and await _atribuciones(vendedor, cid) == []

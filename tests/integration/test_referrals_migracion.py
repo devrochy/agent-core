@@ -271,7 +271,7 @@ async def test_un_negocio_no_se_puede_referir_a_si_mismo() -> None:
         ("rechazado", {"motivo_codigo": None}, "ck_referrals_rechazado"),
         ("otorgado", {"regalo_referido_estado": "enviado"}, "ck_referrals_regalo_estado"),
         ("calificado", {}, "ck_referrals_estado"),
-        ("atribuido", {"via": "landing"}, "ck_referrals_via"),
+        ("atribuido", {"via": "sms"}, "ck_referrals_via"),
         ("atribuido", {"codigo": "K7M3PQ20"}, "ck_referrals_codigo"),  # el 0 no está en el alfabeto
         ("atribuido", {"codigo": "K7M3PQ2"}, "ck_referrals_codigo"),  # 7 caracteres
         ("atribuido", {"codigo": "k7m3pq2x"}, "ck_referrals_codigo"),  # minúsculas: la app las normaliza
@@ -767,7 +767,48 @@ async def _vaciar_otorgados() -> None:
         await conn.execute(text("ALTER TABLE referrals ENABLE TRIGGER referrals_sin_borrar"))
 
 
+async def _vaciar_formulario() -> None:
+    """Igual, para lo que la 0167 se niega a revertir: atribuciones del formulario y referidos `landing` de otros tests."""
+    async with _owner() as conn:
+        for tabla, trigger, donde in (
+            ("referrals", "referrals_sin_borrar", "via = 'landing'"),
+            ("referral_attributions", "referral_attributions_sin_borrar", "origen = 'formulario'"),
+        ):
+            await conn.execute(text(f"ALTER TABLE {tabla} DISABLE TRIGGER {trigger}"))
+            await conn.execute(text(f"DELETE FROM {tabla} WHERE {donde}"))
+            await conn.execute(text(f"ALTER TABLE {tabla} ENABLE TRIGGER {trigger}"))
+
+
+async def test_la_migracion_0167_se_niega_a_bajar_con_datos_del_formulario_y_baja_sin_ellos() -> None:
+    await _vaciar_formulario()
+    try:
+        async with _owner() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO referral_attributions (tenant_id, customer_id, codigo, referidor_tenant_id, vence_en, "
+                    "origen) VALUES (:t, :c, 'K7M3PQ2X', :r, now() + interval '1 day', 'formulario')"
+                ),
+                {"t": uuid.uuid4(), "c": uuid.uuid4(), "r": uuid.uuid4()},
+            )
+        bajada = _alembic("downgrade", "0166")
+        assert bajada.returncode != 0 and "no se puede revertir" in bajada.stderr
+        await _vaciar_formulario()
+        bajada = _alembic("downgrade", "0166")
+        assert bajada.returncode == 0, bajada.stderr[-2000:]
+        async with _owner() as conn:
+            columna = (
+                await conn.execute(
+                    text("SELECT count(*) FROM information_schema.columns WHERE table_name = 'referral_attributions' AND column_name = 'origen'")
+                )
+            ).scalar_one()
+        assert columna == 0
+    finally:
+        subida = _alembic("upgrade", "head")
+        assert subida.returncode == 0, subida.stderr[-2000:]
+
+
 async def test_la_migracion_0164_sube_y_baja() -> None:
+    await _vaciar_formulario()
     assert await _existe_todo() == (3, 10)
     await _referido(uuid.uuid4(), estado="otorgado")
     try:

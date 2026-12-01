@@ -12,11 +12,15 @@ Garantías, en el orden en que se aplican:
    los inválidos, para que un sondeo se corte) y 10 atribuciones por día por código. Excedido: `limite`.
 3. El código se normaliza (mayúsculas, sin espacios ni guiones). Un cliente que ya tiene un negocio (o su alta en
    curso) no se atribuye: va antes de mirar el chat para que la respuesta no confirme si el código existe.
-4. El código tiene que aparecer **literalmente**, como token completo, en un mensaje entrante de la conversación dentro
-   de `vigencia_atribucion_dias` (invariante 7: contra alucinación e inyección).
+4. La evidencia. En el chat, el código tiene que aparecer **literalmente**, como token completo, en un mensaje entrante
+   de la conversación dentro de `vigencia_atribucion_dias` (invariante 7: contra alucinación e inyección). En el alta
+   de la landing (`registrar_desde_alta`, HU-REF-18) la evidencia es que el correo del formulario se verificó con el
+   enlace de un solo uso: la atribución queda con `origen = 'formulario'` y sin conversación.
 5. `referral_resolve_code` (función definer de la 0164) lo resuelve a un referidor activo distinto del vendedor.
 6. Se escribe bajo `tenant_scope(vendedor)` y un candado por (vendedor, cliente): un segundo código reemplaza al
    anterior si no fue consumido (el anterior pasa a `descartada`; la tabla no guarda el motivo, queda en `audit_log`).
+
+Los dos caminos comparten todo lo demás (guardas, límites, resolución y reemplazo): `_decidir` recibe la evidencia.
 
 Los logs llevan ids y el resultado, nunca el texto del código.
 """
@@ -25,6 +29,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
@@ -46,6 +51,8 @@ YA_REGISTRADO: Final = "ya_registrado"
 INVALIDO: Final = "invalido"
 NO_DISPONIBLE: Final = "no_disponible"
 LIMITE: Final = "limite"
+ORIGEN_CHAT: Final = "chat"
+ORIGEN_FORMULARIO: Final = "formulario"
 RESULTADOS: Final = frozenset({REGISTRADO, YA_REGISTRADO, INVALIDO, NO_DISPONIBLE, LIMITE})
 
 INTENTOS_POR_HORA: Final = 5
@@ -59,8 +66,7 @@ ACTOR = "referidos:atribucion"  # sin prefijo `tool:`: no es un resultado de too
 
 
 def clave_de_candado(vendedor: uuid.UUID, customer_id: uuid.UUID) -> str:
-    """Clave del advisory lock por (vendedor, cliente): el nacimiento (HU-REF-07) la toma antes de consumir la
-    atribución, para que la tool no la reemplace en medio."""
+    """Clave del advisory lock por (vendedor, cliente): la toma `_guardar` al registrar o reemplazar."""
     return f"referido_atribucion:{vendedor}:{customer_id}"
 
 
@@ -69,6 +75,13 @@ def normalizar(codigo: object) -> str:
     if not isinstance(codigo, str):
         return ""
     return _SEPARADORES.sub("", codigo[:_MAX_ENTRADA]).upper()
+
+
+def codigo_con_forma(codigo: object) -> str | None:
+    """El código normalizado si tiene la forma (8 caracteres del alfabeto), si no `None`. Solo mira la FORMA: no dice
+    si el código existe (el formulario de la landing lo guarda así y lo resuelve al confirmar el correo)."""
+    limpio = normalizar(codigo)
+    return limpio if _CODIGO.fullmatch(limpio) else None
 
 
 def _intentos(vendedor: uuid.UUID, customer_id: uuid.UUID) -> Bucket:
@@ -142,7 +155,8 @@ async def _ya_tiene_negocio(vendedor: uuid.UUID, customer_id: uuid.UUID) -> bool
 async def _guardar(
     vendedor: uuid.UUID,
     customer_id: uuid.UUID,
-    conversation_id: uuid.UUID,
+    conversation_id: uuid.UUID | None,
+    origen: str,
     codigo: str,
     referidor: uuid.UUID,
     vence_en: datetime,
@@ -183,14 +197,15 @@ async def _guardar(
                 await session.execute(
                     text(
                         "insert into referral_attributions "
-                        "(tenant_id, customer_id, conversation_id, codigo, referidor_tenant_id, estado, vence_en) "
-                        "values (:t, :c, :conv, :codigo, :ref, 'vigente', :vence) "
+                        "(tenant_id, customer_id, conversation_id, origen, codigo, referidor_tenant_id, estado, vence_en) "
+                        "values (:t, :c, :conv, :origen, :codigo, :ref, 'vigente', :vence) "
                         "on conflict (tenant_id, customer_id) where estado = 'vigente' do nothing returning id"
                     ),
                     {
                         "t": vendedor,
                         "c": customer_id,
                         "conv": conversation_id,
+                        "origen": origen,
                         "codigo": codigo,
                         "ref": referidor,
                         "vence": vence_en,
@@ -210,6 +225,7 @@ async def _guardar(
                     output={
                         "atribucion_id": str(nueva),
                         "referidor_tenant_id": str(referidor),
+                        "origen": origen,
                         "reemplaza": str(reemplazada) if reemplazada else None,
                         "motivo_descarte": "reemplazada" if reemplazada else None,
                     },
@@ -228,7 +244,12 @@ async def registrar_atribucion(
     codigo: object,
 ) -> str:
     """Registra (o reemplaza) la atribución vigente del cliente. Devuelve siempre un valor de `RESULTADOS`."""
-    resultado = await _decidir(vendedor, customer_id, conversation_id, codigo)
+    # El chat exige conversación: sin ella no hay dónde comprobar el código.
+    resultado = (
+        INVALIDO
+        if conversation_id is None
+        else await _decidir(vendedor, customer_id, codigo, _Chat(conversation_id))
+    )
     metricas.referido_tool(resultado)
     log.info(
         "referral_atribucion",
@@ -239,10 +260,51 @@ async def registrar_atribucion(
     return resultado
 
 
+@dataclass(frozen=True)
+class _Chat:
+    """Evidencia del asistente: el código aparece literal en un mensaje entrante de esta conversación."""
+
+    conversation_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class _CorreoVerificado:
+    """Evidencia del alta de la landing: el correo del formulario se confirmó con el enlace de un solo uso."""
+
+
+async def registrar_desde_alta(*, vendedor: uuid.UUID, customer_id: uuid.UUID | None, codigo: object) -> str:
+    """Registra la atribución de un código que llegó en el formulario de alta de la landing (HU-REF-18).
+
+    Se llama al confirmar el correo (enlace de un solo uso), nunca al enviar el formulario, y ANTES de inscribir. No
+    lanza: cualquier fallo es `no_disponible` y el alta sigue. Sin conversación: `origen = 'formulario'`.
+    """
+    try:
+        resultado = await _decidir(vendedor, customer_id, codigo, _CorreoVerificado())
+    except Exception as exc:
+        # Solo el tipo: el mensaje de un error de la base puede traer los parámetros, y entre ellos el código.
+        log.error(
+            "referral_alta_landing_fallo",
+            tenant_id=str(vendedor),
+            customer_id=str(customer_id) if customer_id else None,
+            error=type(exc).__name__,
+        )
+        return NO_DISPONIBLE
+    metricas.referido_tool(resultado)
+    log.info(
+        "referral_atribucion_alta",
+        tenant_id=str(vendedor),
+        customer_id=str(customer_id) if customer_id else None,
+        resultado=resultado,
+    )
+    return resultado
+
+
 async def _decidir(
-    vendedor: uuid.UUID, customer_id: uuid.UUID | None, conversation_id: uuid.UUID | None, codigo: object
+    vendedor: uuid.UUID, customer_id: uuid.UUID | None, codigo: object, evidencia: _Chat | _CorreoVerificado
 ) -> str:
-    if customer_id is None or conversation_id is None:
+    """La evidencia es un tipo cerrado: el chat se comprueba contra los mensajes; el correo verificado no tiene
+    mensaje que comprobar. La tool solo puede construir `_Chat` (sin conversación no llega acá)."""
+    if customer_id is None:
         return INVALIDO
     if not await es_vendedor(vendedor):
         return NO_DISPONIBLE
@@ -267,7 +329,9 @@ async def _decidir(
         return NO_DISPONIBLE
     ahora = datetime.now(UTC)
     vigencia = timedelta(days=int(config["vigencia_atribucion_dias"]))
-    if not await _aparece_en_el_chat(vendedor, conversation_id, limpio, ahora - vigencia):
+    if isinstance(evidencia, _Chat) and not await _aparece_en_el_chat(
+        vendedor, evidencia.conversation_id, limpio, ahora - vigencia
+    ):
         return INVALIDO
     referidor = await _referidor_de(limpio)
     if referidor is None or referidor == vendedor:
@@ -278,7 +342,9 @@ async def _decidir(
     if await hit(sonda, guards=[_por_codigo(vendedor, limpio)], name="referido_atribucion_codigo"):
         return LIMITE
 
-    resultado = await _guardar(vendedor, customer_id, conversation_id, limpio, referidor, ahora + vigencia)
+    conversation_id = evidencia.conversation_id if isinstance(evidencia, _Chat) else None
+    origen = ORIGEN_CHAT if isinstance(evidencia, _Chat) else ORIGEN_FORMULARIO
+    resultado = await _guardar(vendedor, customer_id, conversation_id, origen, limpio, referidor, ahora + vigencia)
     if resultado == REGISTRADO:
         await record(_por_codigo(vendedor, limpio), name="referido_atribucion")
     return resultado
@@ -294,6 +360,8 @@ __all__ = [
     "RESULTADOS",
     "YA_REGISTRADO",
     "clave_de_candado",
+    "codigo_con_forma",
     "normalizar",
     "registrar_atribucion",
+    "registrar_desde_alta",
 ]
