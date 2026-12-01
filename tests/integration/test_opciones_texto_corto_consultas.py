@@ -1,6 +1,6 @@
 """SPEC-40 · pista C2: el costo de un texto corto en un canal sin botones (seguimiento del arquitecto sobre #624).
 
-Antes, todo texto corto de QR/Messenger/Instagram abría una sesión de BD y leía `tenants.settings` para ver la
+Antes, todo texto corto de web/QR/Messenger/Instagram abría una sesión de BD y leía `tenants.settings` para ver la
 bandera `opciones_directas.habilitada`, aunque el negocio nunca usara opciones. Ahora la bandera sale de la MISMA fila de
 `tenants` que `handle_inbound` ya lee para el gate «negocio operativo» (sin caché: nada que invalidar ni que cruce
 negocios), así que:
@@ -30,11 +30,12 @@ from test_opciones_envio import (  # noqa: F401  (fixtures y ayudas del envío)
     negocios,
 )
 from test_opciones_menu_texto import (
-    MESSENGER,
+    WEB,
     _abrir,
     _activaciones,
+    _boton_de,
     _entrada,
-    _menu,
+    _menu_interactivo,
     crear_menu_de_texto,
 )
 from test_opciones_toque_entorno import (  # noqa: F401
@@ -57,11 +58,11 @@ LARGO = "x" * 140  # más largo que cualquier elección posible: ni se mira la b
 
 
 # ---------------------------------------------------------------- ayudas
-async def _por_el_gate(tid: uuid.UUID, cliente: str, contenido: str) -> None:
-    """Un mensaje por la ruta real del consumer (gate de negocio operativo incluido)."""
+async def _por_el_gate(tid: uuid.UUID, cliente: str, contenido: str, **extra: Any) -> None:
+    """Un mensaje (o un toque: `interactive_id`) por la ruta real del consumer (gate incluido)."""
     from core.orchestrator import consumer
 
-    assert await consumer.handle_inbound(_entrada(tid, cliente, contenido, MESSENGER)) == consumer.TURN_PROCESSED
+    assert await consumer.handle_inbound(_entrada(tid, cliente, contenido, WEB, **extra)) == consumer.TURN_PROCESSED
 
 
 @contextmanager
@@ -154,16 +155,17 @@ async def test_con_la_bandera_apagada_un_texto_corto_no_cuesta_ni_una_consulta_e
 
 
 # ---------------------------------------------------------------- bandera encendida: ruta corta
-async def test_encendida_y_el_ultimo_saliente_no_es_un_menu_cuesta_una_consulta_y_sigue_al_agente(  # type: ignore[no-untyped-def]
+async def test_web_con_la_bandera_encendida_no_busca_menu_y_el_texto_sigue_al_agente(  # type: ignore[no-untyped-def]
     negocios, cola, recorded, monkeypatch  # noqa: F811
 ) -> None:
+    """C3: el chat web pinta botones, así que un texto corto no mira el último saliente ni la bandera: va al agente
+    como cualquier otro texto y no añade consultas sobre el canal de texto anterior."""
     a, _, _ = negocios
     _inmediato(monkeypatch)
     espias = _Espias(monkeypatch)
     cliente = f"c-{uuid.uuid4().hex[:8]}"
     await _por_el_gate(a.tid, cliente, "hola")
     recorded.clear()
-    espias.ultimo_saliente = 0
 
     with _sentencias() as corto:
         await _por_el_gate(a.tid, cliente, "ok")
@@ -171,35 +173,31 @@ async def test_encendida_y_el_ultimo_saliente_no_es_un_menu_cuesta_una_consulta_
         await _por_el_gate(a.tid, cliente, LARGO)
 
     assert recorded == ["ok", LARGO]
-    assert espias.ultimo_saliente == 1, "una sola consulta: el último saliente de la conversación"
-    assert espias.cargar_envio == 0, "no es un menú: ni se carga el envío"
-    assert espias.bandera_en_bd == 0, "la bandera salió de la fila del gate, no de otra lectura"
-    extra = _de_mas(corto, largo)
-    assert len(extra) == 2, "una sesión corta: el `set_config` del tenant y UNA consulta"
-    consulta = next(x for x in extra if not x.startswith("select set_config"))
-    assert "FROM messages" in consulta and "direction = 'outbound'" in consulta, "el último saliente de la conversación"
+    assert (espias.bandera_en_bd, espias.ultimo_saliente, espias.cargar_envio) == (0, 0, 0)
+    assert _de_mas(corto, largo) == []
 
 
 async def test_la_bandera_sale_de_la_fila_del_gate_no_de_otra_lectura(  # type: ignore[no-untyped-def]
     negocios, cola, recorded, herramienta, monkeypatch  # noqa: F811
 ) -> None:
-    """Journey completo por `handle_inbound` con la lectura de la bandera en BD rota: si el menú se resuelve, la
+    """Journey completo por `handle_inbound` con la lectura de la bandera en BD rota: si el toque se resuelve, la
     decisión salió de la fila que el gate ya había leído."""
     a, _, _ = negocios
     _inmediato(monkeypatch)
     await _binding(a.tid)
-    conv, cliente = await _abrir(a.tid, MESSENGER)
-    r = await _menu(a.tid, conv)
+    conv, cliente = await _abrir(a.tid, WEB)
+    r = await _menu_interactivo(a.tid, conv)
+    boton = await _boton_de(a.tid, conv)
 
     espias = _Espias(monkeypatch, explotar=True)  # leer la bandera de la base desde el consumer explota
     recorded.clear()
 
-    await _por_el_gate(a.tid, cliente, "1")
+    await _por_el_gate(a.tid, cliente, "Opción 1", interactive_id=boton)
 
     assert recorded == [] and [x for x, _ in herramienta.llamadas] == [{"pedido": "A-1"}]
     assert await _activaciones(a.tid, r.send_id) == [("o1", "done")]
-    # Menú vigente: el último saliente (1) y el envío; el resolver vuelve a cargar el envío para revalidarlo todo.
-    assert espias.ultimo_saliente == 1 and espias.cargar_envio >= 1
+    # El toque no busca el último saliente (el payload ya trae el `send_id`); el resolver vuelve a cargar el envío.
+    assert espias.ultimo_saliente == 0 and espias.cargar_envio >= 1
 
 
 # ---------------------------------------------------------------- aislamiento entre negocios
@@ -212,9 +210,10 @@ async def test_la_bandera_de_un_negocio_no_se_hereda_al_siguiente_mensaje_de_otr
     _inmediato(monkeypatch)
     await _binding(a.tid)
     await _binding(b.tid)
-    conv_a, cliente_a = await _abrir(a.tid, MESSENGER)
-    conv_b, cliente_b = await _abrir(b.tid, MESSENGER)
-    envio_a = await _menu(a.tid, conv_a)
+    conv_a, cliente_a = await _abrir(a.tid, WEB)
+    conv_b, cliente_b = await _abrir(b.tid, WEB)
+    envio_a = await _menu_interactivo(a.tid, conv_a)
+    boton_a = await _boton_de(a.tid, conv_a)
     envio_b = await crear_menu_de_texto(b.tid, conv_b)
     espias = _Espias(monkeypatch)
     recorded.clear()
@@ -223,8 +222,8 @@ async def test_la_bandera_de_un_negocio_no_se_hereda_al_siguiente_mensaje_de_otr
     assert (espias.bandera_en_bd, espias.ultimo_saliente, espias.cargar_envio) == (0, 0, 0)
     assert recorded == ["1"] and herramienta.llamadas == [], "B está apagado: el «1» llega al agente"
 
-    await _por_el_gate(a.tid, cliente_a, "1")
-    assert [x for x, _ in herramienta.llamadas] == [{"pedido": "A-1"}], "A está encendido: el «1» ejecuta"
+    await _por_el_gate(a.tid, cliente_a, "Opción 1", interactive_id=boton_a)
+    assert [x for x, _ in herramienta.llamadas] == [{"pedido": "A-1"}], "A está encendido: el toque ejecuta"
     assert await _activaciones(a.tid, envio_a.send_id) == [("o1", "done")]
 
     antes = (espias.ultimo_saliente, espias.cargar_envio)
@@ -239,26 +238,29 @@ async def test_la_bandera_de_un_negocio_no_se_hereda_al_siguiente_mensaje_de_otr
 async def test_apagar_la_bandera_rige_desde_el_siguiente_mensaje(  # type: ignore[no-untyped-def]
     negocios, cola, recorded, herramienta, monkeypatch  # noqa: F811
 ) -> None:
-    """No hay caché: encendida el «1» ejecuta; apagada con `fijar(False)`, el siguiente «1» ya llega al agente; y al
-    encenderla de nuevo vuelve a ejecutar."""
+    """No hay caché: encendida el toque ejecuta; apagada con `fijar(False)`, el siguiente toque ya llega al agente;
+    y al encenderla de nuevo vuelve a ejecutar."""
     a, _, _ = negocios
     _inmediato(monkeypatch)
     await _binding(a.tid)
-    conv, cliente = await _abrir(a.tid, MESSENGER)
+    conv, cliente = await _abrir(a.tid, WEB)
     try:
-        await _menu(a.tid, conv)
+        await _menu_interactivo(a.tid, conv)
+        boton = await _boton_de(a.tid, conv)
         recorded.clear()
-        await _por_el_gate(a.tid, cliente, "1")
+        await _por_el_gate(a.tid, cliente, "Opción 1", interactive_id=boton)
         assert len(herramienta.llamadas) == 1 and recorded == []
 
-        await _menu(a.tid, conv)
+        await _menu_interactivo(a.tid, conv)
+        boton = await _boton_de(a.tid, conv)
         await _bandera(a.tid, False)
-        await _por_el_gate(a.tid, cliente, "1")
-        assert len(herramienta.llamadas) == 1 and recorded == ["1"], "apagada: el «1» sigue al agente"
+        await _por_el_gate(a.tid, cliente, "Opción 1", interactive_id=boton)
+        assert len(herramienta.llamadas) == 1 and recorded == ["Opción 1"], "apagada: el toque sigue al agente"
 
         await _bandera(a.tid, True)
-        await _menu(a.tid, conv)  # el agente ya contestó el «1» de arriba: hace falta un menú nuevo como último saliente
-        await _por_el_gate(a.tid, cliente, "1")
+        await _menu_interactivo(a.tid, conv)  # el agente ya contestó el toque de arriba: hace falta un menú nuevo
+        boton = await _boton_de(a.tid, conv)
+        await _por_el_gate(a.tid, cliente, "Opción 1", interactive_id=boton)
         assert len(herramienta.llamadas) == 2, "encendida otra vez: ejecuta"
     finally:
         await _bandera(a.tid, True)
@@ -267,28 +269,32 @@ async def test_apagar_la_bandera_rige_desde_el_siguiente_mensaje(  # type: ignor
 async def test_dos_turnos_simultaneos_de_negocios_distintos_no_se_contaminan(  # type: ignore[no-untyped-def]
     negocios, cola, recorded, herramienta, monkeypatch  # noqa: F811
 ) -> None:
-    """A (encendido, menú vigente) y B (apagado, menú de texto como último saliente) contestan «1» a la vez en el mismo
-    proceso: A ejecuta su tool una sola vez y B llega al agente sin que su turno consulte nada de opciones."""
+    """A (encendido, menú interactivo vigente) y B (apagado, menú de texto como último saliente) responden a la vez
+    en el mismo proceso: A ejecuta su tool una sola vez y B llega al agente sin consultar nada de opciones."""
     import asyncio
 
     a, _, b = negocios
     _inmediato(monkeypatch)
     await _binding(a.tid)
     await _binding(b.tid)
-    conv_a, cliente_a = await _abrir(a.tid, MESSENGER)
-    conv_b, cliente_b = await _abrir(b.tid, MESSENGER)
-    envio_a = await _menu(a.tid, conv_a)
+    conv_a, cliente_a = await _abrir(a.tid, WEB)
+    conv_b, cliente_b = await _abrir(b.tid, WEB)
+    envio_a = await _menu_interactivo(a.tid, conv_a)
+    boton_a = await _boton_de(a.tid, conv_a)
     envio_b = await crear_menu_de_texto(b.tid, conv_b)
     espias = _Espias(monkeypatch)
     recorded.clear()
 
-    await asyncio.gather(_por_el_gate(a.tid, cliente_a, "1"), _por_el_gate(b.tid, cliente_b, "1"))
+    await asyncio.gather(
+        _por_el_gate(a.tid, cliente_a, "Opción 1", interactive_id=boton_a),
+        _por_el_gate(b.tid, cliente_b, "1"),
+    )
 
     assert [x for x, _ in herramienta.llamadas] == [{"pedido": "A-1"}], "solo A ejecutó su opción"
     assert await _activaciones(a.tid, envio_a.send_id) == [("o1", "done")]
     assert await _activaciones(b.tid, envio_b) == []
-    assert recorded == ["1"], "el «1» de B llegó al agente; el de A no"
-    assert espias.ultimo_saliente == 1, "solo el turno de A (encendido) buscó el menú"
+    assert recorded == ["1"], "el «1» de B llegó al agente; el toque de A no"
+    assert espias.ultimo_saliente == 0, "el toque no busca el último saliente; B (apagado) ni mira la bandera"
     assert espias.bandera_en_bd == 0
 
 

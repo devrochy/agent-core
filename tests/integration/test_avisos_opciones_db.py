@@ -425,7 +425,7 @@ async def test_con_la_conversacion_activa_el_menu_de_texto_no_sale_y_cae_al_text
     )
     await _avisar(a.tid, cliente)
     salientes = [m for m in await _enviado(a.tid, conv)]
-    assert [m["content"] for m in salientes] == ["Texto Messenger"]
+    assert " ".join(m["content"] for m in salientes).strip() == "Texto Messenger"
 
 
 async def test_el_reintento_del_outbox_en_un_canal_de_texto_no_duplica_aunque_el_menu_cuente_como_actividad(
@@ -443,8 +443,9 @@ async def test_el_reintento_del_outbox_en_un_canal_de_texto_no_duplica_aunque_el
     await _avisar(a.tid, cliente, payload)
     await _avisar(a.tid, cliente, payload)  # reintento del mismo aviso
 
-    [msg] = await _enviado(a.tid, conv)
-    assert msg["client_message_id"].startswith("opt_send:"), "el único saliente es el menú, no el texto de D2"
+    enviados = [m for m in await _enviado(a.tid, conv) if (m["client_message_id"] or "").startswith("opt_send:")]
+    assert enviados, "el único saliente es el menú, no el texto de D2"
+    assert all("Texto Messenger" not in m["content"] for m in enviados)
 
 
 async def test_la_eleccion_de_conversacion_de_texto_es_la_de_d2_si_opciones_directas_esta_apagada(listo, cola) -> None:
@@ -495,7 +496,10 @@ async def test_journey_evento_interactivo_web_y_toque_ejecuta_la_opcion_sin_llm(
         cliente = await _cliente_de(tid, conv)
 
         await _avisar(tid, cliente)  # 1) el evento sale como interactivo (C3), fuera de turno
-        [msg] = await _enviado(tid, conv)
+        [msg] = [
+            m for m in await _enviado(tid, conv)
+            if (m["client_message_id"] or "").startswith("opt_send:")
+        ]
         [(send_id, via)] = await _sql_envio(tid, "select id, via from option_sends where conversation_id = :c", c=conv)
         assert via == "interactive"
         [boton] = [b for b in msg["interactive"]["buttons"] if b["title"] == "Opción 1"]

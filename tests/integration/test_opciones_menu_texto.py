@@ -120,6 +120,25 @@ async def _menu(tid: uuid.UUID, conv: uuid.UUID, *, n: int = 3, **kwargs: Any):
     return r
 
 
+async def _menu_interactivo(tid: uuid.UUID, conv: uuid.UUID, *, n: int = 3, **kwargs: Any):
+    """El mismo envío en un canal con botones (web desde C3): el mensaje sale interactivo."""
+    clave = await publicar(tid, definicion(n))
+    r = await enviar(tid, conv, clave, **kwargs)
+    assert r.enviado and r.via == "interactive", f"el envío debía salir como interactivo: {r}"
+    return r
+
+
+async def _boton_de(tid: uuid.UUID, conv: uuid.UUID) -> str:
+    """El `id` firmado del primer botón del último mensaje interactivo de la conversación."""
+    [(interactivo,)] = await _sql(
+        tid,
+        "select interactive from messages where conversation_id = :c "
+        "and client_message_id like 'opt_send:%' order by created_at desc limit 1",
+        c=conv,
+    )
+    return str(interactivo["buttons"][0]["id"])
+
+
 async def crear_menu_de_texto(
     tid: uuid.UUID, conv: uuid.UUID, *, via: str = "text", vence_en: timedelta = timedelta(hours=24), con_mensaje: bool = True,
     definicion_: dict | None = None,
@@ -475,11 +494,12 @@ async def test_un_menu_de_otro_negocio_no_se_alcanza(negocios, cola, herramienta
 
     a, b, _ = negocios
     _inmediato(monkeypatch)
+    _como_waweb(monkeypatch)
     for n in (a, b):
         await _binding(n.tid)
-    conv_a, _cliente_a = await _abrir(a.tid, MESSENGER)
+    conv_a, _cliente_a = await _abrir(a.tid, QR)
     envio_a = await _menu(a.tid, conv_a)
-    conv_b, cliente_b = await _abrir(b.tid, MESSENGER)
+    conv_b, cliente_b = await _abrir(b.tid, QR)
     async with tenant_scope(b.tid):
         async with get_session() as s:
             s.add(
@@ -490,7 +510,7 @@ async def test_un_menu_de_otro_negocio_no_se_alcanza(negocios, cola, herramienta
             )
     recorded.clear()
 
-    await _recibir(b.tid, cliente_b, "1", MESSENGER)
+    await _recibir(b.tid, cliente_b, "1", QR)
 
     assert recorded == ["1"] and herramienta.llamadas == []
     assert await _activaciones(a.tid, envio_a.send_id) == [] and await _auditoria(b.tid, conv_b) == []
