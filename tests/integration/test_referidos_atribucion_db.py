@@ -25,6 +25,14 @@ pytestmark = [
 
 ALFABETO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
+@pytest.fixture(autouse=True)
+async def _sin_datos_del_formulario():
+    """Lo que dejan los tests de HU-REF-18 haría que la bajada de 0167 se negara en otros tests de migración."""
+    from _referidos_limpieza import vaciar_formulario
+
+    yield
+    await vaciar_formulario()
+
 
 def _codigo() -> str:
     return "".join(random.choices(ALFABETO, k=8))

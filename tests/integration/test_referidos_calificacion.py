@@ -48,6 +48,14 @@ async def vendedor(monkeypatch: pytest.MonkeyPatch) -> uuid.UUID:
     yield vid
     get_settings.cache_clear()
 
+@pytest.fixture(autouse=True)
+async def _sin_datos_del_formulario():
+    """Lo que dejan los tests de HU-REF-18 haría que la bajada de 0167 se negara en otros tests de migración."""
+    from _referidos_limpieza import vaciar_formulario
+
+    yield
+    await vaciar_formulario()
+
 
 async def _negocio(nombre: str | None = None) -> uuid.UUID:
     from _habilidades import onboard_tenant
