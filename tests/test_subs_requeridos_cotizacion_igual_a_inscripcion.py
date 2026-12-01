@@ -128,3 +128,12 @@ async def test_la_landing_no_exige_el_documento_que_su_formulario_no_pide(escena
     with pytest.raises(SubscriptionError) as e:
         await insc.inscribir(**kw, origen="agente")
     assert e.value.code == "faltan_datos"
+
+
+def test_solo_la_landing_cobra_con_el_agente_que_trae_en_terminos() -> None:
+    """El agente de cobro lo arma el servidor para la landing; en cualquier otro origen se ignora."""
+    agente = uuid.uuid4()
+    assert insc._agente_de_la_inscripcion("landing", {"agente_id": str(agente)}) == agente
+    assert insc._agente_de_la_inscripcion("agente", {"agente_id": str(agente)}) is None
+    assert insc._agente_de_la_inscripcion("landing", {"agente_id": "no-es-uuid"}) is None
+    assert insc._agente_de_la_inscripcion("landing", None) is None

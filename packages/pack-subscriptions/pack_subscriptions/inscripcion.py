@@ -321,6 +321,14 @@ def _agente_del_turno() -> uuid.UUID | None:
     return agente.agent_id if agente is not None else None
 
 
+def _agente_de_la_inscripcion(origen: str, terminos: dict[str, Any] | None) -> uuid.UUID | None:
+    """El agente que cobra una inscripción sin agente en foco. Solo la landing lo trae, y lo arma el servidor
+    (`core/provisioning/landing.py`), nunca el visitante: con él el cargo usa la cuenta Wompi de ese agente."""
+    if origen != "landing":
+        return None
+    return _uuid((terminos or {}).get("agente_id"))
+
+
 async def inscribir(
     *,
     customer_id: uuid.UUID,
@@ -431,7 +439,8 @@ async def inscribir(
                 resultado = await _cambio_desde_free(session, decision, plan, evaluacion, customer_id, huella_)
             else:
                 resultado = await _crear(
-                    session, decision, customer_id, plan, datos, origen, config, pedido, evaluacion, huella_
+                    session, decision, customer_id, plan, datos, origen, config, pedido, evaluacion, huella_,
+                    agent_id=_agente_de_la_inscripcion(origen, terminos),
                 )
             vista = _view(resultado["sub"], plan_codigo=plan.codigo)
             vista["inscripcion"] = resultado["inscripcion"]
@@ -649,6 +658,7 @@ async def _crear(
     pedido,  # type: ignore[no-untyped-def]
     evaluacion: promociones.Evaluacion | None = None,
     huella_: str | None = None,
+    agent_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     ahora = datetime.now(UTC)
     for previa in decision.reemplazar:
@@ -666,7 +676,7 @@ async def _crear(
         valor_periodo=precio,
         moneda=plan.moneda,
         periodicidad=plan.periodicidad,
-        agent_id=_agente_del_turno(),
+        agent_id=agent_id or _agente_del_turno(),
     )
     cargo: SubscriptionCharge | None = None
     if precio == 0:
