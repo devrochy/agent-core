@@ -456,7 +456,10 @@ CAPACIDADES_POR_TIPO: dict[str, CapacidadesCanal] = {
     "whatsapp_plivo": SOLO_TEXTO,
     "instagram_meta": TEXTO_CON_MENU,
     "messenger_meta": TEXTO_CON_MENU,
-    "webchat": TEXTO_CON_MENU,
+    # Chat web (ADR-0172, C3): el widget pinta botones y listas igual que el playground, dentro de los topes de
+    # Meta. No tiene ventana ni plantilla: `send_interactive_to_conversation` guarda el interactivo y el visitante
+    # lo toca en el navegador; el toque entra por `POST /api/v1/public/web-chat/{key}/tap` con el payload firmado.
+    "webchat": CapacidadesCanal(botones=True, lista=True),
     "email_smtp": SOLO_TEXTO,
     # Playground (canal `test`, SPEC-40 B1): el navegador pinta los botones; sin proveedor, ventana ni plantilla.
     # `lista=True` porque hoy acepta lo mismo que Meta (`interactivo_valido`); el panel (B2) decide cómo lo pinta.

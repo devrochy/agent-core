@@ -7,14 +7,15 @@ son el borde):
   la de otro negocio, la borrador, la retirada, la borrada, la inexistente, la que cita datos que el evento no tiene y
   cualquier plantilla para un evento de cobranza; «omitido = conservar» frente a un panel viejo; `""` la borra.
 - **Salida** del aviso de una cita: Meta con ventana abierta (botones), Meta con ventana cerrada (plantilla `_v<n>`
-  aprobada), QR y chat web (menú numerado), con las variables del evento y SIN el texto de respaldo además.
+  aprobada), QR (menú numerado) y chat web (interactivo, C3), con las variables del evento y SIN el texto de respaldo
+  además.
 - **Fallback a D2/legacy**: sin plantilla de Meta aprobada, plantilla retirada o de otro negocio, QR con la política en
   contra, conversación activa.
 - **Banderas apagadas** (`avisos_por_canal`, `opciones_directas`): el comportamiento es el de siempre y no queda ni un
   `option_send` ni una fila de auditoría.
 - **Cobranza**: aunque el mapa se guarde a mano, nunca sale como plantilla con opciones.
-- **Journey**: evento → menú en el chat web → el cliente contesta «1» → el consumer ejecuta la opción sin LLM
-  (D3 es el primer emisor fuera de turno de C2).
+- **Journey**: evento → interactivo en el chat web → el visitante toca una opción → el consumer ejecuta la tool sin
+  LLM (D3 usa el mismo camino de toque que WhatsApp, C3).
 
 Requiere el stack local (Postgres + Redis) y `AGENT_CORE_INTEGRATION=1`.
 """
@@ -302,7 +303,7 @@ async def test_meta_con_ventana_cerrada_usa_la_plantilla_aprobada_y_sin_ella_cae
     assert "opciones:" not in fallo["content"] and not fallo["client_message_id"].startswith("opt_send:")
 
 
-async def test_el_chat_web_recibe_el_menu_numerado_y_no_el_texto_ademas(listo, cola) -> None:
+async def test_el_chat_web_recibe_el_interactivo_y_no_el_texto_ademas(listo, cola) -> None:
     a, _, _ = listo
     clave = await publicar(a.tid, _definicion(3))
     await _mapear(a.tid, EVENTO, option_template=clave, fallback_text_by_channel={"webchat": "Texto web"})
@@ -310,10 +311,12 @@ async def test_el_chat_web_recibe_el_menu_numerado_y_no_el_texto_ademas(listo, c
     await _avisar(a.tid, await _cliente_de(a.tid, conv))
 
     [msg] = await _enviado(a.tid, conv)
-    assert msg["content"].startswith("Hola Ana, tu cita Corte es el 2026-11-02.") and msg["content"].endswith("1. Opción 1\n2. Opción 2\n3. Opción 3")
-    assert msg["interactive"] is None and msg["client_message_id"].startswith("opt_send:")
+    assert msg["content"].startswith("Hola Ana, tu cita Corte es el 2026-11-02.")
+    assert msg["interactive"]["type"] == "button"
+    assert [b["title"] for b in msg["interactive"]["buttons"]] == ["Opción 1", "Opción 2", "Opción 3"]
+    assert msg["client_message_id"].startswith("opt_send:")
     [(via,)] = await _sql_envio(a.tid, "select via from option_sends where conversation_id = :c", c=conv)
-    assert via == "text"
+    assert via == "interactive"
 
 
 async def test_qr_exige_la_politica_y_luego_envia_el_menu(listo, cola, monkeypatch) -> None:
@@ -411,8 +414,8 @@ async def test_la_cobranza_nunca_sale_como_plantilla_con_opciones_aunque_el_mapa
 async def test_con_la_conversacion_activa_el_menu_de_texto_no_sale_y_cae_al_texto(listo, cola, guarda_real) -> None:
     a, _, _ = listo
     clave = await publicar(a.tid, _definicion(2))
-    await _mapear(a.tid, EVENTO, option_template=clave, fallback_text_by_channel={"webchat": "Texto web"})
-    conv = await conversacion(a.tid, canal="web", ventana=None)
+    await _mapear(a.tid, EVENTO, option_template=clave, fallback_text_by_channel={"messenger_meta": "Texto Messenger"})
+    conv = await conversacion(a.tid, canal="messenger", ventana=timedelta(hours=2))
     cliente = await _cliente_de(a.tid, conv)
     await _sql_envio(
         a.tid,
@@ -422,7 +425,7 @@ async def test_con_la_conversacion_activa_el_menu_de_texto_no_sale_y_cae_al_text
     )
     await _avisar(a.tid, cliente)
     salientes = [m for m in await _enviado(a.tid, conv)]
-    assert [m["content"] for m in salientes] == ["Texto web"]
+    assert [m["content"] for m in salientes] == ["Texto Messenger"]
 
 
 async def test_el_reintento_del_outbox_en_un_canal_de_texto_no_duplica_aunque_el_menu_cuente_como_actividad(
@@ -432,8 +435,8 @@ async def test_el_reintento_del_outbox_en_un_canal_de_texto_no_duplica_aunque_el
     idempotencia, o el reintento caería al texto de D2 y el cliente recibiría el aviso dos veces."""
     a, _, _ = listo
     clave = await publicar(a.tid, _definicion(2))
-    await _mapear(a.tid, EVENTO, option_template=clave, fallback_text_by_channel={"webchat": "Texto web"})
-    conv = await conversacion(a.tid, canal="web", ventana=None)
+    await _mapear(a.tid, EVENTO, option_template=clave, fallback_text_by_channel={"messenger_meta": "Texto Messenger"})
+    conv = await conversacion(a.tid, canal="messenger", ventana=timedelta(hours=2))
     cliente = await _cliente_de(a.tid, conv)
     payload = _payload_cita()
 
@@ -477,7 +480,7 @@ async def test_la_eleccion_de_conversacion_de_texto_es_la_de_d2_si_opciones_dire
 
 
 # ------------------------------------------------------------------ journey
-async def test_journey_evento_menu_web_respuesta_1_ejecuta_la_opcion_sin_llm(  # type: ignore[no-untyped-def]
+async def test_journey_evento_interactivo_web_y_toque_ejecuta_la_opcion_sin_llm(  # type: ignore[no-untyped-def]
     cada_tenant_con_la_bandera_encendida, herramienta, cola, recorded, monkeypatch
 ) -> None:
     tid = cada_tenant_con_la_bandera_encendida
@@ -491,14 +494,17 @@ async def test_journey_evento_menu_web_respuesta_1_ejecuta_la_opcion_sin_llm(  #
         conv, cliente_externo = await _abrir(tid, WEB)
         cliente = await _cliente_de(tid, conv)
 
-        await _avisar(tid, cliente)  # 1) el evento sale como menú numerado, fuera de turno
+        await _avisar(tid, cliente)  # 1) el evento sale como interactivo (C3), fuera de turno
+        [msg] = await _enviado(tid, conv)
         [(send_id, via)] = await _sql_envio(tid, "select id, via from option_sends where conversation_id = :c", c=conv)
-        assert via == "text"
+        assert via == "interactive"
+        [boton] = [b for b in msg["interactive"]["buttons"] if b["title"] == "Opción 1"]
 
         recorded.clear()
-        await _recibir(tid, cliente_externo, "1", WEB)  # 2) el cliente contesta «1»
+        # 2) el visitante toca el botón: el endpoint lo encola con `interactive_id`.
+        await _recibir(tid, cliente_externo, boton["title"], WEB, interactive_id=boton["id"])
 
-        assert recorded == [], "cero invocaciones del LLM: el «1» no llegó al agente"
+        assert recorded == [], "cero invocaciones del LLM: el toque no llegó al agente"
         assert [a for a, _ in herramienta.llamadas] == [{"pedido": "A-1"}]
         assert await _activaciones(tid, send_id) == [("o1", "done")]
     finally:

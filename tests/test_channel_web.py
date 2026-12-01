@@ -14,6 +14,9 @@ aquí, cómo arma el widget sus cupos. Redis es el doble de `conftest.py`.
 from __future__ import annotations
 
 import asyncio
+import json
+import uuid
+from typing import Any
 
 import pytest
 from starlette.requests import Request
@@ -41,6 +44,18 @@ def test_web_outbound_devuelve_id_sintetico():
     wamid = asyncio.run(WebOutbound().send_text({}, "web:visitor-1", "hola"))
     otro = asyncio.run(WebOutbound().send_text({}, "web:visitor-1", "chao"))
     # Único por mensaje (índice único por tenant y `external_message_id`), sin el visitante.
+    assert wamid.startswith("web:") and otro.startswith("web:") and wamid != otro
+    assert "visitor" not in wamid
+
+
+def test_web_outbound_acepta_interactivo():
+    """C3: el mensaje ya está persistido con sus botones; el adaptador solo devuelve un id único."""
+    from agentcore_channel_web.adapters import WebOutbound
+
+    adapter = WebOutbound()
+    interactivo = {"type": "button", "body": "¿Aceptas?", "buttons": [{"id": "opt:a", "title": "Sí"}]}
+    wamid = asyncio.run(adapter.send_interactive({}, "web:visitor-1", interactivo))
+    otro = asyncio.run(adapter.send_interactive({}, "web:visitor-1", interactivo))
     assert wamid.startswith("web:") and otro.startswith("web:") and wamid != otro
     assert "visitor" not in wamid
 
@@ -122,6 +137,32 @@ def _request(peer: str, xff: str = "") -> Request:
     )
 
 
+def _request_con_cuerpo(
+    cuerpo: dict[str, Any], *, origen: str = "https://tienda.example", ip: str = "198.51.100.7"
+) -> Request:
+    """Request de Starlette con JSON en el cuerpo, para probar las guardas del toque sin red."""
+    crudo = json.dumps(cuerpo).encode()
+    enviado = False
+
+    async def receive() -> dict[str, Any]:
+        nonlocal enviado
+        if enviado:
+            return {"type": "http.disconnect"}
+        enviado = True
+        return {"type": "http.request", "body": crudo, "more_body": False}
+
+    return Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": f"/api/v1/public/web-chat/{KEY_A}/tap",
+            "headers": [(b"origin", origen.encode())],
+            "client": (ip, 40000),
+        },
+        receive,
+    )
+
+
 async def test_post_message_limita_por_ip_real_detras_del_proxy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -198,3 +239,124 @@ async def test_post_message_keys_conocidas_no_las_corta_el_cupo_de_fallos(
     assert res.status_code == 403  # pasó el limitador
     res = await web_chat.post_message(KEY_B, _request(ip))
     assert res.status_code == 429  # no conocida: el cupo de fallos la corta
+
+
+# ---------------------------------------------------------------- toque de opciones (C3)
+def _config_web(**cambios: Any) -> dict[str, Any]:
+    return {
+        "enabled": True,
+        "allowed_origins": ["https://tienda.example"],
+        "turnstile": False,
+        "connection_id": None,
+        **cambios,
+    }
+
+
+async def test_tap_corta_por_rate_limit_antes_de_tocar_la_base(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _limited(_key: str, _ip: str) -> bool:
+        return True
+
+    async def _no_resolve(_key: str):
+        raise AssertionError("el 429 no debe resolver el tenant")
+
+    monkeypatch.setattr(web_chat, "_rate_limited", _limited)
+    monkeypatch.setattr(web_chat, "_resolve_by_key", _no_resolve)
+    res = await web_chat.tap_option(
+        KEY_A, _request_con_cuerpo({"visitor_id": "v1", "payload": "opt:x"})
+    )
+    assert res.status_code == 429 and res.body == b'{"error":"rate_limited"}'
+
+
+async def test_tap_exige_origin_permitido(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _limited(_key: str, _ip: str) -> bool:
+        return False
+
+    async def _resolve(_key: str):
+        return uuid.uuid4(), _config_web()
+
+    monkeypatch.setattr(web_chat, "_rate_limited", _limited)
+    monkeypatch.setattr(web_chat, "_resolve_by_key", _resolve)
+    res = await web_chat.tap_option(
+        KEY_A,
+        _request_con_cuerpo(
+            {"visitor_id": "v1", "payload": "opt:x"}, origen="https://otro.example"
+        ),
+    )
+    assert res.status_code == 403 and res.body == b'{"error":"origin_not_allowed"}'
+
+
+@pytest.mark.parametrize("payload", ["", "hola mundo", "opt:" + "x" * 300, "opt:\x00x", "confirmar:a b"])
+async def test_tap_rechaza_payloads_con_forma_invalida(
+    payload: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La forma se valida antes de la base y de Turnstile: sin espacios ni controles, ≤ 256. El
+    prefijo (`opt:`, `confirmar:`, `plan:`) lo decide después el consumer."""
+    async def _limited(_key: str, _ip: str) -> bool:
+        return False
+
+    async def _resolve(_key: str):
+        return uuid.uuid4(), _config_web()
+
+    monkeypatch.setattr(web_chat, "_rate_limited", _limited)
+    monkeypatch.setattr(web_chat, "_resolve_by_key", _resolve)
+    res = await web_chat.tap_option(
+        KEY_A, _request_con_cuerpo({"visitor_id": "v1", "payload": payload})
+    )
+    assert res.status_code == 422 and res.body == b'{"error":"invalid_payload"}'
+
+
+async def test_tap_encola_el_toque_como_entrada_con_interactive_id(
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El toque entra por el MISMO stream que un mensaje, con `interactive_id`: así el consumer
+    aplica el resolver de opciones, la confirmación firmada del motor o el dato del procedimiento."""
+    async def _limited(_key: str, _ip: str) -> bool:
+        return False
+
+    async def _resolve(_key: str):
+        return uuid.uuid4(), _config_web()
+
+    async def _conversacion(*_a: Any, **_k: Any):
+        return object()
+
+    capturado: list[tuple[str, dict[str, Any]]] = []
+
+    class _Redis:
+        async def xadd(self, stream: str, fields: dict[str, Any]) -> None:
+            capturado.append((stream, fields))
+
+    payload = "confirmar:123e4567-e89b-12d3-a456-426614174000:1:0123456789abcdef"
+    monkeypatch.setattr(web_chat, "_rate_limited", _limited)
+    monkeypatch.setattr(web_chat, "_resolve_by_key", _resolve)
+    monkeypatch.setattr(web_chat, "_conversacion_del_visitante", _conversacion)
+    monkeypatch.setattr(web_chat, "get_redis", lambda: _Redis())
+
+    res = await web_chat.tap_option(
+        KEY_A,
+        _request_con_cuerpo(
+            {"visitor_id": "v1", "payload": payload, "titulo": "Confirmar"}
+        ),
+    )
+    assert res.status_code == 200
+    [(stream, fields)] = capturado
+    assert stream == web_chat.INBOUND_STREAM
+    assert fields["interactive_id"] == payload
+    assert fields["content"] == "Confirmar"
+    assert fields["customer_external_id"] == "web:v1"
+    assert fields["provider"] == fields["channel"] == "web"
+    assert fields["external_message_id"].startswith("web:")
+
+
+async def test_tap_exige_visitante(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _limited(_key: str, _ip: str) -> bool:
+        return False
+
+    async def _resolve(_key: str):
+        return uuid.uuid4(), _config_web()
+
+    monkeypatch.setattr(web_chat, "_rate_limited", _limited)
+    monkeypatch.setattr(web_chat, "_resolve_by_key", _resolve)
+    res = await web_chat.tap_option(KEY_A, _request_con_cuerpo({"payload": "opt:x"}))
+    assert res.status_code == 422 and res.body == b'{"error":"invalid_payload"}'

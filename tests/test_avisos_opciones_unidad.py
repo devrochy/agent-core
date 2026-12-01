@@ -20,8 +20,10 @@ import pytest
 from test_avisos_canal_unidad import (  # noqa: F401  (el doble de `send_event_notice` y sus ayudas)
     CONTEXTO,
     CONTEXTO_COMPLETO,
+    ESPERADO,
     EVENTO,
     TENANT,
+    TEXTO,
     _conversacion,
     _enviar,
     entorno,
@@ -36,7 +38,18 @@ from core.kernel.opciones import envio as ev
 from core.shared.tenant import tenant_scope
 
 CLAVE = "recordatorio_cita"
-MAPA = {EVENTO: {"fallback_text_by_channel": {ac.WEB: "Texto web {cliente.nombre}"}, "option_template": CLAVE}}
+MAPA = {
+    EVENTO: {
+        "fallback_text": TEXTO,
+        "fallback_text_by_channel": {
+            ac.WEB: "Texto web {cliente.nombre}",
+            ac.MESSENGER: TEXTO,
+            ac.INSTAGRAM: TEXTO,
+            ac.QR: TEXTO,
+        },
+        "option_template": CLAVE,
+    }
+}
 
 
 # ---------------------------------------------------------------- puro
@@ -126,14 +139,17 @@ async def test_el_aviso_sale_como_plantilla_con_opciones_y_no_manda_ademas_el_te
     entorno["proveedor"] = proveedor
     conversacion = _conversacion(canal, ventana_horas=ventana)
     r = await _enviar(entorno, conversacion, key="k:op")
-    assert (r.modo, r.detalle) == ("opciones", "texto")
+    assert r.modo == "opciones"
     [(conv_id, clave, kwargs)] = opciones["llamadas"]
     assert (conv_id, clave) == (conversacion.id, CLAVE)
     assert kwargs == {
         "datos": {"cita.titulo": "Corte", "cita.fecha": "2026-11-02", "cita.hora": "10:00"},
         "clave_idempotencia": "k:op", "actor": f"evento:{EVENTO}", "sin_mensaje_de_fallo": True,
     }
-    assert (opciones["guarda"] is not None) == (canal != "whatsapp" or proveedor == "waweb")  # guarda solo en texto
+    # La guarda de actividad solo la piden los canales que contestan un menú numerado (C2); el chat web pinta
+    # botones (C3) y WhatsApp Meta tiene los suyos.
+    espera_guarda = canal in ("messenger", "instagram") or (canal == "whatsapp" and proveedor == "waweb")
+    assert (opciones["guarda"] is not None) == espera_guarda
     assert entorno["textos"] == [] and entorno["plantillas"] == [] and entorno["sin_plantilla"] == []
 
 
@@ -186,9 +202,18 @@ async def test_messenger_e_instagram_sin_ventana_no_intentan_el_menu(opciones, e
 @pytest.mark.asyncio
 async def test_con_la_conversacion_activa_no_se_manda_un_menu_de_texto_que_se_comeria_el_proximo_1(opciones, entorno) -> None:  # type: ignore[no-untyped-def]  # noqa: F811
     opciones["activa"] = True
-    r = await _enviar(entorno, _conversacion("web"))
+    r = await _enviar(entorno, _conversacion("messenger", ventana_horas=2))
     assert opciones["guarda"] is not None  # la guarda corre dentro del envío (después de la idempotencia)
-    assert (r.modo, entorno["textos"][0][0]) == ("texto", "Texto web Ana")  # cae al texto de D2
+    assert (r.modo, entorno["textos"][0][0]) == ("texto", ESPERADO)  # cae al texto de D2
+
+
+@pytest.mark.asyncio
+async def test_el_chat_web_con_botones_no_mira_la_actividad(opciones, entorno) -> None:  # type: ignore[no-untyped-def]  # noqa: F811
+    """C3: el interactivo del chat web no se come el próximo «1» de nadie, así que sale aunque la conversación esté
+    activa (a diferencia de un menú numerado)."""
+    opciones["activa"] = True
+    r = await _enviar(entorno, _conversacion("web"))
+    assert r.modo == "opciones" and opciones["guarda"] is None
 
 
 @pytest.mark.asyncio
@@ -233,8 +258,8 @@ async def test_un_fallo_inesperado_del_puente_no_pierde_el_aviso(opciones, entor
         raise RuntimeError("boom")
 
     monkeypatch.setattr(puente, "_conversacion_activa", _roto)
-    r = await _enviar(entorno, _conversacion("web"))
-    assert (r.modo, r.detalle) == ("texto", ac.WEB)
+    r = await _enviar(entorno, _conversacion("messenger", ventana_horas=2))
+    assert (r.modo, r.detalle) == ("texto", ac.MESSENGER)
 
 
 # ---------------------------------------------------------------- regresión: banderas apagadas, los 8 eventos

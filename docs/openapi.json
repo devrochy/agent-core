@@ -40835,6 +40835,48 @@
         }
       }
     },
+    "/api/v1/public/web-chat/{key}/tap": {
+      "post": {
+        "tags": [
+          "api",
+          "public · web-chat"
+        ],
+        "summary": "Tap Option",
+        "description": "Toque de un botón o fila en el chat web (ADR-0172, C3).\n\nMisma superficie que los mensajes: clave pública del widget, `Origin` permitido, rate limit y\nTurnstile si el negocio lo configuró. El `payload` lo firmó el servidor al enviar (opciones\ndirectas, confirmación del motor o un dato de la tarea). El toque se encola al MISMO stream que\nun mensaje del visitante con `interactive_id`, así el consumer aplica el mismo camino que en\nWhatsApp: el resolver de opciones (`opt:`/`optc:`/`optn:`), la confirmación firmada del motor\n(`confirmar:`) o el dato del procedimiento. Ni el `visitor_id` ni el payload permiten tocar otra\nconversación, y un payload manipulado se descarta sin ejecutar nada.",
+        "operationId": "tap_option_api_v1_public_web_chat__key__tap_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pack/pack_subscriptions/suscripciones": {
       "post": {
         "tags": [

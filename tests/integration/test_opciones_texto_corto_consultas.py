@@ -1,6 +1,6 @@
 """SPEC-40 · pista C2: el costo de un texto corto en un canal sin botones (seguimiento del arquitecto sobre #624).
 
-Antes, todo texto corto de web/QR/Messenger/Instagram abría una sesión de BD y leía `tenants.settings` para ver la
+Antes, todo texto corto de QR/Messenger/Instagram abría una sesión de BD y leía `tenants.settings` para ver la
 bandera `opciones_directas.habilitada`, aunque el negocio nunca usara opciones. Ahora la bandera sale de la MISMA fila de
 `tenants` que `handle_inbound` ya lee para el gate «negocio operativo» (sin caché: nada que invalidar ni que cruce
 negocios), así que:
@@ -30,7 +30,7 @@ from test_opciones_envio import (  # noqa: F401  (fixtures y ayudas del envío)
     negocios,
 )
 from test_opciones_menu_texto import (
-    WEB,
+    MESSENGER,
     _abrir,
     _activaciones,
     _entrada,
@@ -61,7 +61,7 @@ async def _por_el_gate(tid: uuid.UUID, cliente: str, contenido: str) -> None:
     """Un mensaje por la ruta real del consumer (gate de negocio operativo incluido)."""
     from core.orchestrator import consumer
 
-    assert await consumer.handle_inbound(_entrada(tid, cliente, contenido, WEB)) == consumer.TURN_PROCESSED
+    assert await consumer.handle_inbound(_entrada(tid, cliente, contenido, MESSENGER)) == consumer.TURN_PROCESSED
 
 
 @contextmanager
@@ -188,7 +188,7 @@ async def test_la_bandera_sale_de_la_fila_del_gate_no_de_otra_lectura(  # type: 
     a, _, _ = negocios
     _inmediato(monkeypatch)
     await _binding(a.tid)
-    conv, cliente = await _abrir(a.tid, WEB)
+    conv, cliente = await _abrir(a.tid, MESSENGER)
     r = await _menu(a.tid, conv)
 
     espias = _Espias(monkeypatch, explotar=True)  # leer la bandera de la base desde el consumer explota
@@ -212,8 +212,8 @@ async def test_la_bandera_de_un_negocio_no_se_hereda_al_siguiente_mensaje_de_otr
     _inmediato(monkeypatch)
     await _binding(a.tid)
     await _binding(b.tid)
-    conv_a, cliente_a = await _abrir(a.tid, WEB)
-    conv_b, cliente_b = await _abrir(b.tid, WEB)
+    conv_a, cliente_a = await _abrir(a.tid, MESSENGER)
+    conv_b, cliente_b = await _abrir(b.tid, MESSENGER)
     envio_a = await _menu(a.tid, conv_a)
     envio_b = await crear_menu_de_texto(b.tid, conv_b)
     espias = _Espias(monkeypatch)
@@ -244,7 +244,7 @@ async def test_apagar_la_bandera_rige_desde_el_siguiente_mensaje(  # type: ignor
     a, _, _ = negocios
     _inmediato(monkeypatch)
     await _binding(a.tid)
-    conv, cliente = await _abrir(a.tid, WEB)
+    conv, cliente = await _abrir(a.tid, MESSENGER)
     try:
         await _menu(a.tid, conv)
         recorded.clear()
@@ -275,8 +275,8 @@ async def test_dos_turnos_simultaneos_de_negocios_distintos_no_se_contaminan(  #
     _inmediato(monkeypatch)
     await _binding(a.tid)
     await _binding(b.tid)
-    conv_a, cliente_a = await _abrir(a.tid, WEB)
-    conv_b, cliente_b = await _abrir(b.tid, WEB)
+    conv_a, cliente_a = await _abrir(a.tid, MESSENGER)
+    conv_b, cliente_b = await _abrir(b.tid, MESSENGER)
     envio_a = await _menu(a.tid, conv_a)
     envio_b = await crear_menu_de_texto(b.tid, conv_b)
     espias = _Espias(monkeypatch)

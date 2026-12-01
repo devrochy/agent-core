@@ -121,7 +121,7 @@ def _campos(contenido: str = "1", **extra: str) -> dict[str, str]:
 @pytest.mark.parametrize(
     ("canal", "proveedor", "esperado"),
     [
-        ("web", "web", True),
+        ("web", "web", False),  # C3: el chat web pinta botones
         ("whatsapp", "waweb", True),
         ("messenger", "meta", True),
         ("instagram", "meta", True),
@@ -138,14 +138,15 @@ def test_solo_los_canales_con_respuesta_numerica_la_interpretan(canal: str, prov
 
 
 def test_un_boton_un_adjunto_o_un_texto_vacio_o_largo_no_son_una_respuesta() -> None:
-    c = _conv("web")
-    assert puede_ser_respuesta_de_menu(c, _campos())
-    assert not puede_ser_respuesta_de_menu(c, _campos(interactive_id="proc:pagar"))
-    assert not puede_ser_respuesta_de_menu(c, _campos(media='[{"type": "audio/ogg"}]'))
-    assert not puede_ser_respuesta_de_menu(c, _campos(""))
-    assert not puede_ser_respuesta_de_menu(c, _campos("   "))
-    assert not puede_ser_respuesta_de_menu(c, _campos("x" * 101))
-    assert puede_ser_respuesta_de_menu(c, {"content": "1", "provider": "web"}), "sin el campo media (la web no lo manda)"
+    c = _conv("messenger")
+    campos = {"content": "1", "provider": "meta", "media": "[]"}
+    assert puede_ser_respuesta_de_menu(c, campos)
+    assert not puede_ser_respuesta_de_menu(c, {**campos, "interactive_id": "proc:pagar"})
+    assert not puede_ser_respuesta_de_menu(c, {**campos, "media": '[{"type": "audio/ogg"}]'})
+    assert not puede_ser_respuesta_de_menu(c, {**campos, "content": ""})
+    assert not puede_ser_respuesta_de_menu(c, {**campos, "content": "   "})
+    assert not puede_ser_respuesta_de_menu(c, {**campos, "content": "x" * 101})
+    assert puede_ser_respuesta_de_menu(c, {"content": "1", "provider": "meta"}), "sin el campo media"
 
 
 # ---------------------------------------------------------------- guardas con base simulada en el borde

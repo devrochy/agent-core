@@ -39,3 +39,11 @@ class WebOutbound(OutboundAdapter):
     ) -> str:
         # El chat web de Fase 1 es solo texto.
         raise NotImplementedError("El chat web todavía no envía imágenes")
+
+    async def send_interactive(
+        self, credentials: dict[str, Any], to_external_id: str, interactive: dict[str, Any]
+    ) -> str:
+        """Botones o lista (ADR-0172, C3): el mensaje ya está persistido con su `interactive` y el
+        widget lo pinta al recogerlo por polling. El toque vuelve por la superficie pública del chat
+        web con el payload firmado; aquí solo se devuelve un id único para marcarlo `sent`."""
+        return f"web:{uuid.uuid4().hex}"
