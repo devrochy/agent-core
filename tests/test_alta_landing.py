@@ -391,6 +391,19 @@ async def test_errores_de_la_inscripcion_se_traducen(
         assert r.json()["sugerir_plan_pago"] is True
 
 
+@pytest.mark.parametrize(
+    ("codigo", "repone"),
+    [("faltan_datos", True), ("dato_invalido", True), ("limite_de_altas", True), ("free_no_disponible", False)],
+)
+async def test_el_enlace_se_repone_solo_si_el_rechazo_se_puede_arreglar(mundo, codigo: str, repone: bool) -> None:
+    await _solicitar(mundo)
+    token = _token(mundo)
+    mundo.cap.error = SubscriptionError("x", code=codigo)
+    assert (await _confirmar(mundo, token)).status_code != 200
+    mundo.cap.error = None
+    assert ((await _confirmar(mundo, token)).status_code == 200) is repone
+
+
 async def test_plan_de_pago_devuelve_el_link(mundo) -> None:
     await _solicitar(mundo, {**BODY, "plan_code": "basic"})
     mundo.cap.vista = {

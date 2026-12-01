@@ -507,7 +507,9 @@ async def confirmar(
             extra = {"documentos": documentos, "version_legal": version}
         if error == "free_ya_usado":
             extra = {"sugerir_plan_pago": True}
-        if estado == 429:  # transitorio: el enlace del correo sigue sirviendo más tarde
+        # 429: transitorio. 422: lo arregla quien administra el negocio (p. ej. los campos que exige la inscripción) y el
+        # enlace del correo sigue sirviendo después; quemarlo obligaba a repetir el formulario entero.
+        if estado in (422, 429):
             await _reponer(clave, crudo)
         return _resp(estado, error, **extra)
     except Exception:

@@ -68,6 +68,9 @@ CANAL_TRANSFERENCIA = "transferencia"
 # Estados que cuentan como «el cliente ya tiene algo» al inscribir (los mismos del único parcial).
 _VIVOS = (PENDIENTE_PAGO, "trialing", "activa", "pausada", "vencida")
 
+# Lo que recoge el formulario público de la landing (`core/provisioning/landing.py::_validar` ya lo exige todo). Una
+# lista del negocio con más campos (p. ej. `documento`) no puede bloquear un alta que el formulario no tiene cómo pedir.
+_CAMPOS_DE_LA_LANDING = frozenset({"nombre", "email", "telefono", "negocio", "vertical"})
 _LIMITES_DATOS = {"nombre": 120, "email": 254, "telefono": 40, "negocio": 120, "vertical": 60}
 # Cómo se le nombra al cliente cada dato que falta (el mensaje de `faltan_datos` lo lee el modelo).
 _ROTULO_DE_DATO = {
@@ -345,6 +348,8 @@ async def inscribir(
     plan = await _plan_o_error(plan_code)
     precio = Decimal(plan.precio or 0)
     requeridos = await _requeridos_del_turno(config)  # la misma lista que dijo la cotización
+    if origen == "landing":
+        requeridos = [c for c in requeridos if c in _CAMPOS_DE_LA_LANDING]
     try:
         datos, documento = validar_datos(requeridos, datos_alta, origen=origen)
     except SubscriptionError as error:
