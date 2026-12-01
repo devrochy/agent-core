@@ -105,3 +105,26 @@ async def test_si_la_politica_no_se_puede_leer_se_usa_la_lista_del_modulo(escena
     monkeypatch.setattr(legado, "ajustes_de", _rota)
     # `requeridos_efectivos` no captura: el helper del pack lo hace y cae a la lista del módulo.
     assert await insc._requeridos_del_turno(SimpleNamespace(campos_de_inscripcion=["nombre", "email"])) == ["nombre", "email"]
+
+
+class _LlegoALaBase(Exception):
+    """Centinela: la validación de datos pasó y `inscribir` siguió hacia la base."""
+
+
+async def test_la_landing_no_exige_el_documento_que_su_formulario_no_pide(escenario, monkeypatch) -> None:
+    """Alta de test 2026-11-30: la lista del negocio traía `documento` y toda alta de la landing salía `faltan_datos`."""
+    config = await insc._config()
+    config.campos_de_inscripcion = ["negocio", "vertical", "nombre", "documento", "email", "telefono"]
+
+    async def _a_la_base(_customer_id):
+        raise _LlegoALaBase
+
+    monkeypatch.setattr(insc, "_cliente_del_negocio", _a_la_base)
+    datos = {**DATOS_DEL_CLIENTE, "negocio": "Gym Rob", "vertical": "suscripciones"}
+    kw = {"customer_id": uuid.uuid4(), "plan_code": "ANUAL", "datos_alta": datos}
+    with pytest.raises(_LlegoALaBase):
+        await insc.inscribir(**kw, origen="landing")
+    # El chat sí lo exige: la lista del negocio manda donde hay quien lo pida.
+    with pytest.raises(SubscriptionError) as e:
+        await insc.inscribir(**kw, origen="agente")
+    assert e.value.code == "faltan_datos"
