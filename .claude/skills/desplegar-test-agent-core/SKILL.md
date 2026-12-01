@@ -64,13 +64,13 @@ Si sale en rojo, **no desplegar**: avisar con el paso que falló.
 
 ## 2. Respaldo previo (solo si hay migraciones nuevas)
 
-Pedir permiso (lee datos del entorno) y guardar en `respaldos-test/` con el nombre
-`test-antes-<migración>-<AAAAMMDD-HHMM>.dump`:
+Pedir permiso (lee datos del entorno) y usar la skill `respaldo-test`, que lo guarda en
+`respaldos-test/` con nombre estándar y lo valida al terminar:
 
 ```bash
-docker exec 48h2r2laml64eyrggfg6eqld pg_dump -U postgres -Fc agent_core \
-  > ~/Proyectos/solvershub/respaldos-test/test-antes-<migracion>-$(date +%Y%m%d-%H%M).dump
-ls -lh ~/Proyectos/solvershub/respaldos-test | tail -3
+R=.claude/skills/respaldo-test/scripts/respaldo.sh
+$R crear antes-<migración>             # p. ej. antes-0170; añadir --tenants si cambian artefactos en disco
+$R verificar <archivo>                 # recomendado si la migración borra o transforma datos
 ```
 
 Si una migración borra o transforma datos (ej. SUB-0013), correr su **precheck** antes de
