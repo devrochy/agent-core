@@ -229,7 +229,7 @@ async def test_segundo_codigo_reemplaza_al_anterior_y_el_mismo_es_ya_registrado(
         async with get_session() as session:
             auditorias = (
                 await session.execute(
-                    select(AuditLog).where(AuditLog.action == "referido_atribucion_registrada", AuditLog.conversation_id == vid)
+                    select(AuditLog).where(AuditLog.action == "referido_atribucion_registrada", AuditLog.conversation_id == vid).order_by(AuditLog.created_at)
                 )
             ).scalars().all()
     assert [a.output["motivo_descarte"] for a in auditorias] == [None, "reemplazada"]
