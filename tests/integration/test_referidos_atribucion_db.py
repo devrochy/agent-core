@@ -364,9 +364,6 @@ async def test_ref18_programa_apagado_cliente_con_negocio_y_no_vendedor_no_regis
 
     _, codigo = referidor
     cid = await _cliente_sin_chat(vendedor)
-    await programa.fijar_activo(vendedor, encender=False, motivo="prueba", por="test")
-    assert await _desde_alta(vendedor, cid, codigo) == "no_disponible"
-    await programa.fijar_activo(vendedor, encender=True, motivo="prueba", por="test")
 
     async with tenant_scope(vendedor):
         async with get_session() as session:
@@ -380,6 +377,11 @@ async def test_ref18_programa_apagado_cliente_con_negocio_y_no_vendedor_no_regis
     assert await _desde_alta(vendedor, cid, _codigo()) == "no_disponible"
     assert await _atribuciones(vendedor, cid) == []
     assert await _desde_alta(uuid.uuid4(), cid, codigo) == "no_disponible"  # no es vendedor
+    # Al final y sin volver a encender: el programa se despliega apagado y otros tests lo esperan así (como el del chat).
+    otro = await _cliente_sin_chat(vendedor)
+    await programa.fijar_activo(vendedor, encender=False, motivo="prueba", por="test")
+    assert await _desde_alta(vendedor, otro, codigo) == "no_disponible"
+    assert await _atribuciones(vendedor, otro) == []
 
 
 async def test_ref18_los_mismos_limites_que_el_chat(vendedor, referidor) -> None:
