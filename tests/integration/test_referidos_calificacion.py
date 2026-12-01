@@ -468,6 +468,32 @@ async def test_ref07_el_correo_o_las_huellas_del_referidor_en_el_alta_rechazan(v
     assert (fila2.estado, fila2.motivo_codigo) == ("rechazado", "misma_persona")
 
 
+async def test_ref18_el_antiabuso_rechaza_un_referido_de_la_landing_con_el_mismo_correo_o_telefono(vendedor) -> None:
+    """Nada cambia por entrar por el formulario: la calificación corre sobre las huellas del pedido de alta."""
+    from core.provisioning.antiabuso import huella
+    from core.provisioning.consumer import huella_del_correo
+
+    referidor, referido = await _negocio(), await _negocio()
+    correo = f"mismo.{uuid.uuid4().hex[:8]}@example.com"
+    await _owner(referidor, await _cuenta(correo))
+    _, payload = await _alta_automatica(
+        vendedor, referidor, referido, detalle={"correo": huella_del_correo(correo)}, formulario=True
+    )
+    await _pagar(referido)
+    await _alta_con_payload(referido, payload)
+    fila = await _fila(referidor, referido)
+    assert (fila.via, fila.estado, fila.motivo_codigo) == ("landing", "rechazado", "mismo_correo")
+
+    referidor2, referido2 = await _negocio(), await _negocio()
+    huella_tel = huella("tel", "3001234567")
+    await _alta_automatica(vendedor, referidor2, referidor2, huellas=[huella_tel, huella("doc", "900123")])
+    _, payload2 = await _alta_automatica(vendedor, referidor2, referido2, huellas=[huella("doc", "900123")], formulario=True)
+    await _pagar(referido2)
+    await _alta_con_payload(referido2, payload2)
+    fila2 = await _fila(referidor2, referido2)
+    assert (fila2.via, fila2.estado, fila2.motivo_codigo) == ("landing", "rechazado", "misma_persona")
+
+
 # ------------------------------------------------------------------ aislamiento
 async def test_ref07_el_referido_no_ve_la_fila_ni_se_toca_una_atribucion_bajo_otro_scope(vendedor) -> None:
     from core.db.models import Referral, ReferralAttribution
