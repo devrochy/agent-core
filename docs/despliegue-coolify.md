@@ -363,6 +363,8 @@ Entorno `production` (`mihlppg36bf846gpu7zfu2h3`):
 | App | agent-core | `ggzjdyc7zsemt6kzafx5rg7m` | `devrochy/agent-core` · `main` · `127.0.0.1:3003:8000` · health `/healthz` |
 | Beat | agent-core-beat | `hwh7s5gscnn1k3yqf88xceja` | Celery beat |
 | Worker | agent-core-worker | `wv6kycjeae0lmfj11dprkasq` | Celery worker |
+| Panel | panel-web | `5tunkm0hek7kjn7zzgggqc5b` | `devrochy/solvershub-panel` · `main` |
+| Landing | solvershub-landing | `fupeqdguanrrt61pncihbwzf` | `devrochy/solvershub-landing` · `main` |
 
 En Coolify la app, el worker y el beat de la heredada figuran como `agent-core-test`,
 `agent-core-test-worker` y `agent-core-test-beat` (por herencia): guiarse siempre por el UUID y la
@@ -376,7 +378,7 @@ etiqueta `coolify.environmentName`.
 - Roles: el runtime conecta como `app_runtime` **con la clave de desarrollo** que pone la
   migración 0003 (`alembic/versions/0003_multitenant_core.py:236`); las migraciones, como
   `agent_core_migrations`. El VPS no repite esto: ver [Variables por recurso](#variables-por-recurso).
-- No tiene panel nuevo ni landing.
+- El panel y la landing de producción corren en este mismo Coolify (entorno `production`) y también están en `PROD_RESOURCES`.
 
 ## Test (máquina de desarrollo)
 
