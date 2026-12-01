@@ -97,6 +97,9 @@ class FakeCap:
         return self.vista
 
 
+AGENTE_DE_COBRO = uuid.uuid4()
+
+
 @pytest.fixture
 def mundo(monkeypatch: pytest.MonkeyPatch):
     redis = FakeRedis()
@@ -110,6 +113,7 @@ def mundo(monkeypatch: pytest.MonkeyPatch):
         smtp=True,
         turnstile_secreto="ts",
         excedido=False,
+        agentes_de_cobro=[AGENTE_DE_COBRO],
     )
 
     async def resolver(slug: str, ip: str):
@@ -140,6 +144,10 @@ def mundo(monkeypatch: pytest.MonkeyPatch):
     async def pausado(_v):
         return estado.pausado
 
+    async def agentes_con_pack(_t, pack_id):
+        assert pack_id == "pack_subscriptions"
+        return list(estado.agentes_de_cobro)
+
     async def hit(bucket, **_k):
         return estado.excedido
 
@@ -156,6 +164,7 @@ def mundo(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(landing, "_documentos", documentos)
     monkeypatch.setattr(landing, "_cliente_web", cliente)
     monkeypatch.setattr(landing.interruptor, "pausado", pausado)
+    monkeypatch.setattr(landing.instalaciones_agente, "agentes_con_pack", agentes_con_pack)
     monkeypatch.setattr(landing.rate_limit, "hit", hit)
     monkeypatch.setattr(landing, "_verticales", lambda: [{"id": "salud", "nombre": "Salud"}])
     import core.gateway.system_email as sistema
@@ -333,6 +342,21 @@ async def test_confirmar_inscribe_con_origen_landing_y_la_evidencia(mundo) -> No
         and "confirmado_en" in ev
         and "aceptado_en" in ev
     )
+
+
+async def test_el_cargo_se_cobra_con_el_agente_que_atiende_las_inscripciones(mundo) -> None:
+    """Alta de test 2026-12-01: sin agente, el cargo salía sin cuenta Wompi y el webhook de la cuenta lo descartaba."""
+    await _solicitar(mundo)
+    assert (await _confirmar(mundo, _token(mundo))).status_code == 200
+    assert mundo.cap.llamadas[0]["terminos"]["agente_id"] == str(AGENTE_DE_COBRO)
+
+
+@pytest.mark.parametrize("agentes", [[], [AGENTE_DE_COBRO, uuid.uuid4()]])
+async def test_sin_un_unico_agente_no_se_adivina_y_el_alta_sigue(mundo, agentes: list[uuid.UUID]) -> None:
+    mundo.estado.agentes_de_cobro = agentes
+    await _solicitar(mundo)
+    r = await _confirmar(mundo, _token(mundo))
+    assert r.status_code == 200 and mundo.cap.llamadas[0]["terminos"]["agente_id"] is None
 
 
 async def test_el_token_sirve_una_sola_vez(mundo) -> None:

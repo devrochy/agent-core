@@ -34,6 +34,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from core.agents import instalaciones_agente
 from core.config import get_settings
 from core.db.models import Customer
 from core.db.session import get_session
@@ -406,6 +407,22 @@ async def _cliente_web(vendedor: uuid.UUID, datos: dict[str, str]) -> uuid.UUID:
     raise RuntimeError("no se pudo crear el cliente del alta")
 
 
+async def _agente_de_cobro(vendedor: uuid.UUID) -> uuid.UUID | None:
+    """El agente que atiende las inscripciones del vendedor (el único con Suscripciones instalada). El alta pública no
+    tiene agente en foco y, sin él, el cargo se crea sin cuenta Wompi: el webhook de la cuenta del agente lo descarta
+    (`wompi_webhook_cuenta_ajena`) y el pago aprobado nunca se aplica. Si hay cero o varios no se adivina: `None`."""
+    try:
+        async with tenant_scope(vendedor):
+            agentes = await instalaciones_agente.agentes_con_pack(vendedor, "pack_subscriptions")
+    except Exception:
+        log.warning("alta_landing_sin_agente_de_cobro", tenant_id=str(vendedor), exc_info=True)
+        return None
+    if len(agentes) != 1:
+        log.warning("alta_landing_agente_de_cobro_ambiguo", tenant_id=str(vendedor), candidatos=len(agentes))
+        return None
+    return agentes[0]
+
+
 async def _reponer(clave: str, crudo: str | bytes) -> None:
     """Devuelve la solicitud a Redis tras un fallo transitorio (NX: no pisa una reposición ni un token ya repuesto)."""
     try:
@@ -476,6 +493,7 @@ async def confirmar(
         await _reponer(clave, crudo)
         return _resp(503, "alta_apagada")
     datos = solicitud["datos"]
+    agente_de_cobro = await _agente_de_cobro(vendedor)
     try:
         customer_id = await _cliente_web(vendedor, datos)
         async with tenant_scope(vendedor):
@@ -491,6 +509,7 @@ async def confirmar(
                     "acepta_terminos": True,
                     "canal": "web",
                     "clave_cupo": solicitud["huella_correo"],
+                    "agente_id": str(agente_de_cobro) if agente_de_cobro else None,
                     "aceptacion_externa": {
                         **solicitud["evidencia"],
                         "version_legal": solicitud["version_legal"],

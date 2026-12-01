@@ -110,6 +110,32 @@ async def instaladas_en_agente(tenant_id: uuid.UUID, agent_id: uuid.UUID, *, sol
     return [f[0] for f in filas]
 
 
+async def agentes_con_pack(tenant_id: uuid.UUID, pack_id: str) -> list[uuid.UUID]:
+    """Agentes vivos del negocio con `pack_id` instalado y activo, del más antiguo al más nuevo. Para quien actúa sin
+    un agente en foco (el alta pública de la landing) y necesita el que atiende ese pack."""
+    _exigir_scope(tenant_id)
+    async with get_session() as session:
+        filas = (
+            await session.execute(
+                select(PackInstallationRecord.agent_id)
+                .join(AgentRecord, AgentRecord.id == PackInstallationRecord.agent_id)
+                .where(
+                    PackInstallationRecord.tenant_id == tenant_id,
+                    PackInstallationRecord.scope == SCOPE_AGENTE,
+                    PackInstallationRecord.pack_id == pack_id,
+                    PackInstallationRecord.status == ACTIVA,
+                    PackInstallationRecord.deleted_at.is_(None),
+                    AgentRecord.tenant_id == tenant_id,
+                    AgentRecord.deleted_at.is_(None),
+                    AgentRecord.status == "active",
+                )
+                .order_by(PackInstallationRecord.installed_at, PackInstallationRecord.id)
+                .limit(MAX_POR_AGENTE)
+            )
+        ).all()
+    return [f[0] for f in filas if f[0] is not None]
+
+
 # Estados de una instalación que cuentan como «la tiene» (ADR-0206 §5): `pending_config` (Pagos sin cuenta) sí; una
 # instalación `disabled` o con `error`, no.
 _ESTADOS_INSTALADA = ("active", "pending_config")
@@ -263,6 +289,7 @@ __all__ = [
     "MAX_POR_AGENTE",
     "SCOPE_AGENTE",
     "AgenteNoEncontrado",
+    "agentes_con_pack",
     "backfill_habilidades_por_agente",
     "config_del_agente",
     "desinstalar_de_agente",
