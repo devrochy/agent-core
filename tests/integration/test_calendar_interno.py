@@ -698,9 +698,10 @@ async def test_block_patch_api(app_client) -> None:
     tid = await _tenant_calendario()
     headers = await api_headers(app_client, tid)
     tz = ZoneInfo("America/Bogota")
-    fecha = (
-        datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=5)
-    ).strftime("%Y-%m-%d")
+    dia = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=5)
+    while dia.weekday() >= 5:  # día hábil: un domingo da `outside_hours`
+        dia += timedelta(days=1)
+    fecha = dia.strftime("%Y-%m-%d")
 
     r = await app_client.post("/api/v1/pack/calendar/blocks", headers=headers, json={
         "start_at": f"{fecha}T12:00:00-05:00", "end_at": f"{fecha}T13:00:00-05:00", "reason": "Almuerzo",
@@ -1283,7 +1284,11 @@ async def test_tipos_con_color_y_codigo_api(app_client) -> None:
 
     # La cita del tipo lleva su color y código en /events, y la leyenda trae los tipos.
     tz = ZoneInfo("America/Bogota")
+    # Día hábil: con un día fijo hacia adelante, algunos días de la semana caían en domingo y la cita daba
+    # `outside_hours` (falló en CI el 2026-12-02, igual que el 2026-10-08).
     dia = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=4)
+    while dia.weekday() >= 5:
+        dia += timedelta(days=1)
     fecha, fin = dia.strftime("%Y-%m-%d"), (dia + timedelta(days=1)).strftime("%Y-%m-%d")
     r = await app_client.post(f"{base}/appointments", headers=headers, json={
         "title": "Valoración Ana",
@@ -1319,7 +1324,11 @@ async def test_bloqueo_se_mueve_desde_el_calendario(app_client) -> None:
     headers = await api_headers(app_client, tid)
     base = "/api/v1/pack/calendar"
     tz = ZoneInfo("America/Bogota")
+    # Día hábil: con un día fijo hacia adelante, algunos días de la semana caían en domingo y la cita daba
+    # `outside_hours` (falló en CI el 2026-12-02, igual que el 2026-10-08).
     dia = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=6)
+    while dia.weekday() >= 5:
+        dia += timedelta(days=1)
     fecha, fin = dia.strftime("%Y-%m-%d"), (dia + timedelta(days=1)).strftime("%Y-%m-%d")
 
     r = await app_client.post(f"{base}/blocks", headers=headers, json={
