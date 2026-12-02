@@ -107,6 +107,7 @@ async def test_los_guardrails_apagables_dependen_de_los_packs_del_negocio(app_cl
     con_pack = await apagables(con_comercio)
     del_pack = {g.name for g in mcp_host.get_guardrails() if g.plugin_id == "pack_commerce"}
 
-    assert set(TOGGLES) <= solo_core
-    assert solo_core.isdisjoint(del_pack - set(TOGGLES))
+    # El verificador ya no es del negocio (HU-CFG-14): solo se ofrecen los guardrails de los packs.
+    assert solo_core.isdisjoint(set(TOGGLES))
+    assert solo_core.isdisjoint(del_pack)
     assert con_pack == solo_core | del_pack

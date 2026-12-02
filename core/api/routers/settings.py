@@ -20,7 +20,7 @@ from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from core.admin.envios_segmento import PALABRAS_DE_BAJA_POR_DEFECTO, limpiar_palabras_de_baja
@@ -62,7 +62,7 @@ from core.llm.difficulty_router import (
 )
 from core.llm.prompt_builder import DEFAULT_TIMEZONE
 from core.mcp.host import mcp_host
-from core.orchestrator.verificador import TOGGLES, normalizar_desactivados
+from core.orchestrator.verificador import normalizar_desactivados
 from core.shared.logger import get_logger
 from core.waweb.policy import MODE_ALLOW_OUTBOUND, RISK_ACK_VERSION, policy_from_behavior
 
@@ -312,10 +312,10 @@ async def _load_app_settings(tenant_id) -> AppSettings | None:
 
 
 def _available_guardrails(enabled: set[str]) -> list[str]:
-    """Guardrails de los packs del negocio (`packs_del_negocio`, ADR-0206 §5) más los interruptores del
-    verificador del core (ADR-0119): sin ellos, guardar la configuración borraría lo que el negocio había
-    apagado."""
-    return sorted({g.name for g in mcp_host.get_guardrails() if g.plugin_id in enabled} | set(TOGGLES))
+    """Guardrails de los packs del negocio (`packs_del_negocio`, ADR-0206 §5). Los interruptores del verificador
+    del core (ADR-0119) ya no son del negocio (HU-CFG-14): se aplican siempre, así que guardar la configuración
+    también los quita de `disabled_guardrails`."""
+    return sorted({g.name for g in mcp_host.get_guardrails() if g.plugin_id in enabled})
 
 
 _TURNSTILE_SITE_KEY = re.compile(r"^0x[0-9A-Za-z_-]{10,80}$")
@@ -407,7 +407,7 @@ def _identity_out(app_settings: AppSettings | None, available: list[str]) -> Ide
         timezone=(app_settings.timezone if app_settings and app_settings.timezone else DEFAULT_TIMEZONE),
         guardrail_max_retries=leer_entero(behavior, "guardrail_max_retries", 1),
         guardrail_fail_action="neutral" if behavior.get("guardrail_fail_action") == "neutral" else "escalate",
-        disabled_guardrails=normalizar_desactivados(behavior.get("disabled_guardrails", [])),
+        disabled_guardrails=sorted(set(available) & set(normalizar_desactivados(behavior.get("disabled_guardrails", [])))),
         available_guardrails=available,
         difficulty_long_message_threshold=leer_entero(
             behavior, "difficulty_long_message_threshold", LONG_MESSAGE_THRESHOLD
@@ -498,10 +498,13 @@ async def save_identity(
     async with get_session() as session:
         app_settings = (
             await session.execute(
-                select(AppSettings).where(
+                select(AppSettings)
+                .where(
                     AppSettings.tenant_id == principal.tenant_id,
                     AppSettings.deleted_at.is_(None),
                 )
+                # Bloqueo de la fila: un `PUT /guardrails` a la vez no se pierde bajo este guardado completo.
+                .with_for_update()
             )
         ).scalar_one_or_none()
         if app_settings is None:
@@ -965,6 +968,109 @@ async def save_bot_paused(
                 )
             )
     return BotPausedState(paused=payload.paused)
+
+
+# ------------------------------------------------------------------ validaciones por módulo (HU-CFG-14)
+class ValidacionItem(BaseModel):
+    name: str
+    plugin_id: str
+    etiqueta: str
+    explicacion: str
+    disabled: bool
+
+
+class ValidacionesState(BaseModel):
+    guardrails: list[ValidacionItem]
+
+
+class ValidacionesUpdate(BaseModel):
+    """Las validaciones apagadas de UN módulo: las de los demás módulos no se tocan."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plugin_id: str = Field(min_length=1, max_length=100)
+    disabled: list[str] = Field(default_factory=list, max_length=50)
+
+
+def _estado_validaciones(enabled: set[str], behavior: dict[str, Any]) -> ValidacionesState:
+    apagadas = set(normalizar_desactivados(behavior.get("disabled_guardrails", [])))
+    return ValidacionesState(
+        guardrails=[
+            ValidacionItem(
+                name=g.name,
+                plugin_id=g.plugin_id,
+                etiqueta=g.etiqueta or g.name,
+                explicacion=g.explicacion or "",
+                disabled=g.name in apagadas,
+            )
+            for g in sorted(mcp_host.get_guardrails(), key=lambda g: (g.plugin_id, g.name))
+            if g.plugin_id in enabled
+        ]
+    )
+
+
+@router.get("/guardrails", response_model=ValidacionesState)
+async def get_validaciones(
+    principal: Annotated[Principal, Depends(require("settings"))],
+) -> ValidacionesState:
+    """Las validaciones de los módulos del negocio, con su nombre, su explicación y si están apagadas."""
+    _exigir_negocio(principal)
+    app_settings = await _load_app_settings(principal.tenant_id)
+    behavior = dict((app_settings.behavior_config if app_settings else {}) or {})
+    return _estado_validaciones(await packs_del_negocio(con_core=False), behavior)
+
+
+@router.put("/guardrails", response_model=ValidacionesState)
+async def save_validaciones(
+    payload: ValidacionesUpdate,
+    principal: Annotated[Principal, Depends(require("settings", write=True))],
+) -> ValidacionesState:
+    """Apaga o enciende las validaciones de un módulo.
+
+    Fija las apagadas de `plugin_id` (repetirlo no cambia nada) y solo escribe `disabled_guardrails`: a diferencia
+    de `PUT .../identity`, no reenvía la identidad completa ni toca las de otros módulos. Los interruptores del
+    verificador del core no se pueden apagar.
+    """
+    _exigir_negocio(principal)
+    # Sin `core`: lo del núcleo no lo apaga el negocio.
+    enabled = await packs_del_negocio(con_core=False)
+    if payload.plugin_id not in enabled:
+        raise ApiError(
+            422, "validation_error", "Ese módulo no está activo en este negocio.", fields={"plugin_id": "No activo."}
+        )
+    del_modulo = {g.name for g in mcp_host.get_guardrails() if g.plugin_id == payload.plugin_id}
+    ajenas = sorted(set(payload.disabled) - del_modulo)
+    if ajenas:
+        raise ApiError(
+            422, "validation_error", "Hay validaciones que no son de este módulo.", fields={"disabled": ", ".join(ajenas)}
+        )
+    async with get_session() as session:
+        # Bloqueo de la fila: dos módulos guardando a la vez no se pisan.
+        app_settings = (
+            await session.execute(
+                select(AppSettings)
+                .where(AppSettings.tenant_id == principal.tenant_id, AppSettings.deleted_at.is_(None))
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if app_settings is None:
+            app_settings = AppSettings(tenant_id=principal.tenant_id)
+            session.add(app_settings)
+        behavior = dict(app_settings.behavior_config or {})
+        antes = set(normalizar_desactivados(behavior.get("disabled_guardrails", [])))
+        despues = (antes - del_modulo) | set(payload.disabled)
+        if despues != antes:
+            behavior["disabled_guardrails"] = sorted(despues)
+            app_settings.behavior_config = behavior
+            session.add(
+                AuditLog(
+                    tenant_id=principal.tenant_id,
+                    actor=f"admin:{principal.admin.email}",
+                    action="settings.guardrails",
+                    input={"plugin_id": payload.plugin_id, "disabled": sorted(payload.disabled)},
+                )
+            )
+    return _estado_validaciones(enabled, behavior)
 
 
 @router.put("/brain", response_model=BrainSettings)
