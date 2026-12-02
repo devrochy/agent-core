@@ -162,6 +162,9 @@ CATALOGO: dict[str, CronMeta] = dict(
         _m("core.billing_renovacion", "Facturación de la plataforma", "Renovación del plan",
            "Cobra el período siguiente de cada negocio y avisa por su canal preferido.", "0 13 * * *",
            sensitive=True),
+        _m("core.billing_comprobacion", "Facturación de la plataforma", "Comprobación de cobros pendientes",
+           "Le pregunta a la pasarela por los links de pago pendientes: aplica lo aprobado y anula los caducados.",
+           "*/15 * * * *", sensitive=True),
         _m("core.billing_conciliacion", "Facturación de la plataforma", "Conciliación de cobros",
            "Compara los dos canales de cobro y alerta cada diferencia.", "30 5 * * *"),
         # ---- Suscripciones (pack)

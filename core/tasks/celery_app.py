@@ -441,6 +441,18 @@ def _billing_renovacion() -> Any:
     return renovar_suscripciones()
 
 
+# Comprobación activa de los cobros pendientes (enlaces vigentes): aplica lo que Wompi ya aprobó aunque el
+# evento no haya llegado y anula los enlaces caducados.
+_BILLING_COMPROBACION_TASK = "core.billing_comprobacion"
+
+
+@core_cron(_BILLING_COMPROBACION_TASK, crontab(minute="*/15"))
+def _billing_comprobacion() -> Any:
+    from core.billing.comprobacion import comprobar_todos
+
+    return comprobar_todos()
+
+
 # Conciliación diaria de los dos canales del cobro de la plataforma (HU-SH-04): compara el
 # asistente con el negocio y alerta cada diferencia con su detalle.
 _BILLING_CONCILIACION_TASK = "core.billing_conciliacion"
