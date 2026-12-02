@@ -1,4 +1,0 @@
-## Añadido
-- HU-REF-18: el formulario de alta de la landing acepta un `codigo_referido` opcional. Al solicitar solo se guarda su forma (nunca da 422 ni dice si existe); al confirmar el correo se registra la atribución (`origen = 'formulario'`, sin conversación) con los mismos límites, resolución y reemplazo que el chat, antes de inscribir. La respuesta de `confirmar` lleva `referido: registrado | no_aplicado` solo en el 200, y un fallo de referidos nunca frena la compra.
-- Migración 0167 (aditiva): `referral_attributions.conversation_id` admite `NULL`, columna `origen` (`chat` | `formulario`) con CHECK, y `referrals.via` admite `landing`. La bajada se niega si hay datos del formulario.
-- `core.referrals.atribucion.registrar_desde_alta`; `_decidir` recibe la evidencia como tipo cerrado (chat o correo verificado) y la tool sigue exigiendo conversación.
