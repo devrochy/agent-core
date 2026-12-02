@@ -34,7 +34,7 @@ y la huella del correo. Lo auditado está en `audit_log`, con actor `provisionin
 | El pedido no trae un correo válido del dueño | Confirmar el correo con el cliente, corregir `datos_alta.email` del pedido y **reintentar** |
 | El pedido todavía no es visible o no está pagado (3 intentos) | Revisar el pago del pedido; si se pagó, **reintentar** |
 | Plan de la plataforma desconocido | Corregir el atributo `precio_de_plan` de la variante y **reintentar** |
-| El vendedor no tiene una habilidad de pedidos | Habilitar `pack_commerce` en el vendedor y **reintentar** |
+| El vendedor no tiene una habilidad de pedidos que dé los datos del alta | Con la app corriendo, es que ningún agente activo del vendedor tiene instalada una habilidad que dé los datos del pedido (Suscripciones, para las altas de la landing): instalarla y **reintentar**. Si lo viste justo después de aprobar o reintentar **desde un script o un Python suelto**, no es un problema del vendedor: ver § 3.c |
 | Ya hubo un alta para este cliente o este correo (un Free más) | Es el antiabuso: **descartar**. Si es legítimo, que compre un plan pago o crear el negocio a mano desde Plataforma |
 | No se puede invitar a ese correo (master, permisos globales o cuenta desactivada) | **Descartar** y pedirle al cliente otro correo (un pedido nuevo) |
 | El cliente del pedido no coincide con el de la suscripción | Posible manipulación: revisar la conversación y **descartar** |
@@ -86,6 +86,24 @@ aprobó y por qué estaba en revisión.
   `provisioning.alta_aprobada` del outbox, con sus reintentos). Desde la CLI, además corre en el acto.
 - La aprobación es de un solo uso: si el alta vuelve a revisión por otro motivo, hay que aprobarla de
   nuevo. Reintentar la borra y vuelve a aplicar todos los controles: sirve después de corregir un dato.
+
+## 3.c Aprobar o reintentar fuera de la app: cargar las habilidades primero
+
+Los datos del alta (y por tanto el reintento y la aprobación con proceso inmediato) vienen de la **fuente de
+datos que registra cada habilidad al arrancar** (por ejemplo, Suscripciones para las altas de la landing).
+Los comandos `agent-core tenant aprobar-alta` y `reintentar-alta` la cargan (`ensure_process_activation`).
+Un script que llame a `aprobar_y_procesar` o `reintentar_alta` directamente **no**, y el alta vuelve a
+revisión con «el vendedor no tiene una habilidad de pedidos…», aunque el vendedor sí la tenga.
+
+- **Qué hacer siempre:** usar los comandos de § 3, § 3.b y § 4, o el panel. Si hay que escribir un script,
+  empezar con `await plugin_manager.ensure_process_activation()` (con `plugin_manager.scan()` solo no basta: no
+  registra las fuentes).
+- **Si ya pasó:** ese intento fallido deja el alta en revisión **por un dato** (ya no por riesgo), y `aprobar`
+  responde «está en revisión por un dato…». Correr `agent-core tenant reintentar-alta` (vuelve a aplicar los
+  controles de riesgo y la deja otra vez en revisión por riesgo) y después `agent-core tenant aprobar-alta`.
+  Pasó en test con SUB-0017 (2026-12-01).
+- **Un alta aprobada sin proceso inmediato** (desde el panel) la corre el worker, que sí tiene las
+  habilidades cargadas.
 
 ## 4. Descartar
 
@@ -200,3 +218,22 @@ que el diálogo muestra al terminar:
   entre reenvíos (ADR-0175, «Consecuencias»). No lo reenvíes en ráfaga.
 - **Auditoría y logs:** acción `tenant.owner_access` en `audit_log` del negocio y eventos
   `tenant_owner_access_*` con el correo enmascarado; ninguno lleva el enlace ni el token.
+
+## 11. Altas de la landing: pruebas repetidas y referido
+
+Las altas directas desde la landing (HU-UX-06, `origen = landing`) entran por el mismo control de riesgo:
+varias pruebas de la misma persona (mismo teléfono o cliente) en 24 h suman «N pedidos de alta de la misma
+persona» y las siguientes quedan en revisión aunque el pago se haya aprobado. Es lo esperado, no un fallo.
+
+- **Probando:** usar un correo y un WhatsApp distintos en cada intento, o **aprobar** las repetidas desde
+  Plataforma → Alta automática. Las pruebas que no se van a usar: **descartar** el alta y, como el pago ya se
+  aprobó, **cancelar la suscripción** (descartar el alta no la cancela ni reembolsa; si se deja activa, cobra en
+  el próximo ciclo). Desde Suscripciones del vendedor o `SubscriptionCapabilityImpl.cancel` con el
+  `plugin_manager` activado (§ 3.c).
+- **Referido (HU-REF-18):** si el formulario traía un código válido, la atribución (`origen = formulario`)
+  queda registrada **al confirmar el correo**, aunque el alta pase a revisión. El referido nace
+  (`via = landing`, `en_espera`) cuando el negocio se crea, es decir, **al aprobar** el alta. Descartar el alta
+  deja la atribución `vigente` hasta que vence (`vigencia_atribucion_dias`) o un código nuevo la reemplace;
+  no genera crédito.
+- **Con tu propio código no hay referido:** el código del propio vendedor (SolversHub) o uno inventado da
+  `invalido` al confirmar y el alta sigue igual, sin mensaje de «código aplicado».
