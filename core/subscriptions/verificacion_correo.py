@@ -63,6 +63,10 @@ class Resultado:
     )  # dato personal: que un log del objeto no lo muestre
 
     def como_dict(self) -> dict[str, Any]:
+        # `correo_verificado` llena el dato homónimo del procedimiento (`setBy: action:sub_verificar_correo`); solo se
+        # manda en positivo, para que un intento fallido no pise un dato ya fijado.
+        if self.estado == VERIFICADO:
+            return {"status": self.estado, "correo_verificado": True}
         return {"status": self.estado}
 
 

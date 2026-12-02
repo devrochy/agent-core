@@ -1,7 +1,7 @@
 {
   "contract": "procedure/1",
   "id": "pack_subscriptions.contratar_plan",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "title": "Contratar un plan",
   "triggers": {
     "description": "El cliente quiere comprar o contratar un plan del negocio. No es para pagar el período de una suscripción que ya tiene (eso es sub_link_pago) ni para cambiarse de plan (es «Cambiar de plan»).",
@@ -56,6 +56,10 @@
       "type": "boolean",
       "setBy": "action:sub_cotizar_inscripcion"
     },
+    "pide_verificar_correo": {
+      "type": "boolean",
+      "setBy": "action:sub_cotizar_inscripcion"
+    },
     "negocio": {
       "type": "string",
       "requiredWhen": {
@@ -107,6 +111,14 @@
       },
       "dataClass": "pii",
       "format": "phone"
+    },
+    "correo_verificado": {
+      "type": "boolean",
+      "requiredWhen": {
+        "slot": "pide_verificar_correo",
+        "equals": true
+      },
+      "setBy": "action:sub_verificar_correo"
     },
     "payment_method": {
       "enum": [
@@ -186,6 +198,19 @@
       }
     },
     {
+      "id": "verificar_correo",
+      "goal": "Solo si el negocio exige verificar el correo (pide_verificar_correo): manda el código con sub_verificar_correo (accion enviar, con el correo que dio el cliente) y dile que revise su bandeja, incluido el spam. Cuando escriba los 6 dígitos, compruébalos con accion confirmar. Si el código es incorrecto o venció, díselo y deja que lo reintente o pida otro; si la tool dice que ya no hay intentos, que se acabó el cupo o que no está disponible, díselo con tus palabras y ofrécele pasar con una persona del equipo. Nunca repitas ni adivines el código, y no digas que el correo quedó verificado sin que la tool lo haya confirmado.",
+      "actions": [
+        "sub_verificar_correo",
+        "sub_listar_planes"
+      ],
+      "exitWhen": {
+        "slots": [
+          "correo_verificado"
+        ]
+      }
+    },
+    {
       "id": "confirmar",
       "goal": "Mostrar el resumen único del servidor (plan, descuento, total del primer cargo, datos del cliente y, si el negocio los exige, los documentos que acepta) y pedir la confirmación explícita del cliente.",
       "actions": [
@@ -199,11 +224,12 @@
     },
     {
       "id": "pagar",
-      "goal": "Inscribir al cliente y, si paga en línea, enviar el link de pago. Al terminar dile el número de su suscripción y su estado; no ofrezcas enviarle una confirmación por correo: lo que le llegue por correo lo envía el sistema.",
+      "goal": "Inscribir al cliente y, si paga en línea, enviar el link de pago. Al terminar dile el número de su suscripción y su estado; no ofrezcas enviarle una confirmación por correo: lo que le llegue por correo lo envía el sistema. Si sub_inscribir responde correo_sin_verificar (el cliente cambió de correo), verifícalo de nuevo con sub_verificar_correo y repite la inscripción.",
       "risk": "high",
       "actions": [
         "sub_inscribir",
-        "sub_link_pago"
+        "sub_link_pago",
+        "sub_verificar_correo"
       ],
       "exitWhen": {
         "slots": [
