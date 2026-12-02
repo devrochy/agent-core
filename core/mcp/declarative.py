@@ -45,7 +45,56 @@ log = get_logger(__name__)
 PLUGIN_ID = "declarative"
 _NAME_RE = re.compile(r"^[a-zA-Z0-9_]{1,60}$")
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z0-9_]+)\}")
+# `{ctx.<clave>}`: valor de la identidad verificada del cliente (la pone el core, nunca el LLM).
+_CTX_RE = re.compile(r"\{ctx\.([a-z_]+)\}")
+_TODO_RE = re.compile(r"\{(ctx\.[a-z_]+|[a-zA-Z0-9_]+)\}")
+CTX_CLAVES = frozenset({"customer_id", "customer_phone", "customer_external_id", "conversation_id"})
 _SECRET_NAME_RE = re.compile(r"^[a-z0-9_]{1,60}$")
+
+
+# Canales cuyo teléfono/identificador verifica el propio proveedor (mismo criterio que
+# `pack_cobranza.enlazar.CANALES_VERIFICADOS`; el core no importa de los packs). En `web` (y `test`) el
+# `contact_phone` y el `external_id` los declara el visitante: no prueban quién es.
+CANALES_CON_IDENTIDAD_VERIFICADA = frozenset({"whatsapp", "telegram"})
+
+
+def identidad_del_cliente(customer: Any, conversation_id: Any) -> dict[str, str]:
+    """Identidad para los `{ctx.*}`: sale de la fila del cliente que el canal resolvió.
+
+    `customer_id` y `conversation_id` son ids internos y siempre van. `customer_phone` y
+    `customer_external_id` solo se emiten en los canales con identidad verificada por el proveedor: en
+    WhatsApp el número sale del `external_id` (`whatsapp:+57…`) antes que de `contact_phone`; en Telegram, de
+    `contact_phone`. En cualquier otro canal no existen, y la tool que los pida no se ejecuta."""
+    canal = str(getattr(customer, "channel", "") or "")
+    ext = str(getattr(customer, "external_id", "") or "")
+    verificada = canal in CANALES_CON_IDENTIDAD_VERIFICADA
+    telefono = ""
+    if verificada:
+        if canal == "whatsapp" and ext.startswith("whatsapp:"):
+            telefono = ext.split(":", 1)[1]
+        telefono = telefono or str(getattr(customer, "contact_phone", "") or "")
+    valores = {
+        "customer_id": str(getattr(customer, "id", "") or ""),
+        "customer_phone": telefono,
+        "customer_external_id": ext if verificada else "",
+        "conversation_id": str(conversation_id or ""),
+    }
+    return {k: v for k, v in valores.items() if v}
+
+
+def _textos(valor: Any) -> list[str]:
+    """Todos los textos de una plantilla (url o cuerpo, a cualquier profundidad)."""
+    if isinstance(valor, str):
+        return [valor]
+    if isinstance(valor, dict):
+        return [t for v in valor.values() for t in _textos(v)]
+    if isinstance(valor, list):
+        return [t for v in valor for t in _textos(v)]
+    return []
+
+
+def _ctx_en(definicion: dict[str, Any]) -> set[str]:
+    return {c for t in _textos([definicion.get("url"), definicion.get("body")]) for c in _CTX_RE.findall(t)}
 
 
 def secret_ref(value: Any) -> str | None:
@@ -97,6 +146,8 @@ def validate_declarative_tools(raw: Any) -> list[dict[str, Any]]:
             continue
         if method not in ("GET", "POST"):
             continue
+        if not _ctx_en({"url": url, "body": item.get("body")}) <= CTX_CLAVES:
+            continue  # `{ctx.algo}` que el core no conoce: no se guarda (fail-safe)
         entry: dict[str, Any] = {
             "name": name,
             "description": str(item.get("description") or name)[:400],
@@ -122,14 +173,73 @@ def validate_declarative_tools(raw: Any) -> list[dict[str, Any]]:
     return tools
 
 
-def _interpolate(template: str, arguments: dict[str, Any]) -> str:
-    """Sustituye `{arg}` con el valor escapado (URL-safe). Sin arg → vacío."""
+def _interpolate(template: str, arguments: dict[str, Any], identidad: Any = None) -> str:
+    """Sustituye `{arg}` con el valor escapado (URL-safe). Sin arg → vacío.
+
+    `{ctx.<clave>}` sale SOLO de `identidad` (la del core); nunca de `arguments`, así que el LLM no
+    puede suplantar al cliente aunque invente un argumento con ese nombre."""
+    identidad = identidad or {}
 
     def repl(match: re.Match[str]) -> str:
-        value = arguments.get(match.group(1), "")
-        return quote(str(value), safe="")
+        nombre = match.group(1)
+        if nombre.startswith("ctx."):
+            return quote(str(identidad.get(nombre[4:], "")), safe="")
+        return quote(str(arguments.get(nombre, "")), safe="")
 
-    return _PLACEHOLDER_RE.sub(repl, template)
+    return _TODO_RE.sub(repl, template)
+
+
+_MAX_ERRORES_DE_ARGUMENTOS = 5
+_MAX_LARGO_DE_TEXTO = 2000
+_CAMPO_DESCONOCIDO = "Campo desconocido."
+
+
+def _texto_demasiado_largo(valor: Any, _prof: int = 0) -> bool:
+    """Algún texto (a cualquier profundidad) pasa de `_MAX_LARGO_DE_TEXTO`: se rechaza ANTES de evaluar los
+    `pattern` del negocio, que se ejecutan síncronos sobre texto armado con lo que escribió el cliente."""
+    if isinstance(valor, str):
+        return len(valor) > _MAX_LARGO_DE_TEXTO
+    if _prof > 8:
+        return False
+    if isinstance(valor, dict):
+        return any(_texto_demasiado_largo(v, _prof + 1) for v in valor.values())
+    if isinstance(valor, list):
+        return any(_texto_demasiado_largo(v, _prof + 1) for v in valor)
+    return False
+
+
+def _errores_de_argumentos(arguments: Any, parameters: Any) -> list[str]:
+    """Incumplimientos de `arguments` frente al `parameters` de la tool, como `ruta: mensaje`.
+
+    El LLM arma los argumentos con lo que escribió el cliente: el esquema que se le muestra no
+    protege nada si nadie lo hace cumplir. Se reusa el validador mínimo de las opciones (puro, sin
+    `jsonschema`). Nunca se repite el VALOR recibido ni el NOMBRE de un campo no declarado: pueden traer
+    datos del cliente o texto malicioso que volvería al modelo."""
+    from core.kernel.opciones import esquema
+
+    if _texto_demasiado_largo(arguments):
+        return [f"argumentos: algún texto pasa de {_MAX_LARGO_DE_TEXTO} caracteres."]
+    schema = parameters if isinstance(parameters, dict) else {}
+    hallazgos = esquema.errores(arguments, {**schema, "type": "object"}, "")
+    desconocidos = sum(1 for _, mensaje in hallazgos if mensaje == _CAMPO_DESCONOCIDO)
+    visibles = [f"{ruta or 'argumentos'}: {mensaje}" for ruta, mensaje in hallazgos if mensaje != _CAMPO_DESCONOCIDO]
+    if desconocidos:
+        visibles.append(f"hay {desconocidos} campo(s) no declarado(s).")
+    return visibles[:_MAX_ERRORES_DE_ARGUMENTOS]
+
+
+def _error_en_la_ruta(template: str, arguments: dict[str, Any]) -> str | None:
+    """Nombre del argumento que no puede ir en la RUTA de la URL, o None si todos sirven.
+
+    Un `{arg}` de la ruta (lo anterior al `?`) debe llegar con valor: vacío convertiría
+    `/orders/{id}` en `/orders/` (el listado), y `.`/`..` no se codifican, así que viajarían como
+    segmento de navegación. Los de la query y del cuerpo siguen siendo opcionales."""
+    for nombre in _PLACEHOLDER_RE.findall(template.split("?", 1)[0]):
+        valor = arguments.get(nombre)
+        texto = "" if valor is None else str(valor).strip()
+        if not texto or set(texto) == {"."}:
+            return nombre
+    return None
 
 
 def build_tool(definition: dict[str, Any]) -> MCPTool:
@@ -137,7 +247,22 @@ def build_tool(definition: dict[str, Any]) -> MCPTool:
     allowed = definition["allowed_domains"]
 
     async def _handler(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
-        url = _interpolate(definition["url"], arguments)
+        identidad = context.identidad_cliente or {}
+        sin_identidad = sorted(_ctx_en(definition) - identidad.keys())
+        if sin_identidad:
+            # Sin la identidad verificada no se consulta «a ciegas»: un valor vacío traería datos ajenos.
+            log.warning("declarative_sin_identidad", tool=definition["name"], claves=sin_identidad)
+            return {"error": f"No se pudo identificar al cliente para '{definition['name']}'."}
+        incumplidos = _errores_de_argumentos(arguments, definition.get("parameters"))
+        if incumplidos:
+            # Sin llamar a nadie: el modelo ve qué corregir (sin el valor recibido) y reintenta o pregunta.
+            log.warning("declarative_argumentos_invalidos", tool=definition["name"], n=len(incumplidos))
+            return {"error": f"Argumentos inválidos para '{definition['name']}': " + " ".join(incumplidos)}
+        invalido = _error_en_la_ruta(definition["url"], arguments)
+        if invalido is not None:
+            # Sin llamar a nadie: el modelo recibe qué le falta y puede pedírselo al cliente.
+            return {"error": f"Falta un valor válido para '{invalido}' en '{definition['name']}'."}
+        url = _interpolate(definition["url"], arguments, identidad)
         crudos = definition.get("headers") or {}
         partes = urlsplit(url)
         if partes.scheme != "https" and any(secret_ref(v) is not None for v in crudos.values()):
@@ -151,7 +276,7 @@ def build_tool(definition: dict[str, Any]) -> MCPTool:
             log.warning("declarative_secret_missing", tool=definition["name"], secretos=faltan)
             return {"error": f"La herramienta '{definition['name']}' no tiene configuradas sus credenciales."}
         http = context.http or ScopedHttp(allowed)
-        body = {k: _raw_or_interpolated(v, arguments) for k, v in (definition.get("body") or {}).items()}
+        body = {k: _raw_or_interpolated(v, arguments, identidad) for k, v in (definition.get("body") or {}).items()}
         result = await http.request(
             definition["method"],
             url,
@@ -204,13 +329,13 @@ async def _resolve_headers(headers: dict[str, Any], host: str) -> tuple[dict[str
     return literales | {k: valores[n] for k, n in refs.items() if n in valores}, faltan
 
 
-def _raw_or_interpolated(value: Any, arguments: dict[str, Any]) -> Any:
+def _raw_or_interpolated(value: Any, arguments: dict[str, Any], identidad: Any = None) -> Any:
     if isinstance(value, str):
-        return _interpolate(value, arguments)
+        return _interpolate(value, arguments, identidad)
     if isinstance(value, dict):
-        return {k: _raw_or_interpolated(v, arguments) for k, v in value.items()}
+        return {k: _raw_or_interpolated(v, arguments, identidad) for k, v in value.items()}
     if isinstance(value, list):
-        return [_raw_or_interpolated(v, arguments) for v in value]
+        return [_raw_or_interpolated(v, arguments, identidad) for v in value]
     return value
 
 
