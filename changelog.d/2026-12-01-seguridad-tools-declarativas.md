@@ -16,3 +16,7 @@
   el campo y no repite el valor recibido. Una tool sin `parameters` no cambia.
 - Efecto visible: un negocio con `parameters` mal declarado (p. ej. un entero que el modelo manda como
   texto) empieza a rechazar esas llamadas. Revisar los esquemas de los negocios antes de desplegar.
+- Los `pattern` del esquema que pueden congelar el worker (repeticiones anidadas como `^(a+)+$`,
+  alternativas dentro de un bucle, referencias hacia atrás, demasiadas repeticiones sin límite) no se
+  guardan (`patron_inseguro`, en el editor del agente y al guardar la versión). Si una versión ya guardada
+  trae uno, la tool falla cerrado. Con `pattern` en el esquema, los textos se topan en 256 caracteres.

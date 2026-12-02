@@ -98,8 +98,12 @@ def preparar_declarativas(
         raise ErroresDeContrato(issues)
     spec = AgentSpecV3.model_validate(candidato)
 
+    from core.mcp.declarative import MENSAJE_PATRON_INSEGURO, patrones_inseguros
+
     usados: dict[str, set[str]] = {}
     for i, tool in enumerate(spec.declarativeTools):
+        for patron in patrones_inseguros(tool.parameters):
+            issues.append(Issue("patron_inseguro", f"declarativeTools[{i}].parameters", MENSAJE_PATRON_INSEGURO.format(patron)))
         for nombre in sorted(referencias_de_tool(tool)):
             usados.setdefault(nombre, set()).update(tool.allowedDomains)
             if nombre in secretos:

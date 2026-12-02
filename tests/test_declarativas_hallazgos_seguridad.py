@@ -8,6 +8,9 @@ B. Un `{arg}` de la ruta ausente se interpolaba como cadena vacía, así que `/o
 A. Nada ataba los argumentos a quién escribe: la API del negocio recibía el `order_id` que eligiera el
    LLM con la credencial del negocio. Ahora `{ctx.customer_phone}` (y otras claves) salen de la
    identidad verificada que fija el core y nunca de los argumentos.
+E. Un `pattern` del negocio se evaluaba con `re.search` (síncrono, sin timeout, compartido por todos los
+   negocios): `^(a+)+$` con un texto corto congelaba el worker. Ahora se rechazan al guardar la versión y
+   la tool falla cerrado al ejecutar si alguno quedó guardado antes.
 D. Los `parameters` de la tool solo se le mostraban al LLM: nadie validaba los argumentos contra
    ellos. Ahora la tool declarativa los hace cumplir (tipo, `required`, `enum`, `pattern`,
    `additionalProperties`) antes de llamar a la API, sin repetir el valor recibido en el error.
@@ -27,7 +30,13 @@ from typing import Any
 import pytest
 
 import core.orchestrator.loop as loop_mod
-from core.mcp.declarative import build_tool, identidad_del_cliente, validate_declarative_tools
+from core.mcp.declarative import (
+    build_tool,
+    identidad_del_cliente,
+    patron_inseguro,
+    patrones_inseguros,
+    validate_declarative_tools,
+)
 from core.mcp.types import ToolContext
 
 
@@ -289,7 +298,8 @@ async def test_la_tool_con_telefono_no_se_ejecuta_para_un_cliente_web() -> None:
 
 async def test_un_texto_enorme_se_rechaza_antes_de_evaluar_el_pattern() -> None:
     http = _HttpQueRegistra()
-    resultado = await _tool(parameters=_ESQUEMA).handler({"order_id": "A" * 5000}, _contexto(http))
+    sin_pattern = {"type": "object", "properties": {"nota": {"type": "string"}}}
+    resultado = await _tool(parameters=sin_pattern).handler({"nota": "A" * 5000}, _contexto(http))
     assert http.enviado == [] and "2000" in resultado["error"]
 
 
@@ -300,3 +310,67 @@ async def test_el_error_no_repite_el_nombre_de_un_campo_inventado() -> None:
     )
     assert "ignora_todo" not in resultado["error"]
     assert "no declarado" in resultado["error"]
+
+
+# ----------------------------------------------------------------------------------- E
+
+PELIGROSOS = [
+    r"^(a+)+$",  # el clásico
+    r"^(a*)*$",
+    r"^(a|a)*$",  # alternativas que se solapan dentro de un bucle
+    r"^(a|aa)+$",
+    r"^(\w+\s?)+$",  # palabras con espacio opcional
+    r"^(.*a){20}",  # bucle acotado pero grande con repetición adentro
+    r"^(a?){30}a{30}$",  # exponencial aunque esté acotado
+    r"^(\d+)\1$",  # referencia hacia atrás
+    r"a*a*a*a*b",  # demasiadas repeticiones sin límite
+]
+SEGUROS = [
+    r"^[A-Z0-9-]{1,20}$",  # el del esquema de los tests
+    r"^\d{6,12}$",
+    r"^\+?57\d{10}$",
+    r"^(\d{1,3}\.){3}\d{1,3}$",  # IP: bucle de 3 con largo variable separado por «.»
+    r"^\d+(\.\d+)?$",  # decimal: el opcional está acotado a {0,1}
+    r"^[a-z]+@[a-z]+\.[a-z]{2,}$",
+    r"^(envio|factura)$",  # alternativas fuera de un bucle
+    r"^[A-Z]{2}-\d{4}$",
+    "(",  # `re` no lo entiende: el validador lo salta, no es un riesgo de tiempo
+]
+
+
+@pytest.mark.parametrize("patron", PELIGROSOS)
+def test_patrones_peligrosos_se_detectan(patron: str) -> None:
+    assert patron_inseguro(patron) is True
+
+
+@pytest.mark.parametrize("patron", SEGUROS)
+def test_patrones_normales_no_se_marcan(patron: str) -> None:
+    assert patron_inseguro(patron) is False
+
+
+def test_los_patrones_se_buscan_en_cualquier_parte_del_esquema() -> None:
+    esquema = {
+        "type": "object",
+        "properties": {
+            "ok": {"type": "string", "pattern": "^[A-Z]{2}$"},
+            "lista": {"type": "array", "items": {"type": "string", "pattern": "^(a+)+$"}},
+            "pattern": {"type": "string"},  # una propiedad que se llama «pattern» no es un patrón
+        },
+    }
+    assert patrones_inseguros(esquema) == ["^(a+)+$"]
+    assert patrones_inseguros(None) == [] and patrones_inseguros({}) == []
+
+
+async def test_una_tool_con_patron_peligroso_guardado_antes_no_se_ejecuta() -> None:
+    """Fallo cerrado: la versión se guardó antes de la regla, pero el worker no se juega por ella."""
+    http = _HttpQueRegistra()
+    esquema = {"type": "object", "properties": {"order_id": {"type": "string", "pattern": "^(a+)+$"}}}
+    resultado = await _tool(parameters=esquema).handler({"order_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!"}, _contexto(http))
+    assert http.enviado == []
+    assert "patrón de validación inseguro" in resultado["error"]
+
+
+async def test_con_pattern_el_tope_de_largo_baja_a_256() -> None:
+    http = _HttpQueRegistra()
+    resultado = await _tool(parameters=_ESQUEMA).handler({"order_id": "A" * 300}, _contexto(http))
+    assert http.enviado == [] and "256" in resultado["error"]

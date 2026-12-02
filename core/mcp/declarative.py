@@ -34,6 +34,9 @@ resuelve el DNS y rechaza IPs no públicas (anti-SSRF).
 from __future__ import annotations
 
 import re
+from functools import lru_cache
+from re import _constants as _sre_c
+from re import _parser as _sre_p
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -189,22 +192,117 @@ def _interpolate(template: str, arguments: dict[str, Any], identidad: Any = None
     return _TODO_RE.sub(repl, template)
 
 
+# --- `pattern` del negocio: solo los que no pueden congelar el worker -------------------------------------
+# `esquema.errores` evalúa los `pattern` con `re.search`: síncrono, sin timeout y compartido por todos los
+# negocios del proceso. Un patrón con repeticiones anidadas (`^(a+)+$`) tarda un tiempo exponencial con un texto
+# corto. Python no puede interrumpir `re`, así que se rechazan los patrones con esa forma, al guardar la versión
+# del agente (`patrones_inseguros`) y otra vez al ejecutar (la versión pudo guardarse antes de esta regla).
+_REPETICIONES = frozenset({_sre_c.MAX_REPEAT, _sre_c.MIN_REPEAT, _sre_c.POSSESSIVE_REPEAT})
+_ANIDADA_DESDE = 20  # `(a?){30}a{30}` es exponencial aunque esté acotada; `(\\d{1,3}\\.){3}` no
+_SIN_LIMITE = 1000  # `*`, `+` y `{1,1000}`; un `{1,20}` está acotado
+_MAX_SIN_LIMITE = 3  # `a*a*a*a*b` es polinómico: con pocas repeticiones y un texto corto no pesa
+_MAX_LARGO_CON_PATTERN = 256
+
+
+def _hijos(op: Any, av: Any) -> list[Any]:
+    """Subpatrones de un nodo del árbol de `re` (grupos, alternativas, aserciones)."""
+    if op == _sre_c.BRANCH:
+        return list(av[1])
+    if op == _sre_c.SUBPATTERN:
+        return [av[-1]]
+    if op in (_sre_c.ASSERT, _sre_c.ASSERT_NOT):
+        return [av[1]]
+    if op == _sre_c.ATOMIC_GROUP:
+        return [av]
+    if op == _sre_c.GROUPREF_EXISTS:
+        return [x for x in av[1:] if x is not None]
+    if op in _REPETICIONES:
+        return [av[2]]
+    return []
+
+
+def _ambiguo(sub: Any) -> bool:
+    """Dentro de un bucle grande esto permite repartir el mismo texto de muchas formas (tiempo exponencial)."""
+    for op, av in sub:
+        if op == _sre_c.BRANCH or op == _sre_c.GROUPREF:
+            return True
+        if op in _REPETICIONES and av[1] > av[0]:
+            return True  # largo variable (`a?`, `\d+`, `{1,5}`)
+        if any(_ambiguo(h) for h in _hijos(op, av)):
+            return True
+    return False
+
+
+def _repeticiones_grandes(sub: Any) -> tuple[int, bool]:
+    """`(cuántas repeticiones sin límite hay, hay un bucle grande con algo ambiguo adentro)`."""
+    cuantas, malo = 0, False
+    for op, av in sub:
+        if op == _sre_c.GROUPREF:
+            malo = True
+        if op in _REPETICIONES:
+            if av[1] >= _ANIDADA_DESDE:
+                malo = malo or _ambiguo(av[2])
+            if av[1] >= _SIN_LIMITE:
+                cuantas += 1
+        for h in _hijos(op, av):
+            n, m = _repeticiones_grandes(h)
+            cuantas, malo = cuantas + n, malo or m
+    return cuantas, malo
+
+
+@lru_cache(maxsize=1024)
+def patron_inseguro(patron: str) -> bool:
+    """True si evaluar `patron` podría tardar de más. Un patrón que `re` no entiende no cuenta: el validador lo salta."""
+    try:
+        arbol = _sre_p.parse(patron)
+    except (re.error, RecursionError, OverflowError, ValueError):
+        return False
+    cuantas, malo = _repeticiones_grandes(arbol)
+    return malo or cuantas > _MAX_SIN_LIMITE
+
+
+def _patrones_de(esquema: Any, _prof: int = 0) -> list[str]:
+    if _prof > 8:
+        return []
+    if isinstance(esquema, dict):
+        propios = [esquema["pattern"]] if isinstance(esquema.get("pattern"), str) else []
+        return propios + [p for v in esquema.values() for p in _patrones_de(v, _prof + 1)]
+    if isinstance(esquema, list):
+        return [p for v in esquema for p in _patrones_de(v, _prof + 1)]
+    return []
+
+
+MENSAJE_PATRON_INSEGURO = (
+    "El patrón '{}' puede congelar el servidor (repeticiones anidadas, alternativas dentro de una repetición o "
+    "demasiadas repeticiones sin límite). Simplifícalo o usa `enum`."
+)
+
+
+def patrones_inseguros(parameters: Any) -> list[str]:
+    """Los `pattern` de un `parameters` que no se pueden evaluar sin riesgo. Vacío = todos sirven."""
+    vistos: list[str] = []
+    for patron in _patrones_de(parameters):
+        if patron_inseguro(patron) and patron not in vistos:
+            vistos.append(patron)
+    return vistos
+
+
 _MAX_ERRORES_DE_ARGUMENTOS = 5
 _MAX_LARGO_DE_TEXTO = 2000
 _CAMPO_DESCONOCIDO = "Campo desconocido."
 
 
-def _texto_demasiado_largo(valor: Any, _prof: int = 0) -> bool:
-    """Algún texto (a cualquier profundidad) pasa de `_MAX_LARGO_DE_TEXTO`: se rechaza ANTES de evaluar los
-    `pattern` del negocio, que se ejecutan síncronos sobre texto armado con lo que escribió el cliente."""
+def _texto_demasiado_largo(valor: Any, tope: int, _prof: int = 0) -> bool:
+    """Algún texto (a cualquier profundidad) pasa de `tope`: se rechaza ANTES de evaluar los `pattern` del
+    negocio, que se ejecutan síncronos sobre texto armado con lo que escribió el cliente."""
     if isinstance(valor, str):
-        return len(valor) > _MAX_LARGO_DE_TEXTO
+        return len(valor) > tope
     if _prof > 8:
         return False
     if isinstance(valor, dict):
-        return any(_texto_demasiado_largo(v, _prof + 1) for v in valor.values())
+        return any(_texto_demasiado_largo(v, tope, _prof + 1) for v in valor.values())
     if isinstance(valor, list):
-        return any(_texto_demasiado_largo(v, _prof + 1) for v in valor)
+        return any(_texto_demasiado_largo(v, tope, _prof + 1) for v in valor)
     return False
 
 
@@ -217,8 +315,10 @@ def _errores_de_argumentos(arguments: Any, parameters: Any) -> list[str]:
     datos del cliente o texto malicioso que volvería al modelo."""
     from core.kernel.opciones import esquema
 
-    if _texto_demasiado_largo(arguments):
-        return [f"argumentos: algún texto pasa de {_MAX_LARGO_DE_TEXTO} caracteres."]
+    # Con `pattern` el tope baja: aun un patrón «seguro» puede ser polinómico en el largo del texto.
+    tope = _MAX_LARGO_CON_PATTERN if _patrones_de(parameters) else _MAX_LARGO_DE_TEXTO
+    if _texto_demasiado_largo(arguments, tope):
+        return [f"argumentos: algún texto pasa de {tope} caracteres."]
     schema = parameters if isinstance(parameters, dict) else {}
     hallazgos = esquema.errores(arguments, {**schema, "type": "object"}, "")
     desconocidos = sum(1 for _, mensaje in hallazgos if mensaje == _CAMPO_DESCONOCIDO)
@@ -253,6 +353,10 @@ def build_tool(definition: dict[str, Any]) -> MCPTool:
             # Sin la identidad verificada no se consulta «a ciegas»: un valor vacío traería datos ajenos.
             log.warning("declarative_sin_identidad", tool=definition["name"], claves=sin_identidad)
             return {"error": f"No se pudo identificar al cliente para '{definition['name']}'."}
+        if patrones_inseguros(definition.get("parameters")):
+            # Fallo cerrado: sin poder validar con seguridad no se llama (y la versión se guardó antes de esta regla).
+            log.warning("declarative_patron_inseguro", tool=definition["name"])
+            return {"error": f"La herramienta '{definition['name']}' tiene un patrón de validación inseguro: no se ejecuta."}
         incumplidos = _errores_de_argumentos(arguments, definition.get("parameters"))
         if incumplidos:
             # Sin llamar a nadie: el modelo ve qué corregir (sin el valor recibido) y reintenta o pregunta.

@@ -33,7 +33,10 @@ verificada del canal, y hacen cumplir su esquema antes de llamar.
   siguen siendo opcionales.
 - `sensible` (todo POST) se lee de las declarativas del spec: confirmación del cliente por defecto.
 - Los argumentos se validan contra `parameters` con el validador mínimo de las opciones; un texto de
-  más de 2000 caracteres se rechaza antes de evaluar los `pattern`. El error nombra el campo y no repite
+  más de 2000 caracteres (256 si el esquema tiene algún `pattern`) se rechaza antes de evaluarlos.
+- Los `pattern` que pueden congelar el worker (`^(a+)+$`: ~3 s con 26 caracteres, ×4 cada 2) no se
+  guardan (`patron_inseguro` en el editor y al guardar la versión) y, si uno quedó guardado antes, la
+  tool no se ejecuta (falla cerrado). El error nombra el campo y no repite
   el valor ni el nombre de un campo no declarado.
 
 ## Alternativas consideradas
@@ -44,6 +47,7 @@ verificada del canal, y hacen cumplir su esquema antes de llamar.
 | Inyectar `customer_id` automáticamente en toda URL | Cambia las tools existentes sin que el dueño lo pida y la API no conoce nuestro id |
 | Validar los argumentos de todas las tools (packs incluidos) | Mucho más alcance de regresión; los handlers de los packs ya se defienden. Queda como paso aparte |
 | Añadir `jsonschema` como dependencia | Ya hay un validador puro que cubre el subconjunto que se usa |
+| Evaluar los `pattern` con un timeout (`regex`, `re2` o un proceso aparte) | `re` no se puede interrumpir y una dependencia nueva es más alcance; queda como paso si la heurística no basta |
 
 ## Consecuencias
 
@@ -51,15 +55,18 @@ verificada del canal, y hacen cumplir su esquema antes de llamar.
 inválido o ausente no llega a la API; escribir exige confirmación sin depender de una casilla.
 
 **Negativas / lo que aceptamos pagar:** una tool con `{ctx.customer_phone}` no funciona para clientes del
-chat web (falla cerrado). Un `pattern` con retroceso catastrófico escrito por el negocio sigue pudiendo
-frenar el worker con un texto corto (el tope de 2000 solo limita el costo); queda pendiente rechazarlos
-al guardar o usar un motor con timeout. El cierre es opt-in: una tool que solo usa `{order_id}` sigue
+chat web (falla cerrado). Un `pattern` con repeticiones anidadas se rechaza al guardar la versión (el
+detector es conservador: también descarta alternativas dentro de un bucle y referencias hacia atrás, y
+`enum` cubre esos casos). Es una heurística sobre el árbol de `re` (API privada `re._parser`, fijada por
+tests), no una prueba de seguridad: un patrón raro que la esquive seguiría pudiendo frenar el worker. El
+cierre es opt-in: una tool que solo usa `{order_id}` sigue
 dependiendo de que la API del negocio valide el par cliente-pedido. Un `parameters` mal declarado ahora
 rechaza llamadas que antes pasaban. Los POST declarativos existentes empiezan a pedir confirmación.
 
 **Qué haría que revisáramos esto:** que más de un negocio de producción siga con tools declarativas
-sin `{ctx.…}` sobre datos por cliente (entonces habría que exigirlo en el guardado), o que el rechazo
-por esquema supere un 2 % de las llamadas declarativas (entonces hace falta coerción de tipos).
+sin `{ctx.…}` sobre datos por cliente (entonces habría que exigirlo en el guardado), que el rechazo
+por esquema supere un 2 % de las llamadas declarativas (entonces hace falta coerción de tipos), o que el
+detector de patrones rechace patrones legítimos con frecuencia (entonces, un motor con timeout).
 
 ## Impacto en el código
 
