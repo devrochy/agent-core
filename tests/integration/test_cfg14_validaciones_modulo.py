@@ -156,3 +156,23 @@ async def test_un_negocio_no_ve_ni_cambia_las_validaciones_de_otro(app_client) -
     r = await app_client.put(URL, headers=hb, json={"plugin_id": "pack_cobranza", "disabled": []})
     assert r.status_code == 200, r.text
     assert (await _estado(app_client, ha))[COBRANZA] is True
+
+
+async def test_guardar_la_identidad_sin_la_lista_no_pisa_las_validaciones_apagadas(app_client) -> None:
+    tid = await _negocio(packs=["pack_cobranza"])
+    h = await api_headers(app_client, tid)
+    r = await app_client.put(URL, headers=h, json={"plugin_id": "pack_cobranza", "disabled": [COBRANZA]})
+    assert r.status_code == 200, r.text
+
+    identidad = (await app_client.get("/api/v1/admin/settings", headers=h)).json()["identity"]
+    sin_lista = {k: v for k, v in identidad.items() if k != "disabled_guardrails"}
+    r = await app_client.put("/api/v1/admin/settings/identity", headers=h, json={**sin_lista, "assistant_name": "Sofía"})
+    assert r.status_code == 200, r.text
+    assert r.json()["assistant_name"] == "Sofía"
+    # Ausente = no cambiar: lo que se apagó desde el módulo sigue apagado.
+    assert r.json()["disabled_guardrails"] == [COBRANZA]
+
+    # Una lista explícita (aun vacía) sí las fija, como antes.
+    r = await app_client.put("/api/v1/admin/settings/identity", headers=h, json={**identidad, "disabled_guardrails": []})
+    assert r.status_code == 200, r.text
+    assert r.json()["disabled_guardrails"] == []
