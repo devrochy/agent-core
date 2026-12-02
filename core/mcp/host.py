@@ -49,6 +49,10 @@ log = get_logger(__name__)
 TOOLS_DEL_CORE_POR_PACK = {"sub_": "pack_subscriptions"}
 
 
+# Tope de un resultado de tool hacia el modelo (~6 000 tokens): lo normal de un pack cabe de sobra.
+MAX_RESULTADO_CHARS = 24_000
+
+
 class MCPHost:
     def __init__(self) -> None:
         self._tools: dict[str, MCPTool] = {}
@@ -397,7 +401,21 @@ class MCPHost:
 
     @staticmethod
     def serialize_result(result: dict[str, Any]) -> str:
-        return json.dumps(result, ensure_ascii=False, default=str)
+        """El resultado de una tool como texto para el modelo, con tope: una API del negocio puede devolver un JSON
+        enorme (o con texto que escribió un cliente) y todo entraría al prompt. Pasado el tope viaja el inicio y el
+        total, para que el modelo sepa que le falta (el verificador y los guardrails siguen viendo el completo)."""
+        texto = json.dumps(result, ensure_ascii=False, default=str)
+        if len(texto) <= MAX_RESULTADO_CHARS:
+            return texto
+        return json.dumps(
+            {
+                "_resultado_truncado": True,
+                "caracteres_totales": len(texto),
+                "aviso": "El resultado es demasiado largo: solo se muestra el inicio. No supongas lo que falta.",
+                "inicio": texto[:MAX_RESULTADO_CHARS],
+            },
+            ensure_ascii=False,
+        )
 
 
 async def ejecutar_tool(
