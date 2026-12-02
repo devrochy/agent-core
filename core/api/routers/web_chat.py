@@ -443,7 +443,9 @@ async def get_messages(key: str, request: Request, after: str | None = None) -> 
     if not origin_allowed(origin, list(config.get("allowed_origins", []))):
         return JSONResponse({"error": "origin_not_allowed"}, status_code=403)
 
-    visitor_id = _norm(request.query_params.get("visitor_id"))
+    # El id viaja en el encabezado `X-Visitor-Id`: una URL queda en los logs de acceso del backend, del proxy y de
+    # Cloudflare. El query `visitor_id` se acepta solo como respaldo mientras la landing se actualiza.
+    visitor_id = _norm(request.headers.get("x-visitor-id") or request.query_params.get("visitor_id"))
     if not visitor_id_valido(visitor_id):
         return JSONResponse({"error": "validation"}, status_code=422)
 

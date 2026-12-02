@@ -1,0 +1,1 @@
+- `GET /public/web-chat/{key}/messages` lee el `visitor_id` del encabezado `X-Visitor-Id`, para que no quede en los logs de acceso. El query `visitor_id` sigue aceptándose como respaldo mientras la landing se actualiza.
