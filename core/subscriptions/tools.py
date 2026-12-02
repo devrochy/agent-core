@@ -32,6 +32,7 @@ from core.subscriptions import (
     cotizar_cambio,
     soporta_cotizacion,
     subscription_registry,
+    verificacion_correo,
 )
 from core.subscriptions import (
     sandbox as sandbox_prueba,
@@ -152,7 +153,11 @@ def _con_estado_para_el_cliente(resultado: dict[str, Any]) -> dict[str, Any]:
 
 def _view_como_resultado(view: SubscriptionView | None) -> dict[str, Any]:
     if view is None:
-        return {"encontrado": False, "mensaje": "No tenés una suscripción activa.", "hint": SIN_SUSCRIPCION_HINT}
+        return {
+            "encontrado": False,
+            "mensaje": "No tenés una suscripción activa.",
+            "hint": SIN_SUSCRIPCION_HINT,
+        }
     return _con_estado_para_el_cliente({"encontrado": True, **view})
 
 
@@ -270,7 +275,10 @@ class SubscriptionSkill(BaseSkill):
                 parameters={
                     "type": "object",
                     "properties": {
-                        "plan_code": {"type": "string", "description": "SKU del plan nuevo (p. ej. PLAN-PREMIUM)."},
+                        "plan_code": {
+                            "type": "string",
+                            "description": "SKU del plan nuevo (p. ej. PLAN-PREMIUM).",
+                        },
                         "codigo_promocion": {
                             "type": "string",
                             "description": "Código de promoción que dio el cliente (solo si lo dio).",
@@ -314,13 +322,21 @@ class SubscriptionSkill(BaseSkill):
             *self._tools_de_inscripcion(solo_con_motor_activo(predicate)),
         ]
 
-    def _tools_de_inscripcion(self, predicate: Callable[[set[str]], Awaitable[bool]]) -> list[MCPTool]:
+    def _tools_de_inscripcion(
+        self, predicate: Callable[[set[str]], Awaitable[bool]]
+    ) -> list[MCPTool]:
         """Planes e inscripción (SPEC-43, HU-SUB-29/34/37). Las cuatro solo existen con el motor activo. Cotizar,
         confirmar e inscribir son del procedimiento `contratar_plan` (el precio, el cliente y la periodicidad los pone
         el servidor, nunca el modelo); `sub_listar_planes` es una consulta de solo lectura que `get_tools()` deja
         `always_available` (ADR-0185)."""
-        codigo = {"type": "string", "description": "SKU del plan, tal cual lo devolvió sub_listar_planes."}
-        promo = {"type": "string", "description": "Código de promoción que dijo el cliente (opcional)."}
+        codigo = {
+            "type": "string",
+            "description": "SKU del plan, tal cual lo devolvió sub_listar_planes.",
+        }
+        promo = {
+            "type": "string",
+            "description": "Código de promoción que dijo el cliente (opcional).",
+        }
         return [
             MCPTool(
                 name="sub_listar_planes",
@@ -331,7 +347,9 @@ class SubscriptionSkill(BaseSkill):
                 ),
                 parameters={
                     "type": "object",
-                    "properties": {"plan_code": {"type": "string", "description": "SKU de un plan (opcional)."}},
+                    "properties": {
+                        "plan_code": {"type": "string", "description": "SKU de un plan (opcional)."}
+                    },
                     "required": [],
                 },
                 handler=self.listar_planes,
@@ -368,7 +386,10 @@ class SubscriptionSkill(BaseSkill):
                     "properties": {
                         "plan_code": codigo,
                         "codigo_promocion": promo,
-                        "monto_a_pagar": {"type": "number", "description": "Total del primer cargo de la cotización."},
+                        "monto_a_pagar": {
+                            "type": "number",
+                            "description": "Total del primer cargo de la cotización.",
+                        },
                     },
                     "required": ["plan_code", "monto_a_pagar"],
                 },
@@ -377,6 +398,34 @@ class SubscriptionSkill(BaseSkill):
                 simular=sandbox_prueba.simular_confirmar_inscripcion,
                 connection_predicate=predicate,
                 side_effect="irreversible",
+            ),
+            MCPTool(
+                name="sub_verificar_correo",
+                description=(
+                    "Verifica que el cliente controla su correo antes de inscribirlo. accion='enviar' con el email "
+                    "que dio le manda un código de 6 dígitos; accion='confirmar' con el codigo que el cliente escribió "
+                    "lo comprueba. El sistema no te muestra el código ni el correo ya verificado."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "accion": {"type": "string", "enum": ["enviar", "confirmar"]},
+                        "email": {
+                            "type": "string",
+                            "description": "Correo del cliente (con accion='enviar').",
+                        },
+                        "codigo": {
+                            "type": "string",
+                            "description": "Los 6 dígitos que escribió el cliente (con accion='confirmar').",
+                        },
+                    },
+                    "required": ["accion"],
+                },
+                handler=self.verificar_correo,
+                side_effects=True,
+                simular=sandbox_prueba.simular_verificar_correo,
+                connection_predicate=predicate,
+                side_effect="write",
             ),
             MCPTool(
                 name="sub_inscribir",
@@ -390,7 +439,10 @@ class SubscriptionSkill(BaseSkill):
                     "properties": {
                         "plan_code": codigo,
                         "codigo_promocion": promo,
-                        "monto_a_pagar": {"type": "number", "description": "Total del primer cargo de la cotización."},
+                        "monto_a_pagar": {
+                            "type": "number",
+                            "description": "Total del primer cargo de la cotización.",
+                        },
                         "payment_method": {
                             "type": "string",
                             "enum": ["pago_en_linea", "transferencia"],
@@ -503,17 +555,26 @@ class SubscriptionSkill(BaseSkill):
             if plan is not None:
                 return {"encontrado": True, "plan": _plan_para_el_modelo(plan)}
         planes = await cap.listar_planes(solo_activos=True)
-        resultado = {"encontrado": bool(planes), "planes": [_plan_para_el_modelo(p) for p in planes]}
+        resultado = {
+            "encontrado": bool(planes),
+            "planes": [_plan_para_el_modelo(p) for p in planes],
+        }
         if codigo:
             # Un código adivinado (p. ej. «free» por «PLAN-FREE») no corta la vuelta: va el catálogo y el
             # modelo elige con el plan_code real, sin otra llamada.
             resultado["codigo_no_encontrado"] = codigo[:100]
         return resultado
 
-    async def cotizar_inscripcion(self, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-        return await cotizacion_de_inscripcion(ctx, str(arguments.get("plan_code") or ""), arguments.get("codigo_promocion"))
+    async def cotizar_inscripcion(
+        self, arguments: dict[str, Any], ctx: ToolContext
+    ) -> dict[str, Any]:
+        return await cotizacion_de_inscripcion(
+            ctx, str(arguments.get("plan_code") or ""), arguments.get("codigo_promocion")
+        )
 
-    async def confirmar_inscripcion(self, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    async def confirmar_inscripcion(
+        self, arguments: dict[str, Any], ctx: ToolContext
+    ) -> dict[str, Any]:
         """Gate determinístico antes de inscribir: recalcula la cotización en el servidor y compara el monto
         que el cliente confirmó. Devuelve el token de aceptación de términos del resumen (si lo hubo)."""
         cotizacion = await cotizacion_de_inscripcion(
@@ -537,17 +598,41 @@ class SubscriptionSkill(BaseSkill):
             resultado["acepta_terminos"] = token
         return resultado
 
+    async def verificar_correo(self, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+        """ADR-0219: el estado, los cupos y el envío viven en `verificacion_correo`; esta tool solo despacha. El resultado
+        es un código de estado: nunca el código ni el correo."""
+        accion = str(arguments.get("accion") or "").strip()
+        if accion == "enviar":
+            resultado = await verificacion_correo.enviar(ctx.customer_id, arguments.get("email"))
+        elif accion == "confirmar":
+            resultado = await verificacion_correo.confirmar(
+                ctx.customer_id, arguments.get("codigo")
+            )
+        else:
+            return {"error": "accion debe ser 'enviar' o 'confirmar'."}
+        return resultado.como_dict()
+
     async def inscribir(self, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         """El cliente sale de `ToolContext`, el monto de la cotización del servidor y la periodicidad del plan:
         el modelo solo manda el SKU, los datos y el monto que el cliente confirmó (se compara, no se usa)."""
         cap = await _inscripcion(ctx)
         monto = arguments.get("monto_a_pagar")
         if isinstance(monto, bool) or not isinstance(monto, int | float | str):
-            raise SubscriptionError("Falta el monto_a_pagar de la cotización.", code="monto_distinto")
+            raise SubscriptionError(
+                "Falta el monto_a_pagar de la cotización.", code="monto_distinto"
+            )
         datos = arguments.get("customer_data")
         datos = dict(datos) if isinstance(datos, dict) else {}
         acepta = datos.pop("acepta_terminos", None)
-        terminos = {"acepta_terminos": acepta, "conversation_id": str(ctx.conversation_id), "canal": ctx.channel}
+        terminos = {
+            "acepta_terminos": acepta,
+            "conversation_id": str(ctx.conversation_id),
+            "canal": ctx.channel,
+        }
+        # Antes de cualquier otra cosa (incluida la copia a la ficha): un correo sin verificar no entra (ADR-0219 §7).
+        await _exigir_correo_verificado(
+            ctx, datos, str(arguments.get("plan_code") or ""), arguments.get("codigo_promocion")
+        )
         await _guardar_en_perfil(ctx, datos)
         vista = await cap.inscribir(
             customer_id=ctx.customer_id,
@@ -582,22 +667,34 @@ class SubscriptionSkill(BaseSkill):
         return resultado
 
     # ------------------------------------------------- procedimiento `cambiar_plan` (HU-AOS-08)
-    async def cotizar_cambio_plan(self, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    async def cotizar_cambio_plan(
+        self, arguments: dict[str, Any], ctx: ToolContext
+    ) -> dict[str, Any]:
         return await cotizacion_del_cliente(
             ctx, str(arguments.get("plan_code") or ""), arguments.get("codigo_promocion")
         )
 
-    async def aplicar_cambio_plan(self, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    async def aplicar_cambio_plan(
+        self, arguments: dict[str, Any], ctx: ToolContext
+    ) -> dict[str, Any]:
         """El monto confirmado se compara con el del servidor dentro de `change_plan` (misma
         transacción); nunca se usa como monto (adenda de ADR-0111)."""
         monto = arguments.get("monto_a_pagar")
         if isinstance(monto, bool) or not isinstance(monto, int | float | str):
-            raise SubscriptionError("Falta el monto_a_pagar de la cotización.", code="monto_distinto")
-        cap, sub, plan_id, plan = await _cambio_cotizable(ctx, str(arguments.get("plan_code") or ""))
+            raise SubscriptionError(
+                "Falta el monto_a_pagar de la cotización.", code="monto_distinto"
+            )
+        cap, sub, plan_id, plan = await _cambio_cotizable(
+            ctx, str(arguments.get("plan_code") or "")
+        )
         codigo = _codigo_de_promocion(arguments.get("codigo_promocion"))
         extra = {"codigo_promocion": codigo} if codigo else {}
         vista = await cap.change_plan(  # type: ignore[call-arg]
-            uuid.UUID(sub["subscription_id"]), plan_id=plan_id, plan=plan, monto_esperado=monto, **extra
+            uuid.UUID(sub["subscription_id"]),
+            plan_id=plan_id,
+            plan=plan,
+            monto_esperado=monto,
+            **extra,
         )
         cargo = vista.get("cargo_cambio") or {}
         resultado: dict[str, Any] = {
@@ -622,15 +719,21 @@ class SubscriptionSkill(BaseSkill):
         return resultado
 
 
-async def _cambio_cotizable(ctx: ToolContext, plan_code: str) -> tuple[Any, SubscriptionView, str, PlanSnapshot]:
+async def _cambio_cotizable(
+    ctx: ToolContext, plan_code: str
+) -> tuple[Any, SubscriptionView, str, PlanSnapshot]:
     """(proveedor, suscripción vigente, plan_id, plan) o `SubscriptionError`. Todo camino
     sin efecto termina en error: la tarea del procedimiento solo avanza con un resultado real."""
     cap = await _capability(ctx)
     if not soporta_cotizacion(cap):
-        raise SubscriptionError("Este proveedor de suscripciones no cotiza cambios de plan.", code="sin_cotizacion")
+        raise SubscriptionError(
+            "Este proveedor de suscripciones no cotiza cambios de plan.", code="sin_cotizacion"
+        )
     sub = await _suscripcion_del_cliente(ctx)
     if sub is None:
-        raise SubscriptionError("El cliente no tiene una suscripción activa.", code="sin_suscripcion")
+        raise SubscriptionError(
+            "El cliente no tiene una suscripción activa.", code="sin_suscripcion"
+        )
     plan_id, plan = await plan_del_catalogo(cap, plan_code)
     return cap, sub, plan_id, plan
 
@@ -640,7 +743,9 @@ def _codigo_de_promocion(valor: Any) -> str | None:
     return valor.strip()[:100] if isinstance(valor, str) and valor.strip() else None
 
 
-async def cotizacion_del_cliente(ctx: ToolContext, plan_code: str, codigo_promocion: Any = None) -> dict[str, Any]:
+async def cotizacion_del_cliente(
+    ctx: ToolContext, plan_code: str, codigo_promocion: Any = None
+) -> dict[str, Any]:
     """Cotización del cambio de la suscripción del cliente de la conversación al plan `plan_code`
     (sin efectos). La usan `sub_cotizar_cambio_plan` y el resolver `plan_destino` del
     procedimiento, así los dos dicen lo mismo. Lanza `SubscriptionError`."""
@@ -663,6 +768,7 @@ SOLO_PROCEDIMIENTO = frozenset(
         "sub_aplicar_cambio_plan",
         "sub_cotizar_inscripcion",
         "sub_confirmar_inscripcion",
+        "sub_verificar_correo",
         "sub_inscribir",
     }
 )
@@ -695,12 +801,16 @@ def _mismo_monto(confirmado: Any, del_servidor: Any) -> bool:
     if isinstance(confirmado, bool) or confirmado is None:
         return False
     try:
-        return Decimal(str(confirmado)).quantize(Decimal("0.01")) == Decimal(str(del_servidor)).quantize(Decimal("0.01"))
+        return Decimal(str(confirmado)).quantize(Decimal("0.01")) == Decimal(
+            str(del_servidor)
+        ).quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError):
         return False
 
 
-async def cotizacion_de_inscripcion(ctx: ToolContext, plan_code: str, codigo_promocion: Any = None) -> dict[str, Any]:
+async def cotizacion_de_inscripcion(
+    ctx: ToolContext, plan_code: str, codigo_promocion: Any = None
+) -> dict[str, Any]:
     """Cotización de inscribir al cliente de la conversación (sin efectos). La usan `sub_cotizar_inscripcion`,
     `sub_confirmar_inscripcion` y los resolvers del procedimiento: todos dicen lo mismo. Agrega `monto_a_pagar`
     (el dato que el cliente confirma) y un `pide_<campo>` por cada dato que el negocio exige."""
@@ -708,13 +818,52 @@ async def cotizacion_de_inscripcion(ctx: ToolContext, plan_code: str, codigo_pro
     codigo = str(plan_code or "").strip()[:100]
     if not codigo:
         raise SubscriptionError("Falta el código del plan.", code="plan_invalido")
-    texto = str(codigo_promocion).strip() if isinstance(codigo_promocion, str) and codigo_promocion.strip() else None
+    texto = (
+        str(codigo_promocion).strip()
+        if isinstance(codigo_promocion, str) and codigo_promocion.strip()
+        else None
+    )
     cotizacion = dict(await cap.cotizar_inscripcion(codigo, texto, customer_id=ctx.customer_id))
     pedidos = set(cotizacion.get("datos_requeridos") or [])
     cotizacion["monto_a_pagar"] = cotizacion.get("total_primer_cargo")
     for campo in CAMPOS_DEL_CLIENTE:
         cotizacion[f"pide_{campo}"] = campo in pedidos
+    # Lo calcula el servidor (no el modelo): solo un vendedor con la verificación encendida y un plan que pide correo.
+    cotizacion["pide_verificar_correo"] = bool(
+        cotizacion["pide_email"] and await verificacion_correo.aplica(get_current_tenant_id())
+    )
     return cotizacion
+
+
+async def _exigir_correo_verificado(
+    ctx: ToolContext, datos: dict[str, Any], plan_code: str, codigo_promocion: Any = None
+) -> None:
+    """El candado de ADR-0219 §7. Solo en un vendedor y con la bandera encendida. Si `customer_data.email` trae valor,
+    el cliente tiene que haberlo verificado (ese correo exacto); si el plan no pide correo, el correo sin verificar se
+    descarta en vez de bloquear la inscripción. Sin Redis falla cerrado con `verificacion_no_disponible`."""
+    tenant_id = get_current_tenant_id()
+    crudo = str(datos.get("email") or "").strip()
+    if not crudo or not await verificacion_correo.aplica(tenant_id):
+        return
+    correo = verificacion_correo.correo_exacto(crudo)
+    try:
+        if correo is not None and await verificacion_correo.esta_verificado(
+            tenant_id, ctx.customer_id, correo
+        ):
+            return
+    except verificacion_correo.VerificacionNoDisponible:
+        raise SubscriptionError(
+            "No se pudo comprobar la verificación del correo en este momento.",
+            code="verificacion_no_disponible",
+        ) from None
+    cotizacion = await cotizacion_de_inscripcion(ctx, plan_code, codigo_promocion)
+    if not cotizacion.get("pide_email"):
+        datos.pop("email", None)
+        return
+    raise SubscriptionError(
+        "El correo del cliente no está verificado: verifícalo con sub_verificar_correo antes de inscribir.",
+        code="correo_sin_verificar",
+    )
 
 
 async def _token_de_terminos_aceptados(ctx: ToolContext) -> str | None:
@@ -739,5 +888,7 @@ async def plan_del_catalogo(cap: SubscriptionCapability, codigo: str) -> tuple[s
     plan_id = str((plan or {}).get("plan_id") or "")
     if plan is None or not plan_id:
         # Sin repetir el código: lo escribió el modelo (y puede venir del mensaje del cliente).
-        raise SubscriptionError("Ese plan no está en el catálogo del negocio.", code="plan_no_encontrado")
+        raise SubscriptionError(
+            "Ese plan no está en el catálogo del negocio.", code="plan_no_encontrado"
+        )
     return plan_id, plan

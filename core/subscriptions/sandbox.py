@@ -67,7 +67,9 @@ async def simular_cancelar(arguments: dict[str, Any], context: ToolContext) -> d
     return {"status": "cancelada", "estado": "cancelada", "encontrado": True, **suscripcion}
 
 
-async def _cambiar(arguments: dict[str, Any], context: ToolContext, *, confirmar: bool = False) -> dict[str, Any]:
+async def _cambiar(
+    arguments: dict[str, Any], context: ToolContext, *, confirmar: bool = False
+) -> dict[str, Any]:
     sandbox = await _sandbox(context)
     suscripcion = await sandbox.buscar("subscriptions", "customer_id", str(context.customer_id))
     if suscripcion is None:
@@ -93,11 +95,15 @@ async def simular_cambiar_plan(arguments: dict[str, Any], context: ToolContext) 
     return await _cambiar(arguments, context, confirmar=True)
 
 
-async def simular_aplicar_cambio_plan(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+async def simular_aplicar_cambio_plan(
+    arguments: dict[str, Any], context: ToolContext
+) -> dict[str, Any]:
     return await _cambiar(arguments, context, confirmar=True)
 
 
-async def simular_confirmar_inscripcion(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+async def simular_confirmar_inscripcion(
+    arguments: dict[str, Any], context: ToolContext
+) -> dict[str, Any]:
     return await _cambiar(arguments, context, confirmar=False)
 
 
@@ -130,4 +136,16 @@ __all__ = [
     "simular_inscribir",
     "simular_link_pago",
     "simular_pausar",
+    "simular_verificar_correo",
 ]
+
+
+async def simular_verificar_correo(
+    arguments: dict[str, Any], context: ToolContext
+) -> dict[str, Any]:
+    """ADR-0219 §8: en la prueba no sale ningún correo; el código fijo `000000` verifica, para recorrer la etapa."""
+    if str(arguments.get("accion") or "") == "enviar":
+        return {"status": "codigo_enviado"}
+    if "".join(str(arguments.get("codigo") or "").split()) == "000000":
+        return {"status": "verificado"}
+    return {"status": "codigo_incorrecto"}
