@@ -1,7 +1,7 @@
 # ADR-0219 — Verificación del correo por código en el chat antes de inscribir
 
-- **Estado:** propuesto (2026-12-02). Pasa a aceptado cuando el dueño lo firme. Revisado por el agente `arquitecto` el
-  mismo día (dos defectos de fondo y varias correcciones, ya incorporados). Sin código todavía.
+- **Estado:** aceptado (2026-12-02), firmado por el dueño. Revisado por el agente `arquitecto` el mismo día (dos defectos
+  de fondo y varias correcciones, ya incorporados). El código va en PRs aparte (ver «Plan de implementación»).
 - **Fecha:** 2026-12-02
 - **Contexto:** auditoría de `sub_inscribir` (2026-12-02). El dueño eligió cerrar el hueco del todo (opción C de la nota
   «correo no verificado en el alta por chat») y pedir el código también en los planes de pago.
