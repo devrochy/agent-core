@@ -64,7 +64,7 @@ class SubscriptionsModule(BaseModule):
     config_agente = config_de_agente(SubscriptionConfig, ("monto_alto_inscripcion",), "ConfigDeAgenteDeSuscripciones")
     id = PLUGIN_ID
     name = "Suscripciones"
-    version = "0.12.0"  # 0.12: registrar_codigo_de_referido en las etapas de contratar_plan, contratar_plan 2.3.0 (SPEC-55, HU-REF-14). 0.11: tool registrar_codigo_de_referido, solo con binding explícito en el vendedor (SPEC-55, HU-REF-06). 0.10: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 0.9: tipo de agente en el pack y efecto de las sub_* (ADR-0207, HU-AOS-92). 0.8: resumen del cambio de plan, reglas de pagar el período y de cambio de plan, cargos en sub_consultar
+    version = "0.13.0"  # 0.13: etapa verificar_correo en contratar_plan 2.4.0 y sub_verificar_correo (ADR-0219). 0.12: registrar_codigo_de_referido en las etapas de contratar_plan, contratar_plan 2.3.0 (SPEC-55, HU-REF-14). 0.11: tool registrar_codigo_de_referido, solo con binding explícito en el vendedor (SPEC-55, HU-REF-06). 0.10: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 0.9: tipo de agente en el pack y efecto de las sub_* (ADR-0207, HU-AOS-92). 0.8: resumen del cambio de plan, reglas de pagar el período y de cambio de plan, cargos en sub_consultar
     description = "Suscripción de cliente final activada por pago de un plan (ADR-0083)"
     display_name = "Suscripciones"
     category = "Cobros"

@@ -528,7 +528,7 @@ async def test_la_tool_despacha_y_solo_devuelve_un_estado(entorno: Entorno) -> N
     res = await skill.verificar_correo(
         {"accion": "confirmar", "codigo": entorno.codigo_enviado()}, _Ctx()
     )  # type: ignore[arg-type]
-    assert res == {"status": "verificado"}
+    assert res == {"status": "verificado", "correo_verificado": True}
     assert "error" in await skill.verificar_correo({"accion": "borrar"}, _Ctx())  # type: ignore[arg-type]
 
 
