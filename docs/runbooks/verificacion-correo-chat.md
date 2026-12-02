@@ -13,6 +13,8 @@ No se enciende sola. Orden, por entorno (test primero):
    `sub_verificar_correo` responde `verificacion_no_disponible` y ninguna contratación por chat se completa.
 3. Poner `VERIFICACION_CORREO_EN_CHAT=true` en la API y en el worker, y reiniciar.
 4. Probar una contratación por chat con un correo propio: llega el código, se escribe, y la inscripción avanza.
+5. Antes de encender, revisar las inscripciones en `pendiente_pago` que ya traen un correo sin verificar: al reintentar
+   el pago desde el chat el candado les pedirá verificarlo.
 
 Si algo sale mal, `VERIFICACION_CORREO_EN_CHAT=false` y reiniciar devuelve el comportamiento anterior (sin candado y sin
 etapa: el slot `pide_verificar_correo` vuelve a ser falso).
@@ -37,8 +39,11 @@ Mientras tanto, el cliente puede:
 - contratar por la **landing** (el alta pública con «Comprar ahora»), que tiene su propio cupo y su propia verificación (ADR-0215); o
 - pedir que una persona del equipo haga el alta desde el panel (origen `panel`, que no pasa por este candado).
 
+Un envío a la vez por correo: mientras un código se está enviando (hasta 45 s) otra conversación con el mismo correo
+recibe `limite_alcanzado`. Los logs de fallo registran solo el tipo de error, nunca la dirección.
+
 No hay hoy una acción de «liberar» el cupo de una dirección. Si hiciera falta, es un cambio de código (un comando del
-CLI) y no un `DEL` a mano en Redis: la clave lleva una huella con clave del correo, no el correo en claro.
+CLI) y no un `DEL` a mano en Redis: las claves llevan una huella con clave del correo, no el correo en claro (el correo pendiente sí está en claro dentro del hash `vercorreo:pend:*`, que vence a los 15 minutos).
 
 ## 4. Lo que no cubre
 

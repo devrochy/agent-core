@@ -42,9 +42,23 @@ class _Pipeline:
         self.ops.append(("hgetall", (key,)))
         return self
 
+    def delete(self, key: str) -> _Pipeline:
+        self.ops.append(("delete", (key,)))
+        return self
+
+    def hset(self, key: str, mapping: dict[str, Any]) -> _Pipeline:
+        self.ops.append(("hset", (key, mapping)))
+        return self
+
+    def expire(self, key: str, seconds: int) -> _Pipeline:
+        self.ops.append(("expire", (key, seconds)))
+        return self
+
     async def execute(self) -> list[Any]:
         self.redis.fallar()
-        return [getattr(self.redis, f"_{op}")(*args) for op, args in self.ops]
+        return [
+            getattr(self.redis, f"_{op}")(*args) for op, args in self.ops
+        ]  # operaciones síncronas del doble
 
 
 class FakeRedis:
@@ -63,7 +77,9 @@ class FakeRedis:
         self.fallar()
         return True
 
-    async def set(self, key: str, value: str, ex: int | None = None, nx: bool = False) -> bool | None:
+    async def set(
+        self, key: str, value: str, ex: int | None = None, nx: bool = False
+    ) -> bool | None:
         self.fallar()
         if nx and key in self.strings:
             return None
@@ -93,6 +109,23 @@ class FakeRedis:
     async def expire(self, key: str, seconds: int) -> bool:
         self.fallar()
         return key in self.hashes or key in self.strings
+
+    def _delete(self, key: str) -> int:
+        existia = key in self.strings or key in self.hashes
+        self.strings.pop(key, None)
+        self.hashes.pop(key, None)
+        return int(existia)
+
+    def _hset(self, key: str, mapping: dict[str, Any]) -> int:
+        self.hashes.setdefault(key, {}).update({k: str(v) for k, v in mapping.items()})
+        return len(mapping)
+
+    def _expire(self, key: str, seconds: int) -> bool:
+        return key in self.hashes or key in self.strings
+
+    async def hget(self, key: str, campo: str) -> str | None:
+        self.fallar()
+        return self.hashes.get(key, {}).get(campo)
 
     def _hincrby(self, key: str, campo: str, n: int) -> int:
         h = self.hashes.setdefault(key, {})  # como Redis: crea la clave si no existía
@@ -141,7 +174,9 @@ def entorno(monkeypatch: pytest.MonkeyPatch, rl_redis: Any) -> Entorno:
 
 
 # ------------------------------------------------------------------ camino feliz y código
-async def test_enviar_y_confirmar_deja_verificado_solo_ese_correo_de_ese_cliente(entorno: Entorno) -> None:
+async def test_enviar_y_confirmar_deja_verificado_solo_ese_correo_de_ese_cliente(
+    entorno: Entorno,
+) -> None:
     res = await verificacion_correo.enviar(CLIENTE, CORREO)
     assert (res.estado, res.correo) == ("codigo_enviado", CORREO)
     [(para, asunto, cuerpo)] = entorno.correos
@@ -176,7 +211,9 @@ async def test_codigo_con_otra_forma_es_incorrecto(entorno: Entorno, codigo: Any
     assert res.estado == "codigo_incorrecto"
 
 
-async def test_cinco_intentos_invalidan_el_codigo_aunque_el_sexto_sea_el_correcto(entorno: Entorno) -> None:
+async def test_cinco_intentos_invalidan_el_codigo_aunque_el_sexto_sea_el_correcto(
+    entorno: Entorno,
+) -> None:
     await verificacion_correo.enviar(CLIENTE, CORREO)
     bueno = entorno.codigo_enviado()
     mal = "000000" if bueno != "000000" else "111111"
@@ -200,11 +237,15 @@ async def test_codigo_ya_usado_no_sirve_otra_vez(entorno: Entorno) -> None:
 
 async def test_el_codigo_de_un_cliente_no_sirve_a_otro(entorno: Entorno) -> None:
     await verificacion_correo.enviar(CLIENTE, CORREO)
-    assert (await verificacion_correo.confirmar(OTRO_CLIENTE, entorno.codigo_enviado())).estado == "codigo_vencido"
+    assert (
+        await verificacion_correo.confirmar(OTRO_CLIENTE, entorno.codigo_enviado())
+    ).estado == "codigo_vencido"
 
 
 # ------------------------------------------------------------------ carreras
-async def test_enviar_dos_veces_en_el_mismo_turno_no_invalida_el_primer_codigo(entorno: Entorno) -> None:
+async def test_enviar_dos_veces_en_el_mismo_turno_no_invalida_el_primer_codigo(
+    entorno: Entorno,
+) -> None:
     await verificacion_correo.enviar(CLIENTE, CORREO)
     primero = entorno.codigo_enviado()
     res = await verificacion_correo.enviar(CLIENTE, CORREO)
@@ -238,13 +279,17 @@ def _sin_espera(entorno: Entorno, cliente: uuid.UUID) -> None:
     entorno.redis.strings.pop(f"vercorreo:espera:{TENANT}:{cliente}", None)
 
 
-async def test_el_cupo_por_correo_suma_clientes_y_no_se_esquiva_con_etiquetas_ni_puntos(entorno: Entorno) -> None:
+async def test_el_cupo_por_correo_suma_clientes_y_no_se_esquiva_con_etiquetas_ni_puntos(
+    entorno: Entorno,
+) -> None:
     variantes = ["victima@gmail.com", "victima+1@gmail.com", "v.i.c.t.i.m.a@gmail.com"]
     for variante in variantes:
         cliente = uuid.uuid4()
         assert (await verificacion_correo.enviar(cliente, variante)).estado == "codigo_enviado"
     assert len(entorno.correos) == 3
-    assert (await verificacion_correo.enviar(uuid.uuid4(), "victima+otra@gmail.com")).estado == "limite_alcanzado"
+    assert (
+        await verificacion_correo.enviar(uuid.uuid4(), "victima+otra@gmail.com")
+    ).estado == "limite_alcanzado"
     assert len(entorno.correos) == 3
 
 
@@ -256,16 +301,22 @@ async def test_los_intentos_rechazados_no_alargan_el_bloqueo_del_correo_de_un_te
     # El atacante insiste cada pocas horas con clientes nuevos: nada sale y nada se suma al cupo del correo.
     for _ in range(4):
         rl_clock.now += 5 * 3600
-        assert (await verificacion_correo.enviar(uuid.uuid4(), "victima@correo.co")).estado == "limite_alcanzado"
+        assert (
+            await verificacion_correo.enviar(uuid.uuid4(), "victima@correo.co")
+        ).estado == "limite_alcanzado"
     # 20 h + 1 s después de los envíos reales ya pasaron las 24 h desde el primero: el correo vuelve a estar libre.
     rl_clock.now += 4 * 3600 + 1
-    assert (await verificacion_correo.enviar(uuid.uuid4(), "victima@correo.co")).estado == "codigo_enviado"
+    assert (
+        await verificacion_correo.enviar(uuid.uuid4(), "victima@correo.co")
+    ).estado == "codigo_enviado"
 
 
 async def test_cupo_por_correo_agotado_y_cupo_diario_dan_el_mismo_codigo(
     entorno: Entorno, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ajustes = get_settings().model_copy(update={"verificacion_correo_en_chat": True, "verificacion_correo_por_vendedor_dia": 2})
+    ajustes = get_settings().model_copy(
+        update={"verificacion_correo_en_chat": True, "verificacion_correo_por_vendedor_dia": 2}
+    )
     monkeypatch.setattr(verificacion_correo, "get_settings", lambda: ajustes)
     await verificacion_correo.enviar(uuid.uuid4(), "a@correo.co")
     await verificacion_correo.enviar(uuid.uuid4(), "b@correo.co")
@@ -279,7 +330,9 @@ async def test_cupo_por_correo_agotado_y_cupo_diario_dan_el_mismo_codigo(
 async def test_el_cupo_del_cliente_corta_a_quien_insiste(entorno: Entorno) -> None:
     for i in range(5):
         _sin_espera(entorno, CLIENTE)
-        assert (await verificacion_correo.enviar(CLIENTE, f"c{i}@correo.co")).estado == "codigo_enviado"
+        assert (
+            await verificacion_correo.enviar(CLIENTE, f"c{i}@correo.co")
+        ).estado == "codigo_enviado"
     _sin_espera(entorno, CLIENTE)
     assert (await verificacion_correo.enviar(CLIENTE, "c9@correo.co")).estado == "limite_alcanzado"
 
@@ -295,29 +348,43 @@ async def test_el_cupo_es_por_negocio(entorno: Entorno, monkeypatch: pytest.Monk
 # ------------------------------------------------------------------ falla cerrado
 async def test_sin_redis_no_se_envia_nada(entorno: Entorno) -> None:
     entorno.redis.caido = True
-    assert (await verificacion_correo.enviar(CLIENTE, CORREO)).estado == "verificacion_no_disponible"
+    assert (
+        await verificacion_correo.enviar(CLIENTE, CORREO)
+    ).estado == "verificacion_no_disponible"
     assert not entorno.correos
-    assert (await verificacion_correo.confirmar(CLIENTE, "123456")).estado == "verificacion_no_disponible"
+    assert (
+        await verificacion_correo.confirmar(CLIENTE, "123456")
+    ).estado == "verificacion_no_disponible"
     with pytest.raises(verificacion_correo.VerificacionNoDisponible):
         await verificacion_correo.esta_verificado(TENANT, CLIENTE, CORREO)
 
 
 async def test_sin_smtp_de_sistema_no_queda_nada_pendiente(entorno: Entorno) -> None:
     entorno.smtp = "sin_configurar"
-    assert (await verificacion_correo.enviar(CLIENTE, CORREO)).estado == "verificacion_no_disponible"
+    assert (
+        await verificacion_correo.enviar(CLIENTE, CORREO)
+    ).estado == "verificacion_no_disponible"
     assert (await verificacion_correo.confirmar(CLIENTE, "123456")).estado == "codigo_vencido"
     assert f"vercorreo:espera:{TENANT}:{CLIENTE}" not in entorno.redis.strings
 
 
-async def test_si_el_envio_falla_no_queda_pendiente_ni_gasta_el_cupo_del_correo(entorno: Entorno) -> None:
+async def test_si_el_envio_falla_no_queda_pendiente_ni_gasta_el_cupo_del_correo(
+    entorno: Entorno,
+) -> None:
     entorno.smtp = "falla"
     for _ in range(5):
-        assert (await verificacion_correo.enviar(uuid.uuid4(), "victima@correo.co")).estado == "verificacion_no_disponible"
+        assert (
+            await verificacion_correo.enviar(uuid.uuid4(), "victima@correo.co")
+        ).estado == "verificacion_no_disponible"
     entorno.smtp = "ok"
-    assert (await verificacion_correo.enviar(uuid.uuid4(), "victima@correo.co")).estado == "codigo_enviado"
+    assert (
+        await verificacion_correo.enviar(uuid.uuid4(), "victima@correo.co")
+    ).estado == "codigo_enviado"
 
 
-@pytest.mark.parametrize("correo", ["", "no-es-correo", "a@b", "a b@correo.co", None, "a@correo.co, b@correo.co"])
+@pytest.mark.parametrize(
+    "correo", ["", "no-es-correo", "a@b", "a b@correo.co", None, "a@correo.co, b@correo.co"]
+)
 async def test_correo_invalido(entorno: Entorno, correo: Any) -> None:
     assert (await verificacion_correo.enviar(CLIENTE, correo)).estado == "correo_invalido"
     assert not entorno.correos
@@ -368,7 +435,9 @@ async def test_candado_rechaza_un_correo_sin_verificar(candado: dict[str, Any]) 
     assert exc.value.code == "correo_sin_verificar"
 
 
-async def test_candado_deja_pasar_el_correo_verificado(entorno: Entorno, candado: dict[str, Any]) -> None:
+async def test_candado_deja_pasar_el_correo_verificado(
+    entorno: Entorno, candado: dict[str, Any]
+) -> None:
     await verificacion_correo.enviar(CLIENTE, CORREO)
     await verificacion_correo.confirmar(CLIENTE, entorno.codigo_enviado())
     datos = {"email": f"  {CORREO.upper()} ", "nombre": "Ana"}
@@ -392,7 +461,9 @@ async def test_un_correo_con_forma_invalida_no_se_puede_verificar(candado: dict[
     assert exc.value.code == "correo_sin_verificar"
 
 
-async def test_si_el_plan_no_pide_correo_el_correo_sin_verificar_se_descarta(candado: dict[str, Any]) -> None:
+async def test_si_el_plan_no_pide_correo_el_correo_sin_verificar_se_descarta(
+    candado: dict[str, Any],
+) -> None:
     candado["pide_email"] = False
     datos = {"email": CORREO, "nombre": "Ana"}
     await _exigir(datos)
@@ -405,7 +476,9 @@ async def test_sin_correo_en_los_datos_el_candado_no_hace_nada(candado: dict[str
     assert datos == {"nombre": "Ana", "email": "  "}
 
 
-async def test_candado_sin_redis_falla_cerrado_con_otro_codigo(entorno: Entorno, candado: dict[str, Any]) -> None:
+async def test_candado_sin_redis_falla_cerrado_con_otro_codigo(
+    entorno: Entorno, candado: dict[str, Any]
+) -> None:
     entorno.redis.caido = True
     with pytest.raises(SubscriptionError) as exc:
         await _exigir({"email": CORREO})
@@ -449,8 +522,12 @@ async def test_la_cotizacion_dice_si_hay_que_verificar_el_correo(
 
 async def test_la_tool_despacha_y_solo_devuelve_un_estado(entorno: Entorno) -> None:
     skill = tools.SubscriptionSkill()
-    assert await skill.verificar_correo({"accion": "enviar", "email": CORREO}, _Ctx()) == {"status": "codigo_enviado"}  # type: ignore[arg-type]
-    res = await skill.verificar_correo({"accion": "confirmar", "codigo": entorno.codigo_enviado()}, _Ctx())  # type: ignore[arg-type]
+    assert await skill.verificar_correo({"accion": "enviar", "email": CORREO}, _Ctx()) == {
+        "status": "codigo_enviado"
+    }  # type: ignore[arg-type]
+    res = await skill.verificar_correo(
+        {"accion": "confirmar", "codigo": entorno.codigo_enviado()}, _Ctx()
+    )  # type: ignore[arg-type]
     assert res == {"status": "verificado"}
     assert "error" in await skill.verificar_correo({"accion": "borrar"}, _Ctx())  # type: ignore[arg-type]
 
@@ -461,16 +538,26 @@ def test_la_tool_es_solo_del_procedimiento_y_declara_su_efecto() -> None:
     async def _si(_tipos: set[str]) -> bool:
         return True
 
-    [tool] = [t for t in tools.SubscriptionSkill()._tools_de_inscripcion(_si) if t.name == "sub_verificar_correo"]
+    [tool] = [
+        t
+        for t in tools.SubscriptionSkill()._tools_de_inscripcion(_si)
+        if t.name == "sub_verificar_correo"
+    ]
     assert tool.side_effect == "write" and tool.side_effects is True
     assert tool.simular is sandbox.simular_verificar_correo
     assert tool.parameters["properties"]["accion"]["enum"] == ["enviar", "confirmar"]
 
 
 async def test_en_la_prueba_no_sale_correo_y_un_codigo_fijo_verifica() -> None:
-    assert await sandbox.simular_verificar_correo({"accion": "enviar", "email": CORREO}, _Ctx()) == {"status": "codigo_enviado"}  # type: ignore[arg-type]
-    assert await sandbox.simular_verificar_correo({"accion": "confirmar", "codigo": "000000"}, _Ctx()) == {"status": "verificado"}  # type: ignore[arg-type]
-    assert await sandbox.simular_verificar_correo({"accion": "confirmar", "codigo": "123456"}, _Ctx()) == {"status": "codigo_incorrecto"}  # type: ignore[arg-type]
+    assert await sandbox.simular_verificar_correo(
+        {"accion": "enviar", "email": CORREO}, _Ctx()
+    ) == {"status": "codigo_enviado"}  # type: ignore[arg-type]
+    assert await sandbox.simular_verificar_correo(
+        {"accion": "confirmar", "codigo": "000000"}, _Ctx()
+    ) == {"status": "verificado"}  # type: ignore[arg-type]
+    assert await sandbox.simular_verificar_correo(
+        {"accion": "confirmar", "codigo": "123456"}, _Ctx()
+    ) == {"status": "codigo_incorrecto"}  # type: ignore[arg-type]
 
 
 def test_solo_sub_inscribir_inscribe_con_origen_agente() -> None:
@@ -484,3 +571,38 @@ def test_solo_sub_inscribir_inscribe_con_origen_agente() -> None:
         if re.search(r'origen\s*=\s*"agente"', p.read_text(encoding="utf-8"))
     ]
     assert usos == ["core/subscriptions/tools.py"]
+
+
+@pytest.mark.parametrize("correo", ['"ana"@correo.co', "ana@correo.co."])
+async def test_correos_con_comillas_o_punto_final_no_se_aceptan(
+    entorno: Entorno, correo: str
+) -> None:
+    # Llegan al mismo buzón pero `normalizar_correo` no los unifica: cada uno tendría su propio cupo.
+    resultado = await verificacion_correo.enviar(CLIENTE, correo)
+    assert resultado.estado == verificacion_correo.CORREO_INVALIDO
+    assert entorno.correos == []
+
+
+async def test_un_envio_en_curso_del_mismo_correo_bloquea_a_otro_cliente(entorno: Entorno) -> None:
+    # El cerrojo por correo evita que varias conversaciones simultáneas pasen el cupo antes de que el primer envío cuente.
+    from core.provisioning.antiabuso import huella_de_correo_normalizado
+    from core.security import rate_limit
+
+    assert await rate_limit.acquire_slot(
+        f"vercorreo:cerrojo:{TENANT}:{huella_de_correo_normalizado(CORREO)}", 45, name="test"
+    )
+    resultado = await verificacion_correo.enviar(OTRO_CLIENTE, CORREO)
+    assert resultado.estado == verificacion_correo.LIMITE_ALCANZADO
+    assert entorno.correos == []
+    assert f"vercorreo:espera:{TENANT}:{OTRO_CLIENTE}" not in entorno.redis.strings
+
+
+async def test_el_cerrojo_se_libera_tras_enviar(entorno: Entorno) -> None:
+    from core.provisioning.antiabuso import huella_de_correo_normalizado
+    from core.security import rate_limit
+
+    await verificacion_correo.enviar(CLIENTE, CORREO)
+    # Si quedara tomado, este segundo intento (otro cliente) no podría adquirirlo.
+    assert await rate_limit.acquire_slot(
+        f"vercorreo:cerrojo:{TENANT}:{huella_de_correo_normalizado(CORREO)}", 45, name="test"
+    )

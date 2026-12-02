@@ -12,17 +12,17 @@ conversación. El estado vive solo en Redis (sin tablas) y todas las claves llev
   bloquear el correo de un tercero con peticiones que no envían nada. Ver ADR-0219 §5.
 
 Falla cerrado: sin Redis, sin SMTP de sistema o con el envío fallido no queda nada pendiente y el resultado es
-`verificacion_no_disponible`. `limite_alcanzado` es el mismo código para el cupo por correo, el del cliente y el diario,
-para no revelar que alguien pidió códigos para esa dirección.
+`verificacion_no_disponible`. `limite_alcanzado` es el mismo código para el cupo por correo, el del cliente, el diario y el cerrojo, pero no es un
+oráculo perfecto: quien tiene el cupo del vendedor libre y recibe `limite_alcanzado` con un correo ajeno deduce que ese
+correo recibió 3 códigos en 24 h. Es un residuo aceptado (ADR-0219).
 """
 
 from __future__ import annotations
 
 import hmac
 import secrets
-import smtplib
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from redis.exceptions import RedisError
@@ -51,13 +51,16 @@ NO_APLICA = "no_aplica"
 
 _ASUNTO = "Tu código de verificación de SolversHub"
 _DIA_S = 24 * 3600
+_CERROJO_S = 45  # más que el timeout del SMTP de sistema (30 s)
 _HORA_S = 3600
 
 
 @dataclass(frozen=True)
 class Resultado:
     estado: str
-    correo: str | None = None
+    correo: str | None = field(
+        default=None, repr=False
+    )  # dato personal: que un log del objeto no lo muestre
 
     def como_dict(self) -> dict[str, Any]:
         return {"status": self.estado}
@@ -68,8 +71,14 @@ class VerificacionNoDisponible(Exception):
 
 
 def correo_exacto(valor: Any) -> str | None:
-    """El correo tal como llega a `datos_alta` y recibe el acceso: recortado, en minúsculas y con el tope de 254."""
-    return correo_valido(valor)
+    """El correo tal como llega a `datos_alta` y recibe el acceso: recortado, en minúsculas y con el tope de 254.
+
+    Rechaza las variantes que llegan al mismo buzón pero que `normalizar_correo` no unifica (local entre comillas,
+    punto final en el dominio): cada una tendría su propio cupo y servirían para inundar de códigos a un tercero."""
+    correo = correo_valido(valor)
+    if correo is None or '"' in correo or correo.rpartition("@")[2].endswith("."):
+        return None
+    return correo
 
 
 def _claves(tenant_id: uuid.UUID, cliente: uuid.UUID) -> dict[str, str]:
@@ -130,7 +139,8 @@ def _cuerpo(codigo: str, minutos: int) -> str:
 
 
 async def enviar(cliente: uuid.UUID, correo_pedido: Any) -> Resultado:
-    """Genera y envía el código. Orden: validar, ping, espera, cupos, guardar el pendiente, enviar (si falla, se borra)."""
+    """Genera y envía el código. Orden: validar, ping, espera, cerrojo del correo, cupos, guardar el pendiente, enviar
+    (si falla, se borra) y registrar el envío en los cupos del correo y del vendedor."""
     tenant_id = get_current_tenant_id()
     if tenant_id is None or not await aplica(tenant_id):
         return Resultado(NO_APLICA)
@@ -142,51 +152,87 @@ async def enviar(cliente: uuid.UUID, correo_pedido: Any) -> Resultado:
         return Resultado(CORREO_INVALIDO)
     ajustes = get_settings()
     claves = _claves(tenant_id, cliente)
+    cerrojo = f"vercorreo:cerrojo:{tenant_id}:{huella_correo}"
+    tengo_cerrojo = False
     try:
         await _redis_disponible()
         redis = get_redis()
         # Un envío dentro de la espera: el mismo correo repite el resultado sin generar otro código (si el modelo
         # llama dos veces en el mismo turno, el primero sigue siendo válido); otro correo debe esperar.
-        if not await redis.set(claves["espera"], correo, ex=ajustes.verificacion_correo_espera_s, nx=True):
-            if await redis.get(claves["espera"]) == correo and await redis.exists(claves["pendiente"]):
+        if not await redis.set(
+            claves["espera"], "1", ex=ajustes.verificacion_correo_espera_s, nx=True
+        ):
+            if await redis.hget(claves["pendiente"], "correo") == correo:
                 return Resultado(CODIGO_ENVIADO, correo)
             return Resultado(ESPERA_EN_CURSO)
+        # Un envío a la vez por correo: el cupo del correo se registra después de enviar, y sin este cerrojo varias
+        # conversaciones simultáneas lo pasarían todas antes de que el primer envío cuente (el SMTP tarda).
+        tengo_cerrojo = await rate_limit.acquire_slot(
+            cerrojo, _CERROJO_S, name="verificacion_correo"
+        )
+        if not tengo_cerrojo:
+            await redis.delete(claves["espera"])
+            return Resultado(LIMITE_ALCANZADO)
         por_cliente = rate_limit.Bucket(
-            f"rl:vercorreo:cliente:{tenant_id}:{cliente}", ajustes.verificacion_correo_por_cliente_hora, _HORA_S
+            f"rl:vercorreo:cliente:{tenant_id}:{cliente}",
+            ajustes.verificacion_correo_por_cliente_hora,
+            _HORA_S,
         )
         por_correo = rate_limit.Bucket(
-            f"rl:vercorreo:correo:{tenant_id}:{huella_correo}", ajustes.verificacion_correo_por_correo_dia, _DIA_S
+            f"rl:vercorreo:correo:{tenant_id}:{huella_correo}",
+            ajustes.verificacion_correo_por_correo_dia,
+            _DIA_S,
         )
         por_vendedor = rate_limit.Bucket(
-            f"rl:vercorreo:vendedor:{tenant_id}", ajustes.verificacion_correo_por_vendedor_dia, _DIA_S
+            f"rl:vercorreo:vendedor:{tenant_id}",
+            ajustes.verificacion_correo_por_vendedor_dia,
+            _DIA_S,
         )
         # Solo el del cliente cuenta aquí; los otros dos son guards de solo lectura (se registran al enviar).
-        if await rate_limit.hit(por_cliente, guards=(por_correo, por_vendedor), name="verificacion_correo", fail_closed=True):
+        if await rate_limit.hit(
+            por_cliente,
+            guards=(por_correo, por_vendedor),
+            name="verificacion_correo",
+            fail_closed=True,
+        ):
             await redis.delete(claves["espera"])
             return Resultado(LIMITE_ALCANZADO)
         codigo = f"{secrets.randbelow(10**6):06d}"
-        await redis.delete(claves["pendiente"])
-        await redis.hset(
-            claves["pendiente"],
-            mapping={"hash": _hash_del_codigo(tenant_id, cliente, codigo), "correo": correo, "intentos": 0},
-        )
-        await redis.expire(claves["pendiente"], ajustes.verificacion_correo_ttl_codigo_s)
+        # Una sola transacción: sin un pendiente a medias (sin TTL o con un código que nunca se envió).
+        async with redis.pipeline(transaction=True) as pipe:
+            pipe.delete(claves["pendiente"])
+            pipe.hset(
+                claves["pendiente"],
+                mapping={
+                    "hash": _hash_del_codigo(tenant_id, cliente, codigo),
+                    "correo": correo,
+                    "intentos": 0,
+                },
+            )
+            pipe.expire(claves["pendiente"], ajustes.verificacion_correo_ttl_codigo_s)
+            await pipe.execute()
+
+        enviado = False
+        try:
+            cuerpo = _cuerpo(codigo, ajustes.verificacion_correo_ttl_codigo_s // 60)
+            enviado = (await send_system_email(correo, _ASUNTO, cuerpo)) is not None
+        except Exception as exc:
+            # Solo el tipo: el texto de `SMTPRecipientsRefused` lleva la dirección completa.
+            log.warning("verificacion_correo_envio_fallo", error=type(exc).__name__)
+        if not enviado:
+            await _borrar_pendiente(claves)
+            return Resultado(NO_DISPONIBLE)
+        # Cuenta solo lo que salió: los intentos rechazados no alargan el bloqueo del correo de un tercero.
+        await rate_limit.record(por_correo, name="verificacion_correo")
+        await rate_limit.record(por_vendedor, name="verificacion_correo")
+        return Resultado(CODIGO_ENVIADO, correo)
     except (RedisError, VerificacionNoDisponible):
         log.warning("verificacion_correo_sin_redis", exc_info=True)
-        return Resultado(NO_DISPONIBLE)
-
-    enviado = False
-    try:
-        enviado = (await send_system_email(correo, _ASUNTO, _cuerpo(codigo, ajustes.verificacion_correo_ttl_codigo_s // 60))) is not None
-    except (OSError, smtplib.SMTPException):
-        log.warning("verificacion_correo_envio_fallo", exc_info=True)
-    if not enviado:
         await _borrar_pendiente(claves)
         return Resultado(NO_DISPONIBLE)
-    # Cuenta solo lo que salió: los intentos rechazados no alargan el bloqueo del correo de un tercero.
-    await rate_limit.record(por_correo, name="verificacion_correo")
-    await rate_limit.record(por_vendedor, name="verificacion_correo")
-    return Resultado(CODIGO_ENVIADO, correo)
+    finally:
+        if tengo_cerrojo:
+            await rate_limit.release_slot(cerrojo, name="verificacion_correo")
 
 
 async def _borrar_pendiente(claves: dict[str, str]) -> None:
@@ -227,7 +273,11 @@ async def confirmar(cliente: uuid.UUID, codigo: Any) -> Resultado:
                 return Resultado(DEMASIADOS_INTENTOS)
             return Resultado(CODIGO_INCORRECTO)
         correo = str(datos["correo"])
-        await redis.set(_marcador(tenant_id, cliente, correo), "1", ex=ajustes.verificacion_correo_ttl_marcador_s)
+        await redis.set(
+            _marcador(tenant_id, cliente, correo),
+            "1",
+            ex=ajustes.verificacion_correo_ttl_marcador_s,
+        )
         await redis.delete(claves["pendiente"])
         await redis.delete(claves["espera"])
         return Resultado(VERIFICADO, correo)
