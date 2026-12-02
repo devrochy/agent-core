@@ -1,0 +1,7 @@
+## Tipos de pago por negocio (2026-12-02)
+
+- ADR-0220, SPEC-59, HU-PAG-01..03 (parcial). Tablas `payment_types` y `agent_payment_selection` (migración 0168, solo esquema y contra entrega por defecto), tope de plan `tipos_de_pago` (free 2, basic 4, premium 8, empresarial 20; contra entrega no cuenta), servicio `core.payments.tipos_servicio` y API `/pack/payments/types` y `/pack/commerce/agents/{id}/payment-types` (permiso `settings`).
+- Comercio lee las formas y las cuentas de transferencia de los tipos del negocio. `payment-forms` queda como shim deprecado: el GET se deriva de los tipos y el PUT solo traduce los interruptores (409 `payment_accounts_moved` si intenta editar cuentas).
+- **Antes de desplegar:** correr la migración de datos (HU-PAG-04); sin ella, un negocio con cuentas de transferencia o Wompi en los agentes dejaría de ofrecerlas.
+- **Permiso:** crear, editar contenido, predeterminar o borrar una transferencia o un pago en línea exige propietario o master (403 a un colaborador con `settings`); apagar o encender, contra entrega y la selección por agente siguen con `settings` de escritura.
+- **Cuenta compartida de eventos:** el reenvío del webhook de la plataforma (`BILLING_WOMPI_EVENTOS_TENANT`) toma la cuenta de la transacción del link y verifica la firma con el secreto de esa cuenta; antes dejaba sin confirmar un pago de un link creado con la cuenta de un tipo de pago.

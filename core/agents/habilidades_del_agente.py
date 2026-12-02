@@ -61,6 +61,10 @@ class HabilidadNoDisponible(LookupError):
     pass
 
 
+class PagosEsDelNegocio(Exception):
+    """Pagos ya no es una habilidad del agente: son tipos de pago del negocio (ADR-0220)."""
+
+
 def _grupo(nombre: str, pack_id: str) -> str:
     modulo = plugin_manager.get(pack_id) if pack_id else None
     grupos = getattr(modulo, "grupos_de_acciones", None) or {}
@@ -159,7 +163,9 @@ async def configurar(
     config: dict[str, Any] | None,
     actor: uuid.UUID | None,
 ) -> HabilidadDelAgente:
-    """Instala, quita o configura una habilidad transversal del agente. Pagos exige una `cuenta_id` del negocio."""
+    """Instala, quita o configura una habilidad transversal del agente. Pagos es del negocio (409)."""
+    if pack_id == PAGOS:
+        raise PagosEsDelNegocio
     modulo = plugin_manager.get(pack_id)
     if modulo is None or getattr(modulo, "tipo", "") != "transversal":
         raise HabilidadNoDisponible(pack_id)
@@ -174,8 +180,7 @@ async def configurar(
 
     if pack_id not in set(await instaladas_en_agente(tenant_id, agent_id, solo_activas=False)):
         await asegurar_habilidades(tenant_id, [pack_id], actor=actor)
-    requiere = pack_id == PAGOS
-    await instalar_en_agente(tenant_id, agent_id, pack_id, requiere_config=requiere, actor=actor)
+    await instalar_en_agente(tenant_id, agent_id, pack_id, actor=actor)
     if config is not None:
         limpia = await _validar(pack_id, config)
         await guardar_config_del_agente(tenant_id, agent_id, pack_id, limpia)
@@ -183,17 +188,6 @@ async def configurar(
 
 
 async def _validar(pack_id: str, config: dict[str, Any]) -> dict[str, Any]:
-    if pack_id == PAGOS:
-        valor = config.get("cuenta_id")
-        try:
-            cuenta = uuid.UUID(str(valor))
-        except (TypeError, ValueError):
-            raise ValueError("cuenta_id") from None
-        from core.payments import cuenta_existe
-
-        if not await cuenta_existe(cuenta):
-            raise ValueError("cuenta_id")
-        return {"cuenta_id": str(cuenta)}
     modulo = plugin_manager.get(pack_id)
     esquema = getattr(modulo, "config_agente", None)
     if esquema is None:

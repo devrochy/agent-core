@@ -19,7 +19,7 @@ def test_catalogo_inicial_comercio_restaurante_y_cobranza() -> None:
     """Gherkin «Catálogo inicial»."""
     assert {p.id for p in list_presets()} >= {"comercio", "restaurante", "cobranza"}
     restaurante = load_preset("restaurante")
-    assert restaurante.packs == ["pack_commerce", "pack_payments"]
+    assert restaurante.packs == ["pack_commerce"]
     assert restaurante.plan_minimo == "free"
 
 
@@ -112,7 +112,7 @@ def test_preset_suscripciones_fija_su_proveedor_y_agenda_interna() -> None:
     from pack_calendar.config import CalendarConfig
 
     preset = load_preset("suscripciones")
-    assert set(preset.packs) == {"pack_commerce", "pack_calendar", "pack_payments", "pack_subscriptions"}
+    assert set(preset.packs) == {"pack_commerce", "pack_calendar", "pack_subscriptions"}
     assert preset.proveedor_suscripciones == "pack_subscriptions"
     assert preset.proveedor_suscripciones in preset.packs
     assert preset.plan_minimo == "free"  # todo free: el candado es de superpoderes, no de tipos (ADR-0208 §10, enmendado)

@@ -98,6 +98,10 @@ async def negocio() -> AsyncIterator[tuple[uuid.UUID, Any]]:
     )
     async with tenant_scope(tid):
         await plugin_manager.save_config("pack_commerce", {"checkout_fields": CHECKOUT})
+        from core.payments import tipos_servicio
+
+        # El dueño registra su cuenta (ADR-0220): sin un tipo de transferencia, el agente no la ofrece.
+        await tipos_servicio.crear("transferencia", "Bancolombia", {"entity": "Bancolombia", "accountNumber": "123-456"})
     await journeys.encender_runtime_v3(tid)  # todo turno corre sobre la release de su conexión (ADR-0191)
     yield tid, pagos
     capacidad.build_provider = original
@@ -320,7 +324,16 @@ async def _webhook(tid: uuid.UUID, reference: str, estado: str, monto: float, pr
     evento = WebhookEvent(reference=reference, provider_reference=provider_reference or f"sim-{reference}",
                           status=estado, raw={"simulado": True}, amount=monto)
     async with tenant_scope(tid):
-        assert await _apply_webhook_event(evento, {"simulado": True}, "simulado") is not None
+        # El webhook llega por la URL de la cuenta con la que se creó el link (ADR-0190 §6): el evento lleva esa cuenta.
+        from sqlalchemy import text as _t
+
+        from core.db.session import get_session
+
+        async with get_session() as s:
+            fila = (await s.execute(_t("select cuenta_id from pack_payments_transactions where provider_reference = :p"),
+                                    {"p": evento.provider_reference})).first()
+        cuenta = fila.cuenta_id if fila is not None else None
+        assert await _apply_webhook_event(evento, {"simulado": True}, "simulado", cuenta_id=cuenta) is not None
 
 
 async def _despachar(tid: uuid.UUID) -> None:

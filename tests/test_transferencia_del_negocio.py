@@ -10,17 +10,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from pack_commerce import skills as comercio
-from pack_commerce.transferencia import CuentasDeTransferenciaDelNegocio
 from pack_subscriptions.config import SubscriptionConfig
 from pack_subscriptions.jobs import _payload_cargo, payload_cargo_nuevo
 
 import core.gateway.event_notices as notices
 from core.payments.transferencia import (
-    TransferDetailsRegistry,
     datos_de_transferencia,
     formatear_cuentas,
-    transfer_registry,
 )
 
 BANCOLOMBIA = {
@@ -31,17 +27,6 @@ BANCOLOMBIA = {
     "holderDocument": "1001",
 }
 NEQUI = {"entity": "Nequi", "accountNumber": "3001112233"}
-
-
-class _Proveedor:
-    def __init__(self, plugin_id: str, cuentas: list[dict[str, Any]] | Exception) -> None:
-        self.plugin_id = plugin_id
-        self._cuentas = cuentas
-
-    async def cuentas_de_transferencia(self) -> list[dict[str, Any]]:
-        if isinstance(self._cuentas, Exception):
-            raise self._cuentas
-        return self._cuentas
 
 
 def test_el_bloque_lleva_cada_cuenta_con_sus_datos() -> None:
@@ -57,65 +42,31 @@ def test_sin_cuentas_no_hay_bloque(vacio) -> None:
     assert formatear_cuentas(vacio) == ""
 
 
-def test_el_registro_filtra_por_pack_habilitado() -> None:
-    registro = TransferDetailsRegistry()
-    comercio_ = _Proveedor("pack_commerce", [NEQUI])
-    registro.register("pack_commerce", comercio_)
-    assert registro.provider_for({"pack_commerce"}) is comercio_
-    assert registro.provider_for({"pack_subscriptions"}) is None
-    assert registro.provider_for(set()) is None
-    registro.unregister("pack_commerce")
-    assert registro.provider_for({"pack_commerce"}) is None
+@pytest.mark.asyncio
+async def test_datos_de_transferencia_imprime_las_cuentas_del_negocio(monkeypatch) -> None:
+    async def _cuentas() -> list[dict[str, Any]]:
+        return [NEQUI]
+
+    monkeypatch.setattr("core.payments.transferencia.cuentas_del_negocio", _cuentas)
+    assert "Nequi N° 3001112233" in await datos_de_transferencia()
 
 
 @pytest.mark.asyncio
-async def test_datos_de_transferencia_usa_el_proveedor_del_pack_habilitado(monkeypatch) -> None:
-    registro = TransferDetailsRegistry()
-    registro.register("pack_commerce", _Proveedor("pack_commerce", [NEQUI]))
-    monkeypatch.setattr("core.payments.transferencia.transfer_registry", registro)
-    assert "Nequi N° 3001112233" in await datos_de_transferencia({"pack_commerce", "pack_subscriptions"})
-    assert await datos_de_transferencia({"pack_subscriptions"}) == ""
+async def test_un_fallo_al_leer_cuenta_como_sin_datos(monkeypatch) -> None:
+    async def _rota() -> list[dict[str, Any]]:
+        raise RuntimeError("base caída")
+
+    monkeypatch.setattr("core.payments.transferencia.cuentas_del_negocio", _rota)
+    assert await datos_de_transferencia() == ""
 
 
-@pytest.mark.asyncio
-async def test_un_proveedor_que_falla_cuenta_como_sin_datos(monkeypatch) -> None:
-    registro = TransferDetailsRegistry()
-    registro.register("pack_commerce", _Proveedor("pack_commerce", RuntimeError("config rota")))
-    monkeypatch.setattr("core.payments.transferencia.transfer_registry", registro)
-    assert await datos_de_transferencia({"pack_commerce"}) == ""
+def test_cuenta_de_un_tipo_trae_los_cinco_campos_y_no_la_config_del_tipo() -> None:
+    import uuid
 
+    from core.payments.tipos import Tipo, cuenta_de
 
-@pytest.mark.asyncio
-async def test_comercio_ofrece_sus_cuentas_y_el_chat_imprime_el_mismo_bloque(monkeypatch) -> None:
-    config = SimpleNamespace(transfer_accounts=[BANCOLOMBIA, NEQUI])
-
-    async def _config(*_a: object) -> SimpleNamespace:
-        return config
-
-    monkeypatch.setattr(comercio, "_plugin_config", _config)
-    assert await CuentasDeTransferenciaDelNegocio().cuentas_de_transferencia() == [BANCOLOMBIA, NEQUI]
-    # Comercio y suscripciones imprimen lo mismo: el chat de ventas no cambió con la capacidad.
-    assert await comercio._transfer_safe_append() == formatear_cuentas([BANCOLOMBIA, NEQUI])
-
-
-@pytest.mark.asyncio
-async def test_comercio_sin_config_o_sin_cuentas_no_ofrece_nada(monkeypatch) -> None:
-    async def _sin_config(*_a: object) -> None:
-        return None
-
-    monkeypatch.setattr(comercio, "_plugin_config", _sin_config)
-    assert await CuentasDeTransferenciaDelNegocio().cuentas_de_transferencia() == []
-    assert await comercio._transfer_safe_append() == ""
-
-
-def test_comercio_queda_registrado_en_el_core_al_activarse() -> None:
-    from unittest.mock import MagicMock
-
-    from pack_commerce.module import PLUGIN_ID, CRMModule
-
-    transfer_registry.unregister(PLUGIN_ID)
-    CRMModule.__new__(CRMModule).on_activate(MagicMock())
-    assert isinstance(transfer_registry.provider_for({PLUGIN_ID}), CuentasDeTransferenciaDelNegocio)
+    tipo = Tipo(uuid.uuid4(), "transferencia", "Banco", True, 0, "", {**BANCOLOMBIA, "proof_required": True, "ocr_enabled": True}, False)
+    assert cuenta_de(tipo) == BANCOLOMBIA
 
 
 # ------------------------------------------------------------------ aviso del cargo

@@ -315,6 +315,8 @@ async def preparar_negocio(
     async with tenant_scope(tenant_id):
         for pack_id, config in (definicion.get("config") or {}).items():
             await plugin_manager.save_config(pack_id, config)
+        if "pack_payments" in (definicion.get("config") or {}):
+            await _registrar_pago_en_linea(definicion["config"]["pack_payments"])
         await _habilidades_de_la_corrida(tenant_id, definicion)
     if replica:
         from core.onboarding import sembrar_artefactos
@@ -337,6 +339,22 @@ async def preparar_negocio(
     await publicar_documentos_legales(tenant_id, definicion.get("documentos_legales") or [])
     pagos.instalar()
     return tenant_id
+
+
+async def _registrar_pago_en_linea(config: dict[str, Any]) -> None:
+    """Como el dueño en Configuración › Pagos (ADR-0220): una cuenta de la pasarela y su tipo de pago en línea."""
+    from pack_payments.cuentas import crear_cuenta
+
+    from core.payments import tipos_servicio
+
+    cuenta = await crear_cuenta(
+        nombre="Cuenta de la corrida",
+        public_key=config["public_key"],
+        private_key=config["private_key"],
+        events_secret=config["events_secret"],
+        sandbox=bool(config.get("sandbox", True)),
+    )
+    await tipos_servicio.crear("pago_en_linea", "Pago en línea", {"cuenta_id": str(cuenta.id)})
 
 
 def _exigir_base_local(*urls: str | None, que: str) -> None:
