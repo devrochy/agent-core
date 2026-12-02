@@ -434,6 +434,18 @@ async def _mark_event_completed(tenant_id: uuid.UUID, external_id: str) -> None:
         log.warning("claim_complete_failed", exc_info=True)
 
 
+async def _avisar_cuota_de_clientes() -> None:
+    """Avisa al dueño (una vez al día) que el plan no admite más clientes y que un cliente nuevo quedó sin atender.
+    Nunca lanza: el aviso no puede tumbar el consumer."""
+    tenant_id = get_current_tenant_id()
+    if tenant_id is None:
+        return
+    from core.notifications import catalog
+    from core.notifications.service import notify_standalone
+
+    await notify_standalone(tenant_id, catalog.cuota_de_clientes_agotada(dia=utcnow().date().isoformat()))
+
+
 @en_turno  # decisión y resultado del turno (HU-AOS-10); el loop reusa este turno
 async def _handle_inbound_scoped(fields: dict[str, str], *, opciones_habilitada: bool | None = None) -> None:
     settings = get_settings()
@@ -455,6 +467,8 @@ async def _handle_inbound_scoped(fields: dict[str, str], *, opciones_habilitada:
             used=exc.used,
             limit=exc.limit,
         )
+        if exc.metric == "clientes":
+            await _avisar_cuota_de_clientes()
         return
 
     # Media entrante (SPEC-04, ADR-0151): descarga, guarda, transcribe/describe antes
