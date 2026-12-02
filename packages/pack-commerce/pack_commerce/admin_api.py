@@ -1246,8 +1246,14 @@ async def update_order_status(
         order = await pedido_vivo(session, order_id, principal.tenant_id)
         if order is None:
             raise ApiError.not_found("Pedido no encontrado.")
+        antes = order.status
         order.status = payload.status
         order.status_changed_at = datetime.now(UTC)
+        if payload.status == "entregado" and antes != "entregado":
+            # ADR-0221 (HU-FAC-06): mismo helper que el SSR; solo en la transición hacia `entregado`.
+            from .module import CRMModule
+
+            await CRMModule._emitir_pedido_entregado(session, principal.tenant_id, order)
     return Response(status_code=204)
 
 

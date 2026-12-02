@@ -259,6 +259,10 @@ class OrderItem(TenantMixin, Base):
     variant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     quantity: Mapped[int] = mapped_column(Integer)
     unit_price: Mapped[float] = mapped_column(Numeric(12, 2))
+    # Descripción congelada al crear el renglón (ADR-0221 §4, `crm_0022`): lo que se vendió, aunque el
+    # producto cambie de nombre. Los pedidos anteriores a la migración la tienen en NULL y los eventos usan
+    # el nombre vigente de la variante.
+    description: Mapped[str | None] = mapped_column(Text, default=None)
 
 
 class OrderItemBatch(TenantMixin, Base):
