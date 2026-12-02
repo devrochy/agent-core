@@ -34,7 +34,7 @@ PROD_ALIASES=(p-api p-worker p-beat p-panel p-landing)
 
 sql() { docker exec coolify-db psql -U coolify -d coolify -tA -F '|' -c "$1"; }
 resolver() { echo "${UUID[$1]:-$1}"; }
-es_prod() { local u; u="$(resolver "$1")"; for a in "${PROD_ALIASES[@]}"; do [ "${UUID[$a]}" = "$u" ] && return 0; done; return 1; }
+es_prod() { local u a; u="$(resolver "$1")"; for a in "${PROD_ALIASES[@]}"; do [ "${UUID[$a]}" = "$u" ] && return 0; done; return 1; }
 contenedor() { docker ps --format '{{.Names}}' | grep -m1 "^$1" || true; }
 entorno_de() { docker inspect --format '{{index .Config.Labels "coolify.environmentName"}}' "$1" 2>/dev/null; }
 commit_de() { docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | grep -m1 '^SOURCE_COMMIT=' | cut -d= -f2 | cut -c1-8; }
