@@ -95,8 +95,8 @@ from core.orchestrator.verificador import (
     Modos,
     Veredicto,
     cargar_afirmaciones,
+    desactivados_del_negocio,
     instruccion_correctiva,
-    normalizar_desactivados,
     registrar_veredicto,
     verificar_seguro,
 )
@@ -610,8 +610,9 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     # Guardrail individual on/off por tenant (mismo patrón, ver `AppSettings.
     # behavior_config`): apagar un guardrail puntual (ej. `crm_amount_check`)
     # sin apagar el pack entero. Incluye los interruptores del verificador
-    # (`verificador_*`, con los nombres viejos de commerce ya traducidos).
-    disabled_guardrails = set(normalizar_desactivados(behavior.get("disabled_guardrails", [])))
+    # (`verificador_*`, con los nombres viejos de commerce ya traducidos): esos no los apaga el negocio
+    # (HU-CFG-14), así que se descartan aunque una fila antigua los traiga.
+    disabled_guardrails = desactivados_del_negocio(behavior.get("disabled_guardrails", []))
 
     # ---------------- 3. Agentic loop
     messages = list(history)
