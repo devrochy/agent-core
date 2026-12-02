@@ -267,6 +267,23 @@ def consumo_dedupe_key(umbral: str, *, ciclo: datetime) -> str:
     return f"creditos:{umbral}:{int(ciclo.timestamp())}"
 
 
+def cuota_de_clientes_agotada(*, dia: str) -> NotificationSpec:
+    """El plan llegó a su tope de clientes y un cliente NUEVO escribió: su mensaje se descartó sin respuesta.
+
+    Un aviso por negocio y día (la clave lleva el día). Sin esto el único rastro era una línea de log."""
+    return NotificationSpec(
+        event_key="core.clientes_quota",
+        category="sistema",
+        severity="critical",
+        title="Llegaste al tope de clientes de tu plan",
+        body="Tu plan ya no admite clientes nuevos: los mensajes de personas que no te habían escrito no se están "
+        "atendiendo. Revisa Plan y consumo para subir de plan o liberar cupo.",
+        dedupe_key=f"clientes_cuota:{dia}",
+        section="plan",
+        data={"type": "core.clientes_quota"},
+    )
+
+
 # ---------------------------------------------------------------- canary (HU-AOS-32, adenda de ADR-0117 §6)
 _MOTIVOS_CANARY = {
     "senal_dura": "varias conversaciones recientes le llegaron mal a los clientes",

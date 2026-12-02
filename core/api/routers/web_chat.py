@@ -20,6 +20,7 @@ Seguridad:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
@@ -29,6 +30,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
 from sqlalchemy import or_, select, text
 
 from core.db.models import Conversation, Customer, Message, utcnow
@@ -67,6 +69,23 @@ _MISS_KEY_PREFIX = "rl:web_chat:misses"
 _KNOWN_KEY_PREFIX = "rl:web_chat:known"
 _KNOWN_TTL_S = 900
 _WIDGET_KEY_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")  # `secrets.token_urlsafe`
+# El `visitor_id` es la única identidad del visitante: quien lo conoce lee y escribe su conversación. Debe ser
+# imposible de adivinar (el widget manda 32 hex de `crypto.randomUUID()`); un id corto como `juan` o `1` lo
+# adivina cualquiera. 16 caracteres de un alfabeto seguro para URL y claves.
+_VISITOR_ID_RE = re.compile(r"[A-Za-z0-9_-]{16,128}")
+
+# Visitantes NUEVOS: cada `visitor_id` que el widget no había visto crea un cliente, y la cuota `clientes` del plan
+# cuenta a todos (los de este canal también). Rotar ids llenaba la cuota y, con ella llena, el negocio dejaba de
+# atender a los clientes nuevos de TODOS los canales. Dos cupos por hora: uno por (widget, IP), que frena a quien
+# rota ids desde un lugar, y otro por widget, que acota el total aunque cambien las IPs. Un visitante que vuelve (o
+# que recarga la página) no cuenta: lo marca `_VISITOR_SEEN_PREFIX`. Si Redis no responde, deja pasar (como los demás).
+_NEW_VISITOR_IP_LIMIT = 10
+_NEW_VISITOR_WIDGET_LIMIT = 120
+_NEW_VISITOR_WINDOW_S = 3600
+_NEW_VISITOR_IP_PREFIX = "rl:web_chat:new_ip"
+_NEW_VISITOR_WIDGET_PREFIX = "rl:web_chat:new_widget"
+_VISITOR_SEEN_PREFIX = "web_chat:visitor_seen"
+_VISITOR_SEEN_TTL_S = 30 * 24 * 3600
 
 # El widget muestra «escribiendo» mientras la última entrada del visitante no tiene respuesta. La ventana acota
 # el globo cuando el turno se cae sin contestar (p. ej. escalado sin mensaje o pausa): nunca queda infinito.
@@ -95,6 +114,35 @@ def _known_key(key: str) -> str | None:
     return f"{_KNOWN_KEY_PREFIX}:{key}" if _WIDGET_KEY_RE.fullmatch(key or "") else None
 
 
+async def _visitantes_nuevos_excedidos(key: str, ip: str, visitor_id: str) -> bool:
+    """True si este visitante es nuevo en el widget y `ip` o el widget superaron su cupo de visitantes nuevos por hora.
+
+    El visitante se marca visto con `SET NX` (la clave lleva un hash del id, no el id); si se corta, la marca se retira
+    para que el siguiente intento vuelva a contar como nuevo. Un visitante ya visto no gasta cupo."""
+    visto = f"{_VISITOR_SEEN_PREFIX}:{key}:{hashlib.sha256(visitor_id.encode()).hexdigest()[:32]}"
+    try:
+        es_nuevo = bool(await get_redis().set(visto, "1", ex=_VISITOR_SEEN_TTL_S, nx=True))
+    except RedisError:
+        log.warning("web_chat_visitantes_nuevos_no_disponible")
+        return False
+    if not es_nuevo:
+        return False
+    # Primero la IP: si ya está cortada, no gasta el cupo del widget (una IP no puede agotarlo sola).
+    excedido = await rate_limit.hit(
+        rate_limit.Bucket(f"{_NEW_VISITOR_IP_PREFIX}:{key}:{ip}", _NEW_VISITOR_IP_LIMIT, _NEW_VISITOR_WINDOW_S),
+        name="web_chat_new_ip",
+    ) or await rate_limit.hit(
+        rate_limit.Bucket(f"{_NEW_VISITOR_WIDGET_PREFIX}:{key}", _NEW_VISITOR_WIDGET_LIMIT, _NEW_VISITOR_WINDOW_S),
+        name="web_chat_new_widget",
+    )
+    if excedido:
+        try:
+            await get_redis().delete(visto)
+        except RedisError:
+            log.warning("web_chat_visitantes_nuevos_no_disponible")
+    return excedido
+
+
 async def _rate_limited(key: str, ip: str) -> bool:
     """True si `ip` superó el cupo de este widget o, si no se sabe que la key
     existe, el de keys inexistentes.
@@ -110,6 +158,11 @@ async def _rate_limited(key: str, ip: str) -> bool:
 
 def _norm(value: Any) -> str:
     return str(value).strip() if value is not None else ""
+
+
+def visitor_id_valido(visitor_id: str) -> bool:
+    """True si el `visitor_id` tiene la forma y el largo de un id que nadie adivina (ver `_VISITOR_ID_RE`)."""
+    return _VISITOR_ID_RE.fullmatch(visitor_id) is not None
 
 
 def origin_allowed(origin: str, allowed: list[str]) -> bool:
@@ -340,7 +393,7 @@ async def post_message(key: str, request: Request) -> JSONResponse:
     content = _norm(body.get("content"))
     visitor_id = _norm(body.get("visitor_id"))
     turnstile_token = _norm(body.get("turnstile_token") or body.get("cf_turnstile_response"))
-    if not content or len(content) > 2000 or not visitor_id or len(visitor_id) > 128:
+    if not content or len(content) > 2000 or not visitor_id_valido(visitor_id):
         return JSONResponse({"error": "validation"}, status_code=422)
 
     turnstile_secret = await _secreto_turnstile(tenant_id, config)
@@ -349,6 +402,11 @@ async def post_message(key: str, request: Request) -> JSONResponse:
         return JSONResponse({"error": "turnstile_failed"}, status_code=403)
     if turnstile_secret and not await _verify_turnstile(turnstile_token, turnstile_secret, ip):
         return JSONResponse({"error": "turnstile_failed"}, status_code=403)
+
+    # Después de Turnstile: un cliente que no pasó la protección no gasta el cupo de visitantes nuevos.
+    if await _visitantes_nuevos_excedidos(key, ip, visitor_id):
+        log.warning("web_chat_visitantes_nuevos_excedidos", key=key, tenant_id=str(tenant_id))
+        return JSONResponse({"error": "rate_limited"}, status_code=429)
 
     # Id de mensaje propio (no lo da un proveedor externo): uuid por envío.
     external_message_id = f"web:{uuid.uuid4()}"
@@ -386,7 +444,7 @@ async def get_messages(key: str, request: Request, after: str | None = None) -> 
         return JSONResponse({"error": "origin_not_allowed"}, status_code=403)
 
     visitor_id = _norm(request.query_params.get("visitor_id"))
-    if not visitor_id or len(visitor_id) > 128:
+    if not visitor_id_valido(visitor_id):
         return JSONResponse({"error": "validation"}, status_code=422)
 
     since: datetime | None = None
@@ -469,8 +527,7 @@ async def tap_option(key: str, request: Request) -> JSONResponse:
     titulo = re.sub(r"\s+", " ", _norm(body.get("titulo")))[:_MAX_TITULO_BOTON]
     turnstile_token = _norm(body.get("turnstile_token") or body.get("cf_turnstile_response"))
     if (
-        not visitor_id
-        or len(visitor_id) > 128
+        not visitor_id_valido(visitor_id)
         or not payload_firmado
         or len(payload_firmado) > _MAX_PAYLOAD
         or not _PAYLOAD_BOTON.fullmatch(payload_firmado)

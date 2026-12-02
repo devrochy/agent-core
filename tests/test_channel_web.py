@@ -26,6 +26,7 @@ from core.api.routers.web_chat import origin_allowed
 from core.gateway.channels.registry import outbound_adapter_for, providers
 
 KEY_A = "widgetKeyTenantA_0123456789abcdef"
+VISITANTE = "0123456789abcdef0123456789abcdef"  # 32 hex, como el de `crypto.randomUUID()` del widget
 KEY_B = "widgetKeyTenantB_0123456789abcdef"
 
 
@@ -264,7 +265,7 @@ async def test_tap_corta_por_rate_limit_antes_de_tocar_la_base(
     monkeypatch.setattr(web_chat, "_rate_limited", _limited)
     monkeypatch.setattr(web_chat, "_resolve_by_key", _no_resolve)
     res = await web_chat.tap_option(
-        KEY_A, _request_con_cuerpo({"visitor_id": "v1", "payload": "opt:x"})
+        KEY_A, _request_con_cuerpo({"visitor_id": VISITANTE, "payload": "opt:x"})
     )
     assert res.status_code == 429 and res.body == b'{"error":"rate_limited"}'
 
@@ -281,7 +282,7 @@ async def test_tap_exige_origin_permitido(monkeypatch: pytest.MonkeyPatch) -> No
     res = await web_chat.tap_option(
         KEY_A,
         _request_con_cuerpo(
-            {"visitor_id": "v1", "payload": "opt:x"}, origen="https://otro.example"
+            {"visitor_id": VISITANTE, "payload": "opt:x"}, origen="https://otro.example"
         ),
     )
     assert res.status_code == 403 and res.body == b'{"error":"origin_not_allowed"}'
@@ -302,7 +303,7 @@ async def test_tap_rechaza_payloads_con_forma_invalida(
     monkeypatch.setattr(web_chat, "_rate_limited", _limited)
     monkeypatch.setattr(web_chat, "_resolve_by_key", _resolve)
     res = await web_chat.tap_option(
-        KEY_A, _request_con_cuerpo({"visitor_id": "v1", "payload": payload})
+        KEY_A, _request_con_cuerpo({"visitor_id": VISITANTE, "payload": payload})
     )
     assert res.status_code == 422 and res.body == b'{"error":"invalid_payload"}'
 
@@ -336,7 +337,7 @@ async def test_tap_encola_el_toque_como_entrada_con_interactive_id(
     res = await web_chat.tap_option(
         KEY_A,
         _request_con_cuerpo(
-            {"visitor_id": "v1", "payload": payload, "titulo": "Confirmar"}
+            {"visitor_id": VISITANTE, "payload": payload, "titulo": "Confirmar"}
         ),
     )
     assert res.status_code == 200
@@ -344,7 +345,7 @@ async def test_tap_encola_el_toque_como_entrada_con_interactive_id(
     assert stream == web_chat.INBOUND_STREAM
     assert fields["interactive_id"] == payload
     assert fields["content"] == "Confirmar"
-    assert fields["customer_external_id"] == "web:v1"
+    assert fields["customer_external_id"] == f"web:{VISITANTE}"
     assert fields["provider"] == fields["channel"] == "web"
     assert fields["external_message_id"].startswith("web:")
 
@@ -360,3 +361,55 @@ async def test_tap_exige_visitante(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(web_chat, "_resolve_by_key", _resolve)
     res = await web_chat.tap_option(KEY_A, _request_con_cuerpo({"payload": "opt:x"}))
     assert res.status_code == 422 and res.body == b'{"error":"invalid_payload"}'
+
+
+@pytest.mark.parametrize(
+    "visitor_id",
+    ["0123456789abcdef0123456789abcdef", "a" * 16, "Zz-_09" * 5, "a" * 128],
+)
+def test_visitor_id_que_nadie_adivina_es_valido(visitor_id: str) -> None:
+    assert web_chat.visitor_id_valido(visitor_id)
+
+
+@pytest.mark.parametrize(
+    "visitor_id",
+    ["", "v1", "juan", "visitor-1", "a" * 15, "a" * 129, "0123456789abcdef!", "0123456789 abcdef", "web:0123456789abcdef"],
+)
+def test_visitor_id_corto_o_con_caracteres_raros_se_rechaza(visitor_id: str) -> None:
+    assert not web_chat.visitor_id_valido(visitor_id)
+
+
+async def test_get_rechaza_un_visitor_id_adivinable(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _found(_key: str):
+        return uuid.uuid4(), {"enabled": True, "allowed_origins": ["https://a.example"]}
+
+    monkeypatch.setattr(web_chat, "_resolve_by_key", _found)
+    req = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "headers": [(b"origin", b"https://a.example")],
+            "query_string": b"visitor_id=juan",
+        }
+    )
+    res = await web_chat.get_messages(KEY_A, req)
+    assert res.status_code == 422 and res.body == b'{"error":"validation"}'
+
+
+async def test_post_y_tap_rechazan_un_visitor_id_adivinable(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _libre(_key: str, _ip: str) -> bool:
+        return False
+
+    async def _found(_key: str):
+        return uuid.uuid4(), {"enabled": True, "allowed_origins": ["https://a.example"]}
+
+    monkeypatch.setattr(web_chat, "_rate_limited", _libre)
+    monkeypatch.setattr(web_chat, "_resolve_by_key", _found)
+    post = await web_chat.post_message(
+        KEY_A, _request_con_cuerpo({"content": "hola", "visitor_id": "juan"}, origen="https://a.example")
+    )
+    assert post.status_code == 422 and post.body == b'{"error":"validation"}'
+    tap = await web_chat.tap_option(
+        KEY_A, _request_con_cuerpo({"visitor_id": "juan", "payload": "opt:x"}, origen="https://a.example")
+    )
+    assert tap.status_code == 422 and tap.body == b'{"error":"invalid_payload"}'
