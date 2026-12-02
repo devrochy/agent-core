@@ -20,6 +20,7 @@ correo recibió 3 códigos en 24 h. Es un residuo aceptado (ADR-0219).
 from __future__ import annotations
 
 import hmac
+import re
 import secrets
 import uuid
 from dataclasses import dataclass, field
@@ -27,7 +28,6 @@ from typing import Any
 
 from redis.exceptions import RedisError
 
-from core.alta_acceso import correo_valido
 from core.config import get_settings
 from core.gateway.system_email import send_system_email
 from core.memory.working import get_redis
@@ -70,12 +70,23 @@ class VerificacionNoDisponible(Exception):
     """Sin Redis (o sin poder leer el estado): quien llama falla cerrado."""
 
 
+# Mismo patrón que `core.alta_acceso` (que `core.subscriptions` no puede importar: contrato de capas del aprovisionamiento).
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _correo_valido(valor: Any) -> str | None:
+    texto = str(valor or "").strip().lower()
+    if not texto or len(texto) > 254 or not _EMAIL.match(texto):
+        return None
+    return texto
+
+
 def correo_exacto(valor: Any) -> str | None:
     """El correo tal como llega a `datos_alta` y recibe el acceso: recortado, en minúsculas y con el tope de 254.
 
     Rechaza las variantes que llegan al mismo buzón pero que `normalizar_correo` no unifica (local entre comillas,
     punto final en el dominio): cada una tendría su propio cupo y servirían para inundar de códigos a un tercero."""
-    correo = correo_valido(valor)
+    correo = _correo_valido(valor)
     if correo is None or '"' in correo or correo.rpartition("@")[2].endswith("."):
         return None
     return correo
