@@ -31,6 +31,7 @@ from core.shared.tenant import get_current_tenant_id
 from core.shared.test_mode import is_panel_test
 from pack_commerce import sandbox as sandbox_prueba
 from pack_commerce.datos import A_LEGADO, ACCION_POR_ENTREGA
+from pack_commerce.foto_pedido import descripcion_de_variante, texto_descripcion
 from pack_commerce.fotos import url_foto
 from pack_commerce.models import (
     CategoryComplement,
@@ -1664,6 +1665,7 @@ class OrderSkill(BaseSkill):
                         variant_id=item.variant_id,
                         quantity=item.quantity,
                         unit_price=item.unit_price,
+                        description=await descripcion_de_variante(session, item.variant_id, get_current_tenant_id()),
                     )
                 )
                 await self._decrement_stock(session, item.variant_id, item.quantity)
@@ -1772,8 +1774,14 @@ class OrderSkill(BaseSkill):
             order = await _order_del_cliente(session, order_id, context.customer_id)
             if order is None:
                 return {"error": "Pedido no encontrado."}
+            # Un pedido pagado en línea o por transferencia ya emitió `order.paid` con su total: no puede crecer
+            # (ADR-0221 §4). Se relee el pedido bloqueado para que una carrera con el webhook no deje un total
+            # mayor que lo pagado; la contraentrega sí admite renglones hasta que se entrega.
+            await session.refresh(order, with_for_update=True)
             if order.status != "abierto":
                 return {"error": "El pedido ya no está abierto; no se pueden agregar productos."}
+            if order.payment_status == "pagado" and order.payment_method != "efectivo_contraentrega":
+                return {"error": "El pedido ya está pagado; no se pueden agregar productos. Hay que hacer otro pedido."}
             existing_batch = (
                 await session.execute(
                     select(OrderItemBatch).where(
@@ -1786,6 +1794,7 @@ class OrderSkill(BaseSkill):
                 return {"order_id": order_id, "status": "duplicate"}
 
             additions: list[tuple[ProductVariant, int, float]] = []
+            product_names: dict[Any, str] = {}
             add_total = 0.0
             for item in items:
                 variant_ref = str(item.get("variant_id", ""))
@@ -1801,6 +1810,7 @@ class OrderSkill(BaseSkill):
                 if data["stock"] < quantity:
                     return {"error": f"No hay stock suficiente de {data['product'].name}."}
                 additions.append((data["variant"], quantity, data["price"]))
+                product_names[data["variant"].id] = data["product"].name
                 add_total += data["price"] * quantity
 
             new_total = _float(order.total) + add_total
@@ -1821,6 +1831,7 @@ class OrderSkill(BaseSkill):
                         variant_id=variant.id,
                         quantity=quantity,
                         unit_price=price,
+                        description=texto_descripcion(product_names.get(variant.id), variant.attributes),
                     )
                 )
                 await self._decrement_stock(session, variant.id, quantity)

@@ -1056,8 +1056,11 @@ async def order_update_status(request: Request, order_id: uuid.UUID, status: str
     async with get_session() as session:
         order = await pedido_vivo(session, order_id, get_current_tenant_id())
         if order is not None and status in ("abierto", "despachado", "entregado", "cancelado", "expirado"):
+            antes = order.status
             order.status = status
             order.status_changed_at = datetime.now(UTC)
+            if status == "entregado" and antes != "entregado":
+                await CRMModule._emitir_pedido_entregado(session, get_current_tenant_id(), order)
     return RedirectResponse("/crm/pedidos?flash=Estado actualizado", status_code=303)
 
 
@@ -1081,7 +1084,7 @@ class CRMModule(BaseModule):
     config_agente = config_de_agente(CRMConfig, ("scoring_mode", "monto_alto_threshold", "order_status_visible", "order_confirmed_message", "order_confirmed_transfer_message", "completion_claims_disabled", "completion_claims_custom", "payment_forms", "transfer_accounts", "transfer_proof_required", "transfer_ocr_enabled",), "ConfigDeAgenteDeVentas")
     id = PLUGIN_ID
     name = "CRM"
-    version = "4.8.0"  # 4.8: formas de pago y cuentas de transferencia salen de los tipos del negocio; Pagos ya no es opcional del tipo (ADR-0220). 4.7: 4.7: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 4.6: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92). 4.5: ventas.md remite a las reglas de Captar leads ante un dato que contradice (HU-AOS-70). 4.4: el intake público de leads pasa al core (ADR-0193 §5). 4.3: pago_en_linea no atiende la mensualidad de una suscripción. SPEC-48: segundo comprobante (4.1 instrucciones, 4.2 la acción en «resultado»). ADR-0193: los leads pasan al core (LeadSkill, crons y provider de leads salen del pack)
+    version = "4.9.0"  # 4.9: formas de pago y cuentas de transferencia salen de los tipos del negocio; Pagos ya no es opcional del tipo (ADR-0220). 4.8: `order.paid` con la foto del pedido (`order/1`), evento `order.delivered`, descripción congelada en los renglones y `agregar_item_pedido` rechaza en pedido pagado (ADR-0221, HU-FAC-06). 4.7: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 4.6: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92). 4.5: ventas.md remite a las reglas de Captar leads ante un dato que contradice (HU-AOS-70). 4.4: el intake público de leads pasa al core (ADR-0193 §5). 4.3: pago_en_linea no atiende la mensualidad de una suscripción. SPEC-48: segundo comprobante (4.1 instrucciones, 4.2 la acción en «resultado»). ADR-0193: los leads pasan al core (LeadSkill, crons y provider de leads salen del pack)
     description = "Catálogo (menú), promociones, cotizaciones y pedidos para el negocio"
     display_name = "Comercio"
     category = "Ventas"
@@ -1396,7 +1399,7 @@ class CRMModule(BaseModule):
                     select(Order).where(
                         Order.tenant_id == tenant_id,
                         Order.public_order_number == base_reference,
-                    )
+                    ).with_for_update()  # el monto se valida contra el total bloqueado (carrera con agregar_item_pedido)
                 )
             ).scalar_one_or_none()
             if order is None:
@@ -1436,13 +1439,32 @@ class CRMModule(BaseModule):
         Idempotente por pedido (un webhook repetido o un reintento del despachador no duplica)."""
         from core.events.outbox import emit_domain
         from core.shared.events import ON_ORDER_PAID
+        from pack_commerce.foto_pedido import construir_foto
 
         await emit_domain(
             session,
             tenant_id=tenant_id,
             topic=ON_ORDER_PAID,
             dedupe_key=f"{ON_ORDER_PAID}:{order.id}",
-            payload={"order_id": str(order.id), "public_order_number": order.public_order_number},
+            payload=await construir_foto(session, order),
+        )
+
+    @staticmethod
+    async def _emitir_pedido_entregado(session, tenant_id, order: Order) -> None:  # type: ignore[no-untyped-def]
+        """`order.delivered` al outbox en la MISMA transacción que pasa el pedido a `entregado`, solo en esa
+        transición (la comprueba quien llama: el SSR `order_update_status` y la API `update_order_status`).
+        Mismo payload `order/1` que `order.paid`. Idempotente por pedido: entregado → abierto → entregado no
+        emite dos veces (ADR-0221 §3)."""
+        from core.events.outbox import emit_domain
+        from core.shared.events import ON_ORDER_DELIVERED
+        from pack_commerce.foto_pedido import construir_foto
+
+        await emit_domain(
+            session,
+            tenant_id=tenant_id,
+            topic=ON_ORDER_DELIVERED,
+            dedupe_key=f"{ON_ORDER_DELIVERED}:{order.id}",
+            payload=await construir_foto(session, order),
         )
 
     # ------------------------------------------------------------ verificador
