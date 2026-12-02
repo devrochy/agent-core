@@ -374,3 +374,15 @@ async def test_con_pattern_el_tope_de_largo_baja_a_256() -> None:
     http = _HttpQueRegistra()
     resultado = await _tool(parameters=_ESQUEMA).handler({"order_id": "A" * 300}, _contexto(http))
     assert http.enviado == [] and "256" in resultado["error"]
+
+
+async def test_un_contexto_minimo_sin_identidad_sigue_sirviendo_a_una_tool_que_no_la_usa() -> None:
+    """Las pruebas de integración (y llamadores viejos) pasan un contexto con solo `http`: la identidad es
+    opcional, y solo la tool que usa `{ctx.*}` falla cuando falta."""
+    http = _HttpQueRegistra()
+    minimo = SimpleNamespace(http=http)  # sin `identidad_cliente`
+    await _tool().handler({"order_id": "77"}, minimo)  # type: ignore[arg-type]
+    assert http.enviado == [("GET", "https://api.negocio.com/orders/77")]
+
+    resultado = await _tool(url=_URL_DEL_CLIENTE).handler({"order_id": "77"}, minimo)  # type: ignore[arg-type]
+    assert "error" in resultado and len(http.enviado) == 1  # la que pide `{ctx.*}` no llama

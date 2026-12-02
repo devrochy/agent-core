@@ -347,7 +347,8 @@ def build_tool(definition: dict[str, Any]) -> MCPTool:
     allowed = definition["allowed_domains"]
 
     async def _handler(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
-        identidad = context.identidad_cliente or {}
+        # Un contexto mínimo (pruebas, llamadores viejos) puede no traer la identidad: sin ella solo falla la tool que la pide.
+        identidad = getattr(context, "identidad_cliente", None) or {}
         sin_identidad = sorted(_ctx_en(definition) - identidad.keys())
         if sin_identidad:
             # Sin la identidad verificada no se consulta «a ciegas»: un valor vacío traería datos ajenos.
