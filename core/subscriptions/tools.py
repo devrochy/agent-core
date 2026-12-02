@@ -32,6 +32,7 @@ from core.subscriptions import (
     cotizar_cambio,
     soporta_cotizacion,
     subscription_registry,
+    verificacion_correo,
 )
 from core.subscriptions import (
     sandbox as sandbox_prueba,
@@ -379,6 +380,28 @@ class SubscriptionSkill(BaseSkill):
                 side_effect="irreversible",
             ),
             MCPTool(
+                name="sub_verificar_correo",
+                description=(
+                    "Verifica que el cliente controla su correo antes de inscribirlo. accion='enviar' con el email "
+                    "que dio le manda un código de 6 dígitos; accion='confirmar' con el codigo que el cliente escribió "
+                    "lo comprueba. El sistema no te muestra el código ni el correo ya verificado."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "accion": {"type": "string", "enum": ["enviar", "confirmar"]},
+                        "email": {"type": "string", "description": "Correo del cliente (con accion='enviar')."},
+                        "codigo": {"type": "string", "description": "Los 6 dígitos que escribió el cliente (con accion='confirmar')."},
+                    },
+                    "required": ["accion"],
+                },
+                handler=self.verificar_correo,
+                side_effects=True,
+                simular=sandbox_prueba.simular_verificar_correo,
+                connection_predicate=predicate,
+                side_effect="write",
+            ),
+            MCPTool(
                 name="sub_inscribir",
                 description=(
                     "Inscribe al cliente de la conversación en el plan, ya confirmado. El cliente, el precio y la "
@@ -537,6 +560,18 @@ class SubscriptionSkill(BaseSkill):
             resultado["acepta_terminos"] = token
         return resultado
 
+    async def verificar_correo(self, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+        """ADR-0219: el estado, los cupos y el envío viven en `verificacion_correo`; esta tool solo despacha. El resultado
+        es un código de estado: nunca el código ni el correo."""
+        accion = str(arguments.get("accion") or "").strip()
+        if accion == "enviar":
+            resultado = await verificacion_correo.enviar(ctx.customer_id, arguments.get("email"))
+        elif accion == "confirmar":
+            resultado = await verificacion_correo.confirmar(ctx.customer_id, arguments.get("codigo"))
+        else:
+            return {"error": "accion debe ser 'enviar' o 'confirmar'."}
+        return resultado.como_dict()
+
     async def inscribir(self, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         """El cliente sale de `ToolContext`, el monto de la cotización del servidor y la periodicidad del plan:
         el modelo solo manda el SKU, los datos y el monto que el cliente confirmó (se compara, no se usa)."""
@@ -548,6 +583,8 @@ class SubscriptionSkill(BaseSkill):
         datos = dict(datos) if isinstance(datos, dict) else {}
         acepta = datos.pop("acepta_terminos", None)
         terminos = {"acepta_terminos": acepta, "conversation_id": str(ctx.conversation_id), "canal": ctx.channel}
+        # Antes de cualquier otra cosa (incluida la copia a la ficha): un correo sin verificar no entra (ADR-0219 §7).
+        await _exigir_correo_verificado(ctx, datos, str(arguments.get("plan_code") or ""), arguments.get("codigo_promocion"))
         await _guardar_en_perfil(ctx, datos)
         vista = await cap.inscribir(
             customer_id=ctx.customer_id,
@@ -663,6 +700,7 @@ SOLO_PROCEDIMIENTO = frozenset(
         "sub_aplicar_cambio_plan",
         "sub_cotizar_inscripcion",
         "sub_confirmar_inscripcion",
+        "sub_verificar_correo",
         "sub_inscribir",
     }
 )
@@ -714,7 +752,39 @@ async def cotizacion_de_inscripcion(ctx: ToolContext, plan_code: str, codigo_pro
     cotizacion["monto_a_pagar"] = cotizacion.get("total_primer_cargo")
     for campo in CAMPOS_DEL_CLIENTE:
         cotizacion[f"pide_{campo}"] = campo in pedidos
+    # Lo calcula el servidor (no el modelo): solo un vendedor con la verificación encendida y un plan que pide correo.
+    cotizacion["pide_verificar_correo"] = bool(
+        cotizacion["pide_email"] and await verificacion_correo.aplica(get_current_tenant_id())
+    )
     return cotizacion
+
+
+async def _exigir_correo_verificado(
+    ctx: ToolContext, datos: dict[str, Any], plan_code: str, codigo_promocion: Any = None
+) -> None:
+    """El candado de ADR-0219 §7. Solo en un vendedor y con la bandera encendida. Si `customer_data.email` trae valor,
+    el cliente tiene que haberlo verificado (ese correo exacto); si el plan no pide correo, el correo sin verificar se
+    descarta en vez de bloquear la inscripción. Sin Redis falla cerrado con `verificacion_no_disponible`."""
+    tenant_id = get_current_tenant_id()
+    crudo = str(datos.get("email") or "").strip()
+    if not crudo or not await verificacion_correo.aplica(tenant_id):
+        return
+    correo = verificacion_correo.correo_exacto(crudo)
+    try:
+        if correo is not None and await verificacion_correo.esta_verificado(tenant_id, ctx.customer_id, correo):
+            return
+    except verificacion_correo.VerificacionNoDisponible:
+        raise SubscriptionError(
+            "No se pudo comprobar la verificación del correo en este momento.", code="verificacion_no_disponible"
+        ) from None
+    cotizacion = await cotizacion_de_inscripcion(ctx, plan_code, codigo_promocion)
+    if not cotizacion.get("pide_email"):
+        datos.pop("email", None)
+        return
+    raise SubscriptionError(
+        "El correo del cliente no está verificado: verifícalo con sub_verificar_correo antes de inscribir.",
+        code="correo_sin_verificar",
+    )
 
 
 async def _token_de_terminos_aceptados(ctx: ToolContext) -> str | None:

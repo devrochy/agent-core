@@ -399,6 +399,17 @@ class Settings(BaseSettings):
     alta_landing_por_dia: int = Field(default=300, ge=1, le=100000, alias="ALTA_LANDING_POR_DIA")
     alta_landing_token_ttl_s: int = Field(default=24 * 3600, ge=300, le=7 * 24 * 3600, alias="ALTA_LANDING_TOKEN_TTL_S")
     alta_intentos_revision: int = Field(default=3, ge=2, le=100, alias="ALTA_INTENTOS_REVISION")
+    # Verificación del correo por código en el chat de un negocio vendedor (ADR-0219). Apagada por defecto: se enciende por
+    # entorno cuando el procedimiento `contratar_plan` con la etapa `verificar_correo` ya está publicado (si no, ninguna
+    # contratación por chat podría completarse).
+    verificacion_correo_en_chat: bool = Field(default=False, alias="VERIFICACION_CORREO_EN_CHAT")
+    verificacion_correo_ttl_codigo_s: int = Field(default=900, ge=60, le=3600, alias="VERIFICACION_CORREO_TTL_CODIGO_S")
+    verificacion_correo_intentos: int = Field(default=5, ge=1, le=20, alias="VERIFICACION_CORREO_INTENTOS")
+    verificacion_correo_espera_s: int = Field(default=60, ge=5, le=600, alias="VERIFICACION_CORREO_ESPERA_S")
+    verificacion_correo_por_correo_dia: int = Field(default=3, ge=1, le=50, alias="VERIFICACION_CORREO_POR_CORREO_DIA")
+    verificacion_correo_por_cliente_hora: int = Field(default=5, ge=1, le=100, alias="VERIFICACION_CORREO_POR_CLIENTE_HORA")
+    verificacion_correo_por_vendedor_dia: int = Field(default=300, ge=1, le=100000, alias="VERIFICACION_CORREO_POR_VENDEDOR_DIA")
+    verificacion_correo_ttl_marcador_s: int = Field(default=7200, ge=300, le=86400, alias="VERIFICACION_CORREO_TTL_MARCADOR_S")
     # Crédito mensual (HU-BILL-04/06, ADR-0144): COP por USD con que se convierten los costos de
     # proveedor a créditos AL ESCRIBIR el ledger. Cada fila guarda la tasa que usó
     # (`usage_ledger.trm_cop`), así que cambiarla no reescribe el consumo ya medido.

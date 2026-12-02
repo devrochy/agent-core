@@ -16,6 +16,8 @@ NOMBRES = {"sub_consultar", "sub_link_pago", "sub_pausar", "sub_cancelar", "sub_
 NOMBRES |= {"sub_cotizar_cambio_plan", "sub_aplicar_cambio_plan"}
 # SPEC-43 (HU-SUB-29): las de inscripción, también solo del procedimiento `contratar_plan`.
 NOMBRES |= {"sub_listar_planes", "sub_cotizar_inscripcion", "sub_confirmar_inscripcion", "sub_inscribir"}
+# ADR-0219: verificar el correo por código antes de inscribir (solo del procedimiento, en un vendedor).
+NOMBRES |= {"sub_verificar_correo"}
 
 
 class _FakeCap:
