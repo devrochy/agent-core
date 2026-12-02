@@ -97,7 +97,11 @@ async def _validar(tenant_id: uuid.UUID, contenido: Any, contrato: Contrato, cat
 
         configurados = await secretos_configurados(tenant_id)
         faltan: list[Issue] = []
+        from core.mcp.declarative import MENSAJE_PATRON_INSEGURO, patrones_inseguros
+
         for i, tool in enumerate(spec.declarativeTools):
+            for patron in patrones_inseguros(tool.parameters):
+                faltan.append(Issue("patron_inseguro", f"declarativeTools[{i}].parameters", MENSAJE_PATRON_INSEGURO.format(patron)))
             # Headers, URL y body (adenda de HU-AOS-13 en ADR-0113).
             for nombre in sorted(referencias_de_tool(tool)):
                 if nombre not in configurados:

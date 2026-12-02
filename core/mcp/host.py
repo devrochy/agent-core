@@ -490,6 +490,7 @@ def new_tool_context(
     agent_version_id: uuid.UUID | None = None,
     knowledge: Mapping[str, Any] | None = None,
     sandbox: Any = None,
+    identidad_cliente: Mapping[str, str] | None = None,
 ) -> ToolContext:
     return ToolContext(
         conversation_id=conversation_id,
@@ -502,4 +503,5 @@ def new_tool_context(
         agent_version_id=agent_version_id,
         knowledge=knowledge,
         sandbox=sandbox,
+        identidad_cliente=identidad_cliente,
     )
