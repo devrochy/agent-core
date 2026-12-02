@@ -143,6 +143,20 @@ def _norm(value: Any) -> str:
     return str(value).strip() if value is not None else ""
 
 
+# El correo o el teléfono del formulario es el `external_id` del Customer del canal web, el mismo espacio donde el chat
+# web guarda a sus visitantes (`web:<visitor_id>`). Con un valor libre, el formulario podía enganchar el cliente de un
+# visitante del chat. Un correo con forma de correo (sin `:`) y un teléfono sin `:` nunca caen en ese espacio.
+_EMAIL_RE = re.compile(r"[^@\s:]+@[^@\s:]+\.[^@\s:]+")
+_EMAIL_MAX = 254
+
+
+def contacto_valido(email: str, phone: str) -> bool:
+    """El correo (si viene) tiene forma de correo y el teléfono (si viene) no lleva `:`. Ver `_EMAIL_RE`."""
+    if email and (len(email) > _EMAIL_MAX or not _EMAIL_RE.fullmatch(email)):
+        return False
+    return ":" not in phone
+
+
 async def _verify_turnstile(token: str, secret: str, ip: str | None) -> bool:
     """Valida un token de Cloudflare Turnstile (`siteverify`). Fail-closed."""
     if not token:
@@ -209,7 +223,7 @@ async def intake_lead(
     optin = bool(body.get("optin"))
     turnstile_token = _norm(body.get("turnstile_token") or body.get("cf_turnstile_response"))
 
-    if not nombre or not (email or phone):
+    if not nombre or not (email or phone) or not contacto_valido(email, phone):
         return JSONResponse({"error": "validation"}, status_code=422)
 
     tenant_id = await _resolver(slug, ip)

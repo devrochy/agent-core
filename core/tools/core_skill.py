@@ -227,11 +227,22 @@ class CoreSkill(BaseSkill):
         encola. La tool solo llega al modelo si hay una conexión email activa
         (`requires_connection_types`).
         """
+        from core.gateway.channels.email import single_recipient
         from core.gateway.outbound_email import EmailOutboxError, queue_outbound_email
+        from core.tools.destino_correo import correo_es_del_cliente
 
         to = str(args.get("to", "")).strip()
         body = str(args.get("body", "")).strip()
         subject = str(args.get("subject", "") or "").strip()
+        # `to` lo arma el LLM: solo se envía a una dirección del cliente de esta conversación (invariante 7).
+        destino = single_recipient(to)
+        if destino is not None and not await correo_es_del_cliente(destino, ctx.customer_id, ctx.conversation_id):
+            return {
+                "status": "rejected",
+                "error": "destinatario_no_permitido",
+                "detalle": "Solo puedo enviar el correo a una dirección que el cliente escribió en esta "
+                "conversación o que ya tiene en su perfil. Pídele que te la escriba.",
+            }
         try:
             message_id = await queue_outbound_email(to, subject, body)
         except EmailOutboxError as exc:
