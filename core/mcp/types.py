@@ -133,6 +133,11 @@ class ToolContext:
     # Estado efímero de la prueba del panel (HU-ARCH-14): solo se inyecta con `channel == "test"`.
     # Los simuladores guardan/leen aquí cotizaciones, pedidos, citas, etc. sin tocar la base.
     sandbox: SandboxPrueba | None = None
+    # Identidad del cliente que escribe (la fija el core desde el canal; el LLM no la elige). Claves:
+    # `customer_id` y `conversation_id` (ids internos, siempre) y `customer_phone` y `customer_external_id`
+    # (SOLO en WhatsApp y Telegram, donde el proveedor los verifica; en `web`/`test` los declara el visitante
+    # y no se emiten). Las tools declarativas la usan en `{ctx.<clave>}` (ver `core.mcp.declarative`).
+    identidad_cliente: Mapping[str, str] | None = None
 
 
 # Sufijos que nunca son un destino público (DNS interno, mDNS, metadata de cloud).

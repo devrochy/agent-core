@@ -79,6 +79,7 @@ from core.memory import vector as vector_memory
 from core.memory import working as working_memory
 from core.observability import metricas_negocio
 from core.observability.tracing import get_tracer, span_attributes
+from core.orchestrator.entrada_externa import desactivar_marca_en_mensajes_del_cliente
 from core.orchestrator.escalation import ESCALATION_REPLY, VERIFYING_REPLY, escalate
 from core.orchestrator.guardrails import MAX_GUARDRAIL_RETRIES, run_guardrails
 from core.orchestrator.referencias import cargar_referencias
@@ -621,6 +622,9 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     # primero de la conversación.
     if not messages or messages[-1].role != "user" or messages[-1].content != latest_message:
         messages.append(LLMMessage(role="user", content=latest_message))
+    # Invariante 7: lo que escribió el cliente no puede hacerse pasar por un `[SISTEMA] …` interno. Los del loop
+    # se agregan después de esto.
+    messages = desactivar_marca_en_mensajes_del_cliente(messages)
     # El bloque dinámico viaja justo antes del mensaje del cliente de este turno, detrás del
     # historial (adenda 2026-11-27 de ADR-0117): el historial anterior entra al prefijo cacheado.
     # El ancla no se mueve en el turno: las vueltas con tools y los reintentos se agregan al final.
@@ -1269,7 +1273,7 @@ async def _execute_tool_safely(
     actor_de_auditoria = "query" if solo_lectura else "tool"
     if motor is not None and motor.es_comando(tool_call.name):
         return await _ejecutar_comando(conversation, motor, tool_call)
-    from core.mcp.declarative import tools_for_spec
+    from core.mcp.declarative import identidad_del_cliente, tools_for_spec
     from core.plugin_manager import plugin_manager
 
     declarative = {t.name: t for t in tools_for_spec(spec)} if spec is not None else {}
@@ -1295,6 +1299,7 @@ async def _execute_tool_safely(
         agent_version_id=agente.version_id if agente is not None else None,
         knowledge=conocimiento if isinstance(conocimiento, dict) else None,
         sandbox=sandbox,
+        identidad_cliente=identidad_del_cliente(customer, conversation.id),
     )
 
     # Enablement + consentimiento de la tool por tenant (ADR-0019). Aunque las
@@ -1607,10 +1612,15 @@ def _binding_requires_confirmation(spec, tool_name: str) -> bool:  # type: ignor
 
 def _requiere_confirmacion(spec, tool_name: str) -> bool:  # type: ignore[no-untyped-def]
     """Lo pide el binding o la marca `sensible` de la tool (adenda HU-ARCH-36 de ADR-0050): un binding
-    en `false` no quita ese piso. Las declarativas no están en el host, así que su `sensible` no aplica."""
+    en `false` no quita ese piso. Las declarativas no están en el host: su `sensible` (todo POST) se
+    lee de las que arma `tools_for_spec`, así que escribir sin confirmar ya no depende de la casilla."""
     if _binding_requires_confirmation(spec, tool_name):
         return True
     herramienta = mcp_host.get_tool(tool_name)
+    if herramienta is None:
+        from core.mcp.declarative import tools_for_spec
+
+        herramienta = next((t for t in tools_for_spec(spec) if t.name == tool_name), None)
     return herramienta is not None and herramienta.sensible
 
 
