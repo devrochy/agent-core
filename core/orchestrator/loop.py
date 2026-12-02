@@ -79,6 +79,7 @@ from core.memory import vector as vector_memory
 from core.memory import working as working_memory
 from core.observability import metricas_negocio
 from core.observability.tracing import get_tracer, span_attributes
+from core.orchestrator.entrada_externa import desactivar_marca_en_mensajes_del_cliente
 from core.orchestrator.escalation import ESCALATION_REPLY, VERIFYING_REPLY, escalate
 from core.orchestrator.guardrails import MAX_GUARDRAIL_RETRIES, run_guardrails
 from core.orchestrator.referencias import cargar_referencias
@@ -621,6 +622,9 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     # primero de la conversación.
     if not messages or messages[-1].role != "user" or messages[-1].content != latest_message:
         messages.append(LLMMessage(role="user", content=latest_message))
+    # Invariante 7: lo que escribió el cliente no puede hacerse pasar por un `[SISTEMA] …` interno. Los del loop
+    # se agregan después de esto.
+    messages = desactivar_marca_en_mensajes_del_cliente(messages)
     # El bloque dinámico viaja justo antes del mensaje del cliente de este turno, detrás del
     # historial (adenda 2026-11-27 de ADR-0117): el historial anterior entra al prefijo cacheado.
     # El ancla no se mueve en el turno: las vueltas con tools y los reintentos se agregan al final.
