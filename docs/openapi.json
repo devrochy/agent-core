@@ -39184,6 +39184,148 @@
         }
       }
     },
+    "/api/v1/admin/settings/guardrails": {
+      "get": {
+        "tags": [
+          "api",
+          "admin · configuración"
+        ],
+        "summary": "Get Validaciones",
+        "description": "Las validaciones de los módulos del negocio, con su nombre, su explicación y si están apagadas.",
+        "operationId": "get_validaciones_api_v1_admin_settings_guardrails_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidacionesState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "api",
+          "admin · configuración"
+        ],
+        "summary": "Save Validaciones",
+        "description": "Apaga o enciende las validaciones de un módulo.\n\nFija las apagadas de `plugin_id` (repetirlo no cambia nada) y solo escribe `disabled_guardrails`: a diferencia\nde `PUT .../identity`, no reenvía la identidad completa ni toca las de otros módulos. Los interruptores del\nverificador del core no se pueden apagar.",
+        "operationId": "save_validaciones_api_v1_admin_settings_guardrails_put",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidacionesUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidacionesState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/settings/brain": {
       "put": {
         "tags": [
@@ -93948,6 +94090,80 @@
           "limite"
         ],
         "title": "UsoOut"
+      },
+      "ValidacionItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "plugin_id": {
+            "type": "string",
+            "title": "Plugin Id"
+          },
+          "etiqueta": {
+            "type": "string",
+            "title": "Etiqueta"
+          },
+          "explicacion": {
+            "type": "string",
+            "title": "Explicacion"
+          },
+          "disabled": {
+            "type": "boolean",
+            "title": "Disabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "plugin_id",
+          "etiqueta",
+          "explicacion",
+          "disabled"
+        ],
+        "title": "ValidacionItem"
+      },
+      "ValidacionesState": {
+        "properties": {
+          "guardrails": {
+            "items": {
+              "$ref": "#/components/schemas/ValidacionItem"
+            },
+            "type": "array",
+            "title": "Guardrails"
+          }
+        },
+        "type": "object",
+        "required": [
+          "guardrails"
+        ],
+        "title": "ValidacionesState"
+      },
+      "ValidacionesUpdate": {
+        "properties": {
+          "plugin_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Plugin Id"
+          },
+          "disabled": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Disabled"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plugin_id"
+        ],
+        "title": "ValidacionesUpdate",
+        "description": "Las validaciones apagadas de UN módulo: las de los demás módulos no se tocan."
       },
       "ValidationError": {
         "properties": {
