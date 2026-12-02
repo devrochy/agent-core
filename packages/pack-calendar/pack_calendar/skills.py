@@ -1863,7 +1863,8 @@ class CalendarSkill(BaseSkill):
             {
                 "start": e.get("start", {}).get("dateTime", e.get("start", {}).get("date")),
                 "end": e.get("end", {}).get("dateTime", e.get("end", {}).get("date")),
-                "summary": e.get("summary", "(ocupado)"),
+                # Sin el título: puede llevar el nombre de OTRO cliente (igual que `_local_busy`, auditoría HU-SH-02).
+                "summary": "(ocupado)",
             }
             for e in events
         ]
