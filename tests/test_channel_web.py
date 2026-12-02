@@ -396,6 +396,47 @@ async def test_get_rechaza_un_visitor_id_adivinable(monkeypatch: pytest.MonkeyPa
     assert res.status_code == 422 and res.body == b'{"error":"validation"}'
 
 
+async def test_get_lee_el_visitor_id_del_encabezado(monkeypatch: pytest.MonkeyPatch) -> None:
+    visto: list[str] = []
+
+    async def _found(_key: str):
+        return uuid.uuid4(), {"enabled": True, "allowed_origins": ["https://a.example"]}
+
+    async def _conversacion(_tid, _config, visitor_id):
+        visto.append(visitor_id)
+        return None
+
+    monkeypatch.setattr(web_chat, "_resolve_by_key", _found)
+    monkeypatch.setattr(web_chat, "_conversacion_del_visitante", _conversacion)
+    req = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "headers": [(b"origin", b"https://a.example"), (b"x-visitor-id", VISITANTE.encode())],
+            "query_string": b"",
+        }
+    )
+    res = await web_chat.get_messages(KEY_A, req)
+    assert res.status_code == 200 and visto == [VISITANTE]
+
+
+async def test_get_rechaza_un_visitor_id_adivinable_en_el_encabezado(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _found(_key: str):
+        return uuid.uuid4(), {"enabled": True, "allowed_origins": ["https://a.example"]}
+
+    monkeypatch.setattr(web_chat, "_resolve_by_key", _found)
+    req = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "headers": [(b"origin", b"https://a.example"), (b"x-visitor-id", b"juan")],
+            "query_string": b"",
+        }
+    )
+    res = await web_chat.get_messages(KEY_A, req)
+    assert res.status_code == 422
+
+
 async def test_post_y_tap_rechazan_un_visitor_id_adivinable(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _libre(_key: str, _ip: str) -> bool:
         return False
