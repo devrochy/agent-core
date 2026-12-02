@@ -65,6 +65,19 @@ async def hay_canal_que_pide_contacto(tipos_de_conexion: set[str]) -> bool:
     )
 
 
+_TOP_K_POR_DEFECTO = 3
+_TOP_K_MAXIMO = 10
+
+
+def _top_k(valor: Any) -> int:
+    """`top_k` que pidió el modelo, acotado: lo que vuelve entra al prompt y va al `LIMIT` de la búsqueda."""
+    try:
+        pedido = int(valor or _TOP_K_POR_DEFECTO)
+    except (TypeError, ValueError, OverflowError):
+        return _TOP_K_POR_DEFECTO
+    return max(1, min(pedido, _TOP_K_MAXIMO))
+
+
 async def _pedido_de_contacto_en_cola(id_mensaje: str) -> bool:
     """Ya hay un pedido de teléfono de esta llamada que salió o está en cola (un reintento no lo duplica). Uno
     `failed` no salió: se puede volver a intentar."""
@@ -168,7 +181,7 @@ class CoreSkill(BaseSkill):
         query = str(args.get("query", "")).strip()
         if not query:
             return {"error": "query vacío"}
-        top_k = int(args.get("top_k", 3) or 3)
+        top_k = _top_k(args.get("top_k"))
         results = await vector_memory.recall(
             query, customer_id=ctx.customer_id, conversation_id=ctx.conversation_id, top_k=top_k
         )
