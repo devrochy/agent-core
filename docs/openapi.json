@@ -44711,8 +44711,9 @@
           "pack · comercio"
         ],
         "summary": "Guardar Formas De Pago",
-        "description": "Guarda las formas y las cuentas del agente. Transferencia encendida sin cuenta se guarda y queda\n«Falta configurar» (el agente no la ofrece); tiene que quedar al menos una forma encendida.",
+        "description": "DEPRECADO (ADR-0220, HU-PAG-08): traduce SOLO los interruptores a la selección de tipos del agente.\nEditar cuentas, comprobante, OCR o instrucciones ya no se hace aquí: 409 `payment_accounts_moved` si lo intenta\n(una app vieja que reenvía lo que leyó no cambia nada y pasa).",
         "operationId": "guardar_formas_de_pago_api_v1_pack_commerce_agents__agent_id__payment_forms_put",
+        "deprecated": true,
         "parameters": [
           {
             "name": "agent_id",
@@ -44777,6 +44778,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "`payment_accounts_moved`: las cuentas ya no se editan aquí, sino en la sección Pagos de Configuración."
           },
           "422": {
             "description": "Validation Error",
@@ -51797,6 +51801,623 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/agents/{agent_id}/payment-types": {
+      "get": {
+        "tags": [
+          "api",
+          "tipos de pago"
+        ],
+        "summary": "Tipos de pago que ofrece el agente",
+        "operationId": "ver_seleccion_api_v1_pack_commerce_agents__agent_id__payment_types_get",
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Agent Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeleccionOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "El agente no existe en este negocio."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "api",
+          "tipos de pago"
+        ],
+        "summary": "Elegir los tipos de pago que ofrece el agente",
+        "operationId": "guardar_seleccion_api_v1_pack_commerce_agents__agent_id__payment_types_put",
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Agent Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeleccionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeleccionOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "El agente no existe en este negocio."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "api",
+          "tipos de pago"
+        ],
+        "summary": "Volver al valor por defecto (el agente deja de tener selección propia)",
+        "operationId": "quitar_seleccion_api_v1_pack_commerce_agents__agent_id__payment_types_delete",
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Agent Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "El agente no existe en este negocio."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/payments/types/{tipo_id}": {
+      "patch": {
+        "tags": [
+          "api",
+          "tipos de pago"
+        ],
+        "summary": "Editar, apagar o encender un tipo de pago",
+        "operationId": "editar_tipo_api_v1_pack_payments_types__tipo_id__patch",
+        "parameters": [
+          {
+            "name": "tipo_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tipo Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TipoDePagoPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TipoDePagoOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "El tipo no existe en este negocio."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "api",
+          "tipos de pago"
+        ],
+        "summary": "Borrar un tipo de pago (baja lógica; libera cupo del plan)",
+        "operationId": "borrar_tipo_api_v1_pack_payments_types__tipo_id__delete",
+        "parameters": [
+          {
+            "name": "tipo_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tipo Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "El tipo no existe en este negocio."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/payments/types": {
+      "get": {
+        "tags": [
+          "api",
+          "tipos de pago"
+        ],
+        "summary": "Tipos de pago del negocio, catálogo y uso del plan",
+        "operationId": "listar_tipos_api_v1_pack_payments_types_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiposDePagoOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "api",
+          "tipos de pago"
+        ],
+        "summary": "Registrar un tipo de pago",
+        "operationId": "crear_tipo_api_v1_pack_payments_types_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TipoDePagoIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TipoDePagoOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Tope del plan: `error.code = plan_limit_tipos_de_pago`, `error.details = {metric, used, limit}`; no se escribió nada."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/payments/types/{tipo_id}/default": {
+      "post": {
+        "tags": [
+          "api",
+          "tipos de pago"
+        ],
+        "summary": "Marcar un pago en línea como el predeterminado",
+        "operationId": "predeterminar_tipo_api_v1_pack_payments_types__tipo_id__default_post",
+        "parameters": [
+          {
+            "name": "tipo_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tipo Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TipoDePagoOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "El tipo no existe en este negocio."
           },
           "422": {
             "description": "Validation Error",
@@ -94842,6 +95463,281 @@
         ],
         "title": "RouteReal",
         "description": "Recorrido real del gestor contra el plan (HU-COB-04)."
+      },
+      "TipoDePagoOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "contra_entrega",
+              "transferencia",
+              "pago_en_linea"
+            ],
+            "title": "Kind"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "Apagado: el agente no lo ofrece, pero sigue contando para el tope del plan."
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default",
+            "description": "Solo un pago en línea: con el que cobra un agente sin selección y un cobro sin agente."
+          },
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "instructions": {
+            "type": "string",
+            "title": "Instructions"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config",
+            "description": "Por `kind`: transferencia {entity, accountNumber, …}; pago en línea {cuenta_id}."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "nombre",
+          "enabled",
+          "is_default",
+          "position",
+          "instructions",
+          "config"
+        ],
+        "title": "TipoDePagoOut"
+      },
+      "TipoDePagoPatch": {
+        "properties": {
+          "nombre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nombre"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config"
+          }
+        },
+        "type": "object",
+        "title": "TipoDePagoPatch"
+      },
+      "KindOut": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "contra_entrega",
+              "transferencia",
+              "pago_en_linea"
+            ],
+            "title": "Kind"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "cuenta_para_el_tope": {
+            "type": "boolean",
+            "title": "Cuenta Para El Tope",
+            "description": "Si cada tipo de este `kind` consume cupo de `tipos_de_pago`."
+          },
+          "requiere_config": {
+            "type": "boolean",
+            "title": "Requiere Config"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "nombre",
+          "cuenta_para_el_tope",
+          "requiere_config"
+        ],
+        "title": "KindOut"
+      },
+      "SeleccionIn": {
+        "properties": {
+          "type_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Type Ids",
+            "description": "Los tipos del negocio que ofrece el agente (a lo sumo un pago en línea). Para volver al valor por defecto, `DELETE`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "type_ids"
+        ],
+        "title": "SeleccionIn"
+      },
+      "UsoOut": {
+        "properties": {
+          "usados": {
+            "type": "integer",
+            "title": "Usados"
+          },
+          "limite": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limite",
+            "description": "`null` = sin tope. Contra entrega no cuenta."
+          }
+        },
+        "type": "object",
+        "required": [
+          "usados",
+          "limite"
+        ],
+        "title": "UsoOut"
+      },
+      "TipoDePagoIn": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "contra_entrega",
+              "transferencia",
+              "pago_en_linea"
+            ],
+            "title": "Kind"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          },
+          "instructions": {
+            "type": "string",
+            "title": "Instructions",
+            "default": ""
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "nombre"
+        ],
+        "title": "TipoDePagoIn"
+      },
+      "SeleccionOut": {
+        "properties": {
+          "personalizada": {
+            "type": "boolean",
+            "title": "Personalizada",
+            "description": "`false`: el agente usa el valor por defecto (nadie eligió)."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TipoDePagoOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "personalizada",
+          "items"
+        ],
+        "title": "SeleccionOut"
+      },
+      "TiposDePagoOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TipoDePagoOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/KindOut"
+            },
+            "type": "array",
+            "title": "Kinds"
+          },
+          "uso": {
+            "$ref": "#/components/schemas/UsoOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "kinds",
+          "uso"
+        ],
+        "title": "TiposDePagoOut"
       }
     }
   }
