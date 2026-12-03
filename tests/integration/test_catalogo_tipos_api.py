@@ -92,7 +92,7 @@ async def test_tipos_traen_la_plantilla_y_el_manifiesto(app_client) -> None:
     ventas = por_clave["ventas"]
     assert {"section", "tools", "questions", "superpowers", "requirements", "will_enable"} <= set(ventas)
     assert "pack_commerce" in ventas["mandatory_skills"]
-    assert set(ventas["transversal_skills"]) == {"pack_invoicing", "pack_knowledge", "pack_payments", "pack_voice"}
+    assert set(ventas["transversal_skills"]) == {"pack_invoicing", "pack_knowledge", "pack_voice"}
 
 
 async def test_las_rutas_agent_templates_ya_no_existen(app_client) -> None:
@@ -108,7 +108,7 @@ async def test_catalogo_de_habilidades_por_clase_y_sin_secretos(app_client) -> N
     por_id = {s["id"]: s for s in r.json()}
     assert por_id["core:recepcion"]["kind"] == "core"
     assert por_id["pack_commerce"]["kind"] == "especialidad"
-    assert por_id["pack_payments"]["kind"] == "transversal"
+    assert "pack_payments" not in por_id  # Pagos es configuración del negocio, no habilidad (ADR-0220)
     assert all("config" not in s for s in por_id.values())
 
 
@@ -119,11 +119,11 @@ async def test_posibles_del_agente_y_estados(app_client) -> None:
     cuerpo = r.json()
     assert cuerpo["type_key"] == "ventas" and cuerpo["specialty"]["id"] == "pack_commerce"
     estados = {t["pack_id"]: t["status"] for t in cuerpo["transversal"]}
-    assert {"pack_knowledge", "pack_payments"} <= set(estados) <= {"pack_invoicing", "pack_knowledge", "pack_payments", "pack_voice"}
+    assert {"pack_knowledge"} <= set(estados) <= {"pack_invoicing", "pack_knowledge", "pack_voice"}
     assert set(estados.values()) == {"sin_agregar"}
     assert "config" not in r.text
 
-    # Pagos sin cuenta no se instala (422); conocimiento sí y queda lista o por configurar, pero ya no «sin agregar».
+    # Pagos ya no es habilidad del agente (409); conocimiento sí y queda lista o por configurar, pero ya no «sin agregar».
     r = await app_client.put(f"{BASE}/agents/{agente}/skills/pack_knowledge", headers=h, json={"installed": True})
     assert r.status_code == 200, r.text
     estados = {
@@ -131,7 +131,8 @@ async def test_posibles_del_agente_y_estados(app_client) -> None:
         for t in (await app_client.get(f"{BASE}/agents/{agente}/posibles", headers=h)).json()["transversal"]
     }
     assert estados["pack_knowledge"] in ("lista", "falta_configurar")
-    assert estados["pack_payments"] == "sin_agregar"
+    r = await app_client.put(f"{BASE}/agents/{agente}/skills/pack_payments", headers=h, json={"installed": True})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "pagos_es_del_negocio", r.text
 
 
 async def test_coordinador_responde_200_con_su_habilidad(app_client) -> None:

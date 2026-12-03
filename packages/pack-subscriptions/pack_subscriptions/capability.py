@@ -326,10 +326,9 @@ async def _link_de_cargo(cargo: SubscriptionCharge, sub: Subscription, descripci
     pasarela no acepta el monto: el cargo queda pendiente para cobrarlo por transferencia."""
     if cargo.link_url and cargo.referencia:
         return {"url": cargo.link_url, "referencia": cargo.referencia}
-    from core.agents.instalaciones_agente import packs_del_negocio
-    from core.payments import PaymentCapabilityError, payment_registry
+    from core.payments import PaymentCapabilityError, capacidad_de_pagos
 
-    cap = payment_registry.capability_for(await packs_del_negocio())
+    cap = await capacidad_de_pagos()
     if cap is None:
         return {}
     try:
@@ -928,10 +927,9 @@ class SubscriptionCapabilityImpl:
                 "monto": float(cargo.monto or 0),
             }
 
-        from core.agents.instalaciones_agente import packs_del_negocio
-        from core.payments import PaymentCapabilityError, payment_registry
+        from core.payments import PaymentCapabilityError, capacidad_de_pagos
 
-        cap = payment_registry.capability_for(await packs_del_negocio())
+        cap = await capacidad_de_pagos()
         if cap is None:
             raise SubscriptionError(
                 "El pago en línea no está configurado para este negocio; coordinemos "

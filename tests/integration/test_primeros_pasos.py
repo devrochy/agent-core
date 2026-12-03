@@ -255,32 +255,8 @@ async def test_un_whatsapp_sin_verificar_o_con_problemas_queda_en_curso(app_clie
 
 
 # ------------------------------------------------------------------ packs pendientes
-async def test_una_habilidad_pendiente_de_configurar_aparece_como_paso(app_client) -> None:
-    """El preset `comercio` en Basic deja `pack_payments` pendiente (faltan las llaves de Wompi,
-    ADR-0110): aparece como paso con la guía de la habilidad y se cumple al habilitarla."""
-    from _habilidades import dar_habilidades
-
-    tenant_id, email = await _negocio(plan="basic", preset="comercio", sembrar_ejemplos=False)
-
-    respuesta = await _pasos(app_client, tenant_id, email)
-    pasos = _por_clave(respuesta)
-    pagos = pasos["configurar_pack_payments"]
-    assert (pagos["estado"], pagos["motivo"], pagos["pack"], pagos["titulo"]) == (
-        "pendiente",
-        "faltan_datos",
-        "pack_payments",
-        "Pagos en línea",
-    )
-    assert "Wompi" in pagos["explicacion"]
-    assert pagos["puede_actuar"] is True
-    assert respuesta["total"] == 6
-    # El preset no habilita comercio (HU-AOS-91): el catálogo espera al agente que la instale.
-    assert pasos["catalogo"]["motivo"] == "sin_habilidad"
-
-    # La habilidad queda en un agente del negocio: el paso se marca solo.
-    await dar_habilidades(tenant_id, ["pack_payments"])
-    pagos = _por_clave(await _pasos(app_client, tenant_id, email))["configurar_pack_payments"]
-    assert (pagos["estado"], pagos["motivo"]) == ("completo", None)
+# Pagos ya no es un pack de preset (ADR-0220): ningún preset deja un pack pendiente de configurar, así que el paso
+# `configurar_<pack>` no aparece en el alta. Si un preset vuelve a traer un pack con claves, se prueba aquí.
 
 
 async def test_el_tipo_de_negocio_que_espera_un_plan_aparece_como_paso(app_client, monkeypatch) -> None:
