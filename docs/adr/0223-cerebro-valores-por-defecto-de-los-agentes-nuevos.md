@@ -1,7 +1,7 @@
 # ADR-0223 — Cerebro: valores por defecto de los agentes nuevos, sin modelos y con nivel de IA
 
-- **Estado:** propuesto (2026-12-02). El dueño resolvió el modelo de respaldo y el presupuesto el mismo día (puntos 5 y 6);
-  falta su aceptación del documento.
+- **Estado:** aceptado (2026-12-02, por decisión del dueño, que también resolvió el modelo de respaldo y el presupuesto en
+  los puntos 5 y 6). El código va en HU-CFG-15 (core y panel) y HU-CFG-16 (presupuesto).
 - **Fecha:** 2026-12-02
 - **Contexto:** HU-CFG-15 (`solvershub-docs`, SPEC-37).
   **Usa:** ADR-0206 §6 (`app_settings.agent_defaults`), ADR-0191 §4 (Configuración siembra, no edita), ADR-0210 (nivel de
