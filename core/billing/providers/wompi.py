@@ -26,10 +26,12 @@ import httpx
 
 from core.billing.providers.base import (
     BaseBillingProvider,
+    BillingProviderError,
     BillingRequestRejected,
     BillingWebhookEvent,
     MontoBajoElMinimo,
     PaymentLink,
+    TransaccionDeLink,
 )
 from core.payments.wompi_minimo import min_amount_cop
 from core.shared.logger import get_logger
@@ -39,6 +41,9 @@ log = get_logger(__name__)
 
 PRODUCTION_BASE_URL = "https://production.wompi.co/v1"
 SANDBOX_BASE_URL = "https://sandbox.wompi.co/v1"
+
+_TAMANO_PAGINA = 100
+_MAX_PAGINAS = 10
 
 _STATUS_MAP = {
     "APPROVED": "aprobado",
@@ -122,6 +127,46 @@ class WompiBillingProvider(BaseBillingProvider):
             provider_reference=str(link_id),
             url=f"https://checkout.wompi.co/l/{link_id}",
         )
+
+    async def transacciones_de_links(
+        self, links: set[str], *, desde: datetime, hasta: datetime
+    ) -> dict[str, list[TransaccionDeLink]] | None:
+        """`GET /transactions` del rango (exige from_date, until_date, page y page_size) filtrado aquí por
+        `payment_link_id`. Una falla de red o un 4xx/5xx lanza `BillingProviderError`: quien llama no concluye nada."""
+        encontradas: dict[str, list[TransaccionDeLink]] = {}
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                for pagina in range(1, _MAX_PAGINAS + 1):
+                    resp = await client.get(
+                        f"{self.base_url}/transactions",
+                        params={
+                            "from_date": desde.date().isoformat(),
+                            "until_date": hasta.date().isoformat(),
+                            "page": pagina,
+                            "page_size": _TAMANO_PAGINA,
+                        },
+                        headers={"Authorization": f"Bearer {self.private_key}"},
+                    )
+                    if resp.status_code >= 400:
+                        raise BillingProviderError(f"Wompi respondió {resp.status_code} al consultar transacciones")
+                    datos = resp.json().get("data") or []
+                    for t in datos:
+                        link = t.get("payment_link_id")
+                        if link in links and t.get("id"):
+                            encontradas.setdefault(link, []).append(
+                                TransaccionDeLink(
+                                    id=str(t["id"]),
+                                    status=_STATUS_MAP.get(str(t.get("status", "")).upper(), "pendiente"),
+                                    amount_in_cents=t.get("amount_in_cents"),
+                                )
+                            )
+                    if len(datos) < _TAMANO_PAGINA:
+                        break
+                else:
+                    raise BillingProviderError("Demasiadas transacciones en el rango: la consulta quedó incompleta")
+        except httpx.HTTPError as exc:
+            raise BillingProviderError(f"No se pudo consultar a Wompi: {type(exc).__name__}") from exc
+        return encontradas
 
     def verify_webhook_signature(self, payload: dict[str, Any]) -> bool:
         signature = payload.get("signature") or {}

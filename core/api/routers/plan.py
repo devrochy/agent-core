@@ -200,6 +200,11 @@ async def get_plan(
     from core.billing.plans import public_plans
 
     tenant_id = principal.tenant_id
+    if tenant_id:
+        # Un pago aprobado cuyo evento se perdió se aplica aquí mismo, y los enlaces caducados dejan de verse.
+        from core.billing.comprobacion import comprobar_cobros_pendientes
+
+        await comprobar_cobros_pendientes(tenant_id, con_freno=True)
     overview = await subscription_overview_or_none(tenant_id) if tenant_id else None
     usage = await billing_usage(tenant_id, overview) if tenant_id else []
     payments = await billing_payments(tenant_id) if tenant_id else []
