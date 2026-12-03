@@ -4,11 +4,13 @@
   para encenderla.
 - `PUT /api/v1/pack/invoicing/settings` — guarda los campos que vienen (un campo ausente conserva el actual); rotar una
   credencial es reenviarla. Encender o apagar la facturación (`enabled`) es **solo de master** hasta que pase HU-QA-23
-  (§20): la puerta a producción es que la facturación venga apagada por negocio.
+  (§20): la puerta a producción es que la facturación venga apagada por negocio. «Master» incluye al rol tester
+  donde está habilitado (`actua_como_master`), como en el resto de la API.
 
 Permisos: sección `pack_invoicing:config` y, además, propietario del negocio o master, **también para leer** (§17): la
 configuración trae el NIT y el correo de facturación. Cada cambio de credenciales, modo, NIT, proveedor o consumidor
-final queda en auditoría (solo los nombres de los campos, nunca los valores) y el propietario recibe un aviso.
+final queda en auditoría (los nombres de los campos y, solo de `enabled`, `mode` y `provider`, su valor nuevo; nunca
+credenciales, NIT ni correo) y el propietario recibe un aviso cuando cambian credenciales, proveedor, modo o encendido.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import uuid
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.admin.roles import actua_como_master
@@ -33,8 +35,8 @@ log = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/pack/invoicing", tags=["pack · facturación"])
 
 SECCION_CONFIG = "pack_invoicing:config"
-# Campos cuyo cambio se audita y se avisa al propietario (§17).
-CAMPOS_SENSIBLES = {"credentials", "provider", "mode", "tax_id", "tax_id_type", "allow_final_consumer", "enabled"}
+# Valores que se pueden registrar en la auditoría: no identifican a nadie ni son secretos.
+VALORES_AUDITABLES = ("enabled", "mode", "provider")
 
 
 class InvoicingSettings(BaseModel):
@@ -122,7 +124,11 @@ def _salida(v: emisor.AjustesVista) -> InvoicingSettings:
 
 
 @router.get("/settings", response_model=InvoicingSettings)
-async def get_settings_(principal: Annotated[Principal, Depends(require(SECCION_CONFIG))]) -> InvoicingSettings:
+async def get_settings_(
+    response: Response, principal: Annotated[Principal, Depends(require(SECCION_CONFIG))]
+) -> InvoicingSettings:
+    # Trae el NIT y el correo de facturación: que ningún proxy ni el navegador lo guarden.
+    response.headers["Cache-Control"] = "no-store"
     tid = _tenant(principal)
     _solo_propietario(principal)
     async with tenant_scope(tid):
@@ -152,12 +158,14 @@ async def put_settings(
             raise ApiError(
                 409, "missing_data", "Faltan datos para encender la facturación.", details={"missing": exc.faltan}
             ) from None
-        sensibles = sorted(set(cambiados) & CAMPOS_SENSIBLES)
-        if sensibles:
+        if cambiados:
+            nuevos = {c: v for c in VALORES_AUDITABLES if c in cambiados and (v := getattr(vista, c)) is not None}
             await record_audit(
-                actor=f"admin:{principal.admin.id}", action="invoicing_settings_changed", input_data={"fields": sensibles}
+                actor=f"admin:{principal.admin.id}",
+                action="invoicing_settings_changed",
+                input_data={"fields": sorted(cambiados), "new": {k: str(v) for k, v in nuevos.items()}},
             )
-            await _avisar_al_propietario(tid, sensibles)
+            await _avisar_al_propietario(tid, cambiados)
         return _salida(vista)
 
 

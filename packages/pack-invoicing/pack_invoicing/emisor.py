@@ -32,6 +32,11 @@ TIPOS_DOCUMENTO = ("nit", "cc", "ce")
 PREFIJO_POR_DEFECTO = "CI"
 PREFIJO_RESERVADO = "SIM"  # el simulado lleva su propio prefijo y contador (§7)
 PLAZO_POR_DEFECTO = 72
+MAX_CREDENCIALES = 20
+# Columnas NOT NULL: un `null` explícito se rechaza con 422 en lugar de llegar a la base.
+NO_NULOS = frozenset(
+    {"enabled", "mode", "prefix", "vat_responsible", "vat_rate", "allow_final_consumer", "data_deadline_hours"}
+)
 
 _RE_PREFIJO = re.compile(r"^[A-Z0-9]{1,6}$")
 _RE_NIT = re.compile(r"^\d{6,10}(-\d)?$")
@@ -97,16 +102,22 @@ def _aad(tenant_id: uuid.UUID, ajustes_id: uuid.UUID) -> bytes:
     return f"pack_invoicing:{tenant_id}:{ajustes_id}".encode()
 
 
-def _limpiar(texto: str) -> str:
-    """NFKC, sin caracteres de control, de formato ni bidireccionales (ADR-0221 §9)."""
+def _limpiar(texto: str, *, saltos: bool = False) -> str:
+    """NFKC, sin caracteres de control, de formato, bidireccionales ni separadores de línea (ADR-0221 §9).
+
+    Los saltos de línea solo se conservan donde el campo es un texto libre (`delivery_message`)."""
     normal = unicodedata.normalize("NFKC", texto)
-    limpio = "".join(c for c in normal if unicodedata.category(c) not in {"Cc", "Cf"} or c in {"\n"})
+    limpio = "".join(
+        c
+        for c in normal
+        if (saltos and c == "\n") or unicodedata.category(c) not in {"Cc", "Cf", "Zl", "Zp"}
+    )
     return limpio.strip()
 
 
 def _pista(valor: str) -> str:
-    """Los últimos caracteres de una credencial: lo único que se muestra."""
-    return f"…{valor[-4:]}" if len(valor) > 4 else "…"
+    """Los últimos caracteres de una credencial: lo único que se muestra. En un secreto corto no se muestra ninguno."""
+    return f"…{valor[-4:]}" if len(valor) >= 12 else "…"
 
 
 def faltantes(fila: Ajustes) -> list[str]:
@@ -170,19 +181,47 @@ async def obtener() -> AjustesVista:
 def _validar_documento(tipo: str | None, numero: str | None, errores: dict[str, str]) -> None:
     if numero is None:
         return
-    if tipo == "nit" and not _RE_NIT.match(numero):
+    if tipo is None:
+        errores["tax_id_type"] = "requerido"
+    elif tipo == "nit" and not _RE_NIT.fullmatch(numero):
         errores["tax_id"] = "formato"
-    elif tipo in {"cc", "ce"} and not _RE_CEDULA.match(numero):
+    elif tipo in {"cc", "ce"} and not _RE_CEDULA.fullmatch(numero):
         errores["tax_id"] = "formato"
+
+
+def _sin_control(texto: str) -> bool:
+    return all(unicodedata.category(c) not in {"Cc", "Cf", "Zl", "Zp"} for c in texto)
 
 
 def _validar_credenciales(credenciales: dict[str, str], errores: dict[str, str]) -> None:
     if not credenciales:
         errores["credentials"] = "vacio"
+    elif len(credenciales) > MAX_CREDENCIALES:
+        errores["credentials"] = "demasiadas"
     for clave, valor in credenciales.items():
-        if not _RE_CLAVE_CREDENCIAL.match(clave) or not valor.strip() or len(valor) > 400:
+        # Van a una cabecera HTTP del proveedor: sin saltos de línea ni caracteres de control (ni en la clave).
+        if (
+            not _RE_CLAVE_CREDENCIAL.fullmatch(clave)
+            or not valor.strip()
+            or len(valor) > 400
+            or not _sin_control(valor)
+        ):
             errores["credentials"] = "formato"
             break
+
+
+async def _asegurar_fila(session, tenant_id: uuid.UUID) -> Ajustes:  # type: ignore[no-untyped-def]
+    """La fila del negocio, bloqueada. La primera vez la crea con `ON CONFLICT DO NOTHING`: dos PUT simultáneos no
+    chocan con `uq_pack_invoicing_settings_tenant` (un `IntegrityError` arrastraría los parámetros, con PII, a los logs)."""
+    from sqlalchemy.dialects.postgresql import insert
+
+    await session.execute(
+        insert(Ajustes).values(id=uuid.uuid4(), tenant_id=tenant_id).on_conflict_do_nothing(index_elements=["tenant_id"])
+    )
+    fila = await _fila(session, bloquear=True)
+    if fila is None:  # pragma: no cover - el INSERT de arriba garantiza la fila
+        raise RuntimeError("facturación: no se pudo crear la configuración")
+    return fila
 
 
 async def guardar(
@@ -194,62 +233,82 @@ async def guardar(
     """Crea o actualiza la configuración del negocio. Devuelve la vista y los NOMBRES de los campos que cambiaron.
 
     `cambios` solo trae campos presentes (un campo ausente conserva el actual). `credenciales` sustituye el conjunto
-    sellado completo. `quitar_proveedor` borra proveedor y credenciales: el negocio vuelve al comprobante interno.
+    sellado completo; si son idénticas a las guardadas no cuentan como cambio. `quitar_proveedor` (o `provider: null`)
+    borra proveedor y credenciales: el negocio vuelve al comprobante interno. Cambiar de proveedor sin reenviar
+    credenciales borra las del anterior: nunca se envían secretos de un proveedor a otro.
     """
     errores: dict[str, str] = {}
     tenant_id = _tenant()
     valores: dict[str, Any] = {}
     for campo, valor in cambios.items():
+        if valor is None and campo in NO_NULOS:
+            errores[campo] = "requerido"
+            continue
         if isinstance(valor, str):
-            valor = _limpiar(valor)
+            valor = _limpiar(valor, saltos=campo == "delivery_message")
             tope = _CAMPOS_DE_TEXTO.get(campo)
             if tope is not None and len(valor) > tope:
                 errores[campo] = "largo"
             valor = valor or None
         valores[campo] = valor
+    if "provider" in valores and valores["provider"] is None:
+        del valores["provider"]
+        quitar_proveedor = True
 
     if (m := valores.get("mode")) is not None and m not in MODOS:
         errores["mode"] = "valor"
     if (t := valores.get("tax_id_type")) is not None and t not in TIPOS_DOCUMENTO:
         errores["tax_id_type"] = "valor"
-    if (c := valores.get("billing_email")) is not None and not _RE_CORREO.match(c):
+    if (c := valores.get("billing_email")) is not None and not _RE_CORREO.fullmatch(c):
         errores["billing_email"] = "formato"
     if (p := valores.get("prefix")) is not None:
         p = p.upper()
         valores["prefix"] = p
-        if not _RE_PREFIJO.match(p) or p == PREFIJO_RESERVADO:
+        if not _RE_PREFIJO.fullmatch(p) or p == PREFIJO_RESERVADO:
             errores["prefix"] = "formato"
     if (h := valores.get("data_deadline_hours")) is not None and not 1 <= int(h) <= 720:
         errores["data_deadline_hours"] = "rango"
     if (v := valores.get("vat_rate")) is not None and not Decimal("0") <= Decimal(str(v)) <= Decimal("100"):
         errores["vat_rate"] = "rango"
-    if (pr := valores.get("provider")) is not None and not _RE_PROVEEDOR.match(pr):
+    if (pr := valores.get("provider")) is not None and not _RE_PROVEEDOR.fullmatch(pr):
         errores["provider"] = "formato"
+    if quitar_proveedor and valores.get("provider") is not None:
+        errores["provider"] = "conflicto"
     if credenciales is not None:
-        _validar_credenciales(credenciales, errores)
+        if quitar_proveedor:
+            errores["credentials"] = "conflicto"
+        else:
+            _validar_credenciales(credenciales, errores)
 
     async with get_session() as session:
-        fila = await _fila(session, bloquear=True)
-        nueva = fila is None
-        if fila is None:
-            fila = Ajustes(id=uuid.uuid4(), tenant_id=tenant_id)
-            session.add(fila)
+        existia = await _fila(session) is not None
+        fila = await _asegurar_fila(session, tenant_id)
+        nueva = not existia
+        if credenciales is not None and not quitar_proveedor and not (valores.get("provider") or fila.provider):
+            errores["credentials"] = "sin_proveedor"
         tipo = valores.get("tax_id_type", fila.tax_id_type)
         _validar_documento(tipo, valores.get("tax_id", fila.tax_id), errores)
         if errores:
             raise AjustesInvalidos(errores)
 
         cambiados: list[str] = []
+        proveedor_antes = fila.provider
         for campo, valor in valores.items():
             if nueva or getattr(fila, campo) != valor:
                 setattr(fila, campo, valor)
                 cambiados.append(campo)
         if quitar_proveedor:
+            if proveedor_antes is not None or fila.secretos_cifrados is not None:
+                cambiados += ["provider", "credentials"]
             fila.provider, fila.secretos_cifrados, fila.credential_hints = None, None, {}
-            cambiados += ["provider", "credentials"]
         elif credenciales is not None:
-            fila.secretos_cifrados = seal(json.dumps(credenciales), _aad(tenant_id, fila.id))
-            fila.credential_hints = {k: _pista(v) for k, v in credenciales.items()}
+            if credenciales != _descifrar(fila):
+                fila.secretos_cifrados = seal(json.dumps(credenciales), _aad(tenant_id, fila.id))
+                fila.credential_hints = {k: _pista(v) for k, v in credenciales.items()}
+                cambiados.append("credentials")
+        elif fila.provider != proveedor_antes and proveedor_antes is not None and fila.secretos_cifrados:
+            # Otro proveedor sin credenciales nuevas: las del anterior no se le entregan al nuevo.
+            fila.secretos_cifrados, fila.credential_hints = None, {}
             cambiados.append("credentials")
 
         if fila.enabled:
@@ -260,11 +319,14 @@ async def guardar(
         return _vista(fila), cambiados
 
 
+def _descifrar(fila: Ajustes) -> dict[str, str]:
+    if not fila.secretos_cifrados:
+        return {}
+    return json.loads(unseal(fila.secretos_cifrados, _aad(fila.tenant_id, fila.id)))
+
+
 async def credenciales_del_proveedor() -> dict[str, str]:
     """Las credenciales en claro, SOLO para el adaptador que las usa (no se devuelven por la API ni se loguean)."""
-    tenant_id = _tenant()
     async with get_session() as session:
         fila = await _fila(session)
-        if fila is None or not fila.secretos_cifrados:
-            return {}
-        return json.loads(unseal(fila.secretos_cifrados, _aad(tenant_id, fila.id)))
+        return _descifrar(fila) if fila is not None else {}

@@ -479,3 +479,123 @@ async def test_purge_tenant_borra_las_tablas_de_facturacion_del_negocio() -> Non
     for tabla in ("pack_invoicing_settings", "pack_invoicing_invoices", "pack_invoicing_counters"):
         assert await _sql(tid, f"select 1 from {tabla}") == []
         assert len(await _sql(otro, f"select 1 from {tabla}")) == 1
+
+
+# ------------------------------------------------------------------ endurecimiento (revisión de seguridad)
+async def test_cambiar_de_proveedor_sin_credenciales_borra_las_del_anterior() -> None:
+    from pack_invoicing import emisor
+
+    from core.shared.tenant import tenant_scope
+
+    tid = await _negocio()
+    await _guardar(tid, {**FISCALES, "provider": "proveedor_a"}, credenciales={"api_key": "secreto-de-a-0001"})
+    v, cambiados = await _guardar(tid, {"provider": "proveedor_b"})
+    assert "credentials" in cambiados and v.credential_hints == {} and v.provider == "proveedor_b"
+    async with tenant_scope(tid):
+        assert await emisor.credenciales_del_proveedor() == {}  # nunca se entregan secretos de A a B
+
+
+async def test_credenciales_sin_proveedor_o_con_quitar_proveedor_se_rechazan() -> None:
+    from pack_invoicing import emisor
+
+    tid = await _negocio()
+    with pytest.raises(emisor.AjustesInvalidos) as e1:
+        await _guardar(tid, {}, credenciales={"api_key": "valor-suelto-0001"})
+    assert e1.value.campos == {"credentials": "sin_proveedor"}
+    with pytest.raises(emisor.AjustesInvalidos) as e2:
+        await _guardar(tid, {"provider": "proveedor_a"}, credenciales={"k": "v-valido-0001"}, quitar_proveedor=True)
+    assert "provider" in e2.value.campos or "credentials" in e2.value.campos
+
+
+async def test_provider_null_quita_proveedor_y_credenciales() -> None:
+    tid = await _negocio()
+    await _guardar(tid, {**FISCALES, "provider": "proveedor_a"}, credenciales={"api_key": "secreto-de-a-0001"})
+    v, _ = await _guardar(tid, {"provider": None})
+    assert v.provider is None and v.credential_hints == {}
+
+
+@pytest.mark.parametrize("campo", ["enabled", "mode", "prefix", "vat_responsible", "vat_rate", "data_deadline_hours"])
+async def test_null_en_una_columna_obligatoria_se_rechaza_sin_llegar_a_la_base(campo: str) -> None:
+    from pack_invoicing import emisor
+
+    tid = await _negocio()
+    with pytest.raises(emisor.AjustesInvalidos) as exc:
+        await _guardar(tid, {campo: None})
+    assert exc.value.campos == {campo: "requerido"}
+
+
+async def test_un_documento_sin_tipo_se_rechaza() -> None:
+    from pack_invoicing import emisor
+
+    tid = await _negocio()
+    with pytest.raises(emisor.AjustesInvalidos) as exc:
+        await _guardar(tid, {"tax_id": "900123456"})
+    assert exc.value.campos == {"tax_id_type": "requerido"}
+
+
+@pytest.mark.parametrize(
+    "credenciales",
+    [
+        {"api_key": "valor\r\nX-Inyectado: 1"},
+        {"api_key": "valor\u2028otro-valor"},
+        {"api_key\n": "valor-valido-0001"},
+        {"Api-Key": "valor-valido-0001"},
+        {f"k{i}": "valor-valido-0001" for i in range(21)},
+        {},
+    ],
+)
+async def test_credenciales_con_caracteres_de_control_o_demasiadas_se_rechazan(credenciales: dict[str, str]) -> None:
+    from pack_invoicing import emisor
+
+    tid = await _negocio()
+    with pytest.raises(emisor.AjustesInvalidos) as exc:
+        await _guardar(tid, {"provider": "proveedor_a"}, credenciales=credenciales)
+    assert "credentials" in exc.value.campos
+
+
+async def test_los_saltos_de_linea_solo_se_conservan_en_el_mensaje_de_entrega() -> None:
+    tid = await _negocio()
+    v, _ = await _guardar(
+        tid, {"legal_name": "Tienda\nAurora\u2028SAS", "address": "Calle 1\nPiso 2", "delivery_message": "Hola\nGracias"}
+    )
+    assert v.legal_name == "TiendaAuroraSAS" and v.address == "Calle 1Piso 2"
+    assert v.delivery_message == "Hola\nGracias"
+
+
+async def test_la_pista_de_un_secreto_corto_no_muestra_ningun_caracter() -> None:
+    tid = await _negocio()
+    v, _ = await _guardar(
+        tid, {"provider": "proveedor_a"}, credenciales={"pin": "123456", "api_key": "clave-larga-de-verdad-4321"}
+    )
+    assert v.credential_hints == {"pin": "…", "api_key": "…4321"}
+
+
+async def test_reenviar_las_mismas_credenciales_no_cuenta_como_cambio(app_client, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    avisos = capturar_avisos(monkeypatch)
+    tid = await _negocio()
+    h = await api_headers(app_client, tid, email=await _admin(tid, "owner"), password=CLAVE)
+    cuerpo = {**FISCALES, "provider": "proveedor_a", "credentials": {"api_key": "misma-clave-de-prueba-9"}}
+    assert (await app_client.put("/api/v1/pack/invoicing/settings", headers=h, json=cuerpo)).status_code == 200
+    antes = len(avisos)
+    assert (await app_client.put("/api/v1/pack/invoicing/settings", headers=h, json=cuerpo)).status_code == 200
+    assert len(avisos) == antes  # idéntico: ni auditoría ni aviso nuevos
+
+
+async def test_el_get_de_la_configuracion_no_se_guarda_en_caches(app_client) -> None:  # type: ignore[no-untyped-def]
+    tid = await _negocio()
+    h = await api_headers(app_client, tid, email=await _admin(tid, "owner"), password=CLAVE)
+    r = await app_client.get("/api/v1/pack/invoicing/settings", headers=h)
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+
+
+async def test_dos_primeras_creaciones_simultaneas_no_chocan() -> None:
+    import asyncio
+
+    tid = await _negocio()
+    resultados = await asyncio.gather(
+        _guardar(tid, {"legal_name": "Primera"}), _guardar(tid, {"address": "Segunda"}), return_exceptions=True
+    )
+    assert all(not isinstance(r, Exception) for r in resultados), resultados
+    v = await _obtener(tid)
+    assert v.legal_name == "Primera" and v.address == "Segunda"
+    assert len(await _sql(tid, "select 1 from pack_invoicing_settings")) == 1
