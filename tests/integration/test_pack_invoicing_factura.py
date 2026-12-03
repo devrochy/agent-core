@@ -466,6 +466,40 @@ async def test_el_simulado_numera_con_su_prefijo(monkeypatch) -> None:  # type: 
     assert fila.pdf_key and fila.xml_key
 
 
+def _simulado_permitido(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr("pack_invoicing.handler.simulado_permitido", lambda: True)
+    monkeypatch.setattr("pack_invoicing.emision.simulado_permitido", lambda: True)
+    monkeypatch.setattr("core.shared.facturacion_simulada.simulado_permitido", lambda: True)
+    monkeypatch.setattr("pack_invoicing.interno.simulado_permitido", lambda: True)
+    monkeypatch.setattr("pack_invoicing.providers.simulado_permitido", lambda: True)
+
+
+async def test_la_clave_guardada_del_simulado_fuerza_el_rechazo(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """HU-QA-23: la clave `rechazo` que guarda el negocio llega al emisor (no solo a «Probar conexión»)."""
+    _simulado_permitido(monkeypatch)
+    tid = await _negocio()
+    await _config(tid, mode="automatico", provider="simulado", credenciales={"api_key": "rechazo"})
+    await _evento(tid, "order.paid", _payload(await _cliente(tid), channel="test"))
+    await _emitir_todo(tid)
+    fila = await _una(tid)
+    assert fila.status == "rechazada" and fila.rejection_code and fila.number is None
+    await _config(tid, credenciales={"api_key": "ok-123"})
+    await _evento(tid, "order.paid", _payload(await _cliente(tid), channel="test"))
+    await _emitir_todo(tid)
+    assert sorted(f.status for f in await _facturas(tid)) == ["emitida", "rechazada"]
+
+
+async def test_la_clave_guardada_del_simulado_fuerza_la_caida_y_no_gasta_numero(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    _simulado_permitido(monkeypatch)
+    tid = await _negocio()
+    await _config(tid, mode="automatico", provider="simulado", credenciales={"api_key": "caido"})
+    await _evento(tid, "order.paid", _payload(await _cliente(tid), channel="test"))
+    await _emitir_todo(tid)
+    fila = await _una(tid)
+    assert fila.status == "emitiendo" and fila.attempts == 1 and fila.last_error and fila.number is None
+    assert fila.next_attempt_at is not None  # reintenta con espera creciente; nunca sale sola
+
+
 class _Proveedor:
     """Un proveedor falso: cada llamada a `emitir` consume un guion; guarda las llaves que recibió."""
 
