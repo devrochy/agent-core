@@ -1,6 +1,6 @@
 # ADR-0224 — Eventos de Wompi que llegan a la URL equivocada
 
-- **Estado:** propuesto (pendiente de la firma del dueño; las decisiones abiertas están al final).
+- **Estado:** aceptado el 2026-12-03 (el dueño aprobó las tres decisiones del final). Implementado en core#1031.
 - **Fecha:** 2026-12-03
 - **Contexto de la decisión:** el 2026-12-02 un pago del plan de `solvershub` quedó aprobado en Wompi (sandbox) y el
   negocio siguió vencido: el evento llegó a `POST /webhooks/payments/wompi` (sin slug ni id), que no existe, y
@@ -51,8 +51,9 @@ Sin lógica propia: el cuerpo es la misma llamada.
 
 ### 3. `pack → billing` en las rutas del pack de pagos
 
-En `/webhooks/payments/wompi/{slug}` y en `/{slug}/{cuenta_id}`, si `procesar_evento_de_wompi` devuelve
-`sin_transaccion` o `firma_invalida`, el evento se pasa **una vez** a `procesar_evento_de_plataforma`. Si es un pago
+En `/webhooks/payments/wompi/{slug}` y en `/{slug}/{cuenta_id}`, si el evento no se aplicó como pedido del negocio
+(`procesar_evento_de_wompi` devuelve `sin_transaccion`, `firma_invalida` o `sin_config`, o el `slug` no existe o el
+negocio está inactivo), el evento se pasa **una vez** a `procesar_evento_de_plataforma`. Si es un pago
 de la plataforma, se aplica; si no, la respuesta es la de siempre. Reglas:
 
 - **La firma de la plataforma se verifica siempre.** No se relaja ninguna verificación: un evento sin firma válida
@@ -98,11 +99,8 @@ recurso para cualquier evento perdido (caída del servicio, reintentos agotados)
   rechaza; un reenvío no duplica; un evento de un pedido del pack sigue aplicándose por la ruta del pack sin tocar
   billing; el alias sin slug responde como `/webhooks/billing/wompi`.
 
-## Decisiones abiertas (del dueño)
+## Decisiones (del dueño, 2026-12-03)
 
-1. **¿Se acepta el alias sin slug (`/webhooks/payments/wompi`)?** Es lo que habría evitado el incidente, pero deja una
-   ruta más pública. El ADR propone que sí.
-2. **¿El fallback `pack → billing` aplica también en producción desde el día 1?** El ADR propone que sí: las dos
-   rutas piden firma y la alerta avisa.
-3. **Destino de la alerta:** `send_alert_once` (Slack/correo de operación, una por día y ruta) o también un push a los
-   dueños de `solvershub`. El ADR propone solo la alerta de operación.
+1. **Alias sin slug (`/webhooks/payments/wompi`):** sí.
+2. **Fallback `pack → billing` en producción desde el día 1:** sí.
+3. **Alerta:** solo la de operación (`send_alert_once`, una por día y ruta), sin push a los dueños.
