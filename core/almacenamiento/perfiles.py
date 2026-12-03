@@ -19,6 +19,7 @@ MIME_PNG = "image/png"
 MIME_WEBP = "image/webp"
 MIME_GIF = "image/gif"
 MIME_PDF = "application/pdf"
+MIME_XML = "application/xml"
 MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 MIME_TXT = "text/plain"
 MIME_MD = "text/markdown"
@@ -41,6 +42,7 @@ _EXTENSION = {
     MIME_GIF: ".gif",
     MIME_PDF: ".pdf",
     MIME_DOCX: ".docx",
+    MIME_XML: ".xml",
     MIME_TXT: ".txt",
     MIME_MD: ".md",
     MIME_MP3: ".mp3",
@@ -59,6 +61,7 @@ _POR_EXTENSION = {
     ".gif": MIME_GIF,
     ".pdf": MIME_PDF,
     ".docx": MIME_DOCX,
+    ".xml": MIME_XML,
     ".txt": MIME_TXT,
     ".md": MIME_MD,
     ".markdown": MIME_MD,
@@ -104,6 +107,9 @@ PERFILES: dict[str, Perfil] = {
     # Evidencia de los reportes de clientes (ADR-0213 §5): `<slug>/feedback/<report_id>/`. El máximo de 5 por envío
     # y 25 MB en total lo valida `core/feedback`.
     "feedback": Perfil("feedback", "feedback", _IMAGENES | {MIME_PDF}, 8 * MB),
+    # PDF y XML de las facturas (ADR-0221 §15): documento legal, sin retención automática (la retención legal es
+    # política, hoy nadie aplica `retencion_dias`). El nombre físico lo pone el servidor y no lleva número ni cliente.
+    "factura": Perfil("factura", "facturas", frozenset({MIME_PDF, MIME_XML}), 5 * MB),
 }
 
 
@@ -126,6 +132,29 @@ def _es_docx(contenido: bytes) -> bool:
             return "word/document.xml" in archivo.namelist()
     except zipfile.BadZipFile:
         return False
+
+
+def _es_xml(contenido: bytes) -> bool:
+    """XML bien formado y sin DTD ni entidades: lo que lleva una declaración no se acepta ni se podría leer sin riesgo.
+
+    Se usa `expat` de la biblioteca estándar con manejadores que cortan en cuanto aparece un `<!DOCTYPE` o un `<!ENTITY`
+    (expat no descarga entidades externas por su cuenta)."""
+    if not contenido.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<"):
+        return False
+    from xml.parsers import expat
+
+    def _prohibido(*_args: object) -> None:
+        raise ValueError("DTD o entidad")
+
+    parser = expat.ParserCreate()
+    parser.StartDoctypeDeclHandler = _prohibido
+    parser.EntityDeclHandler = _prohibido
+    parser.ExternalEntityRefHandler = _prohibido
+    try:
+        parser.Parse(contenido, True)
+    except (expat.ExpatError, ValueError):
+        return False
+    return True
 
 
 def _es_texto(contenido: bytes) -> bool:
@@ -158,6 +187,8 @@ def _firma_coincide(tipo: str, contenido: bytes) -> bool:
         return contenido.startswith(b"%PDF-")
     if tipo == MIME_DOCX:
         return _es_docx(contenido)
+    if tipo == MIME_XML:
+        return _es_xml(contenido)
     if tipo in (MIME_TXT, MIME_MD):
         return _es_texto(contenido)
     if tipo in (MIME_MP3, MIME_OGG, MIME_WAV, MIME_M4A, MIME_MP4, MIME_3GPP):
