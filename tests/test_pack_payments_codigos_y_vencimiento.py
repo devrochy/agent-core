@@ -33,6 +33,19 @@ from core.payments import (
 AHORA = datetime(2026, 10, 10, 12, 0, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def _sin_tipos_de_pago(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Estos tests no tienen base: la cuenta sale del respaldo, como un negocio sin tipo de pago en línea (ADR-0220)."""
+    async def _ninguna(_agent_id=None):  # type: ignore[no-untyped-def]
+        return None
+
+    async def _sin_tipos() -> bool:
+        return False
+
+    monkeypatch.setattr("pack_payments.cuentas.cuenta_de_los_tipos", _ninguna)
+    monkeypatch.setattr("pack_payments.cuentas.negocio_con_pago_en_linea", _sin_tipos)
+
+
 def _tx(
     *,
     status: str = "pendiente",

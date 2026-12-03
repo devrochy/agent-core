@@ -1,10 +1,9 @@
 """SPEC-48, HU-COM-21 · `GET/PUT /api/v1/pack/commerce/agents/{id}/payment-forms`, contra la BD real.
 
-- Sin configurar: contra entrega activa; transferencia y pago en línea se deducen como antes.
-- Transferencia encendida sin cuenta se guarda y queda «Falta configurar»; con cuenta, activa.
-- No se puede apagar todo; una cuenta sin número se rechaza.
-- Las formas son del agente: otro agente del negocio no cambia; otro negocio no ve el agente (404).
-- `crear_pedido` rechaza una forma que no está activa para el agente.
+SHIM DEPRECADO (ADR-0220, HU-PAG-08): el GET se deriva de los tipos de pago del negocio y la selección del agente.
+- Sin tipos configurados: contra entrega activa; transferencia y pago en línea apagadas.
+- El PUT traduce SOLO los interruptores a la selección del agente; editar cuentas responde 409 `payment_accounts_moved`.
+- No se puede apagar todo. Las formas son del agente: otro agente no cambia; otro negocio no ve el agente (404).
 """
 
 from __future__ import annotations
@@ -75,41 +74,63 @@ def _estado(cuerpo: dict) -> dict[str, str]:
     return {f["method"]: f["estado"] for f in cuerpo["forms"]}
 
 
-async def test_formas_del_agente_de_punta_a_punta(app_client) -> None:  # type: ignore[no-untyped-def]
+async def _banco(tid: uuid.UUID) -> uuid.UUID:
+    from core.payments import tipos_servicio
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tid):
+        return (await tipos_servicio.crear("transferencia", "Bancolombia", CUENTA)).id
+
+
+async def test_el_shim_se_deriva_de_los_tipos_y_el_put_traduce_los_interruptores(app_client) -> None:  # type: ignore[no-untyped-def]
     tid, aid, otro = await _negocio_con_dos_agentes()
     h = await api_headers(app_client, tid)
 
     r = await app_client.get(_ruta(aid), headers=h)
     assert r.status_code == 200, r.text
     cuerpo = r.json()
-    assert cuerpo["configurada"] is False
-    assert _estado(cuerpo)["efectivo_contraentrega"] == "activa"
+    assert cuerpo["configurada"] is False  # solo contra entrega: nada configurado
+    assert _estado(cuerpo) == {"efectivo_contraentrega": "activa", "transferencia": "apagada", "pago_en_linea": "apagada"}
     assert next(f for f in cuerpo["forms"] if f["method"] == "efectivo_contraentrega")["superpoder"] is None
 
-    # Transferencia sin cuenta: se guarda y queda «Falta configurar».
-    formas = [{"method": "efectivo_contraentrega", "enabled": True}, {"method": "transferencia", "enabled": True}]
-    r = await app_client.put(_ruta(aid), headers=h, json={"forms": formas})
-    assert r.status_code == 200, r.text
-    assert _estado(r.json())["transferencia"] == "falta_configurar"
-
-    # Con cuenta queda activa.
-    r = await app_client.put(_ruta(aid), headers=h, json={"forms": formas, "transfer_accounts": [CUENTA]})
-    assert r.status_code == 200, r.text
+    banco = await _banco(tid)  # el dueño la registra en Configuración › Pagos
+    r = await app_client.get(_ruta(aid), headers=h)
     assert _estado(r.json())["transferencia"] == "activa"
     assert r.json()["transfer_accounts"][0]["accountNumber"] == CUENTA["accountNumber"]
 
-    # El otro agente del mismo negocio no cambió.
-    r = await app_client.get(_ruta(otro), headers=h)
-    assert r.json()["configurada"] is False and _estado(r.json())["transferencia"] == "apagada"
+    # Apagar transferencia desde la app vieja = el agente elige solo contra entrega.
+    r = await app_client.put(_ruta(aid), headers=h, json={"forms": [{"method": "efectivo_contraentrega", "enabled": True}], "transfer_accounts": [CUENTA]})
+    assert r.status_code == 200, r.text
+    assert _estado(r.json())["transferencia"] == "apagada"
 
-    # El runtime del agente solo acepta lo activo.
+    # El otro agente del mismo negocio no cambió.
+    assert _estado((await app_client.get(_ruta(otro), headers=h)).json())["transferencia"] == "activa"
+
     from pack_commerce.formas_de_pago import metodos_del_agente
 
+    from core.payments import tipos_servicio
     from core.shared.tenant import tenant_scope
 
     async with tenant_scope(tid):
-        assert await metodos_del_agente(aid) == ["efectivo_contraentrega", "transferencia"]
-        assert await metodos_del_agente(otro) == ["efectivo_contraentrega"]
+        assert await metodos_del_agente(aid) == ["efectivo_contraentrega"]
+        assert await metodos_del_agente(otro) == ["efectivo_contraentrega", "transferencia"]
+        assert await tipos_servicio.seleccion_de(aid) is not None and banco not in await tipos_servicio.seleccion_de(aid)
+
+
+async def test_el_shim_rechaza_editar_cuentas_con_409(app_client) -> None:  # type: ignore[no-untyped-def]
+    tid, aid, _ = await _negocio_con_dos_agentes()
+    h = await api_headers(app_client, tid)
+    formas = [{"method": "efectivo_contraentrega", "enabled": True}, {"method": "transferencia", "enabled": True}]
+    # Agregar una cuenta (no hay ninguna registrada): ya no se hace aquí.
+    r = await app_client.put(_ruta(aid), headers=h, json={"forms": formas, "transfer_accounts": [CUENTA]})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "payment_accounts_moved"
+    await _banco(tid)
+    # Reenviar lo mismo que leyó una app vieja no cambia nada y pasa; una cuenta distinta, no.
+    r = await app_client.put(_ruta(aid), headers=h, json={"forms": formas, "transfer_accounts": [CUENTA]})
+    assert r.status_code == 200, r.text
+    otra = {**CUENTA, "accountNumber": "999"}
+    r = await app_client.put(_ruta(aid), headers=h, json={"forms": formas, "transfer_accounts": [otra]})
+    assert r.status_code == 409
 
 
 async def test_validaciones(app_client) -> None:  # type: ignore[no-untyped-def]
@@ -120,11 +141,6 @@ async def test_validaciones(app_client) -> None:  # type: ignore[no-untyped-def]
     r = await app_client.put(
         _ruta(aid), headers=h,
         json={"forms": [{"method": "transferencia", "enabled": True}], "transfer_accounts": [{"entity": "Nequi", "accountNumber": ""}]},
-    )
-    assert r.status_code == 400
-    r = await app_client.put(
-        _ruta(aid), headers=h,
-        json={"forms": [{"method": "efectivo_contraentrega", "enabled": True}], "transfer_proof_required": False, "transfer_ocr_enabled": True},
     )
     assert r.status_code == 400
 

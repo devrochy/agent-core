@@ -6,9 +6,7 @@
   "habilidades_obligatorias": [
     "pack_commerce"
   ],
-  "habilidades_opcionales": [
-    "pack_payments"
-  ],
+  "habilidades_opcionales": [],
   "captar_leads": true,
   "procedimientos_por_defecto": [
     "pack_commerce.tomar_pedido",
@@ -69,7 +67,6 @@
   "habilidades_transversales": [
     "pack_invoicing",
     "pack_knowledge",
-    "pack_payments",
     "pack_voice"
   ]
 }

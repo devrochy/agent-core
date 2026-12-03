@@ -50,18 +50,17 @@ async def _estado(tid):
 @pytest.mark.asyncio
 async def test_alta_con_preset_restaurante() -> None:
     """Gherkin «Alta con preset», «Packs con claves» y «Fragmentos por pack»."""
-    tid, pasos = await _alta("restaurante", "basic")
+    tid, _pasos = await _alta("restaurante", "basic")
     packs, productos, skus, _versiones, preset, config = await _estado(tid)
 
     # El preset solo siembra configuración (HU-AOS-91): no habilita packs (ni hay AgentSpec v2 que escribir).
     assert packs == set()
-    # pack_payments exige claves de Wompi: queda pendiente y el alta no falla.
-    assert [p["pack"] for p in preset["pendientes"]] == ["pack_payments"]
+    # Pagos ya no es un pack del preset (ADR-0220): sus tipos se registran en Configuración, no queda nada pendiente.
+    assert preset["pendientes"] == []
     assert preset["id"] == "restaurante" and preset["version"] == 2
     # Catálogo de ejemplo desde `seed_data` del pack y config del fragmento.
     assert {"MENU-PLATO-DIA", "MENU-LIMONADA"} <= skus and productos == 2
     assert config.order_prefix == "PED"
-    assert any("pendiente de configurar" in p for p in pasos)
 
 
 @pytest.mark.asyncio

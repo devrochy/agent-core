@@ -4,10 +4,12 @@ Una cuenta se registra una vez por negocio; cada agente con la habilidad Pagos e
 instalación (`pack_installations`, scope `agent`) el `cuenta_id` que eligió. Rotar llaves es editar la cuenta: los
 agentes que la usan cobran con las nuevas sin publicar una versión.
 
-Resolución de la config con la que se cobra (`config_de_cobro`):
+Resolución de la config con la que se cobra (`config_de_cobro`, ADR-0220):
 1. `cuenta_id` explícito (el webhook por cuenta, un cargo que ya la guarda);
-2. si no, la cuenta elegida por `agent_id`;
-3. si no, la config del negocio en `plugin_configs` (lo de antes; se retira con la resiembra, HU-AOS-65).
+2. si no, la cuenta del tipo de pago en línea que ofrece el agente (su selección, o el predeterminado del negocio); sin
+   agente (cobranza), la del tipo predeterminado;
+3. si no, la que eligió el agente en su instalación de Pagos (lo de antes; se retira con la migración de datos);
+4. si no, la config del negocio en `plugin_configs` (lo de antes; se retira con la resiembra, HU-AOS-65).
 
 Los secretos nunca salen de aquí en claro salvo hacia el proveedor (`PaymentsConfig`), ni se loguean.
 """
@@ -210,6 +212,10 @@ async def borrar_cuenta(cuenta_id: uuid.UUID) -> None:
     usan = await agentes_que_usan(cuenta_id)
     if usan:
         raise CuentaEnUso(usan)
+    from core.payments import tipos_servicio
+
+    if any(t.kind == "pago_en_linea" and t.config.get("cuenta_id") == str(cuenta_id) for t in await tipos_servicio.listar()):
+        raise CuentaEnUso([])  # la usa un tipo de pago en línea del negocio: primero se borra ese tipo
     async with get_session() as session:
         fila = await _fila(session, cuenta_id, bloquear=True)
         fila.deleted_at = utcnow()
@@ -245,6 +251,29 @@ async def cuenta_del_agente(agent_id: uuid.UUID) -> uuid.UUID | None:
         return None
 
 
+async def cuenta_de_los_tipos(agent_id: uuid.UUID | None) -> uuid.UUID | None:
+    """La cuenta del pago en línea que ofrece el agente según los tipos del negocio (sin agente: la predeterminada)."""
+    from core.payments import tipos_servicio
+    from core.payments.tipos import tipo_en_linea_del_agente
+
+    seleccion = await tipos_servicio.seleccion_de(agent_id) if agent_id is not None else None
+    tipo = tipo_en_linea_del_agente(await tipos_servicio.listar(), seleccion)
+    if tipo is None:
+        return None
+    try:
+        return uuid.UUID(str(tipo.config.get("cuenta_id")))
+    except ValueError:
+        return None
+
+
+async def negocio_con_pago_en_linea() -> bool:
+    """Si el negocio ya registró algún tipo de pago en línea (aunque esté apagado): desde entonces manda lo que el dueño
+    eligió y no se cae al respaldo legado."""
+    from core.payments import tipos_servicio
+
+    return any(t.kind == "pago_en_linea" for t in await tipos_servicio.listar())
+
+
 async def config_de_cobro(
     *,
     agent_id: uuid.UUID | None = None,
@@ -253,6 +282,12 @@ async def config_de_cobro(
 ) -> tuple[PaymentsConfig, uuid.UUID | None]:
     """`(config, cuenta_id)` con la que se cobra (orden en el docstring del módulo). `cuenta_id` es `None` si salió
     de la config del negocio. `PluginError` si no hay ninguna."""
+    if cuenta_id is None:
+        cuenta_id = await cuenta_de_los_tipos(agent_id)
+    if cuenta_id is None and await negocio_con_pago_en_linea():
+        # El dueño ya eligió con tipos: si este agente no ofrece pago en línea (o el predeterminado está apagado)
+        # no se cobra con una cuenta vieja a escondidas.
+        raise PluginError(PLUGIN_ID, "El agente no ofrece pago en línea")
     if cuenta_id is None and agent_id is not None:
         cuenta_id = await cuenta_del_agente(agent_id)
     if cuenta_id is not None:

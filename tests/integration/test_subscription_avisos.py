@@ -14,7 +14,7 @@ from decimal import Decimal
 import pytest
 from _api_helpers import api_headers, uniq
 from _subs_helpers import nueva_sub
-from _transferencia import con_cuentas_de_transferencia  # noqa: F401  (fixture)
+from _transferencia import con_cuentas_de_transferencia, sin_cuentas  # noqa: F401  (fixture)
 from sqlalchemy import select
 
 pytestmark = [
@@ -202,12 +202,7 @@ async def _cargo_sin_link(tid, *, vence: datetime, creado: datetime, estado="act
     return sid, cid
 
 
-def _sin_cuentas():
-    from _transferencia import CuentasFalsas
-
-    from core.payments.transferencia import transfer_registry
-
-    transfer_registry.register("pack_subscriptions", CuentasFalsas([]))
+_sin_cuentas = sin_cuentas
 
 
 @pytest.mark.asyncio

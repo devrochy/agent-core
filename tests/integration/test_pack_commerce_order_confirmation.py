@@ -240,6 +240,25 @@ async def test_confirmar_cotizacion_no_ve_cotizacion_de_otro_tenant(fake_tool_co
             assert refreshed.status == "draft"
 
 
+async def _con_pago_en_linea() -> None:
+    """El negocio de prueba registra un tipo de pago en línea (ADR-0220): sin él `crear_pedido` ya no lo ofrece."""
+    from pack_payments.cuentas import crear_cuenta, listar_cuentas
+
+    from core.payments import tipos_servicio
+    from core.plugin_manager import plugin_manager
+    from core.shared.tenant import tenant_scope
+
+    plugin_manager.scan()  # en la app lo hace el arranque; el servicio activa el pack de pagos al verificar la cuenta
+    async with tenant_scope(T1):
+        if any(t.kind == "pago_en_linea" for t in await tipos_servicio.listar()):
+            return
+        cuentas = await listar_cuentas()
+        cuenta = cuentas[0] if cuentas else await crear_cuenta(
+            nombre="Cuenta de prueba", public_key="pub_test_x", private_key="prv_test_x", events_secret="ev_x"
+        )
+        await tipos_servicio.crear("pago_en_linea", "Pago en línea", {"cuenta_id": str(cuenta.id)})
+
+
 async def test_crear_pedido_rechaza_pago_en_linea_bajo_el_minimo(fake_tool_context):
     """Incidente real (tenant `yopoldo`, 2026-09-12): un pedido de $54.000
     con `payment_method="pago_en_linea"` nunca podía completarse -- el
@@ -263,6 +282,7 @@ async def test_crear_pedido_rechaza_pago_en_linea_bajo_el_minimo(fake_tool_conte
     from core.db.session import get_session
     from core.shared.tenant import tenant_scope
 
+    await _con_pago_en_linea()
     async with tenant_scope(T1):
         async with get_session() as session:
             quote = await _make_quote(session, customer_id=fake_tool_context.customer_id, status="aceptada", total=54_000.0)
@@ -315,6 +335,7 @@ async def test_crear_pedido_acepta_pago_en_linea_sobre_el_minimo(fake_tool_conte
     from core.db.session import get_session
     from core.shared.tenant import tenant_scope
 
+    await _con_pago_en_linea()
     async with tenant_scope(T1):
         async with get_session() as session:
             quote = await _make_quote(session, customer_id=fake_tool_context.customer_id, status="aceptada", total=200_000.0)

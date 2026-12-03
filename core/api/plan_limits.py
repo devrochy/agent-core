@@ -36,6 +36,10 @@ _MENSAJES = {
         "Tu plan permite {limit} correo(s) conectado(s) y ya tienes {used}. "
         "Elimina uno o mejora tu plan para conectar otro. No se conectó nada."
     ),
+    "tipos_de_pago": (
+        "Tu plan permite {limit} tipo(s) de pago (transferencias y pagos en línea) y ya tienes {used}. "
+        "Elimina uno o mejora tu plan para registrar otro. No se registró nada."
+    ),
     "documentos": (
         "Tu plan permite {limit} documento(s) de conocimiento y ya tienes {used}. "
         "Borra uno o mejora tu plan para subir otro."
