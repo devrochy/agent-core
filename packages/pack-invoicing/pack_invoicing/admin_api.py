@@ -29,6 +29,7 @@ from core.shared.audit import record_audit
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
 from pack_invoicing import emisor, probar
+from pack_invoicing.providers import proveedores_disponibles
 
 log = get_logger(__name__)
 
@@ -99,7 +100,6 @@ class InvoicingConnectionTestIn(BaseModel):
 class InvoicingConnectionTestOut(BaseModel):
     ok: bool
     code: str | None = None
-    retry_after_s: int | None = None
 
 
 def _tenant(principal: Principal) -> uuid.UUID:
@@ -161,6 +161,8 @@ async def put_settings(
         raise ApiError.forbidden("Por ahora solo un admin de plataforma enciende o apaga la facturación.")
     if payload.credentials is not None and payload.remove_provider:
         raise ApiError(422, "conflicting_fields", "No se pueden enviar credenciales y quitar el proveedor a la vez.")
+    if cambios.get("provider") is not None and cambios["provider"] not in proveedores_disponibles():
+        raise ApiError(422, "invalid_settings", "Revisa los datos de facturación.", details={"fields": {"provider": "no_disponible"}})
     async with tenant_scope(tid):
         try:
             vista, cambiados = await emisor.guardar(

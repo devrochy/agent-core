@@ -110,7 +110,7 @@ def test_una_respuesta_inesperada_nunca_produce_emitida(respuesta) -> None:  # t
 def test_un_estado_desconocido_o_un_numero_vacio_caen_en_proveedor_no_disponible() -> None:
     for resp in ({"status": "queued", "id": "x", "number": "1"}, {"status": "accepted", "id": "x", "number": ""}):
         with pytest.raises(b.ErrorProveedor) as exc:
-            b.interpretar_emision(resp, nit_del_negocio=None)
+            b.interpretar_emision(resp, nit_del_negocio="900123456")
         assert exc.value.codigo == b.PROVEEDOR_NO_DISPONIBLE
 
 
@@ -124,7 +124,7 @@ def test_un_documento_de_otro_emisor_es_proveedor_inconsistente() -> None:
 
 def test_el_rechazo_conserva_solo_codigo_estado_http_e_id() -> None:
     with pytest.raises(b.ErrorProveedor) as exc:
-        b.interpretar_emision({"status": "rejected", "id": "doc-9", "detail": "x" * 500}, nit_del_negocio=None, http_status=422)
+        b.interpretar_emision({"status": "rejected", "id": "doc-9", "detail": "x" * 500}, nit_del_negocio="900123456", http_status=422)
     e = exc.value
     assert (e.codigo, e.http_status, e.provider_document_id) == (b.RECHAZO_DIAN, 422, "doc-9")
     assert set(vars(e)) <= {"codigo", "http_status", "provider_document_id"}
@@ -217,7 +217,7 @@ def test_el_enlace_de_una_factura_nunca_pasa_de_24_horas() -> None:
 
     from core.almacenamiento import firmas
 
-    token = archivos.enlace("acme/facturas/x.pdf", ttl_s=10**9).rsplit("/", 1)[1]
+    token = archivos.enlace("acme", "acme/facturas/x.pdf", ttl_s=10**9).rsplit("/", 1)[1]
     assert firmas.verificar(token) == "acme/facturas/x.pdf"
     assert firmas.verificar(token, ahora=__import__("time").time() + archivos.ENLACE_TTL_S + 60) is None
 
@@ -302,3 +302,35 @@ def test_el_ssrf_de_scopedhttp_rechaza_ip_privada_y_sufijo_enganoso() -> None:
         "https://[::1]/x",
     ):
         assert http._allowed_host(httpx.URL(url)) is None, url
+
+
+def test_sin_el_nit_del_negocio_no_se_adopta_el_documento() -> None:
+    for nit in (None, ""):
+        with pytest.raises(b.ErrorProveedor) as exc:
+            b.interpretar_emision(BUENA, nit_del_negocio=nit)  # type: ignore[arg-type]
+        assert exc.value.codigo == b.PROVEEDOR_INCONSISTENTE
+
+
+@pytest.mark.parametrize("prefijo", ["X" * 11, "A B", "A\u202eB", 5, "\x00"])
+def test_un_prefijo_raro_del_proveedor_no_se_adopta(prefijo) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(b.ErrorProveedor) as exc:
+        b.interpretar_emision({**BUENA, "prefix": prefijo}, nit_del_negocio="900123456")
+    assert exc.value.codigo == b.PROVEEDOR_NO_DISPONIBLE
+
+
+def test_el_texto_con_sustitutos_o_no_caracteres_no_rompe_el_xml_ni_el_pdf() -> None:
+    from xml.etree import ElementTree
+
+    hostil = "Ana\ud800 Pérez\uffff\ufffe"
+    doc = _doc(d.SIMULADO, cliente=d.Parte("cc", "1", hostil, None, hostil, None))
+    ElementTree.fromstring(generar_xml(doc))
+    assert len(PdfReader(io.BytesIO(generar_pdf(doc))).pages) == 1
+    assert d.limpio(hostil) == "Ana Pérez"
+
+
+def test_el_enlace_solo_firma_archivos_de_factura_del_propio_negocio() -> None:
+    from pack_invoicing import archivos
+
+    for key in ("otro/facturas/x.pdf", "acme/productos/x.png", "acme/facturas/../../otro/x.pdf", "/acme/facturas/x.pdf", ""):
+        with pytest.raises(ValueError):
+            archivos.enlace("acme", key)

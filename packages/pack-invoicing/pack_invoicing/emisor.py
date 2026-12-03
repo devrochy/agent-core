@@ -193,7 +193,7 @@ def _sin_control(texto: str) -> bool:
     return all(unicodedata.category(c) not in {"Cc", "Cf", "Zl", "Zp"} for c in texto)
 
 
-def _validar_credenciales(credenciales: dict[str, str], errores: dict[str, str]) -> None:
+def validar_credenciales(credenciales: dict[str, str], errores: dict[str, str]) -> None:
     if not credenciales:
         errores["credentials"] = "vacio"
     elif len(credenciales) > MAX_CREDENCIALES:
@@ -279,7 +279,7 @@ async def guardar(
         if quitar_proveedor:
             errores["credentials"] = "conflicto"
         else:
-            _validar_credenciales(credenciales, errores)
+            validar_credenciales(credenciales, errores)
 
     async with get_session() as session:
         existia = await _fila(session) is not None

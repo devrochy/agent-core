@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from core.security import rate_limit
 from core.shared.logger import get_logger
+from core.shared.tenant import get_current_tenant_id
 from pack_invoicing import emisor
 from pack_invoicing.providers import ProveedorNoDisponible, construir
 from pack_invoicing.providers.base import (
@@ -46,13 +47,22 @@ async def _limitado(tenant_id: uuid.UUID) -> int | None:
 
 async def probar(tenant_id: uuid.UUID, proveedor: str, credenciales: dict[str, str] | None) -> Prueba:
     """Prueba `credenciales` (o las guardadas del negocio si no se envían) contra `proveedor`. Dentro de `tenant_scope`."""
+    if get_current_tenant_id() != tenant_id:
+        raise RuntimeError("facturación: el negocio de la prueba no es el del contexto")
     espera = await _limitado(tenant_id)
     if espera is not None:
         return Prueba(ok=False, codigo=CODIGO_LIMITE, espera_s=espera)
     if credenciales is None:
+        # Las guardadas solo se prueban contra SU proveedor: nunca se envían secretos de un proveedor a otro.
+        if (await emisor.obtener()).provider != proveedor:
+            return Prueba(ok=False, codigo=CODIGO_SIN_CREDENCIALES)
         credenciales = await emisor.credenciales_del_proveedor()
     if not credenciales:
         return Prueba(ok=False, codigo=CODIGO_SIN_CREDENCIALES)
+    errores: dict[str, str] = {}
+    emisor.validar_credenciales(credenciales, errores)  # van a una cabecera HTTP: mismas reglas que al guardarlas
+    if errores:
+        return Prueba(ok=False, codigo=CREDENCIALES_INVALIDAS)
     try:
         adaptador = construir(proveedor, credenciales)
         resultado = await adaptador.validar_credenciales()

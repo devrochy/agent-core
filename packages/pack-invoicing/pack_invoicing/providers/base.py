@@ -39,6 +39,7 @@ CODIGOS = frozenset(
 RECHAZOS_DEFINITIVOS = frozenset({RECHAZO_DIAN, DATOS_CLIENTE_INVALIDOS, RESOLUCION_VENCIDA})
 
 _RE_ID_PROVEEDOR = re.compile(r"[A-Za-z0-9._:-]{1,120}")
+_RE_PREFIJO = re.compile(r"[A-Za-z0-9]{1,10}")
 _RE_NUMERO = re.compile(r"[A-Za-z0-9._/-]{1,40}")
 
 
@@ -109,7 +110,7 @@ class FacturacionProvider(Protocol):
 
 
 def interpretar_emision(
-    respuesta: Mapping[str, Any] | None, *, nit_del_negocio: str | None, http_status: int | None = None
+    respuesta: Mapping[str, Any] | None, *, nit_del_negocio: str, http_status: int | None = None
 ) -> ResultadoEmision:
     """Convierte la respuesta ya decodificada de un proveedor en un resultado, o lanza `ErrorProveedor`.
 
@@ -136,14 +137,19 @@ def interpretar_emision(
     ):
         raise ErrorProveedor(PROVEEDOR_NO_DISPONIBLE, http_status=http_status)
     nit = respuesta.get("issuer_tax_id")
-    if nit_del_negocio is not None and (not isinstance(nit, str) or nit.strip() != nit_del_negocio.strip()):
+    # Falla cerrado: sin el NIT del negocio no hay con qué comparar y el documento no se adopta.
+    if (
+        not nit_del_negocio
+        or not isinstance(nit, str)
+        or len(nit) > 40
+        or nit.strip() != nit_del_negocio.strip()
+    ):
         raise ErrorProveedor(PROVEEDOR_INCONSISTENTE, http_status=http_status, provider_document_id=doc_id)
     prefijo = respuesta.get("prefix")
+    if prefijo is not None and (not isinstance(prefijo, str) or (prefijo and not _RE_PREFIJO.fullmatch(prefijo))):
+        raise ErrorProveedor(PROVEEDOR_NO_DISPONIBLE, http_status=http_status)
     return ResultadoEmision(
-        provider_document_id=doc_id,
-        number=numero.strip(),
-        prefix=prefijo if isinstance(prefijo, str) and prefijo else None,
-        emisor_tax_id=nit.strip() if isinstance(nit, str) else None,
+        provider_document_id=doc_id, number=numero.strip(), prefix=prefijo or None, emisor_tax_id=nit.strip()
     )
 
 

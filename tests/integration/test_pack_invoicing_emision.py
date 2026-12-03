@@ -180,8 +180,12 @@ async def test_el_simulado_numera_con_su_prefijo_y_contador_propios(monkeypatch)
     assert await _emitir_y_confirmar(tid, _doc()) == 2  # el contador CI siguió el suyo
 
 
-async def test_el_provider_document_id_del_simulado_sale_de_la_llave() -> None:
+async def test_el_provider_document_id_del_simulado_sale_de_la_llave(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     from pack_invoicing.providers.simulado import ProveedorSimulado
+
+    from core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "facturacion_simulada_permitida", True)
 
     doc = _doc(d.SIMULADO)
     # No hay estado de módulo: la misma llave da el mismo id aunque sea otro adaptador.
@@ -224,6 +228,13 @@ async def test_dos_negocios_en_paralelo_reciben_solo_sus_credenciales(monkeypatc
 
 
 # ------------------------------------------------------------------ archivos
+async def _en(tid: uuid.UUID, corrutina):  # type: ignore[no-untyped-def]
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tid):
+        return await corrutina
+
+
 async def test_pdf_y_xml_se_guardan_con_nombre_aleatorio_y_se_sirven_por_enlace_firmado(app_client) -> None:  # type: ignore[no-untyped-def]
     from pack_invoicing import archivos
     from pack_invoicing.pdf import generar_pdf
@@ -235,15 +246,17 @@ async def test_pdf_y_xml_se_guardan_con_nombre_aleatorio_y_se_sirven_por_enlace_
     slug = await tenant_slug(tid)
     assert slug
     doc = dataclasses.replace(_doc(d.SIMULADO), number="987654", prefix="SIM")
-    ref_pdf = archivos.guardar_pdf(slug, generar_pdf(doc))
-    ref_xml = archivos.guardar_xml(slug, generar_xml(doc))
+    ref_pdf = await _en(tid, archivos.guardar_pdf(generar_pdf(doc)))
+    ref_xml = await _en(tid, archivos.guardar_xml(generar_xml(doc)))
     for ref in (ref_pdf, ref_xml):
         assert ref.key.startswith(f"{slug}/facturas/")
         nombre = ref.key.rsplit("/", 1)[1]
         assert "987654" not in nombre and "Ana" not in nombre and "Perez" not in nombre
-    r = await app_client.get("/api/v1" + archivos.enlace(ref_pdf.key).split("/api/v1", 1)[1])
+    r = await app_client.get("/api/v1" + archivos.enlace(slug, ref_pdf.key).split("/api/v1", 1)[1])
     assert r.status_code == 200 and r.content.startswith(b"%PDF-")
-    r = await app_client.get("/api/v1" + archivos.enlace(ref_xml.key).split("/api/v1", 1)[1])
+    assert r.headers["content-disposition"] == "attachment" and r.headers["x-content-type-options"] == "nosniff"
+    assert "no-store" in r.headers["cache-control"]
+    r = await app_client.get("/api/v1" + archivos.enlace(slug, ref_xml.key).split("/api/v1", 1)[1])
     assert r.status_code == 200 and b"<numero>987654</numero>" in r.content
 
 
@@ -257,7 +270,7 @@ async def test_probar_conexion_no_guarda_nada_ni_consume_numero_ni_filtra_el_sec
     secreto = "sk_test_secreto-que-no-debe-aparecer-9999"
     url = "/api/v1/pack/invoicing/settings/test-connection"
     r = await app_client.post(url, headers=h, json={"provider": "simulado", "credentials": {"api_key": secreto}})
-    assert r.status_code == 200 and r.json() == {"ok": True, "code": None, "retry_after_s": None}
+    assert r.status_code == 200 and r.json() == {"ok": True, "code": None}
     r = await app_client.post(url, headers=h, json={"provider": "simulado", "credentials": {"api_key": "invalida"}})
     assert r.json()["ok"] is False and r.json()["code"] == "credenciales_invalidas"
     assert secreto not in r.text and secreto not in caplog.text
@@ -302,3 +315,43 @@ async def test_probar_conexion_tiene_limite_por_negocio_y_es_solo_del_propietari
     assert (await app_client.post(url, headers=hc, json=cuerpo)).status_code == 403
     extra = await app_client.post(url, headers=hb, json={**cuerpo, "url": "https://evil.example"})
     assert extra.status_code == 422  # el negocio no puede escribir una URL
+
+
+async def test_el_simulado_no_numera_donde_no_esta_permitido(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from pack_invoicing.interno import emitir_simulado_numerado
+
+    from core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "facturacion_simulada_permitida", False)
+    tid = await _negocio()
+    with pytest.raises(ValueError):
+        await _emitir_interno_en(tid, emitir_simulado_numerado, _doc(d.SIMULADO))
+
+
+async def test_probar_no_manda_credenciales_de_un_proveedor_a_otro_ni_con_caracteres_de_control(app_client, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from pack_invoicing import emisor
+
+    from core.config import get_settings
+    from core.shared.tenant import tenant_scope
+
+    monkeypatch.setattr(get_settings(), "facturacion_simulada_permitida", True)
+    tid = await _negocio()
+    async with tenant_scope(tid):
+        await emisor.guardar({"provider": "simulado"}, credenciales={"api_key": "clave-guardada-0001"})
+    h = await api_headers(app_client, tid, email=await _admin(tid, "owner"), password=CLAVE)
+    url = "/api/v1/pack/invoicing/settings/test-connection"
+    assert (await app_client.post(url, headers=h, json={"provider": "simulado"})).json()["ok"] is True
+    otro = await app_client.post(url, headers=h, json={"provider": "otro_proveedor"})
+    assert otro.json() == {"ok": False, "code": "sin_credenciales"}
+    r = await app_client.post(url, headers=h, json={"provider": "simulado", "credentials": {"api_key": "x\r\nX-Evil: 1"}})
+    assert r.json() == {"ok": False, "code": "credenciales_invalidas"}
+
+
+async def test_guardar_un_proveedor_que_no_esta_disponible_responde_422(app_client, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "facturacion_simulada_permitida", False)
+    tid = await _negocio()
+    h = await api_headers(app_client, tid, email=await _admin(tid, "owner"), password=CLAVE)
+    r = await app_client.put("/api/v1/pack/invoicing/settings", headers=h, json={"provider": "simulado"})
+    assert r.status_code == 422 and r.json()["error"]["details"]["fields"] == {"provider": "no_disponible"}

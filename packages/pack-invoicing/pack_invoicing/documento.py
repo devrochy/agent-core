@@ -28,7 +28,8 @@ def limpio(texto: str | None) -> str:
     if not texto:
         return ""
     normal = unicodedata.normalize("NFKC", texto)
-    return "".join(c for c in normal if unicodedata.category(c) not in {"Cc", "Cf", "Zl", "Zp"}).strip()
+    # Cs (sustitutos sueltos) y Cn (no asignados, como U+FFFE/U+FFFF) no son legales en XML 1.0 y rompen la emisión.
+    return "".join(c for c in normal if unicodedata.category(c) not in {"Cc", "Cf", "Cs", "Cn", "Zl", "Zp"}).strip()
 
 
 @dataclass(frozen=True, slots=True)

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from sqlalchemy import text
 
 from core.db.session import get_session
+from core.shared.facturacion_simulada import simulado_permitido
 from core.shared.tenant import get_current_tenant_id
 from pack_invoicing.documento import COMPROBANTE_INTERNO, PREFIJO_SIMULADO, SIMULADO, Documento
 from pack_invoicing.pdf import generar_pdf
@@ -74,6 +75,9 @@ async def emitir_simulado_numerado(doc: Documento, *, session=None) -> Emitido: 
     """Numera con el prefijo y el contador propios `SIM` y genera el PDF con la marca de agua (lo usa el simulado)."""
     if doc.document_type != SIMULADO:
         raise ValueError("solo un documento simulado lleva prefijo SIM")
+    if not simulado_permitido():
+        # Defensa en profundidad: el gate también está en la fábrica, pero esta función es pública.
+        raise ValueError("el simulado no está permitido en este ambiente")
     base = dataclasses.replace(doc, prefix=PREFIJO_SIMULADO)
     if session is not None:
         tenant_id = get_current_tenant_id()
