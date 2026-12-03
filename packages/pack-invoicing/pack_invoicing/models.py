@@ -83,6 +83,7 @@ class Factura(TenantMixin, Base):
     customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     channel: Mapped[str | None] = mapped_column(Text, default=None)
+    order_number: Mapped[str | None] = mapped_column(Text, default=None)  # número público del pedido (OC-0001)
     payment_method: Mapped[str] = mapped_column(Text, nullable=False)
     document_type: Mapped[str | None] = mapped_column(Text, default=None)
     prefix: Mapped[str | None] = mapped_column(Text, default=None)

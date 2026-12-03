@@ -17,7 +17,7 @@ from pack_invoicing.documento import COMPROBANTE_INTERNO, limpio
 CONSUMIDOR_FINAL = {"tax_id_type": "cc", "tax_id": "222222222222", "name": "Consumidor final", "tax_regime": "consumidor_final"}
 TIPOS_DOCUMENTO = frozenset({"nit", "cc", "ce", "pasaporte", "otro"})
 _RE_DOCUMENTO = re.compile(r"[0-9A-Za-z-]{1,40}")
-_RE_CORREO = re.compile(r"[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,24}")
+_RE_CORREO = re.compile(r"[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,255}\.[A-Za-z]{2,24}")
 _TOPES = {"tax_id_type": 10, "tax_id": 40, "name": 160, "tax_regime": 80, "address": 300, "email": 254, "phone": 40}
 # El comprobante interno solo necesita nombre y contacto; los demás documentos, identificación y correo.
 _REQUERIDOS_INTERNO = ("name",)

@@ -91,8 +91,10 @@ def test_la_migracion_es_la_unica_cabeza_de_alembic_del_pack() -> None:
         "0001_pack_invoicing.py",
         "0002_factura_impuesto_y_motivos.py",
         "0003_entrega_cola.py",
+        "0004_numero_publico_del_pedido.py",
     ]
     # Una sola cabeza: cada una cuelga de la anterior y nada cuelga de la última.
     textos = {v.name: v.read_text() for v in versiones}
     assert 'down_revision = "pack_invoicing_0001"' in textos["0002_factura_impuesto_y_motivos.py"]
     assert 'down_revision = "pack_invoicing_0002"' in textos["0003_entrega_cola.py"]
+    assert 'down_revision = "pack_invoicing_0003"' in textos["0004_numero_publico_del_pedido.py"]
