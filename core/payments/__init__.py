@@ -108,6 +108,18 @@ class PaymentRegistry:
 payment_registry = PaymentRegistry()
 
 
+async def capacidad_de_pagos() -> PaymentCapability | None:
+    """La capacidad con la que el negocio activo CREA links de pago (ADR-0220): hay una pasarela registrada y el negocio
+    tiene un tipo de pago en línea activo. Es un dato del negocio, no «qué habilidad tiene instalada algún agente».
+    Procesar un evento que ya llegó no pasa por aquí: un pago confirmado se aplica aunque el tipo se haya apagado."""
+    from core.payments import tipos_servicio
+
+    if not any(t.enabled and t.kind == "pago_en_linea" for t in await tipos_servicio.listar()):
+        return None
+    await tipos_servicio.asegurar_capacidad()
+    return payment_registry.capability_for(None)
+
+
 async def cuenta_existe(cuenta_id: uuid.UUID) -> bool:
     """¿Alguna capacidad registrada tiene esa cuenta viva en el negocio actual? (ADR-0190 §6). Operación opcional:
     el core no importa el pack de pagos, pregunta a quien la implemente."""

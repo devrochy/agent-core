@@ -16,7 +16,6 @@
   "packs": [
     "pack_commerce",
     "pack_calendar",
-    "pack_payments",
     "pack_subscriptions"
   ],
   "playbooks": [

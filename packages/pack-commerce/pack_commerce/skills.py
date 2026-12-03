@@ -537,11 +537,10 @@ async def _transfer_safe_append(agent_id: Any = None) -> str:
     """Arma el bloque de datos de transferencia (nunca lo escribe el LLM). Con `agent_id`, las
     cuentas propias del agente pisan a las del negocio (SPEC-48, HU-COM-21)."""
     from core.payments.transferencia import formatear_cuentas
-    from pack_commerce.formas_de_pago import config_del_agente
+    from pack_commerce.formas_de_pago import cuentas_del_agente
 
-    # El mismo camino que `metodos_del_agente`: si transferencia está activa, sus cuentas salen.
-    config = await (config_del_agente(agent_id) if agent_id is not None else _plugin_config())
-    return formatear_cuentas(getattr(config, "transfer_accounts", None))
+    # El mismo camino que `metodos_del_agente`: las cuentas de los tipos de transferencia que el agente ofrece.
+    return formatear_cuentas(await cuentas_del_agente(agent_id))
 
 
 async def _get_variant_with_stock(variant_id_or_sku) -> dict[str, Any] | None:  # type: ignore[no-untyped-def]
@@ -1490,10 +1489,10 @@ class OrderSkill(BaseSkill):
                 "error": "Método de pago no válido. Usa 'efectivo_contraentrega', 'transferencia' o 'pago_en_linea'."
             }
         # SPEC-48, HU-COM-21: solo una forma de pago activa del agente (encendida y configurada).
-        from pack_commerce.formas_de_pago import ETIQUETAS, metodos_configurados
+        from pack_commerce.formas_de_pago import ETIQUETAS, metodos_ofrecidos
 
-        activos = await metodos_configurados(context.agent_id)
-        if activos is not None and payment_method not in activos:
+        activos = await metodos_ofrecidos(context.agent_id)
+        if payment_method not in activos:
             return {
                 "error": "Esa forma de pago no está habilitada.",
                 "formas_disponibles": activos,
@@ -1974,11 +1973,10 @@ class OrderSkill(BaseSkill):
         return declarado if declarado is not None else 150_000.0
 
     async def _payment_capability(self):  # type: ignore[no-untyped-def]
-        """Capacidad de pago de un pack habilitado, vía el registro del core."""
-        from core.agents.instalaciones_agente import packs_del_negocio
-        from core.payments import payment_registry
+        """Capacidad de pago del negocio: pasarela registrada y un tipo de pago en línea encendido (ADR-0220)."""
+        from core.payments import capacidad_de_pagos
 
-        return payment_registry.capability_for(await packs_del_negocio())
+        return await capacidad_de_pagos()
 
     async def consultar_estado_pedido(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
         raw = str(arguments.get("public_order_number", "")).strip()

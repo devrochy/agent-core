@@ -98,6 +98,26 @@ async def wompi_webhook_de_cuenta(request: Request, slug: str, cuenta_id: uuid.U
     return {"status": "ignored" if resultado in (SIN_CONFIG, FIRMA_INVALIDA) else "ok"}
 
 
+async def cuenta_de_la_transaccion(payload: dict[str, Any]) -> uuid.UUID | None:
+    """La cuenta con la que se creó el link al que apunta el evento (`None` si no hay transacción o es del negocio).
+
+    El reenvío de la cuenta compartida llega sin `cuenta_id` en la URL (ADR-0220). Solo se lee para elegir con qué
+    secreto verificar: la firma la sigue validando `procesar_evento_de_wompi` con el secreto de ESA cuenta, y una
+    transacción de otro negocio no aparece (RLS)."""
+    link = str(((payload.get("data") or {}).get("transaction") or {}).get("payment_link_id") or "")
+    if not link:
+        return None
+    async with get_session() as session:
+        return (
+            await session.execute(
+                select(PaymentTransaction.cuenta_id).where(
+                    PaymentTransaction.tenant_id == get_current_tenant_id(),
+                    PaymentTransaction.provider_reference == link,
+                )
+            )
+        ).scalar_one_or_none()
+
+
 SIN_CONFIG = "sin_config"
 FIRMA_INVALIDA = "firma_invalida"
 
@@ -280,7 +300,9 @@ async def _alertar_monto_distinto(alerta: dict[str, Any]) -> None:
 
 
 class PaymentsModule(BaseModule):
-    tipo = "transversal"  # ADR-0190 §1
+    # Ya no es una habilidad de agente (ADR-0220): Pagos es una sección de Configuración del negocio (tipos de pago).
+    # El módulo sigue existiendo: registra la capacidad de pagos, el webhook y las cuentas Wompi.
+    tipo = ""
     id = PLUGIN_ID
     name = "Pagos (Wompi)"
     version = "0.1.0"

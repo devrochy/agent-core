@@ -90,11 +90,10 @@ async def _config_del_negocio():  # type: ignore[no-untyped-def]
 
 async def _datos_de_transferencia() -> str:
     """Bloque de transferencia del negocio activo (HU-SUB-24), o `""` si no tiene cuentas. Lo ofrece
-    otro pack por el core (`core.payments.transferencia`); este pack no lo importa."""
-    from core.agents.instalaciones_agente import packs_del_negocio
+    el core (`core.payments.transferencia`, tipos de transferencia del negocio)."""
     from core.payments.transferencia import datos_de_transferencia
 
-    return await datos_de_transferencia(await packs_del_negocio())
+    return await datos_de_transferencia()
 
 
 async def _avisar_sin_forma_de_pago(tenant_id: uuid.UUID, sub: Subscription, cargo: SubscriptionCharge) -> None:
@@ -301,11 +300,10 @@ async def _generar_cargos(now: datetime) -> int:
 
 
 async def _generar_cargos_del_negocio(tenant_id: uuid.UUID, now: datetime) -> int:
-    from core.agents.instalaciones_agente import packs_del_negocio
-    from core.payments import payment_registry
+    from core.payments import capacidad_de_pagos
 
     async with tenant_scope(tenant_id):
-        cap = payment_registry.capability_for(await packs_del_negocio(tenant_id))
+        cap = await capacidad_de_pagos()
         config = await _config_del_negocio()
         # HU-SUB-05: el cargo se genera `dias_anticipacion` antes del vencimiento
         # para que el link llegue antes (su vencimiento sigue siendo el inicio del

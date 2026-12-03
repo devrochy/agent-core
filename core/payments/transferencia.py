@@ -1,9 +1,7 @@
-"""Datos de transferencia del negocio como capacidad del core (HU-SUB-24, adenda de ADR-0067).
+"""Datos de transferencia del negocio (HU-SUB-24, adenda de ADR-0067; ADR-0220).
 
-El negocio escribe sus cuentas una sola vez (hoy en la configuración de `pack_commerce`). Un pack
-las **registra** como `TransferDetailsProvider`; otro (p. ej. `pack_subscriptions`) las **consulta**
-sin importarlo (invariante nº5), con el mismo molde que `payment_registry`: el core filtra por pack
-activo del negocio.
+El negocio escribe sus cuentas una sola vez, como tipos de pago de transferencia (Configuración › Pagos). Comercio y
+suscripciones las leen del core sin importarse entre sí (invariante nº5). Ya no hay registro de proveedores.
 
 El bloque de texto lo arma `formatear_cuentas` y nunca el LLM: las cuentas son datos del negocio
 que se imprimen tal cual, no instrucciones (invariante nº7). Comercio y suscripciones usan la misma
@@ -12,40 +10,7 @@ función para que el cliente vea el mismo bloque en el chat de ventas y en el av
 
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
-
-
-@runtime_checkable
-class TransferDetailsProvider(Protocol):
-    plugin_id: str
-
-    async def cuentas_de_transferencia(self) -> list[dict[str, Any]]:
-        """Cuentas del negocio activo: `entity`, `accountType`, `accountNumber`, `holderName`,
-        `holderDocument`. Vacía si el negocio no configuró ninguna."""
-        ...
-
-
-class TransferDetailsRegistry:
-    def __init__(self) -> None:
-        self._providers: dict[str, TransferDetailsProvider] = {}
-
-    def register(self, plugin_id: str, provider: TransferDetailsProvider) -> None:
-        """Idempotente: registrar dos veces el mismo pack reemplaza la entrada."""
-        self._providers[plugin_id] = provider
-
-    def unregister(self, plugin_id: str) -> None:
-        self._providers.pop(plugin_id, None)
-
-    def provider_for(self, enabled: set[str]) -> TransferDetailsProvider | None:
-        """Primer proveedor de un pack habilitado. `enabled` es obligatorio: sin los packs del
-        negocio activo no se ofrece ningún proveedor."""
-        for pid, provider in self._providers.items():
-            if pid in enabled:
-                return provider
-        return None
-
-
-transfer_registry = TransferDetailsRegistry()
+from typing import Any
 
 
 def formatear_cuentas(cuentas: list[dict[str, Any]] | None) -> str:
@@ -67,16 +32,21 @@ def formatear_cuentas(cuentas: list[dict[str, Any]] | None) -> str:
     return "\n".join(lineas)
 
 
-async def datos_de_transferencia(enabled: set[str]) -> str:
-    """Bloque de transferencia del negocio activo, o `""` si ningún pack habilitado lo ofrece o el
-    negocio no tiene cuentas. Un proveedor que falla no rompe el aviso: se trata como sin datos."""
-    provider = transfer_registry.provider_for(enabled)
-    if provider is None:
-        return ""
+async def cuentas_del_negocio() -> list[dict[str, Any]]:
+    """Las cuentas de los tipos de transferencia activos del negocio activo (ADR-0220), en la forma de siempre."""
+    from core.payments import tipos_servicio
+    from core.payments.tipos import cuenta_de
+
+    return [cuenta_de(t) for t in await tipos_servicio.listar() if t.enabled and t.kind == "transferencia"]
+
+
+async def datos_de_transferencia() -> str:
+    """Bloque de transferencia del negocio activo, o `""` si no tiene cuentas. Un fallo al leer no rompe el aviso:
+    se trata como sin datos."""
     try:
-        return formatear_cuentas(await provider.cuentas_de_transferencia())
+        return formatear_cuentas(await cuentas_del_negocio())
     except Exception:
         from core.shared.logger import get_logger
 
-        get_logger(__name__).warning("transferencia_proveedor_fallo", exc_info=True)
+        get_logger(__name__).warning("transferencia_lectura_fallo", exc_info=True)
         return ""

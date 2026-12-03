@@ -14,8 +14,12 @@ en línea si el negocio cobra en línea. Las cuentas nunca salen de aquí hacia 
 from __future__ import annotations
 
 import re
+import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
+
+from core.payments.tipos import METODO_DE_KIND, Tipo, cuenta_de, metodos_de, tipos_del_agente
 
 CONTRA_ENTREGA = "efectivo_contraentrega"
 TRANSFERENCIA = "transferencia"
@@ -30,6 +34,10 @@ ETIQUETAS = {
 SUPERPODER = {
     TRANSFERENCIA: "pack_commerce.comprobar_transferencia",
     PAGO_EN_LINEA: "pack_commerce.pago_en_linea",
+}
+_FALTA = {
+    "transferencia": "Registra una cuenta bancaria en la sección Pagos de Configuración.",
+    "pago_en_linea": "Registra una cuenta de pago en línea en la sección Pagos de Configuración.",
 }
 MAX_INSTRUCCIONES = 500
 MAX_CUENTAS = 10
@@ -148,17 +156,98 @@ def metodos_activos(
     return [e.method for e in estados(payment_forms, cuentas, pago_en_linea_disponible) if e.estado == "activa"]
 
 
-# ------------------------------------------------------------------ lectura (con I/O)
-async def pago_en_linea_disponible() -> bool:
-    """El negocio cobra en línea si algún pack habilitado ofrece la capacidad de pagos."""
-    from core.agents.instalaciones_agente import packs_del_negocio
-    from core.payments import payment_registry
+# ------------------------------------------------------------------ desde los tipos del negocio (ADR-0220)
+def _ofrecidos(tipos: Sequence[Tipo], seleccion: Sequence[uuid.UUID] | None) -> list[Tipo]:
+    return tipos_del_agente(tipos, seleccion)
 
-    return payment_registry.capability_for(await packs_del_negocio()) is not None
+
+def metodos_desde_tipos(tipos: Sequence[Tipo], seleccion: Sequence[uuid.UUID] | None) -> list[str] | None:
+    """Los métodos que el agente ofrece SOLO si el dueño eligió (hay selección); `None` si usa el valor por defecto.
+    Con `None` el prompt del turno no lleva la referencia de formas (queda como antes y las grabaciones valen)."""
+    if seleccion is None:
+        return None
+    return metodos_de(_ofrecidos(tipos, seleccion))
+
+
+def metodos_ofrecidos_desde_tipos(tipos: Sequence[Tipo], seleccion: Sequence[uuid.UUID] | None) -> list[str]:
+    """Los métodos que el agente puede aceptar al crear un pedido (con o sin selección): lo activo y completo."""
+    return metodos_de(_ofrecidos(tipos, seleccion))
+
+
+def estados_desde_tipos(tipos: Sequence[Tipo], seleccion: Sequence[uuid.UUID] | None) -> list[EstadoDeForma]:
+    """Estado de las tres formas para el shim: un tipo existe completo, así que es «activa» o «apagada»."""
+    ofrecidos = _ofrecidos(tipos, seleccion)
+    salida: list[EstadoDeForma] = []
+    for kind, metodo in METODO_DE_KIND.items():
+        del_kind = [t for t in ofrecidos if t.kind == kind]
+        falta = "" if del_kind else _FALTA.get(kind, "")
+        instrucciones = del_kind[0].instructions if del_kind else ""
+        salida.append(
+            EstadoDeForma(
+                metodo, ETIQUETAS[metodo], bool(del_kind), "activa" if del_kind else "apagada", falta, instrucciones,
+                SUPERPODER.get(metodo),
+            )
+        )
+    return salida
+
+
+def cuentas_desde_tipos(tipos: Sequence[Tipo], seleccion: Sequence[uuid.UUID] | None) -> list[dict[str, str]]:
+    """Las cuentas de transferencia que el agente ofrece, en la forma de siempre (`entity`, `accountNumber`…)."""
+    return [cuenta_de(t) for t in _ofrecidos(tipos, seleccion) if t.kind == "transferencia"]
+
+
+def leer_comprobante_desde_tipos(tipos: Sequence[Tipo]) -> bool:
+    """¿Se lee el comprobante con visión? Sí si alguna cuenta de transferencia lo pide; sin cuentas, el valor histórico."""
+    cuentas = [t for t in tipos if t.kind == "transferencia"]
+    return True if not cuentas else any(bool(t.config.get("ocr_enabled", True)) for t in cuentas)
+
+
+# ------------------------------------------------------------------ lectura (con I/O)
+async def tipos_del_negocio(agent_id: Any = None) -> tuple[list[Tipo], list[uuid.UUID] | None]:
+    """Los tipos vivos del negocio y la selección del agente (`None` si no eligió o no hay agente)."""
+    from core.payments import tipos_servicio
+
+    seleccion = await tipos_servicio.seleccion_de(agent_id) if agent_id is not None else None
+    return await tipos_servicio.listar(), seleccion
+
+
+async def pago_en_linea_disponible() -> bool:
+    """El negocio cobra en línea si registró y dejó activo un tipo de pago en línea."""
+    tipos, _ = await tipos_del_negocio()
+    return any(t.enabled and t.kind == "pago_en_linea" for t in tipos)
+
+
+async def estados_del_agente(agent_id: Any) -> list[EstadoDeForma]:
+    return estados_desde_tipos(*await tipos_del_negocio(agent_id))
+
+
+async def metodos_del_agente(agent_id: Any) -> list[str]:
+    return [e.method for e in await estados_del_agente(agent_id) if e.estado == "activa"]
+
+
+async def metodos_configurados(agent_id: Any) -> list[str] | None:
+    """Los métodos que el agente ofrece si el dueño eligió; `None` si usa el valor por defecto (ver `metodos_desde_tipos`)."""
+    return metodos_desde_tipos(*await tipos_del_negocio(agent_id))
+
+
+async def metodos_ofrecidos(agent_id: Any) -> list[str]:
+    """Con lo que `crear_pedido` y los procedimientos validan la forma de pago: los tipos activos del agente."""
+    return metodos_ofrecidos_desde_tipos(*await tipos_del_negocio(agent_id))
+
+
+async def cuentas_del_agente(agent_id: Any = None) -> list[dict[str, str]]:
+    """Cuentas de transferencia que ofrece el agente (sin agente: todas las activas del negocio)."""
+    return cuentas_desde_tipos(*await tipos_del_negocio(agent_id))
+
+
+async def leer_comprobante_del_agente(agent_id: Any) -> bool:
+    tipos, seleccion = await tipos_del_negocio(agent_id)
+    return leer_comprobante_desde_tipos([t for t in _ofrecidos(tipos, seleccion)])
 
 
 async def config_del_agente(agent_id: Any) -> Any:
-    """`CRMConfig` del negocio con lo propio del agente encima (ADR-0190 §3); None si no hay."""
+    """`CRMConfig` del negocio con lo propio del agente encima (ADR-0190 §3); None si no hay.
+    Ya no trae las formas ni las cuentas de pago: viven en los tipos del negocio (ADR-0220)."""
     try:
         from core.plugin_manager import plugin_manager
 
@@ -175,27 +264,3 @@ async def config_del_agente(agent_id: Any) -> Any:
         return CRMConfig.model_validate(propios) if propios else None
     except Exception:
         return None
-
-
-async def estados_del_agente(agent_id: Any) -> list[EstadoDeForma]:
-    config = await config_del_agente(agent_id)
-    return estados(
-        getattr(config, "payment_forms", None),
-        getattr(config, "transfer_accounts", None),
-        await pago_en_linea_disponible(),
-    )
-
-
-async def metodos_del_agente(agent_id: Any) -> list[str]:
-    return [e.method for e in await estados_del_agente(agent_id) if e.estado == "activa"]
-
-
-async def metodos_configurados(agent_id: Any) -> list[str] | None:
-    """Los métodos activos SOLO si el agente guardó sus formas de pago; `None` si no las guardó.
-    Con `None`, `crear_pedido` y el resolver siguen como antes de SPEC-48 (no se endurece nada a un
-    negocio que no configuró): la regla nueva aplica cuando el dueño decide sus formas."""
-    config = await config_del_agente(agent_id)
-    guardadas = getattr(config, "payment_forms", None)
-    if guardadas is None:
-        return None
-    return metodos_activos(guardadas, getattr(config, "transfer_accounts", None), await pago_en_linea_disponible())
