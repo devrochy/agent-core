@@ -20,7 +20,7 @@ from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from core.admin.roles import actua_como_master
 from core.api.deps import Principal, es_owner_o_master, require
@@ -80,7 +80,7 @@ class InvoicingSettingsIn(BaseModel):
     vat_rate: Decimal | None = Field(default=None, ge=0, le=100)
     provider: str | None = Field(default=None, max_length=40)
     # Conjunto completo de credenciales (clave → valor). Ausente = conserva las guardadas.
-    credentials: dict[str, str] | None = None
+    credentials: dict[str, SecretStr] | None = None
     # Quita el proveedor y sus credenciales: el negocio vuelve al comprobante interno.
     remove_provider: bool = False
     allow_final_consumer: bool | None = None
@@ -150,7 +150,13 @@ async def put_settings(
     async with tenant_scope(tid):
         try:
             vista, cambiados = await emisor.guardar(
-                cambios, credenciales=payload.credentials, quitar_proveedor=payload.remove_provider
+                cambios,
+                credenciales=(
+                    {k: v.get_secret_value() for k, v in payload.credentials.items()}
+                    if payload.credentials is not None
+                    else None
+                ),
+                quitar_proveedor=payload.remove_provider,
             )
         except emisor.AjustesInvalidos as exc:
             raise ApiError(422, "invalid_settings", "Revisa los datos de facturación.", details={"fields": exc.campos}) from None

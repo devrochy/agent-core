@@ -241,15 +241,16 @@ async def guardar(
     tenant_id = _tenant()
     valores: dict[str, Any] = {}
     for campo, valor in cambios.items():
-        if valor is None and campo in NO_NULOS:
-            errores[campo] = "requerido"
-            continue
         if isinstance(valor, str):
             valor = _limpiar(valor, saltos=campo == "delivery_message")
             tope = _CAMPOS_DE_TEXTO.get(campo)
             if tope is not None and len(valor) > tope:
                 errores[campo] = "largo"
             valor = valor or None
+        # Después de limpiar: `""` y `"\u2028"` quedan en `None` y no pueden llegar a una columna NOT NULL.
+        if valor is None and campo in NO_NULOS:
+            errores[campo] = "requerido"
+            continue
         valores[campo] = valor
     if "provider" in valores and valores["provider"] is None:
         del valores["provider"]

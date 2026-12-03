@@ -203,10 +203,12 @@ def upgrade() -> None:
     op.execute(
         f"""
         create or replace function pack_invoicing_next_seq(p_tenant uuid, p_prefix text) returns integer
-        language sql as $$
-            insert into {COUNTERS} (tenant_id, prefix, last_seq)
+        language sql
+        set search_path = pg_catalog, public, pg_temp
+        as $$
+            insert into public.{COUNTERS} (tenant_id, prefix, last_seq)
             values (p_tenant, p_prefix, 1)
-            on conflict (tenant_id, prefix) do update set last_seq = {COUNTERS}.last_seq + 1
+            on conflict (tenant_id, prefix) do update set last_seq = public.{COUNTERS}.last_seq + 1
             returning last_seq;
         $$;
         """
@@ -225,6 +227,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Con FORCE el dueño de la tabla también pasa por la policy y, sin tenant, contaría 0 filas: se quita para contar de
+    # verdad. Si hay facturas la excepción revierte la transacción y FORCE vuelve a estar puesto.
+    op.execute(f"alter table {INVOICES} no force row level security")
     op.execute(
         f"""
         DO $$

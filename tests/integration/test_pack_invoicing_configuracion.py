@@ -524,6 +524,31 @@ async def test_null_en_una_columna_obligatoria_se_rechaza_sin_llegar_a_la_base(c
     assert exc.value.campos == {campo: "requerido"}
 
 
+@pytest.mark.parametrize("campo", ["mode", "prefix"])
+@pytest.mark.parametrize("vacio", ["", "   ", "\u2028"])
+async def test_texto_vacio_en_una_columna_obligatoria_se_rechaza_sin_llegar_a_la_base(campo: str, vacio: str) -> None:
+    from pack_invoicing import emisor
+
+    tid = await _negocio()
+    with pytest.raises(emisor.AjustesInvalidos) as exc:
+        await _guardar(tid, {campo: vacio})
+    assert exc.value.campos == {campo: "requerido"}
+
+
+async def test_api_texto_vacio_en_columna_obligatoria_responde_422(app_client) -> None:  # type: ignore[no-untyped-def]
+    tid = await _negocio()
+    h = await api_headers(app_client, tid, email=await _admin(tid, "owner"), password=CLAVE)
+    r = await app_client.put("/api/v1/pack/invoicing/settings", headers=h, json={"prefix": ""})
+    assert r.status_code == 422 and r.json()["error"]["details"]["fields"] == {"prefix": "requerido"}
+
+
+async def test_las_credenciales_del_request_no_salen_en_su_repr() -> None:
+    from pack_invoicing.admin_api import InvoicingSettingsIn
+
+    cuerpo = InvoicingSettingsIn(credentials={"api_key": "secreto-que-no-debe-salir"})
+    assert "secreto-que-no-debe-salir" not in repr(cuerpo) and "secreto-que-no-debe-salir" not in str(cuerpo.model_dump())
+
+
 async def test_un_documento_sin_tipo_se_rechaza() -> None:
     from pack_invoicing import emisor
 

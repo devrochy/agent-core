@@ -47,6 +47,9 @@ _EXTRA_DENYLIST = [
     "raw_body", "update_", "mensaje", "mensajes", "caption", "first_name", "last_name",
     # El teléfono que el cliente comparte por Telegram (ADR-0199 §8).
     "phone_number", "contact", "shared_phone", "telefono",
+    # Pack de facturación (ADR-0221): las credenciales del proveedor viajan en `credentials`/`credenciales`
+    # (cuerpo del PUT y locales del emisor) antes de sellarse.
+    "credentials", "credenciales", "payload", "cambios",
 ]
 _configured = False
 
