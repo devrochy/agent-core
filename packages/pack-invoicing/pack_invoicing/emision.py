@@ -66,6 +66,7 @@ from pack_invoicing.providers.base import (
     ErrorProveedor,
     ResultadoEmision,
 )
+from pack_invoicing.providers.simulado import NOMBRE as PROVEEDOR_SIMULADO
 from pack_invoicing.providers.simulado import ProveedorSimulado
 from pack_invoicing.xml import generar_xml
 
@@ -364,13 +365,23 @@ async def _emitir_interno(fila: Factura, emisor: dict[str, Any], prefijo: str) -
     return emitido.pdf
 
 
-async def _emitir_simulado(fila: Factura, emisor: dict[str, Any]) -> tuple[bytes, bytes]:
+async def _credenciales_del_simulado(vista: emisor_.AjustesVista) -> dict[str, str]:
+    """La clave que el negocio guardó para el simulado (`rechazo` y `caido` fuerzan un resultado, HU-QA-23); sin ella o con
+    otro proveedor configurado, la fija: el documento de prueba nace de un pedido cuando el negocio lo tenía así."""
+    if vista.provider == PROVEEDOR_SIMULADO:
+        guardadas = await emisor_.credenciales_del_proveedor()
+        if guardadas.get("api_key"):
+            return guardadas
+    return CREDENCIAL_SIMULADA
+
+
+async def _emitir_simulado(fila: Factura, emisor: dict[str, Any], vista: emisor_.AjustesVista) -> tuple[bytes, bytes]:
     if not simulado_permitido():
         raise ErrorProveedor(PROVEEDOR_NO_DISPONIBLE)  # el ambiente dejó de permitirlo: no sale un documento de prueba
     emitido_en = utcnow()
     doc = documento_de(fila, emisor=emisor, prefijo=PREFIJO_SIMULADO, emitido_en=emitido_en)
     async with get_session() as session:
-        adaptador = ProveedorSimulado(CREDENCIAL_SIMULADA, session=session)
+        adaptador = ProveedorSimulado(await _credenciales_del_simulado(vista), session=session)
         resultado = await adaptador.emitir(doc)
         await _marcar_emitida(
             session,
@@ -469,7 +480,7 @@ async def emitir_una(invoice_id: uuid.UUID) -> None:
         adaptador = None
         resultado: ResultadoEmision | None = None
         if fila.document_type == SIMULADO:
-            pdf, xml = await _emitir_simulado(fila, emisor)
+            pdf, xml = await _emitir_simulado(fila, emisor, vista)
         elif fila.document_type == COMPROBANTE_INTERNO:
             pdf = await _emitir_interno(fila, emisor, fila.prefix or vista.prefix)
         else:
