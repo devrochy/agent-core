@@ -13,13 +13,15 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import select
 
 from core.admin.permissions import effective_access
 from core.api.deps import Principal, require, require_owner_or_master
 from core.api.errors import ApiError
-from core.api.forms import coerce_schema_values, redact_secrets
+from core.api.forms import coerce_schema_values, hide_fields, redact_secrets
+from core.api.plan_limits import plan_conexion_responses, plan_limit_error
+from core.billing.enforcement import PlanNoIncluye, QuotaExceeded
 from core.db.models import AuditLog, PhoneNumber, utcnow
 from core.db.session import get_owned, get_session
 from core.gateway.connection_types import WEBCHAT, setup_url
@@ -438,6 +440,10 @@ class ConnectionCredentialsResponse(BaseModel):
     type_id: str
     label: str
     fields: list[CredentialField]
+    avisos: list[str] = Field(
+        default_factory=list,
+        description="Avisos de la ficha (p. ej. una conexión de correo vieja que envía sin cifrar).",
+    )
 
 
 class RevealCredentialsRequest(BaseModel):
@@ -485,6 +491,52 @@ async def connections_catalog(
     return CatalogResponse(categories=categories)
 
 
+class PasoGuia(BaseModel):
+    texto: str
+    enlace: str | None = None
+
+
+class ProveedorCorreo(BaseModel):
+    id: str
+    nombre: str
+    host: str = Field(description="Vacío en «Otro»: se llena a mano.")
+    port: int | None = Field(description="Nulo en «Otro».")
+    security: Literal["ssl", "starttls"] | None = Field(description="Nulo en «Otro».")
+    usuario: str = Field(description="Qué va en el campo de usuario.")
+    usuario_literal: str | None = Field(
+        description="Valor literal del usuario cuando no es la cuenta del dueño (apikey, resend)."
+    )
+    contrasena: str = Field(description="Qué va en el campo de contraseña.")
+    pasos: list[PasoGuia]
+    aviso: str
+    remitente_libre: bool = Field(
+        description="False: solo deja enviar desde una dirección o dominio verificado."
+    )
+    host_editable: bool = Field(description="True: el servidor depende de la cuenta (región, dominio).")
+    docs_url: str
+    revisado_el: str = Field(description="Fecha AAAA-MM-DD de la última revisión de la guía.")
+
+
+class EmailProvidersResponse(BaseModel):
+    providers: list[ProveedorCorreo]
+
+
+@router.get("/email-providers", response_model=EmailProvidersResponse)
+async def connections_email_providers(
+    principal: Annotated[Principal, Depends(require("connections"))],
+) -> EmailProvidersResponse:
+    """Catálogo de proveedores SMTP (HU-CONN-29): servidor, puerto, seguridad y guía en español.
+
+    Es el mismo para todos los negocios y no lleva credenciales ni datos de ninguno."""
+    from dataclasses import asdict
+
+    from core.gateway.email_providers import PROVEEDORES_SMTP
+
+    return EmailProvidersResponse(
+        providers=[ProveedorCorreo(**asdict(p)) for p in PROVEEDORES_SMTP]
+    )
+
+
 @router.get("/manual/{type_id}", response_model=ManualFormResponse)
 async def connection_manual_form(
     type_id: str,
@@ -512,7 +564,7 @@ async def connection_manual_form(
             raise ApiError.not_found("Conexión no encontrada.")
         values = credentials_of(existing)
 
-    schema = ctype.credentials_schema or {}
+    schema, values = hide_fields(ctype.credentials_schema or {}, values)
     redacted, configured = redact_secrets(schema, values)
     return ManualFormResponse(
         type_id=ctype.id,
@@ -554,9 +606,10 @@ async def connection_credentials(
     principal: Annotated[Principal, Depends(require("connections"))],
 ) -> ConnectionCredentialsResponse:
     """Datos de registro de una conexión manual; los secretos solo indican si están cargados."""
-    from core.api.forms import is_secret
+    from core.api.forms import is_hidden, is_secret
     from core.gateway.connection_types import get_connection_type
     from core.gateway.connections import credentials_of
+    from core.gateway.email_providers import aviso_de_conexion
 
     existing = await _manual_connection_of(principal, connection_id)
     ctype = get_connection_type(existing.type_id) if existing.type_id else None
@@ -565,7 +618,7 @@ async def connection_credentials(
     values = credentials_of(existing)
     fields: list[CredentialField] = []
     for name, prop in (ctype.credentials_schema.get("properties") or {}).items():
-        if not isinstance(prop, dict):
+        if not isinstance(prop, dict) or is_hidden(prop):
             continue
         secreto = is_secret(prop)
         fields.append(
@@ -583,6 +636,7 @@ async def connection_credentials(
         type_id=ctype.id,
         label=existing.label,
         fields=fields,
+        avisos=[a for a in [aviso_de_conexion(values) if ctype.id == "email_smtp" else None] if a],
     )
 
 
@@ -616,7 +670,153 @@ async def reveal_connection_credentials(
     return RevealedSecretsResponse(secrets=secrets)
 
 
-@router.post("/manual", status_code=204)
+class SmtpTestRequest(BaseModel):
+    """Datos a probar (HU-CONN-30). No lleva destinatario ni `connection_id`: el correo de prueba va solo
+    al de quien prueba y nunca se reutiliza una contraseña guardada."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    host: str = Field(max_length=253, description="Servidor SMTP público, p. ej. smtp.gmail.com.")
+    port: int = Field(description="25, 465, 587 o 2525.")
+    security: Literal["ssl", "starttls"]
+    username: str = Field(max_length=254)
+    password: SecretStr = Field(max_length=512)
+    from_address: str = Field(max_length=254, description="Correo remitente.")
+
+
+SmtpTestCodigo = Literal[
+    "ok",
+    "auth_requiere_app_password",
+    "auth_invalida",
+    "host_no_resuelve",
+    "host_no_permitido",
+    "puerto_no_permitido",
+    "puerto_bloqueado",
+    "tls_fallo",
+    "remitente_rechazado",
+    "remitente_invalido",
+    "tiempo_agotado",
+    "demasiadas_pruebas",
+    "envio_fallo",
+]
+
+
+class SmtpTestResponse(BaseModel):
+    ok: bool
+    codigo: SmtpTestCodigo
+    mensaje: str
+    espera_s: int | None = Field(default=None, description="Segundos de espera sugeridos (demasiadas_pruebas).")
+
+
+async def _audit_prueba_smtp(principal: Principal, host: str, port: int, codigo: str) -> None:
+    """Rastro de la prueba: quién, cuándo (la fila), host, puerto y código. Sin usuario ni contraseña."""
+    if principal.tenant_id is None:
+        return
+    try:
+        async with get_session() as session:
+            session.add(
+                AuditLog(
+                    tenant_id=principal.tenant_id,
+                    actor=f"admin:{principal.admin.email}",
+                    action="connection.smtp_tested",
+                    input={"host": host.strip().lower()[:253], "port": port, "codigo": codigo},
+                )
+            )
+    except Exception:
+        log.exception("smtp_test_audit_failed")
+
+
+@router.post(
+    "/email_smtp/test",
+    response_model=SmtpTestResponse,
+    responses={429: {"model": SmtpTestResponse, "description": "demasiadas_pruebas"}},
+)
+async def probar_conexion_smtp(
+    payload: SmtpTestRequest,
+    principal: Annotated[Principal, Depends(require("connections", write=True))],
+) -> Any:
+    """Prueba una conexión SMTP: conecta, autentica y envía un correo real al correo de quien prueba.
+
+    No guarda nada. Falla cerrado ante límites (por negocio y usuario, por host y por plataforma).
+    """
+    from fastapi.responses import JSONResponse
+
+    from core.gateway.email_smtp_test import DatosPrueba, probar_conexion
+
+    if principal.tenant_id is None:
+        raise ApiError.bad_request("Elige un negocio para probar su conexión.", "tenant_required")
+    resultado = await probar_conexion(
+        DatosPrueba(
+            host=payload.host,
+            port=payload.port,
+            security=payload.security,
+            username=payload.username,
+            password=payload.password.get_secret_value(),
+            from_address=payload.from_address,
+        ),
+        tenant_id=principal.tenant_id,
+        admin_id=principal.admin.id,
+        destinatario=principal.admin.email,
+    )
+    await _audit_prueba_smtp(principal, payload.host, payload.port, resultado.codigo)
+    cuerpo = SmtpTestResponse(
+        ok=resultado.ok, codigo=resultado.codigo, mensaje=resultado.mensaje, espera_s=resultado.espera_s
+    )
+    if resultado.codigo == "demasiadas_pruebas":
+        return JSONResponse(
+            cuerpo.model_dump(),
+            status_code=429,
+            headers={"Retry-After": str(resultado.espera_s or 60)},
+        )
+    return cuerpo
+
+
+_MENSAJE_DESTINO_SMTP = {
+    "host_no_permitido": "Ese servidor no es válido para enviar correo. Usa el servidor SMTP público de tu proveedor.",
+    "puerto_no_permitido": "Ese puerto no está permitido. Usa 465, 587, 25 o 2525.",
+}
+
+
+async def _validar_correo_al_guardar(
+    enviado: dict[str, Any], values: dict[str, Any], previous: dict[str, Any]
+) -> None:
+    """Misma validación de destino que la prueba (HU-CONN-30, ADR-0215 §3c) y contraseña obligatoria al
+    cambiar a dónde se envía: si no, un gestor podría apuntar el host a un servidor suyo y recibir la
+    contraseña guardada en el siguiente envío, saltándose la confirmación de `reveal`."""
+    import asyncio
+    import socket
+
+    from core.gateway.smtp_seguro import DestinoNoPermitido, validar_destino
+
+    try:
+        puerto = int(values.get("port") or 0)
+    except (TypeError, ValueError):
+        puerto = 0
+    try:
+        await asyncio.to_thread(validar_destino, str(values.get("host") or ""), puerto)
+    except DestinoNoPermitido as exc:
+        raise ApiError.bad_request(
+            _MENSAJE_DESTINO_SMTP.get(exc.codigo, "Destino de correo no válido."),
+            exc.codigo,
+            fields={"port" if exc.codigo == "puerto_no_permitido" else "host": _MENSAJE_DESTINO_SMTP[exc.codigo]},
+        ) from None
+    except socket.gaierror:
+        pass  # un nombre que aún no resuelve no es un destino interno; el envío lo vuelve a validar
+
+    if previous:
+        def clave(c: dict[str, Any]) -> tuple[str, int, str]:
+            try:
+                puerto = int(c.get("port") or 0)
+            except (TypeError, ValueError):
+                puerto = 0
+            return (str(c.get("host") or "").strip().lower(), puerto, str(c.get("username") or "").strip())
+
+        if clave(values) != clave(previous) and not enviado.get("password"):
+            msg = "Al cambiar el servidor, el puerto o el usuario, escribe la contraseña de nuevo."
+            raise ApiError.bad_request(msg, "password_required", fields={"password": msg})
+
+
+@router.post("/manual", status_code=204, responses=plan_conexion_responses())
 async def save_manual_connection(
     payload: ManualSaveRequest,
     principal: Annotated[Principal, Depends(require("connections", write=True))],
@@ -643,9 +843,21 @@ async def save_manual_connection(
 
     schema = ctype.credentials_schema or {}
     values = coerce_schema_values(schema, payload.values, previous)
+    if ctype.id == "email_smtp":
+        from core.gateway.email_providers import resolver_seguridad_al_guardar
+
+        # `use_tls` es oculto: coerce lo ignora, así que la derivación mira lo que llegó en crudo.
+        crudos = {**values, **{k: payload.values[k] for k in ("security", "use_tls") if k in payload.values}}
+        try:
+            values = {**values, **resolver_seguridad_al_guardar(crudos, previous)}
+        except ValueError as exc:
+            raise ApiError.bad_request(str(exc), "email_sin_cifrado") from exc
     missing = [k for k in schema.get("required", []) if not values.get(k)]
     if missing:
         raise ApiError.bad_request(f"Faltan campos: {', '.join(missing)}", "missing_fields")
+
+    if ctype.id == "email_smtp":
+        await _validar_correo_al_guardar(payload.values, values, previous)
 
     from core.gateway.connections import save_connection
 
@@ -653,6 +865,9 @@ async def save_manual_connection(
         await save_connection(
             payload.label or ctype.label, values, payload.connection_id, type_id=ctype.id
         )
+    except (QuotaExceeded, PlanNoIncluye) as exc:
+        # Tope o canal del plan (ADR-0208 §8-9, HU-BILL-19): no se guardó nada.
+        raise plan_limit_error(exc) from None
     except ValueError as exc:
         # Errores de negocio con texto pensado para el usuario.
         raise ApiError.bad_request(
@@ -665,7 +880,7 @@ async def save_manual_connection(
     return Response(status_code=204)
 
 
-@router.post("/{connection_id}/action", status_code=204)
+@router.post("/{connection_id}/action", status_code=204, responses=plan_conexion_responses())
 async def connection_action(
     connection_id: uuid.UUID,
     payload: ConnectionActionRequest,
@@ -711,14 +926,18 @@ async def connection_action(
 
     from core.gateway.connections import delete_connection, set_active, set_primary
 
-    if payload.action == "activate":
-        await set_active(connection_id, True)
-    elif payload.action == "deactivate":
-        await set_active(connection_id, False)
-    elif payload.action == "primary":
-        await set_primary(connection_id)
-    else:
-        await delete_connection(connection_id)
+    try:
+        if payload.action == "activate":
+            await set_active(connection_id, True)
+        elif payload.action == "deactivate":
+            await set_active(connection_id, False)
+        elif payload.action == "primary":
+            await set_primary(connection_id)
+        else:
+            await delete_connection(connection_id)
+    except (QuotaExceeded, PlanNoIncluye) as exc:
+        # Reanudar (o marcar principal) una pausada es un alta para el plan (HU-BILL-19): sigue pausada.
+        raise plan_limit_error(exc) from None
     await audit_connection_action(principal, _ACCION_AUDITADA[payload.action], str(connection_id))
     return Response(status_code=204)
 
@@ -738,6 +957,8 @@ async def _pausar_chat_web(
             previo = await chat_web_conexion.establecer_habilitado(
                 session, principal.tenant_id, connection_id, enabled=enabled
             )
+    except (QuotaExceeded, PlanNoIncluye) as exc:
+        raise plan_limit_error(exc) from None
     except chat_web_conexion.WidgetDesincronizado:
         raise ApiError(
             409,

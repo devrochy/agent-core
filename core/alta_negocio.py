@@ -1,7 +1,9 @@
 """Alta de un negocio: tenant + asistente + cuenta del admin (ADR-0001, ADR-0048, ADR-0110).
 
-Dar de alta un cliente en agent-core es 100% configuración: tenant + AgentSpec +
-AppSettings + conexión de canal + enablement de packs + preset. Cero código por cliente.
+Dar de alta un cliente en agent-core es 100% configuración: tenant + Coordinador +
+AppSettings (con la persona inicial en `agent_defaults`, ADR-0206 §6) + conexión de canal +
+preset (solo configuración). Las habilidades no se eligen en el alta: se instalan en el agente que
+las usa (ADR-0206, HU-AOS-91). Cero código por cliente.
 
 Vive aparte de `core/onboarding.py` (utilidades de los artefactos del tenant, que también
 usan los packs) para que el contrato `alta-fuera-del-llm` de `.importlinter` pueda
@@ -12,55 +14,25 @@ plataforma y CLI) y el consumidor de aprovisionamiento del core.
 from __future__ import annotations
 
 import uuid
-from copy import deepcopy
 
-from agentcore_contracts import AgentSpec
 from sqlalchemy import select
 
 from core import onboarding
-from core.agents.flow import seed_tenant_flow
-from core.agents.spec import DEFAULT_SPEC
+from core.agents import defaults_negocio
 from core.db.models import (
     Admin,
-    AgentSpecRecord,
     AppSettings,
     ChannelConnection,
     Tenant,
     TenantUser,
 )
 from core.db.session import get_session
-from core.onboarding import _pack_playbook_refs, _validate_slug
+from core.onboarding import _validate_slug
 from core.plugin_manager import plugin_manager
-from core.shared.exceptions import PluginConfigError, PluginError
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
 
 log = get_logger(__name__)
-
-
-def _default_spec_for(
-    slug: str,
-    tenant_id: uuid.UUID,
-    persona: dict | None,
-    packs: list[str] | None,
-) -> dict:
-    spec = deepcopy(DEFAULT_SPEC)
-    spec["tenantId"] = str(tenant_id)
-    if persona:
-        spec["persona"].update(persona)
-    if packs:
-        spec["packs"] = list(packs)
-        existing = {p["name"] for p in spec.get("playbooks", [])}
-        for ref in _pack_playbook_refs(packs):
-            if ref["name"] not in existing:
-                spec["playbooks"].append(ref)
-    # El contrato congelado es rey: un spec inválido NO llega a la BD (evita que
-    # /admin/spec reviente al renderizar con model_validate).
-    try:
-        AgentSpec.model_validate(spec)
-    except Exception as exc:
-        raise ValueError(f"AgentSpec inválido para {slug}: {exc}") from exc
-    return spec
 
 
 async def _resolve_admin(email: str | None) -> Admin | None:
@@ -111,8 +83,8 @@ async def motivo_para_rechazar_alta_de_tester(slug: str, admin_email: str | None
 
 async def _agentes_base_al_alta(tenant_id: uuid.UUID, *, nuevo: bool) -> list[str]:
     """El Coordinador nace con el negocio (ADR-0192 §1), antes del preset: sin General. Sus
-    instancias en las conexiones conversacionales que ya existan; cada una pide su release 1 y, con
-    ella, el primer especialista del preset (con la primera conexión, D-35). Frontera deliberada: un
+    instancias en las conexiones conversacionales que ya existan; cada una pide su release 1, que lleva solo al
+    Coordinador: el alta no crea especialistas (ADR-0205 §1) y el dueño crea el primero en la bienvenida. Frontera deliberada: un
     fallo se registra y el alta sigue. `nuevo` queda por compatibilidad de firma (los tests la parchean)."""
     del nuevo
     from core.agents.base import asegurar_base_del_negocio
@@ -136,7 +108,6 @@ async def onboard_tenant(
     language: str = "es",
     persona: dict | None = None,
     escalation_triggers: list[str] | None = None,
-    packs: list[str] | None = None,
     admin_email: str | None = None,
     admin_password: str | None = None,
     whatsapp: dict | None = None,
@@ -152,8 +123,8 @@ async def onboard_tenant(
     "verify_token"}. Si se pasa, las credenciales se cifran y se persisten
     (se espera que el llamador las haya verificado contra Meta antes). El
     `phone_number_id` no puede pertenecer ya a OTRO tenant (evita ruteo
-    cross-tenant del webhook). `preset`: id de `core/presets/` (ADR-0110), se aplica
-    después de los `packs` sueltos; `plan` asigna el plan de la suscripción inicial
+    cross-tenant del webhook). `preset`: id de `core/presets/` (ADR-0110), solo siembra configuración;
+    el alta no elige habilidades (ADR-0206, HU-AOS-91). `plan` asigna el plan de la suscripción inicial
     (sin él queda free y un preset de plan mayor falla). `agentes_base=False` no crea el General ni el
     Coordinador: lo usan los journeys, que montan su propia release.
     Devuelve (tenant_id, pasos).
@@ -221,45 +192,29 @@ async def onboard_tenant(
                 )
             ).scalar_one_or_none()
             if settings_row is None:
-                session.add(
-                    AppSettings(
-                        tenant_id=tenant_id,
-                        assistant_name=name,
-                        business_description=business_description,
-                        language=language,
-                        # `escalation.triggers` del AgentSpec nunca se lee en runtime
-                        # (core/orchestrator/consumer.py lee este campo) -- ver
-                        # `_default_spec_for`, que ya NO escribe ahí.
-                        escalation_config={"keywords": list(escalation_triggers)}
-                        if escalation_triggers
-                        else {},
-                    )
+                settings_row = AppSettings(
+                    tenant_id=tenant_id,
+                    assistant_name=name,
+                    business_description=business_description,
+                    language=language,
+                    # Las palabras de escalamiento viven aquí (core/orchestrator/consumer.py lee este campo).
+                    escalation_config={"keywords": list(escalation_triggers)}
+                    if escalation_triggers
+                    else {},
                 )
+                session.add(settings_row)
                 steps.append("app_settings creados")
             else:
                 steps.append("app_settings ya existían")
-
-            spec_row = (
-                await session.execute(
-                    select(AgentSpecRecord).where(
-                        AgentSpecRecord.tenant_id == tenant_id,
-                        AgentSpecRecord.is_active.is_(True),
-                        AgentSpecRecord.deleted_at.is_(None),
-                    )
-                )
-            ).scalar_one_or_none()
-            if spec_row is None:
-                session.add(
-                    AgentSpecRecord(
-                        tenant_id=tenant_id,
-                        version="1.0.0",
-                        is_active=True,
-                        spec=_default_spec_for(slug, tenant_id, persona, packs),
-                    )
-                )
-                steps.append("agent_spec creado")
-            else:
-                steps.append("agent_spec ya existía")
+            # La persona inicial va a los valores por defecto de los agentes (ADR-0206 §6), solo si el negocio
+            # todavía no tiene (alta idempotente: un re-alta no pisa lo que se cambió en Configuración).
+            if persona and not settings_row.agent_defaults:
+                try:
+                    defaults_negocio.escribir(settings_row, {"persona": persona})
+                except ValueError as exc:
+                    campos = sorted({".".join(str(p) for p in e.get("loc", ())) for e in exc.errors()}) if hasattr(exc, "errors") else []
+                    raise ValueError(f"Persona inválida para {slug}: {', '.join(campos) or 'revisa los valores'}") from None
+                steps.append("persona inicial guardada")
 
             if admin is not None:
                 link = (
@@ -318,18 +273,6 @@ async def onboard_tenant(
                 steps.append(f"plan {plan} asignado")
             await session.commit()
 
-    for pack in packs or []:
-        async with tenant_scope(tenant_id):
-            try:
-                await plugin_manager.save_config(pack, {})
-                await plugin_manager.activate(pack)
-            except (PluginConfigError, PluginError) as exc:
-                # Un pack que exige claves (p. ej. pack_payments) no rompe el alta:
-                # queda pendiente de configurar desde el panel (ADR-0110).
-                steps.append(f"pack {pack} pendiente de configurar ({exc})")
-                continue
-        steps.append(f"pack {pack} configurado y activo")
-
     # El Coordinador antes del preset (ADR-0192 §1): los agentes del preset lo necesitan.
     if agentes_base:
         steps.extend(await _agentes_base_al_alta(tenant_id, nuevo=negocio_nuevo))
@@ -339,15 +282,6 @@ async def onboard_tenant(
 
         resultado = await apply_preset(tenant_id, preset, sembrar_ejemplos=sembrar_ejemplos)
         steps.extend(resultado.pasos)
-
-    # Flujo de atención (ADR-0054, ADR-0109): el flujo de los packs se compone en
-    # runtime; ya no se copia al flow.json del negocio. Esto solo normaliza un
-    # archivo existente (quita copias viejas). Best-effort: no tumba el alta.
-    if packs:
-        try:
-            steps.extend(seed_tenant_flow(slug, list(packs)))
-        except Exception:
-            log.warning("tenant_flow_seed_failed", slug=slug, exc_info=True)
 
     onboarding.ensure_tenant_docs(slug, name, business_description)
     await onboarding.ensure_brand_voice(tenant_id, slug)

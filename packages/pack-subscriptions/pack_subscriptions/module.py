@@ -38,6 +38,7 @@ from pack_subscriptions.config import SubscriptionConfig
 from pack_subscriptions.inscripcion import _activar_por_pago
 from pack_subscriptions.models import Subscription, SubscriptionCharge
 from pack_subscriptions.periodos import sumar_periodo
+from pack_subscriptions.referidos import ReferidosSkill
 
 if TYPE_CHECKING:
     from core.mcp.host import MCPHost
@@ -58,26 +59,31 @@ class SubscriptionsModule(BaseModule):
         "pack_subscriptions.cambiar_plan": "suscripciones",
     }
     etiquetas_de_grupos_de_procedimientos: ClassVar[dict[str, str]] = {"suscripciones": "Suscripciones"}
+    grupos_de_acciones: ClassVar[dict[str, str]] = {"registrar_codigo_de_referido": "referidos"}
     # Lo que es de CADA agente de este tipo; el resto de `SubscriptionConfig` es del negocio (SPEC-44, design.md §2).
     config_agente = config_de_agente(SubscriptionConfig, ("monto_alto_inscripcion",), "ConfigDeAgenteDeSuscripciones")
     id = PLUGIN_ID
     name = "Suscripciones"
-    version = "0.8.0"  # 0.8: resumen del cambio de plan, reglas de pagar el período y de cambio de plan, cargos en sub_consultar
+    version = "0.12.0"  # 0.12: registrar_codigo_de_referido en las etapas de contratar_plan, contratar_plan 2.3.0 (SPEC-55, HU-REF-14). 0.11: tool registrar_codigo_de_referido, solo con binding explícito en el vendedor (SPEC-55, HU-REF-06). 0.10: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 0.9: tipo de agente en el pack y efecto de las sub_* (ADR-0207, HU-AOS-92). 0.8: resumen del cambio de plan, reglas de pagar el período y de cambio de plan, cargos en sub_consultar
     description = "Suscripción de cliente final activada por pago de un plan (ADR-0083)"
     display_name = "Suscripciones"
     category = "Cobros"
-    min_plan = "basic"
+    min_plan = "free"
     required_connections: ClassVar[list[str]] = ["pack_payments"]
     action_summary: ClassVar[list[str]] = ["Cobrar el período", "Enviar link", "Gestionar estado"]
     setup_guide = "Define tus planes con periodicidad y activa los cobros recurrentes."
     requires_config = True
     config_schema = SubscriptionConfig
-    declared_skills: list[type] = []  # noqa: RUF012 -- las tools sub_* viven en el core (ADR-0106)
+    # Las tools sub_* viven en el core (ADR-0106); la de referidos (SPEC-55) es de este pack pero solo la lleva el agente de planes del vendedor.
+    declared_skills: list[type] = [ReferidosSkill]  # noqa: RUF012
     admin_menu: list[dict[str, str]] = [  # noqa: RUF012
         {"label": "Suscripciones", "path": "/suscripciones", "section": "Operación", "section_key": "pack_subscriptions:suscripciones"},
     ]
 
     def on_activate(self, host: MCPHost) -> None:
+        # `declared_skills` solo alimenta el catálogo: sin registrarla en el host la tool no existe al ejecutar (el loop
+        # responde «no está disponible para este tenant»). Quién la ve lo decide el binding v3 y su predicado de vendedor.
+        host.register_skill(ReferidosSkill())
         host.register_guardrail(
             "subs_completion_check",
             self._completion_guardrail,

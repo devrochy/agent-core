@@ -73,9 +73,8 @@ def _ruteo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _negocio() -> tuple[uuid.UUID, uuid.UUID]:
+    from _habilidades import onboard_tenant
     from release_de_prueba import release_inicial
-
-    from core.alta_negocio import onboard_tenant
 
     slug = f"aos24-{uuid.uuid4().hex[:8]}"
     tid, _ = await onboard_tenant(name=f"AOS24 {slug}", slug=slug, packs=PACKS, sembrar_ejemplos=False, plan="premium")
@@ -126,9 +125,9 @@ async def test_desde_plantilla_validacion_y_publicacion_d35(app_client, monkeypa
 
     # Plantillas: Ventas disponible con sus superpoderes y frases; Cobranza también, y al crearla habilitará
     # su habilidad (`will_enable`): estar habilitada ya no es precondición (ver test_plantilla_habilita_habilidades).
-    r = await app_client.get("/api/v1/admin/agent-templates", headers=h)
+    r = await app_client.get("/api/v1/admin/agent-types", headers=h)
     assert r.status_code == 200, r.text
-    plantillas = {p["key"]: p for p in r.json()["items"]}
+    plantillas = {p["key"]: p for p in r.json()["types"]}
     assert set(plantillas) == {"agenda", "cobranza", "suscripciones", "ventas"}
     ventas = plantillas["ventas"]
     assert ventas["available"] and ventas["missing_skills"] == [] and ventas["will_enable"] == []
@@ -138,7 +137,7 @@ async def test_desde_plantilla_validacion_y_publicacion_d35(app_client, monkeypa
     assert cobranza["available"] and cobranza["missing_skills"] == [] and cobranza["will_enable"] == ["pack_cobranza"]
 
     # Desde plantilla: borrador derivado, con los superpoderes de Ventas, sin publicar.
-    r = await app_client.post("/api/v1/admin/agent-templates/ventas/agents", headers=h, json={"name": "Mis ventas"})
+    r = await app_client.post("/api/v1/admin/agent-types/ventas/agents", headers=h, json={"name": "Mis ventas"})
     assert r.status_code == 201, r.text
     creado = r.json()
     aid = creado["agent"]["id"]
@@ -149,7 +148,7 @@ async def test_desde_plantilla_validacion_y_publicacion_d35(app_client, monkeypa
     assert {p["id"] for p in contenido["procedures"]} == {"pack_commerce.tomar_pedido", "pack_commerce.pago_en_linea", "pack_commerce.comprobar_transferencia"}
     assert creado["draft"]["lock_version"] == 1
 
-    r = await app_client.post("/api/v1/admin/agent-templates/ventas/agents", headers=h, json={})
+    r = await app_client.post("/api/v1/admin/agent-types/ventas/agents", headers=h, json={})
     assert (r.status_code, r.json()["error"]["code"]) == (409, "key_taken")
     assert r.json()["error"]["fields"]["agent_id"] == aid
 
@@ -239,7 +238,7 @@ async def test_desde_plantilla_validacion_y_publicacion_d35(app_client, monkeypa
     )
     assert r.status_code == 404, r.text
     # Ni instala un agente propio en la conexión de este negocio.
-    r = await app_client.post("/api/v1/admin/agent-templates/agenda/agents", headers=h_otro, json={})
+    r = await app_client.post("/api/v1/admin/agent-types/agenda/agents", headers=h_otro, json={})
     agenda_otro = r.json()["agent"]["id"]
     r = await app_client.post(
         f"/api/v1/admin/agents/{agenda_otro}/publish", headers=h_otro, json={"connection_ids": [str(cid)]}
@@ -250,8 +249,9 @@ async def test_desde_plantilla_validacion_y_publicacion_d35(app_client, monkeypa
 
 
 async def test_catalogo_de_modelos_con_costo_estimado_del_consumo_real(app_client) -> None:
+    """El catálogo de modelos es del master (ADR-0210 §5): el gestor lo recibe vacío."""
     tid, _cid = await _negocio()
-    h = await _dueno(app_client, tid)
+    h = await api_headers(app_client, tid)  # master
 
     r = await app_client.get("/api/v1/admin/agent-models", headers=h)
     assert r.status_code == 200, r.text
@@ -291,8 +291,10 @@ async def test_catalogo_de_modelos_con_costo_estimado_del_consumo_real(app_clien
         "/api/v1/admin/agent-models", headers=await api_headers(app_client, tid, email=email, password=PASSWORD)
     )).json()
     assert (lector["sample_turns"], lector["avg_input_tokens"]) == (0, None)
-    assert all(m["estimated_usd_per_1000_turns"] is None for m in lector["items"])
-    assert next(m for m in lector["items"] if m["model"] == "deepseek-flash")["input_usd_per_mtok"] == 0.14
+    # El gestor no ve modelos ni proveedor.
+    assert lector["items"] == [] and lector["provider"] == "" and lector["business_model"] == ""
+    dueno = (await app_client.get("/api/v1/admin/agent-models", headers=await _dueno(app_client, tid))).json()
+    assert dueno["items"] == [] and dueno["sample_turns"] == 2  # con la sección Costos ve el consumo
 
     # El otro negocio no ve este consumo.
     otro, _ = await _negocio()
@@ -301,6 +303,7 @@ async def test_catalogo_de_modelos_con_costo_estimado_del_consumo_real(app_clien
 
 
 async def _poner_modelo(app_client, h: dict[str, str], aid: str, modelo: str) -> None:
+    """Fija el modelo del borrador. `h` es de un master: el negocio no ve ni cambia el modelo (ADR-0210 §1)."""
     borrador = (await app_client.get(f"/api/v1/admin/agents/{aid}/draft", headers=h)).json()
     contenido = borrador["content"]
     contenido["model"]["primary"] = modelo
@@ -310,51 +313,79 @@ async def _poner_modelo(app_client, h: dict[str, str], aid: str, modelo: str) ->
     assert r.status_code == 200, r.text
 
 
+async def _llave_propia(tid: uuid.UUID, modelo: str | None = None) -> None:
+    """BYOK del negocio: proveedor y llave en `app_settings` (y, si se pide, el modelo que fija)."""
+    from core.shared.crypto import get_secret_box
+
+    await _sql(
+        tid,
+        "update app_settings set llm_provider = 'deepseek', llm_api_key_encrypted = :k, llm_model = :m where tenant_id = :t",
+        k=get_secret_box().encrypt("sk-test-no-real"), m=modelo, t=tid,
+    )
+
+
 async def test_modelo_que_no_sirve_usa_el_del_negocio(app_client) -> None:
-    """HU-AOS-79: el dueño ya no elige modelo. Uno de otro proveedor o retirado no bloquea la
-    publicación: la versión usa el del negocio y lo anota; uno válido se respeta."""
+    """HU-AOS-79 con llave propia: el dueño ya no elige modelo. Uno de otro proveedor o retirado no bloquea la
+    publicación: la versión usa el del negocio y lo anota sin nombrarlo (ADR-0210 §5); uno válido se respeta.
+    Con la llave de la plataforma manda el nivel de IA (ADR-0210 §3)."""
+    from core.agents.editor import NOTA_MODELO_DEL_NEGOCIO
+
     tid, cid = await _negocio()
-    h = await _dueno(app_client, tid)
-    r = await app_client.post("/api/v1/admin/agent-templates/ventas/agents", headers=h, json={})
+    h, master = await _dueno(app_client, tid), await api_headers(app_client, tid)
+    r = await app_client.post("/api/v1/admin/agent-types/ventas/agents", headers=h, json={})
     assert r.status_code == 201, r.text
     aid = r.json()["agent"]["id"]
 
-    del_negocio = (await app_client.get("/api/v1/admin/agent-models", headers=h)).json()["business_model"]
-    assert del_negocio  # sin BYOK: el del despliegue, que el proveedor del negocio sirve
+    # Llave de la plataforma: un modelo de otro proveedor no se anota; la versión lleva el del nivel.
+    await _poner_modelo(app_client, master, aid, "claude-haiku-4-5")
+    r = await app_client.post(f"/api/v1/admin/agents/{aid}/publish", headers=h, json={"connection_ids": [str(cid)]})
+    assert r.status_code == 200, r.text
+    assert NOTA_MODELO_DEL_NEGOCIO not in r.json()["warnings"]
+    [(contenido,)] = await _sql(
+        tid, "select content from agent_versions where id = :v", v=uuid.UUID(r.json()["version"]["id"])
+    )
+    assert (contenido["model"]["primary"], contenido["model"]["router"]) == ("deepseek-flash", "deepseek-flash")
 
-    # Modelo de otro proveedor: el catálogo dice que atenderá con el del negocio.
-    await _poner_modelo(app_client, h, aid, "claude-haiku-4-5")
-    catalogo = (await app_client.get(f"/api/v1/admin/agent-models?agent_id={aid}", headers=h)).json()
+    await _llave_propia(tid)
+    del_negocio = (await app_client.get("/api/v1/admin/agent-models", headers=master)).json()["business_model"]
+    assert del_negocio  # sin modelo fijado: el del despliegue, que el proveedor del negocio sirve
+
+    # Modelo de otro proveedor: el catálogo (del master) dice que atenderá con el del negocio.
+    catalogo = (await app_client.get(f"/api/v1/admin/agent-models?agent_id={aid}", headers=master)).json()
     assert (catalogo["effective_model"], catalogo["effective_source"]) == (del_negocio, "negocio")
 
-    # Publicar no falla: la versión lleva el del negocio, con la nota; el borrador no cambia.
+    # Publicar no falla: la versión lleva el del negocio, con la nota sin el nombre; el borrador no cambia.
+    await _poner_modelo(app_client, master, aid, "claude-haiku-4-5")
     r = await app_client.post(
         f"/api/v1/admin/agents/{aid}/publish", headers=h, json={"connection_ids": [str(cid)], "notes": "Primera"}
     )
     assert r.status_code == 200, r.text
     pub = r.json()
-    nota = f"Se usó el modelo de tu negocio: {del_negocio}."
-    assert nota in pub["warnings"]
+    assert NOTA_MODELO_DEL_NEGOCIO in pub["warnings"]
+    assert del_negocio not in r.text
     [(contenido, notas)] = await _sql(
         tid, "select content, notes from agent_versions where id = :v", v=uuid.UUID(pub["version"]["id"])
     )
-    assert contenido["model"]["primary"] == del_negocio and notas == f"Primera\n{nota}"
-    borrador = (await app_client.get(f"/api/v1/admin/agents/{aid}/draft", headers=h)).json()
+    assert contenido["model"]["primary"] == del_negocio and notas == f"Primera\n{NOTA_MODELO_DEL_NEGOCIO}"
+    borrador = (await app_client.get(f"/api/v1/admin/agents/{aid}/draft", headers=master)).json()
     assert borrador["content"]["model"]["primary"] == "claude-haiku-4-5"
+    # El dueño no ve el modelo en su borrador (HU-BILL-24).
+    assert "model" not in (await app_client.get(f"/api/v1/admin/agents/{aid}/draft", headers=h)).json()["content"]
 
     # Retirado: igual.
-    await _poner_modelo(app_client, h, aid, "deepseek-chat")
+    await _poner_modelo(app_client, master, aid, "deepseek-chat")
     r = await app_client.post(f"/api/v1/admin/agents/{aid}/publish", headers=h, json={"connection_ids": [str(cid)]})
-    assert r.status_code == 200 and nota in r.json()["warnings"], r.text
+    assert r.status_code == 200 and NOTA_MODELO_DEL_NEGOCIO in r.json()["warnings"], r.text
 
-    # Un modelo válido distinto (lo fija un master en el JSON) se respeta, sin aviso.
+    # Un modelo válido distinto (lo fija un master en el JSON) se respeta con llave propia, sin aviso.
+    catalogo = (await app_client.get("/api/v1/admin/agent-models", headers=master)).json()
     propio = next(m for m in catalogo["items"] if m["selectable"] and m["model"] != del_negocio)["model"]
-    await _poner_modelo(app_client, h, aid, propio)
-    catalogo = (await app_client.get(f"/api/v1/admin/agent-models?agent_id={aid}", headers=h)).json()
+    await _poner_modelo(app_client, master, aid, propio)
+    catalogo = (await app_client.get(f"/api/v1/admin/agent-models?agent_id={aid}", headers=master)).json()
     assert (catalogo["effective_model"], catalogo["effective_source"]) == (propio, "agente")
     r = await app_client.post(f"/api/v1/admin/agents/{aid}/publish", headers=h, json={"connection_ids": [str(cid)]})
     assert r.status_code == 200, r.text
-    assert not any("modelo de tu negocio" in w for w in r.json()["warnings"])
+    assert NOTA_MODELO_DEL_NEGOCIO not in r.json()["warnings"]
     [(contenido,)] = await _sql(
         tid, "select content from agent_versions where id = :v", v=uuid.UUID(r.json()["version"]["id"])
     )
@@ -367,24 +398,31 @@ async def test_modelo_que_no_sirve_usa_el_del_negocio(app_client) -> None:
 
 
 async def test_cada_negocio_usa_su_modelo_por_defecto(app_client) -> None:
-    """HU-AOS-79 · aislamiento: dos negocios con modelos por defecto distintos. Cada agente con un
-    modelo que no sirve publica con el de SU negocio y el catálogo de cada uno dice el suyo."""
+    """HU-AOS-79 · aislamiento, con llave propia: dos negocios con modelos por defecto distintos. Cada agente con un
+    modelo que no sirve publica con el de SU negocio y el catálogo (del master) de cada uno dice el suyo."""
+    from core.agents.editor import AVISO_LLAVE_PROPIA, NOTA_MODELO_DEL_NEGOCIO
+
     a, cid_a = await _negocio()
     b, cid_b = await _negocio()
-    await _sql(a, "update app_settings set llm_model = 'deepseek-v4-pro' where tenant_id = :t", t=a)
+    await _llave_propia(a, "deepseek-v4-pro")
+    await _llave_propia(b)
     ha, hb = await _dueno(app_client, a), await _dueno(app_client, b)
-    del_b = (await app_client.get("/api/v1/admin/agent-models", headers=hb)).json()["business_model"]
-    assert (await app_client.get("/api/v1/admin/agent-models", headers=ha)).json()["business_model"] == "deepseek-v4-pro"
-    assert del_b != "deepseek-v4-pro"
+    del_b = (await app_client.get("/api/v1/admin/agent-models", headers=await api_headers(app_client, b))).json()["business_model"]
+    del_a = (await app_client.get("/api/v1/admin/agent-models", headers=await api_headers(app_client, a))).json()["business_model"]
+    assert del_a == "deepseek-v4-pro" and del_b != "deepseek-v4-pro"
 
+    masters = {id(ha): await api_headers(app_client, a), id(hb): await api_headers(app_client, b)}
     for h, cid, esperado in ((ha, cid_a, "deepseek-v4-pro"), (hb, cid_b, del_b)):
-        r = await app_client.post("/api/v1/admin/agent-templates/ventas/agents", headers=h, json={})
+        master = masters[id(h)]
+        r = await app_client.post("/api/v1/admin/agent-types/ventas/agents", headers=h, json={})
         assert r.status_code == 201, r.text
         aid = r.json()["agent"]["id"]
-        await _poner_modelo(app_client, h, aid, "claude-haiku-4-5")
+        await _poner_modelo(app_client, master, aid, "claude-haiku-4-5")
         r = await app_client.post(f"/api/v1/admin/agents/{aid}/publish", headers=h, json={"connection_ids": [str(cid)]})
         assert r.status_code == 200, r.text
-        assert f"Se usó el modelo de tu negocio: {esperado}." in r.json()["warnings"]
+        assert NOTA_MODELO_DEL_NEGOCIO in r.json()["warnings"]
+        assert (AVISO_LLAVE_PROPIA in r.json()["warnings"]) is (h is ha)
+        assert esperado not in str(r.json()["warnings"])
         tid = a if h is ha else b
         [(contenido,)] = await _sql(
             tid, "select content from agent_versions where id = :v", v=uuid.UUID(r.json()["version"]["id"])
@@ -402,7 +440,7 @@ async def test_superpoderes_por_enfoque(app_client) -> None:
     todos = {s["id"] for s in r.json()["items"]}
     assert "pack_calendar.agendar_cita" in todos and "pack_commerce.tomar_pedido" in todos
 
-    r = await app_client.post("/api/v1/admin/agent-templates/ventas/agents", headers=h, json={})
+    r = await app_client.post("/api/v1/admin/agent-types/ventas/agents", headers=h, json={})
     assert r.status_code == 201, r.text
     aid = r.json()["agent"]["id"]
 
@@ -444,9 +482,9 @@ async def test_requisitos_de_configuracion_por_enfoque(app_client) -> None:
     tid, _ = await _negocio()
     h = await _dueno(app_client, tid)
 
-    r = await app_client.get("/api/v1/admin/agent-templates", headers=h)
+    r = await app_client.get("/api/v1/admin/agent-types", headers=h)
     assert r.status_code == 200, r.text
-    ventas = {p["key"]: p for p in r.json()["items"]}["ventas"]
+    ventas = {p["key"]: p for p in r.json()["types"]}["ventas"]
     pedidos = {(q["skill"], q["kind"]): q for q in ventas["requirements"]}
     assert ("pack_payments", "habilidad_sin_configurar") in pedidos
     assert ("pack_commerce", "sin_contenido") in pedidos
@@ -455,7 +493,7 @@ async def test_requisitos_de_configuracion_por_enfoque(app_client) -> None:
     assert pedidos[("pack_commerce", "sin_contenido")]["content"] == "catalogo"
 
     # Por agente: lo mismo, y sin secretos ni datos de clientes en la respuesta.
-    r = await app_client.post("/api/v1/admin/agent-templates/ventas/agents", headers=h, json={})
+    r = await app_client.post("/api/v1/admin/agent-types/ventas/agents", headers=h, json={})
     assert r.status_code == 201, r.text
     aid = r.json()["agent"]["id"]
     r = await app_client.get(f"/api/v1/admin/agents/{aid}/requirements", headers=h)
@@ -474,9 +512,9 @@ async def test_plantillas_traen_seccion_y_solo_sus_herramientas(app_client) -> N
     las de Ventas no incluyen `sub_*` ni las de Agenda."""
     tid, _ = await _negocio()
     h = await _dueno(app_client, tid)
-    r = await app_client.get("/api/v1/admin/agent-templates", headers=h)
+    r = await app_client.get("/api/v1/admin/agent-types", headers=h)
     assert r.status_code == 200, r.text
-    por_key = {p["key"]: p for p in r.json()["items"]}
+    por_key = {p["key"]: p for p in r.json()["types"]}
     assert por_key["ventas"]["section"] == "Ventas" and por_key["agenda"]["section"] == "Agenda"
     ventas, agenda = set(por_key["ventas"]["tools"]), set(por_key["agenda"]["tools"])
     assert {"crear_pedido", "generar_cotizacion"} <= ventas
@@ -491,9 +529,9 @@ async def test_crear_desde_el_guion_de_la_plantilla(app_client) -> None:
     tid, _ = await _negocio()
     h = await _dueno(app_client, tid)
 
-    r = await app_client.get("/api/v1/admin/agent-templates", headers=h)
+    r = await app_client.get("/api/v1/admin/agent-types", headers=h)
     assert r.status_code == 200, r.text
-    ventas = {p["key"]: p for p in r.json()["items"]}["ventas"]
+    ventas = {p["key"]: p for p in r.json()["types"]}["ventas"]
     assert "que_vendes" not in {q["id"] for q in ventas["questions"]}
 
     # Respuesta fuera de las opciones: 422 por pregunta y no se crea nada.
@@ -550,7 +588,7 @@ async def test_flujo_de_atencion_por_agente(app_client) -> None:
     """HU-AOS-74: el flujo vive en el agente, valida acciones y se congela al publicar."""
     tid, cid = await _negocio()
     h = await _dueno(app_client, tid)
-    r = await app_client.post("/api/v1/admin/agent-templates/ventas/agents", headers=h, json={"name": "Ventas flujo"})
+    r = await app_client.post("/api/v1/admin/agent-types/ventas/agents", headers=h, json={"name": "Ventas flujo"})
     assert r.status_code == 201, r.text
     aid = r.json()["agent"]["id"]
 
@@ -616,8 +654,8 @@ async def test_horario_por_agente(app_client) -> None:
 
     tid, cid = await _negocio()
     h = await _dueno(app_client, tid)
-    ventas = (await app_client.post("/api/v1/admin/agent-templates/ventas/agents", headers=h, json={"name": "Ventas h"})).json()
-    agenda = (await app_client.post("/api/v1/admin/agent-templates/agenda/agents", headers=h, json={"name": "Agenda h"})).json()
+    ventas = (await app_client.post("/api/v1/admin/agent-types/ventas/agents", headers=h, json={"name": "Ventas h"})).json()
+    agenda = (await app_client.post("/api/v1/admin/agent-types/agenda/agents", headers=h, json={"name": "Agenda h"})).json()
     aid, otro = ventas["agent"]["id"], agenda["agent"]["id"]
 
     r = await app_client.get(f"/api/v1/admin/agents/{aid}/schedule", headers=h)
@@ -676,3 +714,44 @@ async def test_horario_por_agente(app_client) -> None:
     assert (await app_client.get(f"/api/v1/admin/agents/{aid}/schedule", headers=h_otro)).status_code == 404
     r = await app_client.put(f"/api/v1/admin/agents/{aid}/schedule", headers=h_otro, json={"schedule": None, "lock_version": 0})
     assert r.status_code == 404
+
+
+async def test_el_negocio_no_ve_ni_cambia_el_modelo_del_agente(app_client) -> None:
+    """HU-BILL-24 · ADR-0210 §1: el detalle, el borrador y la versión del agente no le nombran el modelo al
+    dueño; guardar su borrador sin `model` (o con otro) conserva el del borrador. El master lo ve."""
+    tid, cid = await _negocio()
+    h, master = await _dueno(app_client, tid), await api_headers(app_client, tid)
+    r = await app_client.post("/api/v1/admin/agent-types/ventas/agents", headers=h, json={})
+    assert r.status_code == 201, r.text
+    aid = r.json()["agent"]["id"]
+    await _poner_modelo(app_client, master, aid, "deepseek-v4-pro")
+
+    detalle = (await app_client.get(f"/api/v1/admin/agents/{aid}", headers=h)).json()
+    borrador = (await app_client.get(f"/api/v1/admin/agents/{aid}/draft", headers=h)).json()
+    for contenido in (detalle["draft"]["content"], borrador["content"]):
+        assert "model" not in contenido
+    assert "deepseek" not in str(detalle) + str(borrador)
+
+    # El dueño guarda su borrador (sin `model`, y después intentando poner otro): el modelo no cambia.
+    contenido = {**borrador["content"], "description": "Atiende ventas"}
+    r = await app_client.put(
+        f"/api/v1/admin/agents/{aid}/draft", headers=h, json={"content": contenido, "lock_version": borrador["lock_version"]}
+    )
+    assert r.status_code == 200, r.text
+    assert "model" not in r.json()["content"]
+    otro = {**r.json()["content"], "model": {"primary": "claude-haiku-4-5"}}
+    r = await app_client.put(
+        f"/api/v1/admin/agents/{aid}/draft", headers=h, json={"content": otro, "lock_version": r.json()["lock_version"]}
+    )
+    assert r.status_code == 200, r.text
+    [(guardado,)] = await _sql(tid, "select content from agent_drafts where agent_id = :a", a=uuid.UUID(aid))
+    assert guardado["model"]["primary"] == "deepseek-v4-pro" and guardado["description"] == "Atiende ventas"
+    del_master = (await app_client.get(f"/api/v1/admin/agents/{aid}/draft", headers=master)).json()
+    assert del_master["content"]["model"]["primary"] == "deepseek-v4-pro"
+
+    # La versión publicada tampoco le nombra el modelo al dueño; al master sí.
+    r = await app_client.post(f"/api/v1/admin/agents/{aid}/publish", headers=h, json={"connection_ids": [str(cid)]})
+    assert r.status_code == 200, r.text
+    vid = r.json()["version"]["id"]
+    assert "model" not in (await app_client.get(f"/api/v1/admin/agents/{aid}/versions/{vid}", headers=h)).json()["content"]
+    assert "model" in (await app_client.get(f"/api/v1/admin/agents/{aid}/versions/{vid}", headers=master)).json()["content"]

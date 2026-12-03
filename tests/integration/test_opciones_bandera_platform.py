@@ -7,7 +7,7 @@
 - Idempotente, audita `opciones_directas_bandera` con el actor y no pisa el resto de `tenants.settings`.
 - Por negocio: encender A no enciende B.
 - Con la bandera encendida la API de plantillas deja de dar 404 `opciones_directas_no_habilitadas`; apagada, vuelve.
-- El catálogo de acciones ofrece las tools marcadas aptas solo con binding explícito (PUT /settings/skills) y pack activo.
+- El catálogo de acciones ofrece las tools marcadas aptas solo con binding explícito (`spec.tools` del v2 mientras exista) y pack activo.
 - Los caminos de leer-modificar-escribir de `tenants.settings` no reponen un `true` que el master apagó.
 
 Requiere el stack local (Postgres + Redis) y `AGENT_CORE_INTEGRATION=1`.
@@ -83,7 +83,8 @@ async def _auditoria(tid: uuid.UUID) -> list[tuple[str, Any]]:
 @pytest.fixture(scope="module")
 async def negocios() -> AsyncIterator[tuple[uuid.UUID, uuid.UUID]]:
     """A (con el pack de agenda) y B (sin él), ambos con la bandera en su valor de fábrica."""
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
+
     from core.plugin_manager import plugin_manager
     from core.shared.tenant import tenant_scope
     from core.tenants import deactivate_tenant, purge_tenant
@@ -227,9 +228,43 @@ async def test_el_catalogo_ofrece_las_tools_marcadas_solo_con_binding_y_pack(app
     # Sin binding explícito no se ofrece nada (aunque la bandera esté encendida y los packs activos).
     assert (await app_client.get(catalogo, headers=ha)).json() == {"acciones": []}
 
-    # El binding sale de Configuración → Habilidades (PUT /admin/settings/skills).
+    # El binding del negocio: sin `agent_id` el catálogo usa la unión de los bindings de la última versión publicada de
+    # los especialistas activos (HU-AOS-91; `PUT /admin/settings/skills` se retiró con el AgentSpec v2). El test
+    # publica un especialista de prueba con esos bindings.
     def binding(nombre: str, plugin: str, habilitada: bool = True) -> dict[str, Any]:
         return {"name": nombre, "plugin_id": plugin, "enabled": habilitada}
+
+    async def _bindings(tid: uuid.UUID, tools: list[dict[str, Any]]) -> None:
+        from sqlalchemy import select
+
+        from core.agents import versiones
+        from core.agents.instalaciones_agente import packs_del_negocio
+        from core.db.models import AgentRecord
+        from core.db.session import get_session
+        from core.kernel.procedures import catalogo_de_acciones
+        from core.mcp.host import mcp_host
+        from core.plugin_manager import plugin_manager
+        from core.shared.tenant import tenant_scope
+
+        catalogo = catalogo_de_acciones(plugin_manager.list_modules() or plugin_manager.scan())
+        async with tenant_scope(tid):
+            habilitados = await packs_del_negocio(tid)
+            editables = {x.name for x in mcp_host.get_tools() if x.plugin_id in habilitados}
+            async with get_session() as session:
+                aid = (
+                    await session.execute(
+                        select(AgentRecord.id).where(
+                            AgentRecord.tenant_id == tid, AgentRecord.key == "opciones", AgentRecord.deleted_at.is_(None)
+                        )
+                    )
+                ).scalar_one_or_none()
+            if aid is None:
+                aid = (await versiones.crear_agente(tid, key="opciones", kind="specialist", name="Opciones")).id
+            contenido = dict((await versiones.obtener_borrador(tid, aid)).content)
+            contenido["tools"] = [
+                {"tool": x["name"], "enabled": x["enabled"], "scopes": []} for x in tools if x["name"] in editables
+            ]
+            await versiones.publicar(tid, aid, catalogo=catalogo, contenido=contenido, notes="test")
 
     cuerpo = {
         "tools": [
@@ -239,7 +274,7 @@ async def test_el_catalogo_ofrece_las_tools_marcadas_solo_con_binding_y_pack(app
             binding("get_customer_profile", "core"),  # ídem
         ]
     }
-    assert (await app_client.put("/api/v1/admin/settings/skills", headers=ha, json=cuerpo)).status_code == 200
+    await _bindings(a, cuerpo["tools"])
     por_nombre = {x["tool"]: x for x in (await app_client.get(catalogo, headers=ha)).json()["acciones"]}
     assert set(por_nombre) == {"list_client_appointments"}
     citas = por_nombre["list_client_appointments"]
@@ -259,11 +294,11 @@ async def test_el_catalogo_ofrece_las_tools_marcadas_solo_con_binding_y_pack(app
 
     # Deshabilitar el binding la saca del catálogo.
     cuerpo["tools"][0] = binding("list_client_appointments", "pack_calendar", habilitada=False)
-    await app_client.put("/api/v1/admin/settings/skills", headers=ha, json=cuerpo)
+    await _bindings(a, cuerpo["tools"])
     assert (await app_client.get(catalogo, headers=ha)).json() == {"acciones": []}
 
     # B no tiene el pack de agenda: la tool no es editable (el binding se ignora) y no se ofrece.
-    await app_client.put("/api/v1/admin/settings/skills", headers=hb, json={"tools": [binding("list_client_appointments", "pack_calendar")]})
+    await _bindings(b, [binding("list_client_appointments", "pack_calendar")])
     assert (await app_client.get(catalogo, headers=hb)).json() == {"acciones": []}
 
     # Apagada la bandera, ni el catálogo responde.

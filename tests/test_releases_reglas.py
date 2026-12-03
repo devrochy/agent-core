@@ -263,21 +263,12 @@ def test_prompt_con_los_campos_congelados() -> None:
 
 
 def test_playbook_y_flujo_salen_de_la_release(tmp_path: Any, monkeypatch: Any) -> None:
-    from agentcore_contracts import AgentSpec
-
     from core.agents import playbooks
     from core.agents.flow import resolve_flow
-    from core.agents.spec import DEFAULT_SPEC
+    from core.agents.turno import agente_desde_defaults
 
-    spec = AgentSpec.model_validate(
-        DEFAULT_SPEC
-        | {
-            "tenantId": str(T),
-            "playbooks": [
-                {"name": "tono", "description": ""},
-                {"name": "identidad", "description": ""},
-            ],
-        }
+    spec = agente_desde_defaults(
+        {"playbooks": [{"name": "tono", "description": ""}, {"name": "identidad", "description": ""}]}
     )
 
     @con_release
@@ -300,3 +291,16 @@ def test_playbook_y_flujo_salen_de_la_release(tmp_path: Any, monkeypatch: Any) -
     assert tono == "Texto congelado"
     assert identidad is not None  # sin override congelado: el default del core
     assert flujo is not None and any(s.id == "propia" for s in flujo.sections)
+
+
+def test_release_sin_especialistas_cuenta_como_retirada() -> None:
+    """ADR-0205 §4: `asignar` trata como retirada la release del episodio que no trae especialistas (atendía el
+    Coordinador) cuando ya no es la activa: la conversación pasa al primer especialista en el turno siguiente."""
+    from types import SimpleNamespace
+
+    from core.kernel.release_del_turno import _tiene_especialistas
+
+    solo_coordinador = SimpleNamespace(componentes=(SimpleNamespace(role="core"),))
+    con_ventas = SimpleNamespace(componentes=(SimpleNamespace(role="core"), SimpleNamespace(role="specialist")))
+    assert not _tiene_especialistas(solo_coordinador)
+    assert _tiene_especialistas(con_ventas)

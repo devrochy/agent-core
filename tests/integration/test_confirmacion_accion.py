@@ -65,7 +65,8 @@ def herramienta(monkeypatch: pytest.MonkeyPatch) -> Herramienta:
 
 @pytest.fixture(scope="module")
 async def negocio() -> AsyncIterator[uuid.UUID]:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
+
     from core.tenants import deactivate_tenant, purge_tenant
 
     slug = f"confa-{uuid.uuid4().hex[:8]}"
@@ -113,14 +114,16 @@ class Charla:
                 return dict((await s.get(Conversation, self.conv.id)).state)
 
     async def llamar(self, *, args: dict[str, Any] | None = None, motor: Any = None, ya_confirmada: bool = False) -> dict[str, Any]:
-        from core.agents.spec import load_active_spec
+        from _turno_sin_release import agente_desde_el_negocio
+
         from core.llm.types import LLMToolCall
         from core.orchestrator.loop import _execute_tool_safely
         from core.shared.tenant import tenant_scope
 
         llamada = LLMToolCall(id=uuid.uuid4().hex[:8], name=TOOL, arguments=dict(ARGS if args is None else args))
         async with tenant_scope(self.tid):
-            spec = await load_active_spec()
+            # El agente del negocio sin bindings (antes, el AgentSpec v2 sembrado por el alta, retirado en HU-AOS-91).
+            spec = await agente_desde_el_negocio()
             return await _execute_tool_safely(self.conv, self.cliente, llamada, spec, motor=motor, ya_confirmada=ya_confirmada)
 
 
@@ -305,7 +308,8 @@ async def test_el_pendiente_no_pisa_el_resto_del_estado(negocio: uuid.UUID, herr
 
 
 async def test_aislamiento_otro_negocio_no_confirma_con_sus_mensajes(negocio: uuid.UUID, herramienta: Herramienta) -> None:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
+
     from core.db.session import get_session
     from core.kernel.confirmacion_pendiente import leer_entrantes, resolver_llamada
     from core.shared.tenant import tenant_scope

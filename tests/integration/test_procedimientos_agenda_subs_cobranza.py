@@ -26,7 +26,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 pytestmark = [
     pytest.mark.aislamiento,
@@ -102,7 +102,7 @@ async def _scope(tid: uuid.UUID) -> AsyncIterator[Any]:
 
 
 async def _negocio(packs: list[str]) -> uuid.UUID:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
 
     slug = f"aos08-{uuid.uuid4().hex[:8]}"
     tid, _ = await onboard_tenant(name=f"AOS08 {slug}", slug=slug, packs=packs, sembrar_ejemplos=False, plan="premium")
@@ -246,8 +246,9 @@ async def test_agendar_rechaza_un_horario_no_ofrecido_y_ofrece_los_disponibles(p
     conv = await _conversacion(tid)
     guion = _Guion([
         ("iniciar_procedimiento", {"procedure_id": proc}),
-        ("actualizar_tarea", {"slots": {"horario": f"{dia}T07:00:00"}}),   # antes de abrir: no ofrecido
-        ("actualizar_tarea", {"slots": {"horario": f"{dia}T10:00:00"}}),
+        ("list_appointment_types", {}),  # HU-CAL-09: sin tipos activos la etapa sale sola
+        ("actualizar_tarea", {"slots": {"start_datetime": f"{dia}T07:00:00"}}),   # antes de abrir: no ofrecido
+        ("actualizar_tarea", {"slots": {"start_datetime": f"{dia}T10:00:00"}}),
         "Perfecto, ¿a qué correo te envío la confirmación?",
     ])
     await _turno(conv, guion, monkeypatch, "quiero una cita a las 7 de la mañana")
@@ -255,11 +256,11 @@ async def test_agendar_rechaza_un_horario_no_ofrecido_y_ofrece_los_disponibles(p
     assert any("Ese horario no está disponible" in v and "09:00, 10:00" in v for v in guion.vistos)
     tarea, estado = await _tarea(conv, proc)
     assert estado == "active" and tarea.stage == "datos"
-    assert (tarea.slots.get("horario") or {}).get("value", "").startswith(f"{dia}T10:00:00")
+    assert (tarea.slots.get("start_datetime") or {}).get("value", "").startswith(f"{dia}T10:00:00")
 
     args = {"title": "Cita con Ana", "start_datetime": f"{dia}T10:00:00", "attendee_email": "ana@example.com"}
     guion = _Guion([
-        ("actualizar_tarea", {"slots": {"correo": "ana@example.com"}}),
+        ("actualizar_tarea", {"slots": {"attendee_email": "ana@example.com"}}),
         ("create_calendar_event", args),
         "Te agendo el martes a las 10, ¿confirmas?",
     ])
@@ -276,6 +277,196 @@ async def test_agendar_rechaza_un_horario_no_ofrecido_y_ofrece_los_disponibles(p
     assert len(citas) == 1
     _tarea_final, estado = await _tarea(conv, proc)
     assert estado == "completed"
+
+
+async def _negocio_con_tipos(*tipos: tuple[str, int]) -> tuple[uuid.UUID, dict[str, uuid.UUID]]:
+    """Negocio con agenda interna (09:00-18:00, bloques de 30) y los tipos de cita (nombre, minutos)."""
+    from pack_calendar.models import AppointmentType
+
+    from core.plugin_manager import plugin_manager
+
+    tid = await _negocio(["pack_calendar"])
+    async with _scope(tid):
+        await plugin_manager.save_config("pack_calendar", {
+            "source": "interno", "business_hours": HORAS, "timezone": "America/Bogota",
+            "slot_minutes": 30, "buffer_minutes": 0, "event_duration_minutes": 30,
+        })
+    ids: dict[str, uuid.UUID] = {}
+    async with _scope(tid) as s:
+        for nombre, minutos in tipos:
+            fila = AppointmentType(tenant_id=tid, name=nombre, duration_minutes=minutos)
+            s.add(fila)
+            await s.flush()
+            ids[nombre] = fila.id
+    return tid, ids
+
+
+async def test_con_tipos_activos_el_tipo_va_antes_del_horario_y_su_duracion_manda(packs_registrados, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """HU-CAL-09: con tipos activos el procedimiento no sale de `elegir_tipo` hasta que el cliente
+    elige uno (la etapa solo sale después de consultar la lista: ahí se fija `hay_tipos`), y los horarios
+    se validan con la duración del tipo (17:30 cabe para un corte de 30 min, no para una barba de 60)."""
+    tid, ids = await _negocio_con_tipos(("Corte", 30), ("Barba", 60))
+    dia = (datetime.now(ZoneInfo("America/Bogota")) + timedelta(days=7)).date().isoformat()
+    proc = "pack_calendar.agendar_cita"
+    conv = await _conversacion(tid)
+    guion = _Guion([
+        ("iniciar_procedimiento", {"procedure_id": proc}),
+        ("actualizar_tarea", {"slots": {"appointment_type_id": "Masaje"}}),  # antes de consultar la lista
+        ("list_appointment_types", {}),
+        ("actualizar_tarea", {"slots": {"appointment_type_id": "Masaje"}}),  # no existe: el resolver lo rechaza
+        "¿Qué servicio quieres: corte o barba?",
+    ])
+    await _turno(conv, guion, monkeypatch, "quiero una cita")
+    tarea, estado = await _tarea(conv, proc)
+    assert estado == "active" and tarea.stage == "elegir_tipo"  # sin tipo no hay horarios
+    assert (tarea.slots.get("hay_tipos") or {}).get("value") is True
+    assert tarea.slots.get("appointment_type_id") is None
+    assert any("Ese tipo de cita no existe" in v for v in guion.vistos)
+
+    guion = _Guion([
+        ("actualizar_tarea", {"slots": {"appointment_type_id": "barba"}}),   # por nombre → su id
+        ("actualizar_tarea", {"slots": {"start_datetime": f"{dia}T17:30:00"}}),  # la barba (60 min) no cabe
+        ("actualizar_tarea", {"slots": {"start_datetime": f"{dia}T17:00:00"}}),
+        "Perfecto, ¿a qué correo te envío la confirmación?",
+    ])
+    await _turno(conv, guion, monkeypatch, "barba")
+    assert any("Ese horario no está disponible" in v and "17:00" in v for v in guion.vistos)
+    tarea, _ = await _tarea(conv, proc)
+    assert tarea.stage == "datos"
+    assert (tarea.slots["appointment_type_id"] or {}).get("value") == str(ids["Barba"])
+    assert (tarea.slots["start_datetime"] or {}).get("value", "").startswith(f"{dia}T17:00:00")
+
+    # La cita se crea con la duración del tipo aunque el modelo pase otra, y sin un tipo válido no se crea.
+    from pack_calendar.models import Appointment
+
+    args = {"title": "Barba con Ana", "start_datetime": f"{dia}T17:00:00", "attendee_email": "ana@example.com",
+            "appointment_type_id": str(ids["Barba"]), "duration_minutes": 15}
+    guion = _Guion([
+        ("actualizar_tarea", {"slots": {"attendee_email": "ana@example.com"}}),
+        ("create_calendar_event", args),
+        "Te agendo la barba a las 5, ¿confirmas?",
+    ])
+    resultado = await _turno(conv, guion, monkeypatch, "mi correo es ana@example.com")
+    await _tocar_boton(conv, resultado)
+    guion = _Guion([("create_calendar_event", args), "Listo, quedó agendada."])
+    await _turno(conv, guion, monkeypatch, "Confirmar")
+    async with _scope(tid) as s:
+        cita = (await s.execute(select(Appointment).where(Appointment.tenant_id == tid))).scalars().one()
+    assert cita.appointment_type_id == ids["Barba"]
+    assert cita.end_at - cita.start_at == timedelta(minutes=60)
+
+
+async def test_con_un_tipo_dicho_de_entrada_no_se_vuelve_a_preguntar(packs_registrados, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """«Quiero un corte mañana a las 2»: el tipo y la hora llegan juntos; el horario se valida con la
+    duración del corte y el procedimiento pasa directo a pedir el correo."""
+    tid, ids = await _negocio_con_tipos(("Corte", 30))
+    dia = (datetime.now(ZoneInfo("America/Bogota")) + timedelta(days=7)).date().isoformat()
+    proc = "pack_calendar.agendar_cita"
+    conv = await _conversacion(tid)
+    guion = _Guion([
+        ("iniciar_procedimiento", {"procedure_id": proc}),
+        ("list_appointment_types", {}),
+        ("actualizar_tarea", {"slots": {"appointment_type_id": "Corte", "start_datetime": f"{dia}T14:00:00"}}),
+        "Perfecto, ¿a qué correo te envío la confirmación?",
+    ])
+    await _turno(conv, guion, monkeypatch, "quiero un corte el martes a las 2")
+    tarea, estado = await _tarea(conv, proc)
+    assert estado == "active" and tarea.stage == "datos"
+    assert (tarea.slots["appointment_type_id"] or {}).get("value") == str(ids["Corte"])
+
+
+async def test_sin_tipos_activos_no_se_pregunta_por_tipo_y_se_agenda_como_siempre(packs_registrados, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    tid, _ = await _negocio_con_tipos()
+    dia = (datetime.now(ZoneInfo("America/Bogota")) + timedelta(days=7)).date().isoformat()
+    proc = "pack_calendar.agendar_cita"
+    conv = await _conversacion(tid)
+    guion = _Guion([
+        ("iniciar_procedimiento", {"procedure_id": proc}),
+        ("list_appointment_types", {}),
+        ("actualizar_tarea", {"slots": {"start_datetime": f"{dia}T10:00:00"}}),
+        "Perfecto, ¿a qué correo te envío la confirmación?",
+    ])
+    await _turno(conv, guion, monkeypatch, "quiero una cita")
+    tarea, _ = await _tarea(conv, proc)
+    assert tarea.stage == "datos"
+    assert (tarea.slots.get("hay_tipos") or {}).get("value") is False
+
+
+async def test_create_calendar_event_exige_un_tipo_activo_cuando_el_negocio_los_tiene(packs_registrados) -> None:  # type: ignore[no-untyped-def]
+    """Respaldo del servidor (HU-CAL-09): el modelo que se salta el procedimiento no agenda sin tipo,
+    ni con uno inexistente, inactivo o de otro negocio. Un negocio sin tipos agenda como siempre."""
+    from pack_calendar.models import Appointment, AppointmentType
+    from pack_calendar.skills import CalendarSkill
+
+    from core.shared.tenant import tenant_scope
+
+    tid, ids = await _negocio_con_tipos(("Corte", 30), ("Viejo", 30))
+    _otro, otros = await _negocio_con_tipos(("Ajeno", 30))
+    async with _scope(tid) as s:
+        (await s.get(AppointmentType, ids["Viejo"])).active = False
+    dia = (datetime.now(ZoneInfo("America/Bogota")) + timedelta(days=7)).date().isoformat()
+    conv = await _conversacion(tid)
+    base = {"title": "Cita", "start_datetime": f"{dia}T10:00:00", "attendee_email": "ana@example.com", "calendar": None}
+    async with tenant_scope(tid):
+        skill = CalendarSkill()
+        for tipo in (None, str(uuid.uuid4()), str(ids["Viejo"]), str(otros["Ajeno"]), "no-es-uuid"):
+            args = {k: v for k, v in base.items() if v is not None} | ({"appointment_type_id": tipo} if tipo else {})
+            r = await skill.create_event(args, _ctx(conv))
+            assert r["status"] == "needs_data" and r["missing"] == ["appointment_type_id"], tipo
+            assert [t["name"] for t in r["types"]] == ["Corte"]  # solo los activos de ESTE negocio
+    async with _scope(tid) as s:
+        assert (await s.execute(select(Appointment).where(Appointment.tenant_id == tid))).first() is None
+
+    sin_tipos, _ = await _negocio_con_tipos()
+    conv2 = await _conversacion(sin_tipos)
+    async with tenant_scope(sin_tipos):
+        r = await CalendarSkill().create_event({k: v for k, v in base.items() if v is not None} | {"attendee_email": ""}, _ctx(conv2))
+    assert r["missing"] == ["attendee_email"]  # pasó el chequeo de tipo y falló en lo siguiente de siempre
+
+
+async def test_tras_el_si_confirmo_se_ejecuta_lo_que_vio_el_cliente_aunque_el_modelo_reescriba(packs_registrados, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Felipe (Estudio Aurora, 2026-11-19): confirmó «Limpieza facial profunda con Felipe Ocampo» y
+    al volver a llamar `create_calendar_event` el modelo escribió otro título y otro detalle; el
+    hash cambió y el kernel le pidió confirmar de nuevo. Ahora corre con los args confirmados."""
+    from pack_calendar.models import Appointment
+
+    from core.plugin_manager import plugin_manager
+
+    tid = await _negocio(["pack_calendar"])
+    async with _scope(tid):
+        await plugin_manager.save_config("pack_calendar", {
+            "source": "interno", "business_hours": HORAS, "timezone": "America/Bogota",
+            "slot_minutes": 60, "buffer_minutes": 0, "event_duration_minutes": 60,
+        })
+    dia = (datetime.now(ZoneInfo("America/Bogota")) + timedelta(days=7)).date().isoformat()
+    proc = "pack_calendar.agendar_cita"
+    conv = await _conversacion(tid)
+    vistos = {"title": "Limpieza facial profunda con Felipe", "start_datetime": f"{dia}T10:00:00",
+              "description": "Limpieza facial profunda (60 min).", "attendee_email": "felipe@example.com"}
+    guion = _Guion([
+        ("iniciar_procedimiento", {"procedure_id": proc}),
+        ("list_appointment_types", {}),
+        ("actualizar_tarea", {"slots": {"start_datetime": f"{dia}T10:00:00", "attendee_email": "felipe@example.com"}}),
+        ("create_calendar_event", vistos),
+        "Te agendo la limpieza el martes a las 10, ¿confirmas?",
+    ])
+    resultado = await _turno(conv, guion, monkeypatch, "limpieza facial el martes a las 10, felipe@example.com")
+    assert resultado is not None and resultado.confirmacion is not None
+    assert "Limpieza facial profunda con Felipe" in resultado.confirmacion.confirmacion.texto
+
+    reescritos = {**vistos, "title": "Limpieza facial con Felipe", "description": "Solicitada por el cliente."}
+    guion = _Guion([("confirmar_tarea", {}), ("create_calendar_event", reescritos), "Listo, quedó agendada."])
+    final = await _turno(conv, guion, monkeypatch, "Sí, confirmo")
+    assert final is None or final.confirmacion is None  # no se vuelve a pedir
+    assert any("ya había confirmado create_calendar_event" in v for v in guion.vistos)  # el modelo lo sabe
+    async with _scope(tid) as s:
+        citas = (await s.execute(select(Appointment).where(Appointment.tenant_id == tid))).scalars().all()
+    assert [c.title for c in citas] == ["Limpieza facial profunda con Felipe"]
+    _t, estado = await _tarea(conv, proc)
+    assert estado == "completed"
+    async with _scope(tid) as s:
+        estado_conv = (await s.execute(text("select state from conversations where id = :c"), {"c": conv.id})).scalar_one()
+    assert "accion_por_confirmar" not in (estado_conv or {})  # se borra al ejecutarse (lleva datos personales)
 
 
 # ---------------------------------------------------------------- Gherkin: cambio de plan

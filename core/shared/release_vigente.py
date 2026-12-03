@@ -38,7 +38,7 @@ CAMPOS_DE_PROMPT = ("assistant_name", "business_description", "language", "brand
 class AgenteCongelado:
     """Un componente de la release: la instancia y la versión exacta de su agente, con el
     contenido congelado de la versión (`agentspec/3` o `kernelspec/1`). Datos planos: este
-    módulo es hoja y no importa los contratos; `core/agents/spec_de_release.py` los valida."""
+    módulo es hoja y no importa los contratos; `core/agents/turno.py` los valida."""
 
     instance_id: uuid.UUID
     agent_id: uuid.UUID
@@ -106,6 +106,8 @@ class ArtefactosDeRelease:
     tenant_plugins: tuple[str, ...] = ()
     # Como estaban al construir la release (también NULL): el prompt los recibe igual que hoy.
     app_settings: Mapping[str, str | None] = field(default_factory=dict)
+    # ADR-0211: reglas y nivel de IA de la recepción del Coordinador, congelados (`{}` = por defecto).
+    recepcion: Mapping[str, Any] = field(default_factory=dict)
     # Overrides de playbooks congelados (nombre → texto ya sin frontmatter). Un nombre que no
     # está aquí no tiene override: se usa el default del pack o del core.
     playbooks: Mapping[str, str] = field(default_factory=dict)

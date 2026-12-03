@@ -1,14 +1,14 @@
 """Presets v2: agentes especialistas desde plantillas y reglas del Coordinador (ADR-0139, HU-AOS-46).
 
 `aplicar_agentes(tenant_id, manifest, ...)` instala en un negocio del Agent OS los agentes «para un
-fin» de un preset v2 (`PresetManifest.agentes`, plantillas en `core/presets/plantillas/`):
+fin» de un preset v2 (`PresetManifest.agentes`, tipos de agente en el manifiesto de cada pack, ADR-0207 §1):
 
 1. Un manifiesto sin `agentes` (v1) no hace nada (no-op con motivo).
 2. **Precondiciones (D-35: un agente publicado tiene al menos una conexión):** el Coordinador y el
    General del backfill de HU-AOS-13 con versión publicada y al menos una conexión conversacional
    con Coordinador vivo. Sin eso no crea ningún agente.
-3. **Agente por plantilla** (si sus `habilidades` están habilitadas en el negocio, única lectura
-   de la habilitación: `enabled_business_packs` del v2 activo, ADR-0118 adenda HU-AOS-16):
+3. **Agente por plantilla** (si sus `habilidades` están en el negocio o entre los `packs` del preset que el
+   despliegue trae: `packs_del_negocio`, ADR-0206 §5; las del preset se instalan en el agente que crea):
    - si NO existe un agente con esa `key`, lo crea (`specialist`) y publica su versión 1 con un
      contenido `agentspec/3` DERIVADO de la última versión del General (`derivar_contenido`);
    - si existe y lo creó el preset (registro en `tenants.settings["preset"]["agentes"]`), no
@@ -153,6 +153,10 @@ def herramienta_propia(
 
     info = catalogo.get(nombre)
     if info is None:
+        return False
+    from core.referrals.acciones import es_de_referidos
+
+    if es_de_referidos(nombre):  # SPEC-55: solo con el binding explícito del master en el agente de planes del vendedor
         return False
     propias = set(plantilla.habilidades) | (set(plantilla.opcionales) & habilitados)
     acotadas = plantilla.acciones_opcionales
@@ -472,7 +476,20 @@ async def _instalar_plantilla(
             label=f"preset {manifest.id}",
             notes=f"Plantilla '{plantilla.key}' del preset {manifest.id} v{manifest.version} (HU-AOS-46).",
         )
+        await _borrador_como_version(aid, version.content)
         return version.version
+
+    async def _borrador_como_version(aid: uuid.UUID, contenido: Any) -> None:
+        """`publicar(contenido=...)` no toca el borrador: sin esto queda el inicial de `crear_agente`
+        (sin tools ni procedimientos) encima de la v1, y el editor y Personalizar leen ese vacío. Solo
+        se reemplaza un borrador que nadie guardó (`lock_version` 0): lo del dueño no se pisa."""
+        borrador = await versiones.obtener_borrador(tenant_id, aid)
+        if borrador.lock_version != 0 or borrador.content == contenido:
+            return
+        try:
+            await versiones.guardar_borrador(tenant_id, aid, contenido, 0, catalogo=catalogo)  # type: ignore[arg-type]
+        except versiones.Conflicto:
+            pass  # lo guardó alguien en paralelo: manda lo suyo
 
     existente = await _agente_por_key(tenant_id, plantilla.key)
     nuevo = False  # el preset lo crea o lo reactiva en esta corrida
@@ -495,6 +512,9 @@ async def _instalar_plantilla(
                 await _publicar_v1(agent_id, contenido)
             ultima = (1, contenido)
             nuevo = True
+        elif aplicar and estado == "active":
+            # Agentes que el preset publicó antes de este arreglo: el borrador intacto pasa a ser la versión.
+            await _borrador_como_version(agent_id, ultima[1])
         if estado != "active":
             if plantilla.key not in registro.archivados:
                 return ResultadoAgente(plantilla.key, "archivado")
@@ -527,9 +547,18 @@ async def _instalar_plantilla(
     if aplicar and agent_id is not None:
         # ADR-0190 §2: las habilidades de la plantilla (y las opcionales que el negocio ya tiene, p. ej. Pagos en el
         # preset de comercio) quedan instaladas en ESTE agente. Idempotente: lo que ya estaba no se toca.
+        from core.agents.habilitacion import asegurar_habilidades
         from core.agents.instalaciones_agente import instalar_en_agente
 
         propias = set(plantilla.habilidades) | (set(plantilla.opcionales) & habilitados)
+        # Como al crear desde una plantilla en el editor: el código queda activo antes de
+        # instalarlas; las del preset pasan a ser del negocio al quedar en este agente (HU-AOS-91).
+        # Solo las que el agente todavía no tiene: esas exigen su `min_plan` (HU-BILL-19); las que ya tiene se
+        # conservan aunque el plan haya bajado.
+        from core.agents.instalaciones_agente import instaladas_en_agente
+
+        ya_en_el_agente = set(await instaladas_en_agente(tenant_id, agent_id, solo_activas=False))
+        await asegurar_habilidades(tenant_id, sorted(propias - ya_en_el_agente), actor=None)
         for pack in sorted(propias):
             await instalar_en_agente(tenant_id, agent_id, pack, requiere_config=pack == "pack_payments")
     previas = await _instancias_previas(tenant_id, agent_id) if agent_id is not None else {}
@@ -712,21 +741,22 @@ async def _aplicar(
     modules: Iterable[Any] | None,
     aplicar: bool,
 ) -> ReportePresetV2:
+    from core.agents import defaults_negocio
     from core.agents.base import contenido_base
     from core.agents.claves import KEY_COORDINADOR
+    from core.agents.instalaciones_agente import packs_del_negocio
     from core.agents.instancias import agentes_base
-    from core.agents.spec import enabled_business_packs, leer_spec_activo
     from core.kernel.procedures import catalogo_de_acciones
     from core.plugin_manager import plugin_manager
 
-    leido = await leer_spec_activo(tenant_id)
-    if leido is None:
-        reporte.omitido = "sin_spec"
-        return reporte
-    habilitados = enabled_business_packs(leido[1])
-    # Sin General (ADR-0192 §4): la base de cada especialista sale de la configuración del negocio.
-    base_del_negocio = contenido_base(leido[1], playbooks_de_packs=_playbooks_de_packs())
-    del leido  # el v2 puede llevar literales de las declarativas
+    modulos = list(modules) if modules is not None else plugin_manager.list_modules()
+    # Una habilidad es del negocio si algún agente activo la tiene instalada (ADR-0206, HU-AOS-91): las del preset
+    # todavía no lo están (las instala `_instalar_plantilla` en el agente que crea), así que cuentan las que el
+    # despliegue trae.
+    traidas = {m.id for m in modulos}
+    habilitados = await packs_del_negocio(tenant_id, con_core=False) | {p for p in manifest.packs if p in traidas}
+    # Sin General (ADR-0192 §4): la base de cada especialista sale de los valores por defecto del negocio (ADR-0206 §6).
+    base_del_negocio = contenido_base(await defaults_negocio.leer(tenant_id), playbooks_de_packs=_playbooks_de_packs())
     async with get_session() as session:
         base = await agentes_base(session, tenant_id)
     coordinador_id = base.get(KEY_COORDINADOR)
@@ -738,7 +768,6 @@ async def _aplicar(
         reporte.omitido = "sin_conexion"
         return reporte
 
-    modulos = list(modules) if modules is not None else plugin_manager.list_modules()
     catalogo = catalogo_de_acciones(modulos)
     publicados = _publicados(habilitados)
     playbooks_de_packs = _playbooks_de_packs()

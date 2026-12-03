@@ -139,6 +139,10 @@ def cubeta(canary_id: uuid.UUID, conversation_id: uuid.UUID) -> int:
     return int(digest[:8], 16) % 100
 
 
+def _tiene_especialistas(release: Any) -> bool:
+    return any(a.role == "specialist" for a in release.componentes)
+
+
 def decidir_destino(
     actual: uuid.UUID | None,
     activa: uuid.UUID,
@@ -351,7 +355,9 @@ async def asignar(
     nuevo = episodio is not None and episodio.nuevo
     retirada = False
     if actual is not None and actual not in (activa, canary) and not nuevo:
-        retirada = await _retirada(session, tenant_id, actual)
+        # ADR-0205 §4: una release sin especialistas (atendía el Coordinador) que dejó de ser la activa se trata
+        # como retirada: al publicar el primer especialista, la conversación pasa a él en el turno siguiente.
+        retirada = not _tiene_especialistas(del_episodio) or await _retirada(session, tenant_id, actual)
     destino, motivo = decidir_destino(
         actual, activa, canary, episodio_nuevo=nuevo, retirada=retirada,
         canary_percent=canary_percent, conversation_id=conversation_id,
@@ -644,12 +650,13 @@ async def fijar_release_del_turno(conversation: Any, texto: str = "", *, enrutar
         return None
     from core.db.session import get_session
     from core.kernel.banderas import banderas_del_negocio
-    from core.kernel.decisions import anotar_release, anotar_ruta
+    from core.kernel.decisions import anotar_release, anotar_ruta, omitir_decision
 
     borrador = _borrador_en_prueba(conversation)
     if borrador is not None and connection_id is not None:
         # HU-AOS-72 (adenda de ADR-0191): la prueba del panel de un borrador corre con una release
         # efímera, sin asignar release, sin router y sin anotarla en `core_decisions`.
+        omitir_decision()
         return await _fijar_borrador(tenant_id, borrador, connection_id)
     async with get_session() as session:
         banderas = await banderas_del_negocio(session, tenant_id)
@@ -684,7 +691,14 @@ async def fijar_release_del_turno(conversation: Any, texto: str = "", *, enrutar
         # sin release y niega toda herramienta (fail-closed).
         release_vigente.marcar_v3_sin_release(tenant_id)
         return asignacion
-    release_vigente.fijar(release.artefactos(asignacion.lane, foco=asignacion.foco))
+    foco = asignacion.foco
+    if foco is not None and foco.role == "core":
+        # ADR-0205 §5 (HU-AOS-89): sin especialistas atiende el Coordinador con su vista de recepción; el router,
+        # `active_agent_instance_id` y las decisiones siguen con la instancia real (mismos ids).
+        from core.agents.recepcion import vista_de_recepcion
+
+        foco = vista_de_recepcion(foco, recepcion=release.recepcion)
+    release_vigente.fijar(release.artefactos(asignacion.lane, foco=foco))
     release_vigente.fijar_pausados(tenant_id, asignacion.pausados)
     anotar_release(
         asignacion.release_id,

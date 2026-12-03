@@ -98,7 +98,7 @@ def correos(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
 
 # ------------------------------------------------------------------ helpers
 async def _vendedor() -> uuid.UUID:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
 
     slug = uniq("vendedor")
     tid, _ = await onboard_tenant(
@@ -111,7 +111,7 @@ async def _pedido_de_plan(
     tid: uuid.UUID,
     *,
     plan: str | None = "premium",
-    precio: int = 600_000,
+    precio: int = 299_000,
     datos_alta: dict[str, Any] | None = None,
     customer_id: uuid.UUID | None = None,
     pagado: bool = True,
@@ -169,6 +169,25 @@ async def _eventos(tid: uuid.UUID, referencia: str) -> list[Any]:
                 )
             ).scalars().all()
     return [e for e in filas if e.payload.get("referencia") == referencia]
+
+
+async def _negocio_completado(tid: uuid.UUID) -> list[Any]:
+    """Eventos `provisioning.negocio_completado` del negocio nuevo (HU-REF-05, ADR-0214)."""
+    from core.db.models import DomainEvent
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tid):
+        async with get_session() as s:
+            return list(
+                (
+                    await s.execute(
+                        select(DomainEvent).where(
+                            DomainEvent.tenant_id == tid, DomainEvent.topic == "provisioning.negocio_completado"
+                        )
+                    )
+                ).scalars()
+            )
 
 
 async def _entregar(tid: uuid.UUID, referencia: str) -> Any:
@@ -285,7 +304,7 @@ async def _master() -> str:
 async def test_alta_automatica_premium_con_preset_e_invitacion(vendedores, correos) -> None:
     """Gherkin «Alta automática»: por el despachador real del outbox, en menos de 2 minutos."""
     from core.admin.invitations_service import SIN_CONTRASENA
-    from core.agents.spec import enabled_packs, load_active_spec
+    from core.agents.instalaciones_agente import packs_del_negocio
     from core.events.core_handlers import ensure_core_handlers
     from core.shared.tenant import tenant_scope
     from core.tasks.domain_events_dispatch import dispatch_due_events
@@ -321,13 +340,13 @@ async def test_alta_automatica_premium_con_preset_e_invitacion(vendedores, corre
     assert timedelta(days=27) < sub.period_end - datetime.now(UTC) <= timedelta(days=31)
     assert sub.provider_reference == f"plat-{negocio.slug}-{sub.period_start:%Y%m}"
     [pago] = await _pagos(negocio.id)
-    assert (pago.status, pago.plan_id, int(pago.amount_cop)) == ("aprobado", "premium", 600_000)
+    assert (pago.status, pago.plan_id, int(pago.amount_cop)) == ("aprobado", "premium", 299_000)
     assert pago.provider_reference == sub.provider_reference == pago.periodo
 
     assert negocio.settings["preset"]["id"] == "restaurante"
+    # El preset solo siembra configuración (HU-AOS-91): comercio llega con el agente que cree el dueño.
     async with tenant_scope(negocio.id):
-        spec = await load_active_spec(negocio.id)
-    assert "pack_commerce" in enabled_packs(spec)
+        assert "pack_commerce" not in await packs_del_negocio(negocio.id)
 
     owner = await _admin(email)
     assert owner is not None and owner.password_hash == SIN_CONTRASENA
@@ -338,6 +357,13 @@ async def test_alta_automatica_premium_con_preset_e_invitacion(vendedores, corre
     assert f"/invitacion#{invitacion.id}." in correo["body"]
     assert registro.detalle["invitacion"]["correo"] == "enviado"
     assert registro.invitation_id == invitacion.id
+    # HU-REF-05: el alta avisa por el outbox, en el tenant del negocio nuevo y sin datos personales.
+    [completado] = await _negocio_completado(negocio.id)
+    assert completado.dedupe_key == f"negocio_completado:{negocio.id}"
+    assert completado.payload["origen"] == "automatica" and completado.payload["plan_id"] == "premium"
+    assert completado.payload["provisioning_request_id"] == str(registro.id)
+    assert completado.payload["vendedor_slug"] == (await _tenant(vendedor)).slug
+    assert not any("email" in k or "correo" in k for k in completado.payload)
 
 
 async def test_solo_vendedores_el_evento_de_otro_negocio_no_crea_nada(vendedores, correos) -> None:
@@ -407,6 +433,7 @@ async def test_idempotencia_el_mismo_evento_dos_veces_crea_un_solo_negocio(vende
                 )
             ).scalar_one()
     assert (negocios, filas) == (1, 1)
+    assert len(await _negocio_completado(registro.negocio_tenant_id)) == 1
     assert len(await _invitaciones(registro.negocio_tenant_id)) == 1
     assert len([c for c in correos if c["to"] == email]) == 1
     assert len(await _auditoria(vendedor, "negocio_aprovisionado")) == 1
@@ -438,7 +465,7 @@ async def test_auditoria_con_actor_provisioning_referencia_plan_y_preset(vendedo
 
 
 async def test_free_crea_el_negocio_en_prueba_de_30_dias(vendedores, correos) -> None:
-    """Gherkin «Free» (D-16). Ningún preset cabe en Free: queda pendiente, no rompe el alta."""
+    """Gherkin «Free» (D-16). Todos los presets caben en Free (decisión 2026-11-24): el preset se aplica en el alta."""
     vendedor = await _vendedor()
     vendedores(vendedor)
     antes = datetime.now(UTC)
@@ -450,8 +477,7 @@ async def test_free_crea_el_negocio_en_prueba_de_30_dias(vendedores, correos) ->
     sub = await _suscripcion_de(registro.negocio_tenant_id)
     assert (sub.plan_id, sub.status) == ("free", "trialing")
     assert timedelta(days=29, hours=23) < sub.trial_ends_at - antes < timedelta(days=30, minutes=5)
-    assert registro.detalle["preset"]["estado"] == "pendiente"
-    assert "plan" in registro.detalle["preset"]["detalle"]
+    assert registro.detalle["preset"]["estado"] == "aplicado"
     assert len(await _invitaciones(registro.negocio_tenant_id)) == 1
 
 
@@ -472,7 +498,8 @@ async def test_el_registro_del_alta_solo_lo_ve_el_vendedor(vendedores, correos) 
 
 async def test_nunca_agrega_un_owner_a_un_negocio_ajeno(vendedores, correos) -> None:
     """Si el slug del alta ya es de otro negocio, revisión: sin invitación ni cambio de plan."""
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
+
     from core.provisioning.consumer import id_del_negocio, slug_del_negocio
 
     vendedor = await _vendedor()
@@ -568,7 +595,7 @@ async def test_cambio_de_plan_no_crea_otro_negocio(vendedores, correos) -> None:
     async with tenant_scope(vendedor):
         async with get_session() as s:
             sub_id = (await s.execute(select(Subscription.id).where(Subscription.numero_publico == free))).scalar_one()
-    premium = await plan_del_catalogo(vendedor, plan="premium", precio=600_000)
+    premium = await plan_del_catalogo(vendedor, plan="premium", precio=299_000)
     await inscribir_y_pagar(vendedor, cliente, sub_id, premium)  # el cambio sale con la misma referencia de la suscripción
     [alta, evento] = sorted(await _eventos(vendedor, free), key=lambda e: e.payload["cambio_de_plan"])
     assert evento.payload["cambio_de_plan"] is True and evento.payload["subscription_id"] == str(sub_id)

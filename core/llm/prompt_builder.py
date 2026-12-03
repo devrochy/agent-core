@@ -1,12 +1,13 @@
 """SystemPromptBuilder: ENSAMBLADOR de bloques del system prompt (Sprint 2, ADR-0014).
 
 Este módulo NO contiene texto de instrucciones al modelo: todo el contenido vive en
-playbooks (`.md`, allowlist de `AgentSpec.playbooks`) y en datos del tenant. Aquí solo
+playbooks (`.md`, allowlist de los playbooks del agente) y en datos del tenant. Aquí solo
 se ensambla:
 
-  1. Los playbooks del tenant en el orden del índice `AgentSpec.playbooks`,
+  1. Los playbooks del tenant en el orden del índice de playbooks del agente,
      con sustitución de placeholders ({assistant_name}, {business_description},
      {language}).
+     Si el agente tiene Captar leads, sigue el playbook del kernel `captar-leads` (HU-AOS-70).
   2. Bloques dinámicos del turno (voz de marca, skills activas, perfil y memorias)
      que cambian por turno — van al final para no invalidar el cache de los bloques
      estables (docs/PROMPT-CACHING-GUIDE.md). La fecha y hora actual del negocio es
@@ -19,9 +20,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from agentcore_contracts import AgentSpec
+if TYPE_CHECKING:
+    from core.agents.turno import AgenteDelTurno
 
 from core.shared.logger import get_logger
 
@@ -31,6 +34,20 @@ DEFAULT_TIMEZONE = "America/Bogota"
 # Encabezado del dato de fecha y hora (ADR-0091). Lo usa también la normalización de las
 # grabaciones de evals (`core/llm/cassette.py`) para ignorar la parte que cambia cada minuto.
 CURRENT_DATETIME_HEADER = "## Fecha y hora actual"
+
+# Playbook del kernel con las reglas de Captar leads (`core/playbooks/kernel/captar-leads.md`).
+PLAYBOOK_CAPTAR_LEADS = "captar-leads"
+# Vista de recepción del Coordinador (`core/agents/recepcion.py`): mismos valores, sin importar ese módulo aquí.
+PLAYBOOK_RECEPCION = "recepcion-coordinador"
+VERSION_RECEPCION = "coordinador@recepcion"
+
+
+def tiene_captar_leads(spec: AgenteDelTurno) -> bool:
+    """True si el agente tiene encendida alguna acción de Captar leads (binding `enabled`)."""
+    from core.leads.tools import es_de_captar_leads
+
+    return any(t.enabled and es_de_captar_leads(t.tool) for t in spec.tools)
+
 
 _NEXT_DAYS = {"es": "Próximos días", "en": "Next days", "pt": "Próximos dias"}
 _TOMORROW = {"es": "mañana", "en": "tomorrow", "pt": "amanhã"}
@@ -61,7 +78,7 @@ class PromptContext:
     max_length: int = 500
     brand_voice: str = ""
     flow_summary: str = ""            # flujo de atención del tenant (ADR-0054)
-    active_skills_summary: str = ""   # descripción de las skills activas del turno
+    active_skills_summary: str = ""   # nombres de las tools que se ofrecen en este turno
     recalled_memories: list[str] = field(default_factory=list)  # Capa 3 (RAG)
     entity_profile: str = ""          # Capa 2 (perfil del cliente)
     relacion: str = ""                # ficha de la relación con cada módulo (HU-CRM-14); "" sin datos
@@ -136,7 +153,7 @@ def _next_days_line(today: date, lang: str) -> str:
 
 
 async def _render_playbook(
-    spec: AgentSpec,
+    spec: AgenteDelTurno,
     ref_name: str,
     vars_: dict[str, str],
     tenant_slug: str | None,
@@ -157,10 +174,12 @@ async def _render_playbook(
 
 
 def bloque_dinamico(ctx: PromptContext) -> str:
-    """El último bloque del prompt: el contexto dinámico del turno (capacidades, perfil, memorias,
+    """El último bloque del prompt: el contexto dinámico del turno (tools del turno, perfil, memorias,
     referencias, tarjeta de estado y la fecha y hora al final). Puro. Lo usa `build_system_blocks`
     y, con el motor activo, el loop para refrescar solo este bloque cuando la etapa cambia a mitad
     del turno (adenda 2026-10-13 de ADR-0113): el prefijo cacheado no se toca."""
+    # Solo los nombres de las tools del turno: la descripción ya viaja en el esquema de funciones.
+    # Sin la lista, el modelo llamaba tools que los bloques fijos nombran pero esta etapa no ofrece.
     dynamic_parts: list[str] = []
     if ctx.active_skills_summary:
         dynamic_parts.append(f"## Capacidades activas en este turno\n{ctx.active_skills_summary}")
@@ -202,7 +221,7 @@ def bloque_dinamico(ctx: PromptContext) -> str:
     return "\n\n".join(dynamic_parts)
 
 
-async def build_system_blocks(spec: AgentSpec, ctx: PromptContext) -> list[str]:
+async def build_system_blocks(spec: AgenteDelTurno, ctx: PromptContext) -> list[str]:
     """Ensambla los bloques del system prompt desde el spec + playbooks + turno."""
     # Override por tenant (ADR-0026): se resuelve UNA VEZ acá, no dentro de
     # cada llamada a load_playbook -- este loop puede pedir 4-6 playbooks por
@@ -233,7 +252,7 @@ async def build_system_blocks(spec: AgentSpec, ctx: PromptContext) -> list[str]:
 
 
 async def bloques_fijos(
-    spec: AgentSpec,
+    spec: AgenteDelTurno,
     ctx: PromptContext,
     *,
     tenant_slug: str | None,
@@ -250,6 +269,19 @@ async def bloques_fijos(
         rendered = await _render_playbook(spec, ref.name, ctx.template_vars, tenant_slug, overrides, estricto)
         if rendered:
             blocks.append(rendered)
+
+    # 1b. Captar leads (HU-AOS-70, ADR-0193 §2): no es un pack con playbook propio, es un grupo de acciones del
+    # core; sus reglas (confirmar, preguntar antes de reemplazar, no deducir) van a todo agente que tenga alguna.
+    # La vista de recepción del Coordinador (ADR-0205 §5) lleva su propio playbook del kernel, que ya dice cómo
+    # registrar al cliente con `crear_lead` (no tiene `actualizar_lead`, que pide el de Captar leads).
+    if str(spec.version).startswith(VERSION_RECEPCION):
+        from core.agents.playbooks import load_core_playbook
+
+        blocks.append(load_core_playbook(PLAYBOOK_RECEPCION).strip())
+    elif tiene_captar_leads(spec):
+        from core.agents.playbooks import load_core_playbook
+
+        blocks.append(load_core_playbook(PLAYBOOK_CAPTAR_LEADS).strip())
 
     # 2. Voz de marca (dato del tenant, estable por negocio)
     if ctx.brand_voice:

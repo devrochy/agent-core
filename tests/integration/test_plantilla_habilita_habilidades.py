@@ -3,7 +3,9 @@
 Un negocio nuevo en Free no tiene ningún pack (`spec.packs == []`). Antes las 4 plantillas salían
 `available=false` y `from-script` daba 409 `template_unavailable`: el dueño no podía elegir el tipo de
 negocio. Ahora la plantilla trae `will_enable`, crear el agente habilita las habilidades que pide (en una
-sola versión de spec), sin validar `min_plan`, y quien no tiene `plugins:write` recibe 403 sin efectos.
+sola versión de spec), y quien no tiene `plugins:write` recibe 403 sin efectos. Desde HU-BILL-19 (ADR-0208 §10) crear
+el agente exige el `min_plan` de sus habilidades: con el candado de un pack de pago simulado, Free no lo crea (409
+`plan_plugin_not_included`, sin escribir nada). Hoy todos los packs son Free.
 Sin LLM ni red.
 """
 
@@ -59,12 +61,12 @@ def _ruteo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 
-async def _negocio_sin_packs() -> uuid.UUID:
-    """El negocio del self-service en Free: sin packs, sin preset."""
-    from core.alta_negocio import onboard_tenant
+async def _negocio_sin_packs(plan: str | None = None) -> uuid.UUID:
+    """El negocio del self-service (Free si no se pide otro plan): sin packs, sin preset."""
+    from _habilidades import onboard_tenant
 
     slug = f"habil-{uuid.uuid4().hex[:8]}"
-    tid, _ = await onboard_tenant(name=f"HABIL {slug}", slug=slug, packs=[], sembrar_ejemplos=False)
+    tid, _ = await onboard_tenant(name=f"HABIL {slug}", slug=slug, packs=[], sembrar_ejemplos=False, plan=plan)
     return tid
 
 
@@ -92,28 +94,36 @@ async def _packs(tid: uuid.UUID) -> set[str]:
         return await habilitados_del_negocio(tid)
 
 
-async def _version_del_spec(tid: uuid.UUID) -> str:
-    filas = await _sql(tid, "select version from agent_specs where tenant_id = :t and is_active", t=tid)
-    return filas[0][0]
+async def _huella(tid: uuid.UUID) -> tuple[int, int, int]:
+    """Agentes, versiones e instalaciones del negocio: lo que escribe crear un agente desde una plantilla (antes, una
+    versión del AgentSpec v2, retirado en HU-AOS-91)."""
+    filas = await _sql(
+        tid,
+        "select (select count(*) from agents where tenant_id = :t and deleted_at is null), "
+        "(select count(*) from agent_versions where tenant_id = :t), "
+        "(select count(*) from pack_installations where tenant_id = :t and deleted_at is null)",
+        t=tid,
+    )
+    return tuple(filas[0])  # type: ignore[return-value]
 
 
-async def test_free_sin_packs_ve_los_cuatro_tipos_y_crear_habilita_la_habilidad(app_client) -> None:
-    tid = await _negocio_sin_packs()
+async def test_sin_packs_ve_los_cuatro_tipos_y_crear_habilita_la_habilidad(app_client) -> None:
+    tid = await _negocio_sin_packs("basic")
     h = await _usuario(app_client, tid, secciones={"settings": "write", "plugins": "write"}, dueno=True)
     assert await _packs(tid) == set()
-    version_antes = await _version_del_spec(tid)
+    huella_antes = await _huella(tid)
 
-    r = await app_client.get("/api/v1/admin/agent-templates", headers=h)
+    r = await app_client.get("/api/v1/admin/agent-types", headers=h)
     assert r.status_code == 200, r.text
-    plantillas = {p["key"]: p for p in r.json()["items"]}
+    plantillas = {p["key"]: p for p in r.json()["types"]}
     assert set(plantillas) == set(TODAS)
     for key, pack in TODAS.items():
         assert plantillas[key]["available"], key
         assert plantillas[key]["missing_skills"] == []
         assert plantillas[key]["will_enable"] == [pack]
         assert plantillas[key]["superpowers"], key
-    # Mirar las plantillas es solo lectura: no habilita nada ni crea versión de spec.
-    assert await _packs(tid) == set() and await _version_del_spec(tid) == version_antes
+    # Mirar las plantillas es solo lectura: no habilita nada ni crea agentes.
+    assert await _packs(tid) == set() and await _huella(tid) == huella_antes
 
     r = await app_client.post("/api/v1/admin/agents/from-script", headers=h, json={"template_key": "ventas", "answers": {}})
     assert r.status_code == 201, r.text
@@ -124,32 +134,32 @@ async def test_free_sin_packs_ve_los_cuatro_tipos_y_crear_habilita_la_habilidad(
     )
     assert len(auditoria) == 1
 
-    # Reintentar no duplica nada: key_taken, y el spec no cambia de versión.
-    version = await _version_del_spec(tid)
+    # Reintentar no duplica nada: key_taken, sin agentes, versiones ni instalaciones nuevas.
+    huella = await _huella(tid)
     r = await app_client.post("/api/v1/admin/agents/from-script", headers=h, json={"template_key": "ventas", "answers": {}})
     assert (r.status_code, r.json()["error"]["code"]) == (409, "key_taken")
-    assert await _version_del_spec(tid) == version
+    assert await _huella(tid) == huella
 
     # Ya habilitada, otra plantilla que pide lo mismo no vuelve a habilitar.
-    plantillas = {p["key"]: p for p in (await app_client.get("/api/v1/admin/agent-templates", headers=h)).json()["items"]}
+    plantillas = {p["key"]: p for p in (await app_client.get("/api/v1/admin/agent-types", headers=h)).json()["types"]}
     assert plantillas["ventas"]["will_enable"] == []
 
 
 async def test_sin_plugins_write_no_habilita_ni_crea(app_client) -> None:
     tid = await _negocio_sin_packs()
     h = await _usuario(app_client, tid, secciones={"settings": "write"})
-    version = await _version_del_spec(tid)
+    huella = await _huella(tid)
 
     r = await app_client.post("/api/v1/admin/agents/from-script", headers=h, json={"template_key": "agenda", "answers": {}})
     assert (r.status_code, r.json()["error"]["code"]) == (403, "skills_forbidden")
     # Las habilidades van en `details`, no en `fields` (el panel pintaría `fields` como error de un paso).
     assert r.json()["error"]["details"] == {"skills": ["pack_calendar"]} and not r.json()["error"].get("fields")
-    assert await _packs(tid) == set() and await _version_del_spec(tid) == version
+    assert await _packs(tid) == set() and await _huella(tid) == huella
     assert not await _sql(tid, "select 1 from agents where tenant_id = :t and key = 'agenda'", t=tid)
 
 
 async def test_habilitar_en_un_negocio_no_toca_a_otro(app_client) -> None:
-    a, b = await _negocio_sin_packs(), await _negocio_sin_packs()
+    a, b = await _negocio_sin_packs("premium"), await _negocio_sin_packs()
     h = await _usuario(app_client, a, secciones={"settings": "write", "plugins": "write"}, dueno=True)
     r = await app_client.post("/api/v1/admin/agents/from-script", headers=h, json={"template_key": "cobranza", "answers": {}})
     assert r.status_code == 201, r.text
@@ -158,7 +168,7 @@ async def test_habilitar_en_un_negocio_no_toca_a_otro(app_client) -> None:
 
 
 async def test_dos_plantillas_a_la_vez_dejan_las_dos_habilidades(app_client) -> None:
-    tid = await _negocio_sin_packs()
+    tid = await _negocio_sin_packs("basic")
     h = await _usuario(app_client, tid, secciones={"settings": "write", "plugins": "write"}, dueno=True)
     cuerpo = {"answers": {}}
     r1, r2 = await asyncio.gather(
@@ -180,28 +190,42 @@ async def test_dos_plantillas_a_la_vez_dejan_las_dos_habilidades(app_client) -> 
     assert creadas, "al menos una de las dos tiene que haber entrado"
 
 
-async def test_guardar_el_spec_sobre_una_base_vieja_no_pisa_la_edicion_que_confirmo_antes(app_client) -> None:
-    """La causa de la carrera, sin azar: dos lectores parten del mismo spec y los dos confirman EN SERIE.
-    Sin `base_id` la segunda versión borraba la habilidad de la primera (los índices parciales solo atajan
-    a dos que confirman a la vez). Con `base_id` la segunda devuelve None y no escribe."""
-    from core.agents.spec import leer_spec_activo, save_spec_version
-    from core.shared.tenant import tenant_scope
-
-    tid = await _negocio_sin_packs()
-    async with tenant_scope(tid):
-        base_id, base = await leer_spec_activo(tid)  # type: ignore[misc]
-        primera = await save_spec_version(base.model_copy(update={"packs": ["pack_commerce"]}), tid, base_id=base_id)
-        assert primera is not None
-        segunda = await save_spec_version(base.model_copy(update={"packs": ["pack_calendar"]}), tid, base_id=base_id)
-        assert segunda is None
-    assert await _packs(tid) == {"pack_commerce"}
-
-
 async def test_el_dueno_del_negocio_puede_habilitar_sin_permisos_explicitos(app_client) -> None:
     """El owner no tiene filas en `admin_permissions`: su acceso a `plugins` sale del rol. Si no fuera
     `write`, el dueño recibiría 403 en su propio onboarding."""
-    tid = await _negocio_sin_packs()
+    tid = await _negocio_sin_packs("basic")
     h = await _usuario(app_client, tid, secciones={}, dueno=True)
     r = await app_client.post("/api/v1/admin/agents/from-script", headers=h, json={"template_key": "suscripciones", "answers": {}})
     assert r.status_code == 201, r.text
     assert r.json()["enabled_skills"] == ["pack_subscriptions"]
+
+
+
+def _con_candado(monkeypatch, **min_planes: str) -> None:
+    """Pone `min_plan` a packs concretos: hoy todos son Free (el candado es de superpoderes), pero el
+    mecanismo (HU-BILL-19, ADR-0208 §10) sigue vivo y se prueba con un pack «de pago» simulado."""
+    from core.billing import habilidades_del_plan as hdp
+
+    real = hdp._min_planes
+    monkeypatch.setattr(hdp, "_min_planes", lambda packs: {**real(packs), **{p: m for p, m in min_planes.items() if p in set(packs)}})
+
+
+async def test_free_no_crea_un_agente_cuya_habilidad_pide_otro_plan(app_client, monkeypatch) -> None:
+    """HU-BILL-19: con un pack que pide Basic (aquí `pack_commerce` simulado; hoy todos son Free), Free es 409 `plan_plugin_not_included` y no se
+    escribe nada; Agenda (`pack_calendar`, Free) sí entra."""
+    _con_candado(monkeypatch, pack_commerce="basic")
+    tid = await _negocio_sin_packs()
+    h = await _usuario(app_client, tid, secciones={"settings": "write", "plugins": "write"}, dueno=True)
+    huella = await _huella(tid)
+
+    r = await app_client.post("/api/v1/admin/agents/from-script", headers=h, json={"template_key": "ventas", "answers": {}})
+    assert r.status_code == 409, r.text
+    error = r.json()["error"]
+    assert error["code"] == "plan_plugin_not_included"
+    assert error["details"] == {"skills": ["pack_commerce"], "min_plan": "basic", "plan": "free"}
+    assert not error.get("fields")
+    assert await _packs(tid) == set() and await _huella(tid) == huella
+
+    r = await app_client.post("/api/v1/admin/agents/from-script", headers=h, json={"template_key": "agenda", "answers": {}})
+    assert r.status_code == 201, r.text
+    assert await _packs(tid) == {"pack_calendar"}

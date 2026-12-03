@@ -53,7 +53,7 @@ async def test_el_alta_crea_solo_el_coordinador_con_su_version() -> None:
     from core.alta_negocio import onboard_tenant
 
     slug = uniq("hu68")
-    tid, pasos = await onboard_tenant(name=f"HU68 {slug}", slug=slug, packs=["pack_commerce"], sembrar_ejemplos=False)
+    tid, pasos = await onboard_tenant(name=f"HU68 {slug}", slug=slug, sembrar_ejemplos=False)
 
     assert await _agentes(tid) == {"coordinador": "core"}
     versiones = await _sql(tid, "select a.key, v.contract from agent_versions v join agents a on a.id = v.agent_id")
@@ -68,7 +68,7 @@ async def test_sin_agentes_base_el_alta_no_crea_agentes_ni_runtime() -> None:
 
     slug = uniq("hu53-sin")
     tid, pasos = await onboard_tenant(
-        name=f"HU53 {slug}", slug=slug, packs=["pack_commerce"], sembrar_ejemplos=False, agentes_base=False
+        name=f"HU53 {slug}", slug=slug, sembrar_ejemplos=False, agentes_base=False
     )
 
     assert await _agentes(tid) == {}
@@ -79,8 +79,8 @@ async def test_repetir_el_alta_no_duplica_el_coordinador() -> None:
     from core.alta_negocio import onboard_tenant
 
     slug = uniq("hu68")
-    tid, _ = await onboard_tenant(name=f"HU68 {slug}", slug=slug, packs=["pack_commerce"], sembrar_ejemplos=False)
-    await onboard_tenant(name=f"HU68 {slug}", slug=slug, packs=["pack_commerce"], sembrar_ejemplos=False, tenant_id=tid)
+    tid, _ = await onboard_tenant(name=f"HU68 {slug}", slug=slug, sembrar_ejemplos=False)
+    await onboard_tenant(name=f"HU68 {slug}", slug=slug, sembrar_ejemplos=False, tenant_id=tid)
 
     assert await _agentes(tid) == {"coordinador": "core"}
     assert await _sql(tid, "select count(*) from agent_versions") == [(1,)]
@@ -91,15 +91,15 @@ async def test_el_alta_no_tiene_paso_de_runtime() -> None:
     from core.alta_negocio import onboard_tenant
 
     slug = uniq("hu68")
-    tid, pasos = await onboard_tenant(name=f"HU68 {slug}", slug=slug, packs=["pack_commerce"], sembrar_ejemplos=False)
+    tid, pasos = await onboard_tenant(name=f"HU68 {slug}", slug=slug, sembrar_ejemplos=False)
 
     assert tid is not None
     assert not any(p.startswith("runtime v3") for p in pasos)
 
 
-async def test_la_primera_conexion_trae_el_especialista_del_preset_y_su_release() -> None:
-    """D-35: sin conexión no hay especialista; con la primera, el handler del outbox aplica los agentes
-    del preset (el primero queda por defecto) y construye la release 1."""
+async def test_la_primera_conexion_nace_con_el_coordinador_y_su_release() -> None:
+    """ADR-0205 §1–§2: ni el alta con preset ni la primera conexión crean especialistas; el handler del outbox
+    construye la release 1 solo con el Coordinador, que atiende hasta que el dueño cree su agente."""
     from core.alta_negocio import onboard_tenant
     from core.db.session import get_session
     from core.events.core_handlers import on_connection_release_1
@@ -126,9 +126,7 @@ async def test_la_primera_conexion_trae_el_especialista_del_preset_y_su_release(
         "where i.connection_id = :c and i.deleted_at is null order by i.role, a.key",
         c=conexion,
     )
-    assert instancias[0] == ("coordinador", "core", False)
-    especialistas = [fila for fila in instancias if fila[1] == "specialist"]
-    assert especialistas and "general" not in {k for k, _r, _d in especialistas}
-    assert sum(1 for _k, _r, d in especialistas if d) == 1
+    assert instancias == [("coordinador", "core", False)]
+    assert await _agentes(tid) == {"coordinador": "core"}
     activa = await _sql(tid, "select active_release_id is not null from channel_connections where id = :c", c=conexion)
     assert activa == [(True,)]

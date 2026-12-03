@@ -67,7 +67,7 @@ async def _packs_registrados() -> None:
 
 async def _negocio() -> tuple[uuid.UUID, str, uuid.UUID]:
     """Negocio dado de alta (AgentSpec v2) con una conexión conversacional. (tid, slug, conexión)."""
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
 
     slug = uniq("aos14")
     tid, _ = await onboard_tenant(name=f"AOS-14 {slug}", slug=slug, persona={"tone": "cercano"})
@@ -190,12 +190,6 @@ async def test_release_uno_desde_el_v2_activo_idempotente_y_sin_cambio_legacy() 
         "Override del negocio para el tono.", encoding="utf-8"
     )
     (playbooks / "no_permitido.md").write_text("Fuera de la allowlist.", encoding="utf-8")
-    legacy = await _sql(
-        tid,
-        "select id, is_active, spec::text from agent_specs where tenant_id = :t order by id",
-        t=tid,
-    )
-
     reporte = await _release_uno(tid)
     assert reporte.conexiones["construida"] == 1
     rid = await _activa(tid, cid)
@@ -235,14 +229,9 @@ async def test_release_uno_desde_el_v2_activo_idempotente_y_sin_cambio_legacy() 
     ]
     assert tipos == ["built", "promoted"]
 
-    # Idempotente: una re-corrida no construye otra; el loop legacy lee lo mismo.
+    # Idempotente: una re-corrida no construye otra.
     reporte = await _release_uno(tid)
     assert reporte.conexiones["construida"] == 0 and reporte.conexiones["ya_estaba"] == 1
-    assert legacy == await _sql(
-        tid,
-        "select id, is_active, spec::text from agent_specs where tenant_id = :t order by id",
-        t=tid,
-    )
 
 
 async def test_build_congela_no_se_activa_y_es_idempotente_por_hash() -> None:
@@ -463,7 +452,8 @@ async def test_al_cambiar_de_release_las_tareas_se_revalidan_cancelan_o_escalan(
 
 # ---------------------------------------------------------------- equivalencia del prompt
 async def test_con_la_release_1_el_prompt_es_el_mismo_que_en_legacy() -> None:
-    from core.agents.spec import load_active_spec
+    from core.agents import defaults_negocio
+    from core.agents.turno import agente_desde_defaults
     from core.db.session import get_session
     from core.kernel.release_del_turno import con_release
     from core.llm.prompt_builder import PromptContext, build_system_blocks
@@ -482,7 +472,9 @@ async def test_con_la_release_1_el_prompt_es_el_mismo_que_en_legacy() -> None:
     ahora = datetime(2026, 10, 11, 12, 0, tzinfo=UTC)
 
     async with tenant_scope(tid):
-        spec = await load_active_spec(tid)
+        # El mismo agente en los dos lados (HU-AOS-91: desde los valores por defecto del negocio, sin AgentSpec v2):
+        # lo que cambia es si los valores del negocio salen en caliente o de la release.
+        spec = agente_desde_defaults((await defaults_negocio.leer(tid)).model_dump(mode="json"))
         # Como el loop: los campos salen de `app_settings` en caliente.
         ((nombre, descripcion, idioma, voz),) = await _sql(
             tid,

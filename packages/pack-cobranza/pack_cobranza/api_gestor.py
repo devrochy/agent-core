@@ -36,7 +36,7 @@ from core.db.models import AccountDevice, Admin, Tenant, TenantUser
 from core.db.session import get_owned, get_session
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
-from pack_cobranza import acceso
+from pack_cobranza import acceso, checkin, movimientos, rutas
 from pack_cobranza.auth import (
     acceso_de_campo,
     actor_del_token,
@@ -76,6 +76,7 @@ from pack_cobranza.models import (
     Visita,
 )
 from pack_cobranza.permisos import GESTOR_PERMISOS
+from pack_cobranza.ubicacion import geolocalizar_cliente, limpiar_direccion
 
 log = get_logger(__name__)
 
@@ -222,9 +223,9 @@ async def _membresias_de_campo(admin: Admin, *, solo: uuid.UUID | None = None) -
     - `master` (rol `global`: master de plataforma o permiso global) → acceso total.
     - `owner` del tenant → acceso total (`propietario`).
     - colaborador con perfil `Gestor` activo → `gestor` (scopeado a sus carteras).
-    Solo tenants activos con `pack_cobranza` habilitado en su AgentSpec.
+    Solo tenants activos con `pack_cobranza` entre los packs del negocio (`packs_del_negocio`, ADR-0206 §5).
     """
-    from core.agents.spec import enabled_packs, load_active_spec
+    from core.agents.instalaciones_agente import packs_del_negocio
     from core.shared.tenant import admin_tenants
 
     filas = await admin_tenants(admin.id)
@@ -256,8 +257,7 @@ async def _membresias_de_campo(admin: Admin, *, solo: uuid.UUID | None = None) -
         if tenant is None:
             continue
         async with tenant_scope(tid):
-            spec = await load_active_spec(tid)
-            if PLUGIN_ID not in enabled_packs(spec):
+            if PLUGIN_ID not in await packs_del_negocio(tid):
                 continue
             if role in ("global", "owner"):
                 out.append(
@@ -968,6 +968,7 @@ def _config_public(cartera_id: uuid.UUID, cfg: CarteraConfig | None) -> dict[str
         "diasAnticipacionNotificacion": int(g("dias_anticipacion_notificacion", 0)),
         "avisoDiaCobro": bool(g("aviso_dia_cobro", False)),
         "umbralMoraNotificacion": int(g("umbral_mora_notificacion", 0)),
+        "radioZonaM": checkin.radio_valido(g("radio_zona_m", checkin.RADIO_ZONA_M_DEFECTO)),
     }
 
 
@@ -1066,14 +1067,15 @@ async def _trayecto_data(session, tenant_id: uuid.UUID, cid: uuid.UUID) -> dict[
         promesa = (await session.execute(select(Promesa).where(Promesa.tenant_id == tenant_id, Promesa.cliente_id == c.id, Promesa.estado == "pendiente", Promesa.deleted_at.is_(None)).order_by(Promesa.fecha_prometida.desc()).limit(1))).scalar_one_or_none()
         color = "rojo" if mora > 0 else ("verde" if (visita_hoy and visita_hoy.resultado == "pago") else "blanco")
         out.append({"clienteId": str(c.id), "nombre": f"{c.nombre} {c.apellido or ''}".strip(), "latitud": c.lat, "longitud": c.lng, "enTrayecto": True, "color": color, "visitaRegistrada": visita_hoy is not None, "diasMora": mora, "compromisoValor": _f(promesa.valor_prometido) if promesa else None})
-    log = (await session.execute(select(CarteraOptimizadaLog).where(CarteraOptimizadaLog.tenant_id == tenant_id, CarteraOptimizadaLog.cartera_id == cid).order_by(CarteraOptimizadaLog.created_at.desc()).limit(1))).scalar_one_or_none()
+    log = (await session.execute(select(CarteraOptimizadaLog).where(CarteraOptimizadaLog.tenant_id == tenant_id, CarteraOptimizadaLog.cartera_id == cid, CarteraOptimizadaLog.tipo == "planificada").order_by(CarteraOptimizadaLog.created_at.desc()).limit(1))).scalar_one_or_none()
     trayecto = None
     if log is not None:
         por_id = {str(c.id): c for c in clientes}
-        ids = [i for i in (log.orden_clientes or []) if isinstance(i, str) and i in por_id]
-        orden = [{"clienteId": i, "latitud": por_id[i].lat, "longitud": por_id[i].lng} for i in ids]
-        # La APK tipa `ordenClientes` como lista de trayectos (ParadaGeo[][]).
-        trayecto = {"id": str(log.id), "carteraId": str(cid), "fecha": _d(log.fecha), "ordenClientes": [orden] if orden else [], "waypoints": [{"latitud": p["latitud"], "longitud": p["longitud"]} for p in orden if p["latitud"] is not None and p["longitud"] is not None], "distanciaEstimadaKm": _f(log.distancia_estimada_km), "tiempoEstimadoMin": int(log.tiempo_estimado_min or 0), "tipo": log.tipo}
+        # La APK tipa `ordenClientes` como lista de trayectos (ParadaGeo[][]); HU-COB-04 los parte de verdad.
+        grupos = [[{"clienteId": i, "latitud": por_id[i].lat, "longitud": por_id[i].lng} for i in t if i in por_id] for t in rutas.trayectos_de(log)]
+        grupos = [g for g in grupos if g]
+        orden = [p for g in grupos for p in g]
+        trayecto = {"id": str(log.id), "carteraId": str(cid), "fecha": _d(log.fecha), "ordenClientes": grupos, "waypoints": [{"latitud": p["latitud"], "longitud": p["longitud"]} for p in orden if p["latitud"] is not None and p["longitud"] is not None], "distanciaEstimadaKm": _f(log.distancia_estimada_km), "tiempoEstimadoMin": int(log.tiempo_estimado_min or 0), "tipo": log.tipo}
     return {"clientes": out, "trayectos": trayecto}
 
 
@@ -1125,6 +1127,7 @@ def _cliente_gestor(c: Cliente, num_prestamos: int, dias_mora: int, foto: str | 
         "id": str(c.id), "carteraId": str(c.cartera_id), "nombre": c.nombre, "apellido": c.apellido or "",
         "negocio": c.negocio, "telefonoWhatsapp": c.telefono_whatsapp or "",
         "latitud": c.lat, "longitud": c.lng, "latitudDomicilio": c.lat_domicilio, "longitudDomicilio": c.lng_domicilio,
+        "direccionNegocio": c.direccion_negocio, "direccionDomicilio": c.direccion_domicilio, "geoEstado": c.geo_estado,
         "topeMaximoDeuda": _f(c.tope_maximo_deuda) if c.tope_maximo_deuda is not None else None,
         "estatus": c.estatus, "colorRiesgo": c.color_riesgo, "fotoUrl": foto,
         "tipoDocumento": c.tipo_documento, "numeroDocumento": c.numero_documento,
@@ -1201,6 +1204,7 @@ async def tarjeta(cartera_id: str, cliente_id: str, authorization: str | None = 
         "documentoReversoUrl": await _foto(session, tenant_id, c.id, "documento_reverso"),
         "tipoDocumento": c.tipo_documento, "numeroDocumento": c.numero_documento, "latitud": c.lat, "longitud": c.lng,
         "latitudDomicilio": c.lat_domicilio, "longitudDomicilio": c.lng_domicilio, "tipoPago": None,
+        "direccionNegocio": c.direccion_negocio, "direccionDomicilio": c.direccion_domicilio, "geoEstado": c.geo_estado,
         "saldoPendiente": saldo, "diasMora": mora,
     })
 
@@ -1427,7 +1431,7 @@ def _prestamo_public(p: Prestamo, cuotas: list[Cuota]) -> dict[str, Any]:
 
 
 def _visita_public(v: Visita, prestamo_id: uuid.UUID | None) -> dict[str, Any]:
-    return {"id": str(v.id), "carteraId": str(v.cartera_id), "clienteId": str(v.cliente_id), "prestamoPrincipalId": str(prestamo_id) if prestamo_id else "", "fecha": _d(v.fecha), "resultado": v.resultado, "motivoNoPago": v.motivo_no_pago, "valorPagado": _f(v.valor_pagado) if v.valor_pagado is not None else None, "metodoPago": v.metodo_pago}
+    return {"id": str(v.id), "carteraId": str(v.cartera_id), "clienteId": str(v.cliente_id), "prestamoPrincipalId": str(prestamo_id) if prestamo_id else "", "fecha": _d(v.fecha), "resultado": v.resultado, "motivoNoPago": v.motivo_no_pago, "valorPagado": _f(v.valor_pagado) if v.valor_pagado is not None else None, "metodoPago": v.metodo_pago, "zonaEstado": v.zona_estado, "distanciaM": v.distancia_m}
 
 
 def _gasto_public(g: Gasto, evidencias: list[GastoEvidencia]) -> dict[str, Any]:
@@ -1460,6 +1464,8 @@ async def editar_cartera(cartera_id: str, request: Request, authorization: str |
             c = await _cartera_visible(session, tenant_id, payload, cid)
             if c is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "actualizar_cartera")) is not None:
+                return denegado
             if body.get("nombre"):
                 c.nombre = str(body["nombre"]).strip()
             if "descripcion" in body:
@@ -1483,6 +1489,8 @@ async def editar_configuracion(cartera_id: str, request: Request, authorization:
             c = await _cartera_visible(session, tenant_id, payload, cid)
             if c is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "actualizar_cartera")) is not None:
+                return denegado
             if body.get("tipoInteres") is not None:
                 c.tipo_interes = Decimal(str(body["tipoInteres"]))
             if body.get("numCuotas") is not None:
@@ -1596,24 +1604,20 @@ async def generar_trayecto(cartera_id: str, authorization: str | None = Header(d
         cid = uuid.UUID(cartera_id)
     except ValueError:
         return JSONResponse({"error": "cartera inválida"}, status_code=400)
-    from pack_cobranza.admin import _ordenar_trayecto
-
     async with tenant_scope(tenant_id):
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
-            clientes = (await session.execute(select(Cliente).where(Cliente.tenant_id == tenant_id, Cliente.cartera_id == cid, Cliente.deleted_at.is_(None)))).scalars().all()
-            puntos = [{"id": str(c.id), "lat": c.lat, "lng": c.lng} for c in clientes if c.lat is not None and c.lng is not None]
-            orden, km = _ordenar_trayecto(puntos, None)
-            if not orden:
-                return JSONResponse({"error": "sin clientes con ubicación"}, status_code=400)
-            tiempo = int(km / 20 * 60) + len(orden) * 5
-            log = CarteraOptimizadaLog(tenant_id=tenant_id, cartera_id=cid, fecha=date.today(), orden_clientes=orden, distancia_estimada_km=Decimal(str(round(km, 2))), tiempo_estimado_min=tiempo, tipo="planificada")
-            session.add(log)
+            # Mismo módulo y mismos clientes que el panel (HU-COB-04): el orden no depende de quién lo pide.
+            plan, clientes, sin_ubicar = await rutas.planificar_cartera(session, tenant_id, cid)
+            if not plan.orden:
+                # Sin ubicación no es un error: plan vacío y la lista de clientes por ubicar.
+                return JSONResponse({"carteraId": str(cid), "fecha": _d(date.today()), "ordenClientes": [], "waypoints": [], "distanciaEstimadaKm": 0.0, "tiempoEstimadoMin": 0, "tipo": "planificada", "sinUbicar": sin_ubicar}, status_code=201)
+            log = rutas.guardar_plan(session, tenant_id, cid, plan)
             await session.flush()
-            por_id = {str(c.id): c for c in clientes}
-            orden_pub = [{"clienteId": i, "latitud": por_id[i].lat, "longitud": por_id[i].lng} for i in orden]
-            out = {"id": str(log.id), "carteraId": str(cid), "fecha": _d(log.fecha), "ordenClientes": [orden_pub], "waypoints": [{"latitud": o["latitud"], "longitud": o["longitud"]} for o in orden_pub], "distanciaEstimadaKm": float(round(km, 2)), "tiempoEstimadoMin": tiempo, "tipo": "planificada"}
+            por_id = {str(c["id"]): c for c in clientes}
+            trayectos = [[{"clienteId": i, "latitud": por_id[i]["lat"], "longitud": por_id[i]["lng"]} for i in t.ids] for t in plan.trayectos]
+            out = {"id": str(log.id), "carteraId": str(cid), "fecha": _d(log.fecha), "ordenClientes": trayectos, "waypoints": [{"latitud": p["latitud"], "longitud": p["longitud"]} for t in trayectos for p in t], "distanciaEstimadaKm": plan.km, "tiempoEstimadoMin": plan.minutos, "tipo": "planificada", "sinUbicar": sin_ubicar}
     return JSONResponse(out, status_code=201)
 
 
@@ -1660,9 +1664,16 @@ async def editar_cliente(cartera_id: str, cliente_id: str, request: Request, aut
             c = await _cliente_o_404(session, tenant_id, cid, clid)
             if c is None:
                 return JSONResponse({"error": "cliente no encontrado"}, status_code=404)
+            coords_manuales = False
             for key, col in (("latitud", "lat"), ("longitud", "lng"), ("latitudDomicilio", "lat_domicilio"), ("longitudDomicilio", "lng_domicilio")):
                 if key in body:
                     setattr(c, col, body.get(key))
+                    coords_manuales = coords_manuales or col in ("lat", "lng")
+            direccion_anterior = c.direccion_negocio
+            for key, col in (("direccionNegocio", "direccion_negocio"), ("direccionDomicilio", "direccion_domicilio")):
+                if key in body:
+                    setattr(c, col, limpiar_direccion(body.get(key)))
+            await geolocalizar_cliente(tenant_id, c, direccion_cambio=c.direccion_negocio != direccion_anterior, coordenadas_manuales=coords_manuales)
             data = await _cliente_publico(session, tenant_id, c)
     return JSONResponse(data)
 
@@ -1685,6 +1696,8 @@ async def crear_cliente(cartera_id: str, request: Request, authorization: str | 
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "actualizar_cliente")) is not None:
+                return denegado
             tope = _num(form.get("topeMaximoDeuda"))
             c = Cliente(
                 tenant_id=tenant_id, cartera_id=cid, nombre=nombre, apellido=str(form.get("apellido") or "").strip() or None,
@@ -1692,7 +1705,13 @@ async def crear_cliente(cartera_id: str, request: Request, authorization: str | 
                 tipo_documento=str(form.get("tipoDocumento") or "").strip() or None, numero_documento=str(form.get("numeroDocumento") or "").strip() or None,
                 lat=_num(form.get("latitud")), lng=_num(form.get("longitud")), lat_domicilio=_num(form.get("latitudDomicilio")), lng_domicilio=_num(form.get("longitudDomicilio")),
                 tope_maximo_deuda=Decimal(str(tope)) if tope is not None else None,
+                direccion_negocio=limpiar_direccion(form.get("direccionNegocio")), direccion_domicilio=limpiar_direccion(form.get("direccionDomicilio")),
             )
+            # La APK siempre manda un pin (por defecto, el centro del mapa): con dirección y sin
+            # `ubicacionManual` ese pin no cuenta como ubicación y se geocodifica la dirección.
+            if c.direccion_negocio and str(form.get("ubicacionManual") or "") != "1":
+                c.lat = c.lng = None
+            await geolocalizar_cliente(tenant_id, c, direccion_cambio=True, coordenadas_manuales=c.lat is not None and c.lng is not None)
             session.add(c)
             await session.flush()
             await enlazar_cliente(session, c)
@@ -1725,6 +1744,42 @@ async def agregar_evidencias(cartera_id: str, cliente_id: str, request: Request,
     return JSONResponse({"clienteId": str(clid)}, status_code=201)
 
 
+async def _checkin_de_visita(session, tenant_id: uuid.UUID, cid: uuid.UUID, clid: uuid.UUID, data: dict[str, Any]) -> checkin.CheckIn:
+    """Zona de la visita según la posición que mandó el gestor y el radio de la cartera (HU-COB-03)."""
+    cli = await get_owned(session, Cliente, clid)
+    cfg = (await session.execute(select(CarteraConfig).where(CarteraConfig.tenant_id == tenant_id, CarteraConfig.cartera_id == cid))).scalar_one_or_none()
+    return checkin.evaluar(data, cli.lat if cli else None, cli.lng if cli else None, cfg.radio_zona_m if cfg else None)
+
+
+async def _avisar_fuera_de_zona(tenant_id: uuid.UUID, visitas: list[Visita]) -> None:
+    """Aviso al propietario por cada visita registrada fuera de zona. No bloquea ni afecta al cobro:
+    un fallo del aviso se ignora (HU-COB-03, D-84)."""
+    from core.notifications.service import notify_standalone
+    from core.notifications.spec import NotificationSpec
+
+    for v in visitas:
+        if v.zona_estado != checkin.FUERA_DE_ZONA:
+            continue
+        try:
+            metros = round(v.distancia_m or 0)
+            await notify_standalone(
+                tenant_id,
+                NotificationSpec(
+                    event_key="cobranza.visita_fuera_de_zona",
+                    category="cobros",
+                    severity="warning",
+                    title="Visita fuera de zona",
+                    body=f"Un gestor registró {'un pago' if v.resultado == 'pago' else 'una visita sin pago'} a {metros} m del cliente.",
+                    dedupe_key=f"cobranza_fuera_zona:{v.id}",
+                    section="pack_cobranza",
+                    data={"type": "cobranza.fuera_de_zona", "visitaId": str(v.id), "clienteId": str(v.cliente_id), "distanciaM": metros},
+                    target={"entity": "cobranza", "id": None, "section": "pack_cobranza"},
+                ),
+            )
+        except Exception as exc:  # el aviso nunca afecta al cobro
+            log.warning("aviso_fuera_de_zona_error", error=type(exc).__name__)
+
+
 async def _aplicar_visita(session, tenant_id: uuid.UUID, cid: uuid.UUID, data: dict[str, Any]) -> Visita:
     """Aplica una visita (pago o no-pago). Usado por el endpoint y el sync offline."""
     pid = uuid.UUID(str(data.get("prestamoId")))
@@ -1734,6 +1789,7 @@ async def _aplicar_visita(session, tenant_id: uuid.UUID, cid: uuid.UUID, data: d
     p = await _prestamo_abierto(session, pid)
     if p is None or p.cartera_id != cid or p.cliente_id != clid:
         raise ValueError("préstamo no encontrado")
+    ci = await _checkin_de_visita(session, tenant_id, cid, clid, data)
     if str(data.get("resultado") or "no_pago") == "pago":
         valor = Decimal(str(data.get("valor") or 0))
         if valor <= 0:
@@ -1744,15 +1800,16 @@ async def _aplicar_visita(session, tenant_id: uuid.UUID, cid: uuid.UUID, data: d
         cuota = await _vivo(session, Cuota, cuota_id) if cuota_id else None
         if cuota is None or cuota.prestamo_id != pid:
             cuota_id = None  # una cuota que no es de este préstamo no se enlaza ni se marca pagada
-        visita = Visita(tenant_id=tenant_id, cartera_id=cid, cliente_id=clid, fecha=date.today(), resultado="pago", valor_pagado=valor, metodo_pago=metodo, creado_por="gestor")
+        visita = Visita(tenant_id=tenant_id, cartera_id=cid, cliente_id=clid, fecha=date.today(), resultado="pago", valor_pagado=valor, metodo_pago=metodo, creado_por="gestor", **ci.columnas())
         session.add(visita)
         if tipo_pago == "abono":
             session.add(Abono(tenant_id=tenant_id, prestamo_id=pid, cliente_id=clid, valor=valor, metodo_pago=metodo, registrado_por="gestor"))
         else:
-            session.add(Pago(tenant_id=tenant_id, cliente_id=clid, prestamo_id=pid, cuota_id=cuota_id, valor=valor, metodo_pago=metodo, registrado_por="gestor"))
+            session.add(Pago(tenant_id=tenant_id, cliente_id=clid, prestamo_id=pid, cuota_id=cuota_id, valor=valor, metodo_pago=metodo, registrado_por="gestor", **ci.columnas()))
             if cuota is not None and cuota_id:
                 cuota.estatus = "pagada"
         p.saldo = p.saldo - valor
+        await movimientos.sincronizar_estatus(session, p)
         caja = await _caja(session, tenant_id, p.cartera_id)
         caja.saldo_actual = caja.saldo_actual + valor
         await session.flush()
@@ -1762,7 +1819,7 @@ async def _aplicar_visita(session, tenant_id: uuid.UUID, cid: uuid.UUID, data: d
     if data.get("fechaPrometida") and data.get("valorPrometido"):
         # Se valida antes de crear la visita: un dato mal formado no deja la visita a medias.
         promesa = (date.fromisoformat(str(data["fechaPrometida"])), Decimal(str(data["valorPrometido"])))
-    visita = Visita(tenant_id=tenant_id, cartera_id=cid, cliente_id=clid, fecha=date.today(), resultado="no_pago", motivo_no_pago=data.get("motivoNoPago"), creado_por="gestor")
+    visita = Visita(tenant_id=tenant_id, cartera_id=cid, cliente_id=clid, fecha=date.today(), resultado="no_pago", motivo_no_pago=data.get("motivoNoPago"), creado_por="gestor", **ci.columnas())
     session.add(visita)
     if promesa is not None:
         session.add(Promesa(tenant_id=tenant_id, prestamo_id=pid, cliente_id=clid, fecha_prometida=promesa[0], valor_prometido=promesa[1], creado_por="gestor"))
@@ -1797,10 +1854,13 @@ async def visita_pago(cartera_id: str, request: Request, authorization: str | No
             if p is None or p.cartera_id != cid or p.cliente_id != clid:
                 return JSONResponse({"error": "préstamo no encontrado"}, status_code=404)
             try:
+                if str(body.get("resultado") or "no_pago") == "pago" and movimientos.excede_saldo(p, Decimal(str(body.get("valor") or 0))):
+                    return JSONResponse({"error": "el pago es mayor al saldo del préstamo", "code": "exceeds_balance"}, status_code=400)
                 visita = await _aplicar_visita(session, tenant_id, cid, body)
             except ValueError:
                 return JSONResponse({"error": "datos inválidos"}, status_code=400)
             out = _visita_public(visita, pid)
+    await _avisar_fuera_de_zona(tenant_id, [visita])
     return JSONResponse(out, status_code=201)
 
 
@@ -1834,6 +1894,7 @@ async def visita_no_pago(cartera_id: str, request: Request, authorization: str |
             except ValueError:
                 return JSONResponse({"error": "datos inválidos"}, status_code=400)
             out = _visita_public(visita, pid)
+    await _avisar_fuera_de_zona(tenant_id, [visita])
     return JSONResponse(out, status_code=201)
 
 
@@ -1938,6 +1999,8 @@ async def editar_cuota(cartera_id: str, cuota_id: str, request: Request, authori
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "editar_cuota")) is not None:
+                return denegado
             if not await _password_ok(session, payload, str(body.get("password") or "")):
                 return JSONResponse({"error": "contraseña incorrecta"}, status_code=403)
             encontrada = await _cuota_de_cartera(session, cid, quid)
@@ -1946,6 +2009,7 @@ async def editar_cuota(cartera_id: str, cuota_id: str, request: Request, authori
             cuota, _ = encontrada
             antes = {"valor": _f(cuota.valor_esperado)}
             if body.get("valorEsperado") is not None:
+                await movimientos.ajustar_saldo_por_cuota(session, cuota, valor=Decimal(str(body["valorEsperado"])))
                 cuota.valor_esperado = Decimal(str(body["valorEsperado"]))
             _auditar(session, tenant_id, "cuota", cuota.id, "editar", antes=antes, despues={"valor": _f(cuota.valor_esperado)}, motivo=body.get("motivo"))
             await session.flush()
@@ -1968,12 +2032,15 @@ async def eliminar_cuota(cartera_id: str, cuota_id: str, request: Request, autho
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "eliminar_cuota")) is not None:
+                return denegado
             if not await _password_ok(session, payload, str(body.get("password") or "")):
                 return JSONResponse({"error": "contraseña incorrecta"}, status_code=403)
             encontrada = await _cuota_de_cartera(session, cid, quid)
             if encontrada is None:
                 return JSONResponse({"error": "cuota no encontrada"}, status_code=404)
             cuota, _ = encontrada
+            await movimientos.ajustar_saldo_por_cuota(session, cuota, eliminar=True)
             cuota.deleted_at = datetime.now(UTC)
             _auditar(session, tenant_id, "cuota", cuota.id, "eliminar", antes={"valor": _f(cuota.valor_esperado)}, motivo=body.get("motivo"))
     return JSONResponse({"id": str(quid)})
@@ -2002,6 +2069,7 @@ async def _eliminar_movimiento(request: Request, authorization: str | None, cart
             if obj is None or cliente is None or cliente.cartera_id != cid:
                 return JSONResponse({"error": "no encontrado"}, status_code=404)  # también el de otra cartera (agent-core#701)
             obj.deleted_at = datetime.now(UTC)
+            await movimientos.revertir_movimiento(session, tenant_id, obj)
             _auditar(session, tenant_id, entidad, obj.id, "eliminar", antes={"valor": _f(obj.valor)}, motivo=body.get("motivo"))
     return JSONResponse({"id": str(rid)})
 
@@ -2172,7 +2240,7 @@ def _exigir_habilitado(habilitados: frozenset[str] | None, permiso: str) -> None
         raise SinPermiso(permiso)
 
 
-async def _aplicar_evento_offline(session, tenant_id: uuid.UUID, payload: dict[str, Any], tipo: str, data: dict[str, Any], habilitados: frozenset[str] | None = None) -> None:
+async def _aplicar_evento_offline(session, tenant_id: uuid.UUID, payload: dict[str, Any], tipo: str, data: dict[str, Any], habilitados: frozenset[str] | None = None) -> Visita | None:
     if tipo in ("visita", "pago", "abono"):
         d = dict(data)
         if tipo == "pago":
@@ -2185,7 +2253,7 @@ async def _aplicar_evento_offline(session, tenant_id: uuid.UUID, payload: dict[s
         cid = await _cartera_de_evento(session, tenant_id, payload, data)
         if cid is None:
             raise ValueError("no se pudo resolver la cartera del evento")
-        await _aplicar_visita(session, tenant_id, cid, d)
+        return await _aplicar_visita(session, tenant_id, cid, d)
     elif tipo == "gasto":
         _exigir_habilitado(habilitados, "registrar_gasto")
         cid = await _cartera_de_evento(session, tenant_id, payload, data)
@@ -2219,6 +2287,7 @@ async def _aplicar_evento_offline(session, tenant_id: uuid.UUID, payload: dict[s
         session.add(CambioCliente(tenant_id=tenant_id, cliente_id=clid, campos_propuestos=campos, estado="pendiente", solicitado_por_rol="gestor"))
     else:
         raise ValueError(f"tipo de evento no soportado: {tipo}")
+    return None
 
 
 @router.post("/sync-offline/eventos")
@@ -2232,6 +2301,7 @@ async def sync_offline(request: Request, authorization: str | None = Header(defa
     eventos = body.get("eventos") or []
     acks: list[dict[str, Any]] = []
     tipos_aplicados: list[str] = []
+    visitas_aplicadas: list[Visita] = []
     async with tenant_scope(tenant_id):
         async with get_session() as session:
             habilitados = await _permisos_habilitados(session, tenant_id, payload) if payload.get("rol") == "gestor" else None
@@ -2251,7 +2321,9 @@ async def sync_offline(request: Request, authorization: str | None = Header(defa
                     continue
                 try:
                     async with session.begin_nested():
-                        await _aplicar_evento_offline(session, tenant_id, payload, tipo, data, habilitados)
+                        aplicada = await _aplicar_evento_offline(session, tenant_id, payload, tipo, data, habilitados)
+                    if aplicada is not None:
+                        visitas_aplicadas.append(aplicada)
                     session.add(SyncEvento(tenant_id=tenant_id, actor=actor, evento_id_cliente=eid, tipo=tipo, payload=data))
                     acks.append(_ack(eid, "sincronizado"))
                     tipos_aplicados.append(tipo)
@@ -2264,6 +2336,7 @@ async def sync_offline(request: Request, authorization: str | None = Header(defa
                     log.warning("sync_offline_error", tipo=tipo, error=type(exc).__name__)
                     acks.append(_ack(eid, "error", str(exc)))
     await _notificar_actividad_campo(tenant_id, payload, tipos_aplicados)
+    await _avisar_fuera_de_zona(tenant_id, visitas_aplicadas)
     return JSONResponse(acks)
 
 

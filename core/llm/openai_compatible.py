@@ -31,6 +31,7 @@ from core.llm.types import (
     LLMToolSchema,
     LLMUsageInfo,
     StopReason,
+    separar_bloque_del_turno,
 )
 from core.shared.exceptions import LLMProviderError
 from core.shared.logger import get_logger
@@ -52,6 +53,39 @@ PRICING: dict[str, tuple[float, float]] = {
     "deepseek-reasoner": (0.55, 2.19),
     "gpt-4o": (2.50, 10.00),
     "gpt-4o-mini": (0.15, 0.60),
+}
+
+# Tarifa para un modelo que no está en `PRICING`: la misma por defecto de Anthropic
+# (`anthropic_provider.py`). Es CONSERVADORA a propósito: sobrestimar el costo protege el margen y
+# se nota en el ledger; el cero silencioso facturaba gratis un modelo mal escrito o recién agregado.
+TARIFA_POR_DEFECTO: tuple[float, float] = (3.00, 15.00)
+_MODELOS_SIN_TARIFA_AVISADOS: set[str] = set()
+
+
+def tarifa_del_modelo(model: str) -> tuple[float, float]:
+    """USD por millón de tokens (entrada, salida). Un modelo fuera de `PRICING` usa la tarifa por
+    defecto y deja un warning (una vez por modelo y proceso): agregarlo a la tabla."""
+    tarifa = PRICING.get(model)
+    if tarifa is not None:
+        return tarifa
+    if model not in _MODELOS_SIN_TARIFA_AVISADOS:
+        _MODELOS_SIN_TARIFA_AVISADOS.add(model)
+        log.warning("llm_modelo_sin_tarifa", model=model, tarifa_usd_por_mtok=TARIFA_POR_DEFECTO)
+    return TARIFA_POR_DEFECTO
+
+
+# USD por millón de tokens (lectura, escritura) de la caché (ADR-0208 §13). En OpenAI-compatible
+# `input_tokens` ya incluye lo cacheado y la escritura no se cobra aparte (= precio de entrada).
+# Fuentes (2026-11-22): DeepSeek https://api-docs.deepseek.com/quick_start/pricing (cache hit en
+# horario valle; los mismos de `solvershub-docs/02-vision-y-decisiones/anexos/calc_precios.py`);
+# OpenAI https://developers.openai.com/api/docs/pricing (cached input, tarifa Standard). Los alias
+# retirados de DeepSeek no tienen precio de caché publicado: cobran lo cacheado a precio de entrada.
+PRECIOS_CACHE: dict[str, tuple[float, float]] = {
+    "deepseek-flash": (0.003, 0.14),
+    "deepseek-v4-flash": (0.003, 0.14),
+    "deepseek-v4-pro": (0.022, 0.435),
+    "gpt-4o": (1.25, 2.50),
+    "gpt-4o-mini": (0.075, 0.15),
 }
 
 # IDs que DeepSeek retiró el 2026-07-24. Cualquier config que los use se avisa
@@ -104,7 +138,9 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.provider_name = provider_name
-        self.pricing_per_mtok = PRICING.get(model, (0.0, 0.0))
+        self.pricing_per_mtok = tarifa_del_modelo(model)
+        self.cache_pricing_per_mtok = PRECIOS_CACHE.get(model)
+        self.input_includes_cache = True
         # `None` = no enviar el campo (proveedores que no lo conocen, como OpenAI).
         self.thinking = thinking
         # Con False, un 4xx distinto de 429 falla sin reintentos (HU-AOS-09). Por defecto, como
@@ -130,9 +166,15 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         out: list[dict[str, Any]] = []
         # Los bloques de system se concatenan (DeepSeek no tiene prompt caching por bloque;
         # su context caching es automático por prefijo — mantener los bloques estables lo aprovecha).
-        if system_blocks:
-            out.append({"role": "system", "content": "\n\n".join(b for b in system_blocks if b)})
-        for msg in messages:
+        # El bloque del turno va aparte, como `system` justo antes del mensaje del cliente: así el
+        # historial anterior queda dentro del prefijo cacheado (adenda 2026-11-27 de ADR-0117).
+        fijos, del_turno = separar_bloque_del_turno(system_blocks)
+        ancla = min(max(del_turno.ancla, 0), len(messages)) if del_turno else -1
+        if fijos:
+            out.append({"role": "system", "content": "\n\n".join(b for b in fijos if b)})
+        for i, msg in enumerate(messages):
+            if i == ancla and del_turno:
+                out.append({"role": "system", "content": str(del_turno)})
             if msg.role == "tool":
                 out.append({"role": "tool", "tool_call_id": msg.tool_call_id, "content": msg.content})
             elif msg.role == "assistant" and msg.tool_calls:
@@ -153,6 +195,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 )
             else:
                 out.append({"role": msg.role, "content": msg.content, **self._razonamiento(msg)})
+        if del_turno and ancla == len(messages):
+            out.append({"role": "system", "content": str(del_turno)})
         return out
 
     @staticmethod

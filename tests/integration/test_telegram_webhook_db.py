@@ -72,14 +72,15 @@ async def otra_conexion() -> AsyncIterator[dict[str, Any]]:
 
 
 async def _negocio_con_bot(prefijo: str) -> AsyncIterator[dict[str, Any]]:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
+
     from core.config import get_settings
     from core.gateway.telegram import alta
     from core.shared.tenant import tenant_scope
     from core.tenants import deactivate_tenant, purge_tenant
 
     slug = f"{prefijo}-{uuid.uuid4().hex[:8]}"
-    tid, _ = await onboard_tenant(name=f"Telegram {slug}", slug=slug, packs=[], sembrar_ejemplos=False)
+    tid, _ = await onboard_tenant(plan="empresarial", name=f"Telegram {slug}", slug=slug, packs=[], sembrar_ejemplos=False)
     settings = get_settings()
     antes = (settings.public_base_url, settings.telegram_habilitado)
     settings.public_base_url, settings.telegram_habilitado = BASE, True

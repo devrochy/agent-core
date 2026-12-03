@@ -4,6 +4,11 @@
   la ventana de 3-20h (ag-sale: ventana de mensajería proactiva).
 Los crons de leads (reenganche y recordatorios de seguimiento) son del core desde ADR-0193 (`core.leads.jobs`).
 
+El reenganche de cotizaciones es de campañas completas (Premium y Empresarial, HU-BILL-26, decisión del dueño del
+2026-11-22): en un plan sin ellas no se escribe a nadie, la cotización no se marca y la tarjeta del cron queda
+`skipped` con el motivo. Una cotización que sigue dentro de su ventana cuando el negocio sube de plan recibe su
+PRIMER reenganche (nunca salió nada; no es un reenvío).
+
 El decorador @register_cron salta automáticamente si el plugin está inactivo. Un
 negocio con el pack habilitado pero sin configurar se salta con un aviso y el cron
 sigue con los demás (`_config_del_negocio`).
@@ -16,6 +21,8 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, text
 
+from core.billing.campanas_del_plan import COMPLETAS, plan_que_frena
+from core.billing.campanas_del_plan import MOTIVO as MOTIVO_PLAN
 from core.db.session import get_owned, get_session
 from core.gateway import pausa_automatica
 from core.shared.exceptions import PluginConfigError
@@ -24,6 +31,7 @@ from core.shared.tenant import tenant_scope
 from core.tasks.cron_negocio import debe_correr, registrar
 from core.tasks.decorators import register_cron
 from pack_commerce.models import Quote
+from pack_commerce.vivos import cotizacion_viva
 
 log = get_logger(__name__)
 
@@ -34,11 +42,11 @@ CRON_QUOTES = f"{PACK_ID}.follow_up_quotes"
 
 
 async def _tenant_ids() -> list[uuid.UUID]:
-    """Tenants cuyo AgentSpec incluye este pack (ADR-0019).
+    """Tenants con este pack entre los packs del negocio (`packs_del_negocio`, ADR-0206 §5).
 
     Sin este filtro, los follow-ups se enviarían a tenants sin el pack.
     """
-    from core.agents.spec import enabled_packs, load_active_spec
+    from core.agents.instalaciones_agente import packs_del_negocio
 
     async with get_session() as session:
         rows = (
@@ -50,9 +58,8 @@ async def _tenant_ids() -> list[uuid.UUID]:
         tid = uuid.UUID(str(raw))
         try:
             async with tenant_scope(tid):
-                spec = await load_active_spec()
-            if PACK_ID in enabled_packs(spec):
-                result.append(tid)
+                if PACK_ID in await packs_del_negocio(tid):
+                    result.append(tid)
         except Exception:
             continue
     return result
@@ -94,6 +101,14 @@ async def follow_up_quotes() -> None:
             config = await _config_del_negocio(tenant_id, "quote")
             if config is None:
                 continue
+            # Campañas completas (HU-BILL-26). Sin suscripción o con un plan desconocido, None: sale.
+            if plan := await plan_que_frena(tenant_id, COMPLETAS):
+                log.info("follow_up_frenado_por_plan", kind="quote", tenant_id=str(tenant_id), motivo=MOTIVO_PLAN, plan=plan)
+                await registrar(
+                    tenant_id, CRON_QUOTES, acciones=0, status="skipped",
+                    resumen="Sin enviar: tu plan no incluye el seguimiento automático de cotizaciones",
+                )
+                continue
             candidates, sent = await _follow_up_quotes_del_negocio(tenant_id, config)
             await registrar(
                 tenant_id, CRON_QUOTES, acciones=sent,
@@ -127,6 +142,7 @@ async def _follow_up_quotes_del_negocio(tenant_id: uuid.UUID, config) -> tuple[i
                     Quote.created_at > max_age,
                     Quote.created_at > window_limit,
                     Quote.tenant_id == tenant_id,
+                    Quote.deleted_at.is_(None),
                 )
             )
         ).scalars().all()
@@ -150,7 +166,7 @@ async def _follow_up_quotes_del_negocio(tenant_id: uuid.UUID, config) -> tuple[i
             if not await send_to_conversation(quote.conversation_id, message):
                 continue
             async with get_session() as session:
-                fresh = await get_owned(session, Quote, quote.id, tenant_id)
+                fresh = await cotizacion_viva(session, quote.id, tenant_id)
                 if fresh is not None:
                     fresh.follow_up_sent_at = now
             total_sent += 1

@@ -26,13 +26,20 @@ log = get_logger(__name__)
 CATEGORY_COMMUNICATION = "comunicacion"
 CATEGORY_EMAIL = "correo"
 CATEGORY_CALENDAR = "calendario"
+CATEGORY_PAYMENTS = "pagos"
 
-CATEGORY_ORDER: tuple[str, ...] = (CATEGORY_COMMUNICATION, CATEGORY_EMAIL, CATEGORY_CALENDAR)
+CATEGORY_ORDER: tuple[str, ...] = (
+    CATEGORY_COMMUNICATION,
+    CATEGORY_EMAIL,
+    CATEGORY_CALENDAR,
+    CATEGORY_PAYMENTS,
+)
 
 CATEGORY_LABELS: dict[str, str] = {
     CATEGORY_COMMUNICATION: "Comunicación",
     CATEGORY_EMAIL: "Correo",
     CATEGORY_CALENDAR: "Calendario",
+    CATEGORY_PAYMENTS: "Pagos",
 }
 
 # Forma en que el panel configura el tipo.
@@ -114,9 +121,17 @@ _EMAIL_SCHEMA: dict[str, Any] = {
             "writeOnly": True,
         },
         "from_address": {"type": "string", "title": "Remitente (email)"},
-        "use_tls": {"type": "boolean", "title": "Usar TLS", "default": True},
+        # HU-CONN-29: cifrado explícito. `use_tls` solo se lee en conexiones viejas (sin `security`).
+        "security": {
+            "type": "string",
+            "title": "Seguridad",
+            "enum": ["ssl", "starttls"],
+            "x-enumLabels": ["SSL (puerto 465)", "STARTTLS (puerto 587)"],
+            "description": "SSL (puerto 465) o STARTTLS (puerto 587)",
+        },
+        "use_tls": {"type": "boolean", "title": "Usar TLS", "default": True, "oculto": True},
     },
-    "required": ["host", "port", "username", "password", "from_address"],
+    "required": ["host", "port", "username", "password", "from_address", "security"],
 }
 
 _CALENDAR_SCHEMA: dict[str, Any] = {
@@ -345,6 +360,22 @@ CONNECTION_TYPES: tuple[ConnectionType, ...] = (
         setup_kind=SETUP_WIZARD,
         sort_order=50,
     ),
+    ConnectionType(
+        # Cuentas Wompi del negocio (ADR-0190, HU-AOS-66). No es un canal ni crea filas en `connections`: el alta
+        # lleva a la pantalla de cuentas del panel (Conexiones › Pagos), donde se guardan las llaves.
+        id="wompi_payments",
+        category=CATEGORY_PAYMENTS,
+        channel="",
+        label="Wompi",
+        provider="wompi",
+        icon="bi-credit-card",
+        description="Cobros en línea: registra tus llaves de Wompi",
+        setup_path="/conexiones/pagos",
+        produces_conversations=False,
+        available=True,
+        setup_kind=SETUP_WIZARD,
+        sort_order=60,
+    ),
 )
 
 BY_ID: dict[str, ConnectionType] = {t.id: t for t in CONNECTION_TYPES}
@@ -425,7 +456,10 @@ CAPACIDADES_POR_TIPO: dict[str, CapacidadesCanal] = {
     "whatsapp_plivo": SOLO_TEXTO,
     "instagram_meta": TEXTO_CON_MENU,
     "messenger_meta": TEXTO_CON_MENU,
-    "webchat": TEXTO_CON_MENU,
+    # Chat web (ADR-0172, C3): el widget pinta botones y listas igual que el playground, dentro de los topes de
+    # Meta. No tiene ventana ni plantilla: `send_interactive_to_conversation` guarda el interactivo y el visitante
+    # lo toca en el navegador; el toque entra por `POST /api/v1/public/web-chat/{key}/tap` con el payload firmado.
+    "webchat": CapacidadesCanal(botones=True, lista=True),
     "email_smtp": SOLO_TEXTO,
     # Playground (canal `test`, SPEC-40 B1): el navegador pinta los botones; sin proveedor, ventana ni plantilla.
     # `lista=True` porque hoy acepta lo mismo que Meta (`interactivo_valido`); el panel (B2) decide cómo lo pinta.
@@ -664,6 +698,7 @@ __all__ = [
     "CATEGORY_EMAIL",
     "CATEGORY_LABELS",
     "CATEGORY_ORDER",
+    "CATEGORY_PAYMENTS",
     "CONNECTION_TYPES",
     "PLAYGROUND",
     "SETUP_MANUAL",

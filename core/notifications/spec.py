@@ -30,6 +30,10 @@ ENTIDADES: tuple[str, ...] = (
     "conexion",
     "mensaje_fallido",
     "cobranza",
+    # Reporte de un cliente (SPEC-54, ADR-0213): el resultado de la revisión le llega al autor.
+    "feedback_reporte",
+    # Programa de referidos (SPEC-55, ADR-0214): el aviso apunta a la fila del referido, nunca al otro negocio.
+    "referido",
 )
 
 

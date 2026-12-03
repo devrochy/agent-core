@@ -13,13 +13,12 @@ import secrets
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from math import asin, cos, radians, sin, sqrt
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from core.access import devices as accesos
 from core.access.devices import AccesoError
@@ -40,9 +39,12 @@ from core.db.models import (
 )
 from core.db.session import get_owned, get_session
 from core.shared.audit import record_audit
+from pack_cobranza import movimientos, rutas
 from pack_cobranza.acceso import adoptar_legado
+from pack_cobranza.checkin import radio_valido
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
 from pack_cobranza.permisos import GESTOR_PERMISOS
+from pack_cobranza.ubicacion import geolocalizar_cliente, geolocalizar_pendientes, limpiar_direccion
 
 # Registra los providers de búsqueda global del pack (ADR-0096).
 from . import search as _search  # noqa: F401
@@ -1798,6 +1800,9 @@ class ClientIn(BaseModel):
     cartera_id: uuid.UUID
     tope_maximo_deuda: float = 0.0
     color_riesgo: str = "blanco"
+    # None = no tocar; "" = borrar (HU-COB-01).
+    direccion_negocio: str | None = None
+    direccion_domicilio: str | None = None
 
 
 class ClientRow(BaseModel):
@@ -1812,6 +1817,12 @@ class ClientRow(BaseModel):
     cartera_id: uuid.UUID
     tope_maximo_deuda: float
     color_riesgo: str
+    direccion_negocio: str = ""
+    direccion_domicilio: str = ""
+    geo_estado: str = "sin_direccion"
+    geo_motivo: str | None = None
+    latitud: float | None = None
+    longitud: float | None = None
 
 
 def _as_client(row: Cliente, cartera: str) -> ClientRow:
@@ -1827,6 +1838,12 @@ def _as_client(row: Cliente, cartera: str) -> ClientRow:
         cartera_id=row.cartera_id,
         tope_maximo_deuda=float(row.tope_maximo_deuda or 0),
         color_riesgo=row.color_riesgo or "blanco",
+        direccion_negocio=row.direccion_negocio or "",
+        direccion_domicilio=row.direccion_domicilio or "",
+        geo_estado=row.geo_estado or "sin_direccion",
+        geo_motivo=row.geo_motivo,
+        latitud=row.lat,
+        longitud=row.lng,
     )
 
 
@@ -1843,7 +1860,7 @@ async def _client_values(session: Any, payload: ClientIn, *, tid: uuid.UUID) -> 
         )
     if payload.tope_maximo_deuda < 0:
         raise ApiError.bad_request("El tope de deuda no puede ser negativo.", "invalid_amount")
-    return {
+    values: dict[str, Any] = {
         "nombre": nombre,
         "apellido": payload.apellido.strip(),
         "telefono_whatsapp": payload.telefono.strip(),
@@ -1854,12 +1871,18 @@ async def _client_values(session: Any, payload: ClientIn, *, tid: uuid.UUID) -> 
         "tope_maximo_deuda": Decimal(str(payload.tope_maximo_deuda)),
         "color_riesgo": payload.color_riesgo,
     }
+    if payload.direccion_negocio is not None:
+        values["direccion_negocio"] = limpiar_direccion(payload.direccion_negocio)
+    if payload.direccion_domicilio is not None:
+        values["direccion_domicilio"] = limpiar_direccion(payload.direccion_domicilio)
+    return values
 
 
-async def _cartera_nombre(session: Any, cartera_id: uuid.UUID) -> str:
-    cartera = (
-        await session.execute(select(Cartera).where(Cartera.id == cartera_id))
-    ).scalar_one_or_none()
+async def _cartera_nombre(session: Any, cartera_id: uuid.UUID, tid: uuid.UUID | None = None) -> str:
+    consulta = select(Cartera).where(Cartera.id == cartera_id)
+    if tid is not None:
+        consulta = consulta.where(Cartera.tenant_id == tid)
+    cartera = (await session.execute(consulta)).scalar_one_or_none()
     return cartera.nombre if cartera else "—"
 
 
@@ -1910,11 +1933,31 @@ async def create_client(
         values = await _client_values(session, payload, tid=tid)
         values["telefono_whatsapp"] = telefono_para_guardar(values["telefono_whatsapp"]) or ""
         cliente = Cliente(tenant_id=tid, **values)
+        await geolocalizar_cliente(tid, cliente, direccion_cambio=True)
         session.add(cliente)
         await session.flush()
         await enlazar_cliente(session, cliente)
         _audit(session, tid, "cliente", cliente.id, "crear", despues={"nombre": values["nombre"]})
-        return _as_client(cliente, await _cartera_nombre(session, cliente.cartera_id))
+        return _as_client(cliente, await _cartera_nombre(session, cliente.cartera_id, tid))
+
+
+class GeolocateOut(BaseModel):
+    ubicados: int
+    sin_ubicar: int
+    pendientes: int
+
+
+@router.post("/portfolios/{cartera_id}/clients/geolocate", response_model=GeolocateOut)
+async def geolocate_clients(
+    cartera_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require("pack_cobranza:clientes", write=True))],
+) -> GeolocateOut:
+    """Ubica en el mapa a los clientes de la cartera que quedaron `pendiente` (p. ej. tras importar)."""
+    tid = principal.tenant_id
+    async with get_session() as session:
+        if await _get_active(session, Cartera, cartera_id, tid) is None:
+            raise ApiError.not_found("Cartera no encontrada.")
+    return GeolocateOut(**await geolocalizar_pendientes(tid, cartera_id=cartera_id, limite=40))
 
 
 @router.put("/clients/{client_id}", response_model=ClientRow)
@@ -1929,10 +1972,14 @@ async def update_client(
         if cliente is None:
             raise ApiError.not_found("Cliente no encontrado.")
         values = await _client_values(session, payload, tid=tid)
+        direccion_anterior = cliente.direccion_negocio
         for campo, valor in values.items():
             setattr(cliente, campo, valor)
+        await geolocalizar_cliente(
+            tid, cliente, direccion_cambio=cliente.direccion_negocio != direccion_anterior
+        )
         _audit(session, tid, "cliente", cliente.id, "editar", despues={"nombre": values["nombre"]})
-        return _as_client(cliente, await _cartera_nombre(session, cliente.cartera_id))
+        return _as_client(cliente, await _cartera_nombre(session, cliente.cartera_id, tid))
 
 
 @router.delete("/clients/{client_id}", status_code=204)
@@ -2258,6 +2305,8 @@ async def register_loan_payment(
         if payload.cuota_id and (cuota is None or cuota.prestamo_id != prestamo.id):
             raise ApiError.bad_request("La cuota no pertenece a este préstamo.", "invalid_installment")
         valor = Decimal(str(payload.valor))
+        if movimientos.excede_saldo(prestamo, valor):
+            raise ApiError.bad_request("El pago es mayor al saldo del préstamo.", "exceeds_balance")
         session.add(
             Pago(
                 tenant_id=tid,
@@ -2272,6 +2321,7 @@ async def register_loan_payment(
         if cuota is not None:
             cuota.estatus = "pagada"
         prestamo.saldo = (prestamo.saldo or Decimal(0)) - valor
+        await movimientos.sincronizar_estatus(session, prestamo)
         caja = await _caja_de(session, tid, prestamo.cartera_id)
         caja.saldo_actual = (caja.saldo_actual or Decimal(0)) + valor
         _audit(
@@ -2309,6 +2359,8 @@ async def register_loan_credit(
         if prestamo is None:
             raise ApiError.not_found("Préstamo no encontrado.")
         valor = Decimal(str(payload.valor))
+        if movimientos.excede_saldo(prestamo, valor):
+            raise ApiError.bad_request("El abono es mayor al saldo del préstamo.", "exceeds_balance")
         session.add(
             Abono(
                 tenant_id=tid,
@@ -2320,6 +2372,7 @@ async def register_loan_credit(
             )
         )
         prestamo.saldo = (prestamo.saldo or Decimal(0)) - valor
+        await movimientos.sincronizar_estatus(session, prestamo)
         caja = await _caja_de(session, tid, prestamo.cartera_id)
         caja.saldo_actual = (caja.saldo_actual or Decimal(0)) + valor
         _audit(
@@ -2362,6 +2415,9 @@ async def update_installment(
             "vence": cuota.fecha_vencimiento.isoformat(),
             "estatus": cuota.estatus,
         }
+        await movimientos.ajustar_saldo_por_cuota(
+            session, cuota, valor=Decimal(str(payload.valor)), estatus=estatus
+        )
         cuota.valor_esperado = Decimal(str(payload.valor))
         cuota.fecha_vencimiento = payload.vence
         cuota.estatus = estatus
@@ -2393,6 +2449,7 @@ async def delete_installment(
         cuota = await _get_active(session, Cuota, installment_id, tid)
         if cuota is None:
             raise ApiError.not_found("Cuota no encontrada.")
+        await movimientos.ajustar_saldo_por_cuota(session, cuota, eliminar=True)
         cuota.deleted_at = datetime.now(UTC)
         _audit(
             session,
@@ -2416,6 +2473,7 @@ async def delete_credit(
         if abono is None:
             raise ApiError.not_found("Abono no encontrado.")
         abono.deleted_at = datetime.now(UTC)
+        await movimientos.revertir_movimiento(session, tid, abono)
         _audit(
             session,
             tid,
@@ -2972,6 +3030,7 @@ CARTERA_CONFIG_FIELDS: list[tuple[str, str]] = [
     ("aviso_dia_cobro", "bool"),
     ("umbral_mora_notificacion", "int"),
     ("ruta_habilitada", "bool"),
+    ("radio_zona_m", "int"),
 ]
 
 
@@ -2985,6 +3044,8 @@ def _config_values(cfg: CarteraConfig | None) -> dict[str, Any]:
         actual = getattr(cfg, nombre, None) if cfg is not None else None
         if tipo == "bool":
             values[nombre] = bool(actual) if actual is not None else False
+        elif nombre == "radio_zona_m":
+            values[nombre] = radio_valido(actual)
         elif tipo == "int":
             values[nombre] = int(actual) if actual is not None else 0
         elif tipo == "text":
@@ -3044,6 +3105,8 @@ async def save_portfolio_config(
                 setattr(cfg, nombre, bool(bruto))
             elif tipo == "text":
                 setattr(cfg, nombre, str(bruto or ""))
+            elif nombre == "radio_zona_m":
+                setattr(cfg, nombre, radio_valido(bruto))
             elif tipo == "int":
                 try:
                     setattr(cfg, nombre, int(bruto or 0))
@@ -3056,6 +3119,75 @@ async def save_portfolio_config(
                     continue
         await session.flush()
         return PortfolioConfig(values=_config_values(cfg))
+
+
+class CheckInRow(BaseModel):
+    id: uuid.UUID
+    fecha: str
+    cliente_id: uuid.UUID
+    cliente: str
+    resultado: str
+    zona_estado: str | None
+    distancia_m: float | None
+    precision_m: float | None
+    capturado_en: str | None
+
+
+class CheckIns(BaseModel):
+    radio_m: int
+    fuera_de_zona: int
+    sin_posicion: int
+    total: int
+    items: list[CheckInRow]
+
+
+@router.get("/portfolios/{cartera_id}/checkins", response_model=CheckIns)
+async def list_checkins(
+    cartera_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require("pack_cobranza:carteras"))],
+    solo_fuera_de_zona: bool = False,
+    limit: int = 100,
+) -> CheckIns:
+    """Dónde estaba el gestor al registrar cada visita (HU-COB-03). Solo las coordenadas del
+    cliente cuentan como dato de negocio: aquí no se devuelven las del gestor."""
+    tid = principal.tenant_id
+    limit = max(1, min(limit, 500))
+    async with get_session() as session:
+        cartera = await _get_active(session, Cartera, cartera_id, tid)
+        if cartera is None:
+            raise ApiError.not_found("Cartera no encontrada.")
+        cfg = (await session.execute(select(CarteraConfig).where(CarteraConfig.tenant_id == tid, CarteraConfig.cartera_id == cartera.id))).scalar_one_or_none()
+        base = [Visita.tenant_id == tid, Visita.cartera_id == cartera.id, Visita.deleted_at.is_(None), Visita.created_at >= datetime.now(UTC) - timedelta(days=30)]
+        conteo = dict(
+            (await session.execute(select(Visita.zona_estado, func.count()).where(*base).group_by(Visita.zona_estado))).all()
+        )
+        filtro = [*base, Visita.zona_estado == "fuera_de_zona"] if solo_fuera_de_zona else base
+        filas = (
+            await session.execute(
+                select(Visita, Cliente.nombre).join(Cliente, and_(Cliente.id == Visita.cliente_id, Cliente.tenant_id == tid)).where(*filtro).order_by(Visita.created_at.desc()).limit(limit)
+            )
+        ).all()
+        items = [
+            CheckInRow(
+                id=v.id,
+                fecha=v.fecha.isoformat(),
+                cliente_id=v.cliente_id,
+                cliente=nombre or "",
+                resultado=v.resultado,
+                zona_estado=v.zona_estado,
+                distancia_m=v.distancia_m,
+                precision_m=v.precision_m,
+                capturado_en=v.capturado_en.isoformat() if v.capturado_en else None,
+            )
+            for v, nombre in filas
+        ]
+        return CheckIns(
+            radio_m=radio_valido(cfg.radio_zona_m if cfg else None),
+            fuera_de_zona=int(conteo.get("fuera_de_zona", 0)),
+            sin_posicion=int(conteo.get("sin_posicion", 0)) + int(conteo.get(None, 0)),
+            total=sum(int(n) for n in conteo.values()),
+            items=items,
+        )
 
 
 class NoteIn(BaseModel):
@@ -3243,7 +3375,7 @@ async def save_collector_permissions(
     payload: CollectorPermissionsUpdate,
     principal: Annotated[Principal, Depends(require("pack_cobranza:gestores", write=True))],
 ) -> CollectorPermissions:
-    """Marca/desmarca la matriz del gestor (14 permisos; los desconocidos se ignoran)."""
+    """Marca/desmarca la matriz del gestor (17 permisos; los desconocidos se ignoran)."""
     marcados = {p for p in payload.permisos if p in GESTOR_PERMISOS}
     tid = principal.tenant_id
     async with get_session() as session:
@@ -3297,115 +3429,48 @@ class RoutePlan(BaseModel):
     distancia_km: float
     tiempo_min: int
     fecha: str
+    # Clientes del día sin coordenadas: quedan fuera del plan (HU-COB-01).
+    sin_ubicar: list[uuid.UUID] = []
+    # Trayectos de hasta 9 paradas agrupadas por cercanía (HU-COB-04); `orden` es su concatenación.
+    trayectos: list[list[uuid.UUID]] = []
+
+
+class RoutePoint(BaseModel):
+    lat: float
+    lng: float
+
+
+class RouteReal(BaseModel):
+    """Recorrido real del gestor contra el plan (HU-COB-04)."""
+
+    fecha: str
+    km: float
+    puntos: list[RoutePoint]
 
 
 class RouteOut(BaseModel):
     clientes: list[RouteClient]
     plan: RoutePlan | None
+    real: RouteReal | None = None
 
 
 async def _clientes_del_dia(
     session: Any, tid: uuid.UUID, cartera_id: uuid.UUID
 ) -> list[RouteClient]:
-    """Clientes a visitar: préstamo vigente con cuotas pendientes o atrasadas."""
-    clientes = (
-        (
-            await session.execute(
-                select(Cliente).where(
-                    Cliente.tenant_id == tid,
-                    Cliente.cartera_id == cartera_id,
-                    Cliente.deleted_at.is_(None),
-                )
-            )
+    """Clientes a visitar: préstamo vigente con cuotas pendientes o atrasadas (rutas.py, HU-COB-04)."""
+    return [
+        RouteClient(
+            id=uuid.UUID(c["id"]),
+            cliente=c["cliente"],
+            telefono=c["telefono"],
+            saldo=c["saldo"],
+            mora=c["mora"],
+            riesgo=c["riesgo"] or "blanco",
+            lat=float(c["lat"]) if c["lat"] is not None else None,
+            lng=float(c["lng"]) if c["lng"] is not None else None,
         )
-        .scalars()
-        .all()
-    )
-    out: list[RouteClient] = []
-    hoy = date.today()
-    for c in clientes:
-        prestamos = (
-            (
-                await session.execute(
-                    select(Prestamo.id).where(
-                        Prestamo.tenant_id == tid,
-                        Prestamo.cliente_id == c.id,
-                        Prestamo.estatus == "vigente",
-                        Prestamo.deleted_at.is_(None),
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if not prestamos:
-            continue
-        cuotas = (
-            (
-                await session.execute(
-                    select(Cuota).where(
-                        Cuota.tenant_id == tid,
-                        Cuota.prestamo_id.in_(prestamos),
-                        Cuota.estatus.in_(("pendiente", "atrasada")),
-                        Cuota.deleted_at.is_(None),
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        saldo = sum((q.valor_esperado for q in cuotas), Decimal(0))
-        mora = max(
-            ((hoy - q.fecha_vencimiento).days for q in cuotas if q.fecha_vencimiento < hoy),
-            default=0,
-        )
-        out.append(
-            RouteClient(
-                id=c.id,
-                cliente=f"{c.nombre} {c.apellido or ''}".strip(),
-                telefono=c.telefono_whatsapp or "",
-                saldo=float(saldo),
-                mora=mora,
-                riesgo=c.color_riesgo or "blanco",
-                lat=float(c.lat) if c.lat is not None else None,
-                lng=float(c.lng) if c.lng is not None else None,
-            )
-        )
-    out.sort(key=lambda r: r.mora, reverse=True)
-    return out
-
-
-def _haversine_km(a: tuple[float, float], b: tuple[float, float]) -> float:
-    r = 6371.0
-    dlat = radians(b[0] - a[0])
-    dlng = radians(b[1] - a[1])
-    h = sin(dlat / 2) ** 2 + cos(radians(a[0])) * cos(radians(b[0])) * sin(dlng / 2) ** 2
-    return 2 * r * asin(sqrt(h))
-
-
-def _ordenar_trayecto(
-    clientes: list[RouteClient], inicio: tuple[float, float] | None
-) -> tuple[list[uuid.UUID], float]:
-    """Orden de visita por vecino más cercano (misma heurística que el clásico)."""
-    puntos = [c for c in clientes if c.lat is not None and c.lng is not None]
-    if not puntos:
-        return [], 0.0
-    restantes = list(puntos)
-    orden: list[uuid.UUID] = []
-    km = 0.0
-    if inicio is None:
-        primero = restantes.pop(0)
-        orden.append(primero.id)
-        actual = (primero.lat or 0.0, primero.lng or 0.0)
-    else:
-        actual = inicio
-    while restantes:
-        sig = min(restantes, key=lambda c: _haversine_km(actual, (c.lat or 0.0, c.lng or 0.0)))
-        km += _haversine_km(actual, (sig.lat or 0.0, sig.lng or 0.0))
-        orden.append(sig.id)
-        actual = (sig.lat or 0.0, sig.lng or 0.0)
-        restantes.remove(sig)
-    return orden, km
+        for c in await rutas.clientes_para_ruta(session, tid, cartera_id)
+    ]
 
 
 async def _ultimo_plan(session: Any, tid: uuid.UUID, cartera_id: uuid.UUID) -> RoutePlan | None:
@@ -3415,6 +3480,7 @@ async def _ultimo_plan(session: Any, tid: uuid.UUID, cartera_id: uuid.UUID) -> R
             .where(
                 CarteraOptimizadaLog.tenant_id == tid,
                 CarteraOptimizadaLog.cartera_id == cartera_id,
+                CarteraOptimizadaLog.tipo == "planificada",
             )
             .order_by(CarteraOptimizadaLog.created_at.desc())
             .limit(1)
@@ -3427,6 +3493,45 @@ async def _ultimo_plan(session: Any, tid: uuid.UUID, cartera_id: uuid.UUID) -> R
         distancia_km=float(row.distancia_estimada_km or 0),
         tiempo_min=int(row.tiempo_estimado_min or 0),
         fecha=row.fecha.isoformat(),
+        trayectos=[[uuid.UUID(i) for i in t] for t in rutas.trayectos_de(row)],
+    )
+
+
+_MAX_PUNTOS_REAL = 300
+
+
+async def _recorrido_real(session: Any, tid: uuid.UUID, cartera_id: uuid.UUID) -> RouteReal | None:
+    """Última trayectoria real del gestor de hoy: kilómetros y puntos (reducidos para el mapa)."""
+    row = (
+        await session.execute(
+            select(CarteraOptimizadaLog)
+            .where(
+                CarteraOptimizadaLog.tenant_id == tid,
+                CarteraOptimizadaLog.cartera_id == cartera_id,
+                CarteraOptimizadaLog.tipo == "real",
+                CarteraOptimizadaLog.fecha == date.today(),
+            )
+            .order_by(CarteraOptimizadaLog.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return None
+    puntos = [
+        (float(p["latitud"]), float(p["longitud"]))
+        for p in (row.orden_clientes or [])
+        if isinstance(p, dict) and p.get("latitud") is not None and p.get("longitud") is not None
+    ]
+    if len(puntos) < 2:
+        return None
+    paso = max(1, len(puntos) // _MAX_PUNTOS_REAL)
+    visibles = puntos[::paso]
+    if visibles[-1] != puntos[-1]:
+        visibles.append(puntos[-1])
+    return RouteReal(
+        fecha=row.fecha.isoformat(),
+        km=round(rutas.km_de_recorrido(puntos), 2),
+        puntos=[RoutePoint(lat=lat, lng=lng) for lat, lng in visibles],
     )
 
 
@@ -3435,7 +3540,7 @@ async def get_route(
     cartera_id: uuid.UUID,
     principal: Annotated[Principal, Depends(require("pack_cobranza:carteras"))],
 ) -> RouteOut:
-    """Clientes del día (mora desc) y el último plan de trayecto guardado."""
+    """Clientes del día (mora desc), el último plan con sus trayectos y el recorrido real de hoy."""
     tid = principal.tenant_id
     async with get_session() as session:
         cartera = await _get_active(session, Cartera, cartera_id, tid)
@@ -3443,7 +3548,8 @@ async def get_route(
             raise ApiError.not_found("Cartera no encontrada.")
         clientes = await _clientes_del_dia(session, tid, cartera.id)
         plan = await _ultimo_plan(session, tid, cartera.id)
-    return RouteOut(clientes=clientes, plan=plan)
+        real = await _recorrido_real(session, tid, cartera.id)
+    return RouteOut(clientes=clientes, plan=plan, real=real)
 
 
 @router.post("/portfolios/{cartera_id}/route/optimize", response_model=RoutePlan, status_code=201)
@@ -3451,59 +3557,34 @@ async def optimize_route(
     cartera_id: uuid.UUID,
     principal: Annotated[Principal, Depends(require("pack_cobranza:carteras", write=True))],
 ) -> RoutePlan:
-    """Optimiza el trayecto (vecino más cercano), guarda el plan y lo audita."""
+    """Optimiza la ruta (trayectos por cercanía, módulo `rutas`), guarda el plan y lo audita."""
     tid = principal.tenant_id
     async with get_session() as session:
         cartera = await _get_active(session, Cartera, cartera_id, tid)
         if cartera is None:
             raise ApiError.not_found("Cartera no encontrada.")
-        clientes = await _clientes_del_dia(session, tid, cartera.id)
-        apertura = (
-            await session.execute(
-                select(CarteraApertura)
-                .where(
-                    CarteraApertura.tenant_id == tid, CarteraApertura.cartera_id == cartera.id
-                )
-                .order_by(CarteraApertura.created_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        inicio = (
-            (float(apertura.lat), float(apertura.lng))
-            if apertura is not None and apertura.lat is not None and apertura.lng is not None
-            else None
-        )
-        orden, km = _ordenar_trayecto(clientes, inicio)
-        if not orden:
-            raise ApiError.bad_request(
-                "Sin clientes con ubicación para optimizar.", "no_located_clients"
-            )
-        tiempo = int(km / 20 * 60) + len(orden) * 5
+        plan, _clientes, sin_ubicar = await rutas.planificar_cartera(session, tid, cartera.id)
         hoy = date.today()
-        session.add(
-            CarteraOptimizadaLog(
-                tenant_id=tid,
-                cartera_id=cartera.id,
-                fecha=hoy,
-                orden_clientes=[str(c) for c in orden],
-                distancia_estimada_km=Decimal(str(round(km, 2))),
-                tiempo_estimado_min=tiempo,
-                tipo="planificada",
-            )
-        )
+        sin = [uuid.UUID(i) for i in sin_ubicar]
+        if not plan.orden:
+            # Sin ubicación no es un error: se devuelve el plan vacío y la lista de pendientes.
+            return RoutePlan(orden=[], distancia_km=0.0, tiempo_min=0, fecha=hoy.isoformat(), sin_ubicar=sin)
+        rutas.guardar_plan(session, tid, cartera.id, plan)
         _audit(
             session,
             tid,
             "trayecto",
             cartera.id,
             "crear",
-            despues={"clientes": len(orden), "km": round(km, 2)},
+            despues={"clientes": len(plan.orden), "trayectos": len(plan.trayectos), "km": plan.km},
         )
         return RoutePlan(
-            orden=orden,
-            distancia_km=round(km, 2),
-            tiempo_min=tiempo,
+            orden=[uuid.UUID(i) for i in plan.orden],
+            distancia_km=plan.km,
+            tiempo_min=plan.minutos,
             fecha=hoy.isoformat(),
+            sin_ubicar=sin,
+            trayectos=[[uuid.UUID(i) for i in t.ids] for t in plan.trayectos],
         )
 
 

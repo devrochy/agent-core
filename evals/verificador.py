@@ -41,8 +41,10 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -65,6 +67,12 @@ class Medicion:
     @property
     def cumple(self) -> bool:
         return self.tasa_falsos_positivos <= UMBRAL_FALSOS_POSITIVOS and not self.falsos_negativos
+
+
+# «Hoy» de los casos que no traen `ahora`: el día en que se grabaron los borradores reales. Las
+# fechas sin año («el 9 de noviembre») se resuelven contra «hoy»; con el reloj real el set
+# empezó a dar 34 falsos positivos el 2026-11-17, a los 7 días de esa fecha.
+AHORA_DEL_SET = datetime(2026, 11, 9, 12, 0, tzinfo=ZoneInfo("America/Bogota"))
 
 
 def afirmaciones_incorporadas() -> list[Any]:
@@ -114,9 +122,7 @@ def _estado(caso: dict[str, Any], con_estado: bool) -> Any:
 
 def medir(casos: list[dict[str, Any]], con_estado: bool = False, modos: Any = None) -> Medicion:
     """`modos` (`verificador.Modos`) pisa los del caso; un caso puede traer los suyos (`modos`), su
-    reloj (`ahora`, ISO) y el contexto del sistema y del cliente (HU-AOS-20 parte 3)."""
-    from datetime import datetime
-
+    reloj (`ahora`, ISO; sin él, `AHORA_DEL_SET`) y el contexto del sistema y del cliente (HU-AOS-20 parte 3)."""
     from core.orchestrator.verificador import Evidencia, Modos, verificar
 
     afirmaciones = afirmaciones_incorporadas()
@@ -129,7 +135,7 @@ def medir(casos: list[dict[str, Any]], con_estado: bool = False, modos: Any = No
             contexto_sistema=caso.get("contexto_sistema") or "",
             contexto_cliente=caso.get("contexto_cliente") or "",
             zona=caso.get("zona"),
-            ahora=datetime.fromisoformat(caso["ahora"]) if caso.get("ahora") else None,
+            ahora=datetime.fromisoformat(caso["ahora"]) if caso.get("ahora") else AHORA_DEL_SET,
         )
         propios = Modos(**caso["modos"]) if isinstance(caso.get("modos"), dict) else None
         veredicto = verificar(caso["texto"], evidencia, afirmaciones, modos=modos or propios)

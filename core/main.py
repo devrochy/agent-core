@@ -24,15 +24,19 @@ from core.admin.permissions import effective_access, pack_prefixes, required_sec
 from core.admin.views import router as admin_router
 from core.api import api_router
 from core.api.errors import ApiError, api_error_handler, validation_error_handler
+from core.billing.enforcement import PlanNoIncluye, QuotaExceeded
 from core.config import get_settings, verificar_clave_secreta
 from core.gateway.telegram.webhook import router as telegram_webhook_router
 from core.gateway.twilio.webhook import router as twilio_webhook_router
 from core.gateway.webhooks import router as webhooks_router
+from core.leads.intake import alias_router as leads_intake_alias_router
+from core.leads.intake import router as leads_intake_router
 from core.mcp.host import mcp_host
 from core.observability.salud import router as salud_router
 from core.orchestrator.consumer import consume_loop
 from core.orchestrator.debounce import poll_debounce_loop, recover_orphaned_conversations
 from core.plugin_manager import plugin_manager
+from core.provisioning.landing import router as altas_publicas_router
 from core.shared.logger import configure_logging, get_logger
 from core.shared.tenant import negocios_de_cuenta, tenant_scope
 from core.tools.core_skill import register_core_skills
@@ -57,6 +61,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # 1. Detectar y registrar plugins (entry_points)
     plugin_manager.scan()
+    # 1a. Registro de habilidades y tipos de agente íntegro (ADR-0207 §4): un pack de la plataforma con una tool sin
+    # efecto o sin grupo, o un tipo que nombra algo que no existe, no arranca (el despliegue queda en la versión vieja).
+    from core.kernel.procedures.catalogo import validar_catalogo
+
+    problemas = validar_catalogo(plugin_manager.list_modules())
+    if problemas:
+        raise RuntimeError("Registro de habilidades inválido (ADR-0207 §4): " + "; ".join(problemas[:20]))
     await plugin_manager.sync_registry()
     # 1b. Espejar el catálogo de planes a la tabla `plans` (ADR-0045)
     from core.billing.plans import sync_plans
@@ -113,6 +124,23 @@ async def acceso_error_handler(_request: Request, exc: AccesoError) -> JSONRespo
 
 app.add_exception_handler(AccesoError, acceso_error_handler)
 
+
+async def plan_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Red de seguridad de los topes del plan (HU-BILL-19): un `QuotaExceeded` o `PlanNoIncluye` que llega
+    hasta aquí sin que su ruta lo tradujera sale como el 409 de `plan_limit_error`, no como un 500. Las rutas
+    lo atrapan ellas (y lo documentan en su OpenAPI); esto cubre los caminos profundos del panel clásico."""
+    from core.api.plan_limits import plan_limit_error
+
+    log.info("plan_error_sin_traducir", path=request.url.path, error=type(exc).__name__)
+    if not request.url.path.startswith(("/api/v1/", "/admin")):
+        # Fuera del panel (webhooks, rutas públicas) no se cuenta el estado del plan a quien llama.
+        return JSONResponse({"error": {"code": "internal_error", "message": "Error interno."}}, status_code=500)
+    return await api_error_handler(request, plan_limit_error(exc))  # type: ignore[arg-type]
+
+
+app.add_exception_handler(QuotaExceeded, plan_error_handler)
+app.add_exception_handler(PlanNoIncluye, plan_error_handler)
+
 app.include_router(webhooks_router)
 # WhatsApp vía Twilio (ADR-0186): `/webhooks/twilio/{public_id}/inbound|status`.
 app.include_router(twilio_webhook_router)
@@ -120,6 +148,12 @@ app.include_router(twilio_webhook_router)
 app.include_router(telegram_webhook_router)
 # `/healthz/deep` (ADR-0188): pública por el prefijo `/healthz` del middleware.
 app.include_router(salud_router)
+# Intake público de leads del core (ADR-0193 §5): `/api/public/leads/*` y el alias de la ruta vieja de commerce
+# (`/api/pack/pack_commerce/leads|intake-config`), para todo negocio, tenga o no comercio. Se autentica solo.
+app.include_router(leads_intake_router)
+app.include_router(leads_intake_alias_router)
+# Alta pública desde la landing (ADR-0215): `/api/public/altas/{slug}`, en dos pasos con el correo verificado. Se autentica sola.
+app.include_router(altas_publicas_router)
 app.include_router(admin_router)
 # API JSON unificada (ADR-0076/0077): se autentica sola por realms.
 app.include_router(api_router)
@@ -195,6 +229,8 @@ async def tenant_context_middleware(request: Request, call_next):
             "/webhooks",
             "/healthz",
             "/api/pack",  # API pública de packs (ADR-0057): se autentica sola
+            "/api/public/leads",  # intake público de leads del core (ADR-0193 §5): se autentica solo
+            "/api/public/altas",  # alta pública desde la landing (ADR-0215): se autentica sola
             "/api/v1",  # API unificada (ADR-0077): resuelve identidad y tenant en `deps`
             "/admin/login",
             "/admin/logout",

@@ -82,13 +82,15 @@ class Twilio:
 
 @pytest.fixture(scope="module")
 async def negocio() -> AsyncIterator[uuid.UUID]:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
+
     from core.gateway.twilio import bandera
     from core.shared.tenant import tenant_scope
     from core.tenants import deactivate_tenant, purge_tenant
 
     slug = f"tso-{uuid.uuid4().hex[:8]}"
     tid, _ = await onboard_tenant(
+        plan="empresarial",  # todos los canales y cupo de conexiones (HU-BILL-19)
         name=f"Sandbox {slug}", slug=slug, packs=[], sembrar_ejemplos=False
     )
     async with tenant_scope(tid):
@@ -236,7 +238,8 @@ async def test_un_estado_firmado_no_confirma(negocio, app_client, gate, twilio) 
 
 
 async def test_dos_negocios_con_el_mismo_numero_no_se_cruzan(app_client, gate, twilio) -> None:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
+
     from core.gateway.twilio import bandera
     from core.shared.tenant import tenant_scope
     from core.tenants import deactivate_tenant, purge_tenant
@@ -244,7 +247,7 @@ async def test_dos_negocios_con_el_mismo_numero_no_se_cruzan(app_client, gate, t
     creados = []
     for _ in range(2):
         slug = f"tsx-{uuid.uuid4().hex[:8]}"
-        tid, _ = await onboard_tenant(name=slug, slug=slug, packs=[], sembrar_ejemplos=False)
+        tid, _ = await onboard_tenant(plan="empresarial", name=slug, slug=slug, packs=[], sembrar_ejemplos=False)
         async with tenant_scope(tid):
             await bandera.fijar(tid, "whatsapp_twilio", True, actor="test")
         creados.append((tid, slug))
@@ -566,14 +569,15 @@ async def test_la_prueba_avanza_hasta_leido_y_solo_la_ultima(
 
 
 async def test_la_prueba_no_se_ve_desde_otro_negocio(negocio, app_client, gate, twilio) -> None:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
+
     from core.gateway.twilio import bandera, operacion
     from core.tenants import deactivate_tenant, purge_tenant
 
     _, hecha = await _sandbox(negocio, twilio)
     sid = await _en(negocio, operacion.enviar_prueba, negocio, hecha.connection_id, "+573001234567")
     slug = f"tso-{uuid.uuid4().hex[:8]}"
-    otro, _ = await onboard_tenant(name=f"Otro {slug}", slug=slug, packs=[], sembrar_ejemplos=False)
+    otro, _ = await onboard_tenant(plan="empresarial", name=f"Otro {slug}", slug=slug, packs=[], sembrar_ejemplos=False)
     try:
         await _en(otro, bandera.fijar, otro, "whatsapp_twilio", True, actor="test")
         h = await api_headers(app_client, otro)

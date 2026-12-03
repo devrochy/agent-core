@@ -38,7 +38,9 @@ celery = Celery(
         "core.tasks.push_tasks",
         "core.tasks.production_readiness",
         "core.tasks.gate_tasks",  # HU-AOS-21 parte 4: medición del gate de pass^k
+        "core.tasks.pruebas_tasks",  # HU-AOS-103: corredor de las pruebas del agente (SPEC-53)
         "core.tasks.twilio_costos",  # ADR-0186: costo por mensaje de WhatsApp vía Twilio
+        "core.tasks.feedback",  # HU-FB-04: aviso al equipo de un reporte de cliente nuevo
     ],
 )
 celery.conf.update(
@@ -49,6 +51,9 @@ celery.conf.update(
     task_acks_late=True,          # el mensaje se re-entrega si el worker muere
     task_reject_on_worker_lost=True,
     task_time_limit=300,
+    # Explícito (el default de Celery es 1 h): mayor que `task_time_limit` y que el countdown más
+    # largo de la salida, ver `celery_visibility_timeout_s` en core/config.py.
+    broker_transport_options={"visibility_timeout": settings.celery_visibility_timeout_s},
     beat_schedule={},             # lo llenan los @register_cron de los plugins
 )
 
@@ -168,6 +173,17 @@ def _twilio_health_check() -> Any:
     from core.gateway.twilio.operacion import revisar_todas
 
     return revisar_todas()
+
+
+_TWILIO_RECONCILIACION_TASK = "core.twilio_reconciliacion"
+
+
+@core_cron(_TWILIO_RECONCILIACION_TASK, crontab(minute="*/2"))
+def _twilio_reconciliacion() -> Any:
+    """Recupera de la API de Twilio los entrantes que no llegaron por el webhook (adenda 2 del ADR-0186)."""
+    from core.gateway.twilio.reconciliacion import reconciliar_todas
+
+    return reconciliar_todas()
 
 
 _TELEGRAM_HEALTH_CHECK_TASK = "core.telegram_health_check"
@@ -371,6 +387,47 @@ def _billing_lifecycle() -> Any:
     return normalize_expired_subscriptions()
 
 
+# Cierre del ciclo de créditos (HU-BILL-22, ADR-0209 §3): cada hora, porque el ciclo empieza a la hora
+# del `period_start` de cada negocio. Arrastra recargas y acumulado al ciclo nuevo; idempotente.
+_BILLING_CIERRE_CICLO_TASK = "core.billing_cierre_ciclo"
+
+
+@core_cron(_BILLING_CIERRE_CICLO_TASK, crontab(minute="5"))
+def _billing_cierre_ciclo() -> Any:
+    from core.tasks.billing_lifecycle import cerrar_ciclos_de_credito
+
+    return cerrar_ciclos_de_credito()
+
+
+# Programa de referidos (HU-REF-08, SPEC-55, ADR-0214 §6): cada hora, en serie entre sí (candado `referidos:programa`
+# en Postgres). `liberar` abona al referidor y al referido tras la espera; `regalo_referido` reintenta el regalo que
+# falló; `recalificar` recoge el pago cuyo evento se perdió y vence los atribuidos sin pago. Apagado: no hacen nada.
+_REFERRALS_LIBERAR_TASK = "core.referrals_liberar"
+_REFERRALS_REGALO_TASK = "core.referrals_regalo"
+_REFERRALS_RECALIFICAR_TASK = "core.referrals_recalificar"
+
+
+@core_cron(_REFERRALS_LIBERAR_TASK, crontab(minute="10"))
+def _referrals_liberar() -> Any:
+    from core.tasks.referrals_release import liberar
+
+    return liberar()
+
+
+@core_cron(_REFERRALS_REGALO_TASK, crontab(minute="40"))
+def _referrals_regalo() -> Any:
+    from core.tasks.referrals_release import regalo_referido
+
+    return regalo_referido()
+
+
+@core_cron(_REFERRALS_RECALIFICAR_TASK, crontab(minute="25"))
+def _referrals_recalificar() -> Any:
+    from core.tasks.referrals_release import recalificar
+
+    return recalificar()
+
+
 # Renovación del plan de la plataforma (HU-SH-04, ADR-0123): el cobro del período siguiente
 # BILLING_DIAS_RENOVACION días antes, con aviso por el canal preferido. A las 13:00 UTC
 # (08:00 en Bogotá), para que el aviso llegue de mañana.
@@ -407,6 +464,30 @@ def _domain_events_dispatch() -> Any:
 
     # Síncrono (usa su propio `run_async`): `run_cron` lo llama sin envolverlo.
     dispatch_domain_events_task()
+
+# Salientes atascadas (H3): reencola el primer `queued` de una conversación que perdió su tarea
+# (fallo de `.delay`, worker caído) y, si no avanza tras varios intentos, lo marca `failed` y escala.
+_OUTBOUND_SWEEPER_TASK = "core.outbound_sweeper"
+
+
+@core_cron(_OUTBOUND_SWEEPER_TASK, crontab(minute="*/5"))
+def _outbound_sweeper() -> Any:
+    from core.tasks.outbound_sweeper import barrer_salientes_atascadas
+
+    return barrer_salientes_atascadas()
+
+
+# Corridas de pruebas del agente colgadas (HU-AOS-103, ADR-0212 §5): las que llevan más de 2 h activas pasan a `fallo`
+# (si no, bloquean al negocio) y sus conversaciones huérfanas se consolidan y purgan.
+_PRUEBAS_BARRIDO_TASK = "core.pruebas_barrido"
+
+
+@core_cron(_PRUEBAS_BARRIDO_TASK, crontab(minute="*/30"))
+def _pruebas_barrido() -> Any:
+    from core.pruebas.barrido import barrer_corridas_colgadas
+
+    return barrer_corridas_colgadas()
+
 
 # Mantenimiento del historial de crons (ADR-0183): borra a los 30 días y cierra las ejecuciones
 # que quedaron colgadas (worker caído a mitad de una tarea).

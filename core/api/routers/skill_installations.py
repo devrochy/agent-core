@@ -6,8 +6,8 @@
   solo para esa conexión (scope `connection`). 201 creada; 200 si ya estaba (idempotente).
 - `DELETE /api/v1/admin/skills/installations/{id}` — la quita (borrado lógico).
 
-Semántica (parte 1): el scope de negocio sigue siendo la habilitación de siempre
-(`/admin/plugins/{id}/action`, `spec.packs`); una conexión con instalaciones propias congela en
+Semántica: el scope de negocio son las habilidades instaladas en sus agentes activos (`packs_del_negocio`,
+ADR-0206 §5, HU-AOS-91); una conexión con instalaciones propias congela en
 su próxima release SOLO esas (reemplazo entero, sin merge). Precondición: el pack está
 habilitado en el negocio (409 `pack_not_enabled`). La instalación no lleva versión: la fija la
 release. Instalar o quitar aplica con la próxima release de la conexión.
@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.agents import instalaciones as svc
-from core.agents.spec import enabled_business_packs, load_active_spec
+from core.agents.instalaciones_agente import packs_del_negocio
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
 
@@ -108,7 +108,7 @@ async def create_installation(
 ) -> SkillInstallation:
     tid = await _puede_escribir(principal)
     # Un pack inexistente responde igual que uno no habilitado (no revela el catálogo).
-    habilitados = set(enabled_business_packs(await load_active_spec(tid)))
+    habilitados = await packs_del_negocio(tid, con_core=False)
     try:
         vista, creada = await svc.instalar_en_conexion(
             tid,

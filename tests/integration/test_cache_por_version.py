@@ -236,7 +236,7 @@ async def test_lo_compilado_se_entrega_como_copia(negocios) -> None:  # type: ig
         compilado = await release.compilado(release.foco())
     assert compilado is not None
     copia = compilado.spec()
-    copia.persona.maxLength = 1
+    copia.v3.persona.maxLength = 1  # el agente del turno es inmutable; su `AgentSpecV3` es una copia
     assert compilado.spec().persona.maxLength != 1
 
 
@@ -307,7 +307,7 @@ async def test_dos_agentes_con_el_mismo_contenido_compilan_vistas_distintas(nego
             uno = await release.compilado(foco)
             dos = await release.compilado(gemelo)
         assert uno is not None and dos is not None and uno is not dos
-        assert uno.spec().id != dos.spec().id and dos.spec().id == "gemelo"
+        assert uno.spec().agente.key != dos.spec().agente.key and dos.spec().agente.key == "gemelo"
     finally:
         release.componentes = tuple(c for c in release.componentes if c is not gemelo)
         release._compilados.pop(gemelo.version_id, None)
@@ -346,7 +346,7 @@ async def test_costos_por_agente_aislado_y_sin_filas_anteriores_al_corte(negocio
             id=uuid.uuid4(), t=a, i=entrada, r=leidos, w=escritos, a=instancia, k=kind,
         )
     async with tenant_scope(a):
-        costos = await get_costs(types.SimpleNamespace(tenant_id=a))  # type: ignore[arg-type]
+        costos = await get_costs(types.SimpleNamespace(tenant_id=a, admin=types.SimpleNamespace(role="master")))  # type: ignore[arg-type]
     fila = next(f for f in costos.by_agent if f.agent_id == str(agente))
     medibles = await _sql(
         a,
@@ -362,5 +362,5 @@ async def test_costos_por_agente_aislado_y_sin_filas_anteriores_al_corte(negocio
     assert Decimal(str(fila.cost)) > 0
 
     async with tenant_scope(b):
-        otros = await get_costs(types.SimpleNamespace(tenant_id=b))  # type: ignore[arg-type]
+        otros = await get_costs(types.SimpleNamespace(tenant_id=b, admin=types.SimpleNamespace(role="master")))  # type: ignore[arg-type]
     assert all(f.agent_id != str(agente) for f in otros.by_agent)

@@ -19,6 +19,7 @@ pasadas (HU-CAL-05): una fecha anterior a hoy devuelve `in_past` y
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -55,6 +56,16 @@ _NEXT_AVAILABLE_MAX_RESULTS = 5
 _RECENT_PAST = timedelta(hours=24)
 # Varias agendas: tope de espera por agenda al consultar disponibilidad en paralelo.
 _AGENDA_TIMEOUT_SECONDS = 8.0
+# Motivo del rechazo duro → texto para el modelo. Le dice qué hacer, no solo que falló.
+_MOTIVO_MSG = {
+    "occupied": (
+        "Ese horario está bloqueado u ocupado. Ofrecé uno de free_slots (si hoy no queda "
+        "ninguno, usá next_days)."
+    ),
+    "outside_hours": "Ese horario está fuera del horario de atención. Ofrecé uno de free_slots.",
+    "in_past": "Esa fecha/hora ya pasó. Ofrecé uno de free_slots o de next_days.",
+    "invalid_range": "El fin debe ser posterior al inicio.",
+}
 
 
 def _long_date(value: date) -> str:
@@ -232,6 +243,10 @@ def _slot_conflict(
         if cand_start < b_end and b_start < cand_end:
             return "occupied"
     return None
+
+
+def _tipo_json(r: Any) -> dict[str, Any]:
+    return {"appointment_type_id": str(r.id), "name": r.name, "duration_minutes": r.duration_minutes}
 
 
 class CalendarSkill(BaseSkill):
@@ -547,8 +562,9 @@ class CalendarSkill(BaseSkill):
                     "en la conversación (o que ya esté en su perfil): NUNCA lo inventes. Si no lo "
                     "tenés, pedíselo antes de llamar esta tool (sin email la tool devuelve "
                     "needs_data y no crea nada). "
-                    "Si sabés el tipo de cita (ej. una demo), pasá appointment_type_id; si no, "
-                    "pasá duration_minutes."
+                    "Si el negocio tiene tipos de cita (list_appointment_types), appointment_type_id "
+                    "es OBLIGATORIO: sin él la tool devuelve needs_data y no crea nada. Si no tiene "
+                    "tipos, pasá duration_minutes."
                 ),
                 parameters={
                     "type": "object",
@@ -557,7 +573,7 @@ class CalendarSkill(BaseSkill):
                         "start_datetime": {"type": "string", "description": "Inicio ISO 8601 (hora local del negocio)"},
                         "description": {"type": "string", "description": "Detalle de la cita"},
                         "attendee_email": {"type": "string", "description": "Email del cliente (obligatorio; pedíselo si no lo tenés)"},
-                        "appointment_type_id": {"type": "string", "description": "ID del tipo de cita (opcional)"},
+                        "appointment_type_id": {"type": "string", "description": "ID del tipo de cita (obligatorio si el negocio tiene tipos; ver list_appointment_types)"},
                         "duration_minutes": {"type": "integer", "description": "Duración en minutos (opcional; si no, la del tipo o la configurada)"},
                         "calendar": {
                             "type": "string",
@@ -578,6 +594,7 @@ class CalendarSkill(BaseSkill):
                     kind="cita", id_key="event_id", es_nuevo=lambda r: r.get("status") == "created"
                 ),
                 connection_predicate=self._connections_ok,
+                side_effect="write",
             ),
             MCPTool(
                 name="check_availability",
@@ -611,6 +628,7 @@ class CalendarSkill(BaseSkill):
                 handler=self.check_availability,
                 solo_lectura=True,
                 connection_predicate=self._connections_ok,
+                side_effect="read",
             ),
             MCPTool(
                 name="find_next_available",
@@ -646,6 +664,7 @@ class CalendarSkill(BaseSkill):
                 handler=self.find_next_available,
                 solo_lectura=True,
                 connection_predicate=self._connections_ok,
+                side_effect="read",
             ),
             MCPTool(
                 name="update_calendar_event",
@@ -686,6 +705,7 @@ class CalendarSkill(BaseSkill):
                 side_effects=True,
                 simular=sandbox_prueba.simular_update_event,
                 connection_predicate=self._connections_ok,
+                side_effect="write",
             ),
             MCPTool(
                 name="list_client_appointments",
@@ -718,6 +738,7 @@ class CalendarSkill(BaseSkill):
                 # procedimiento la nombra, así que (a diferencia de `find_next_available`) la regla de «tool gobernada
                 # por un procedimiento» no la deja fuera.
                 apta_para_opcion=True,
+                side_effect="read",
             ),
             MCPTool(
                 name="cancel_calendar_event",
@@ -755,6 +776,7 @@ class CalendarSkill(BaseSkill):
                 simular=sandbox_prueba.simular_cancel_event,
                 sensible=True,
                 connection_predicate=self._connections_ok,
+                side_effect="irreversible",
             ),
             MCPTool(
                 name="list_calendars",
@@ -769,6 +791,7 @@ class CalendarSkill(BaseSkill):
                 handler=self.list_calendars,
                 solo_lectura=True,
                 connection_predicate=self._predicado_multi,
+                side_effect="read",
             ),
             MCPTool(
                 name="list_appointment_types",
@@ -781,41 +804,41 @@ class CalendarSkill(BaseSkill):
                 handler=self.list_appointment_types,
                 solo_lectura=True,
                 connection_predicate=self._connections_ok,
+                side_effect="read",
             ),
         ]
 
-    async def list_appointment_types(
-        self, arguments: dict[str, Any], context: ToolContext
-    ) -> dict[str, Any]:
+    async def _tipos_activos(self) -> list[Any]:
+        """Tipos de cita activos del negocio (HU-CAL-09: los que se ofrecen y los únicos válidos)."""
         from sqlalchemy import select
 
         from core.db.session import get_session
         from pack_calendar.models import AppointmentType
 
-        tenant_id = get_current_tenant_id()
         async with get_session() as session:
-            rows = (
-                await session.execute(
-                    select(AppointmentType)
-                    .where(
-                        AppointmentType.tenant_id == tenant_id,
-                        AppointmentType.active.is_(True),
-                        AppointmentType.deleted_at.is_(None),
+            return list(
+                (
+                    await session.execute(
+                        select(AppointmentType)
+                        .where(
+                            AppointmentType.tenant_id == get_current_tenant_id(),
+                            AppointmentType.active.is_(True),
+                            AppointmentType.deleted_at.is_(None),
+                        )
+                        .order_by(AppointmentType.name.asc())
                     )
-                    .order_by(AppointmentType.name.asc())
                 )
-            ).scalars().all()
-        return {
-            "types": [
-                {
-                    "appointment_type_id": str(r.id),
-                    "name": r.name,
-                    "duration_minutes": r.duration_minutes,
-                }
-                for r in rows
-            ],
-            "total": len(rows),
-        }
+                .scalars()
+                .all()
+            )
+
+    async def list_appointment_types(
+        self, arguments: dict[str, Any], context: ToolContext
+    ) -> dict[str, Any]:
+        rows = await self._tipos_activos()
+        # `hay_tipos` lo fija el motor como dato de `agendar_cita` (setBy action:list_appointment_types):
+        # con tipos activos, `appointment_type_id` pasa a ser obligatorio (HU-CAL-09).
+        return {"types": [_tipo_json(r) for r in rows], "total": len(rows), "hay_tipos": bool(rows)}
 
     # ------------------------------------------------------------ handlers
     async def create_event(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
@@ -834,9 +857,27 @@ class CalendarSkill(BaseSkill):
             start = start.replace(tzinfo=tz)
 
         appt_type = await self._appointment_type(arguments.get("appointment_type_id"))
-        duration = int(arguments.get("duration_minutes") or 0)
+        # HU-CAL-09: con tipos activos el tipo es obligatorio y debe ser uno de ellos (guardrail del
+        # servidor para el modelo que se salte la etapa `elegir_tipo`).
+        tipos = await self._tipos_activos()
+        if tipos and (appt_type is None or appt_type.id not in {t.id for t in tipos}):
+            return {
+                "error": (
+                    "Falta el tipo de cita o no es uno de los activos del negocio: ofrécele al cliente "
+                    "estos tipos y no agendes hasta que elija uno."
+                    if appt_type is None
+                    else "Ese tipo de cita no existe o no está activo: ofrécele de nuevo los tipos del negocio."
+                ),
+                "status": "needs_data",
+                "missing": ["appointment_type_id"],
+                "types": [_tipo_json(t) for t in tipos],
+                "faltan_datos": await sobre_faltan_datos({}, context.agent_id),
+            }
+        # Con un tipo, su duración manda (HU-CAL-09: dos citas no se pisan por un `duration_minutes`
+        # que el modelo reescribe); sin tipo, la que pida el modelo o la configurada.
+        duration = int(getattr(appt_type, "duration_minutes", 0) or 0)
         if duration <= 0:
-            duration = int(getattr(appt_type, "duration_minutes", 0) or 0) or config.event_duration_minutes
+            duration = int(arguments.get("duration_minutes") or 0) or config.event_duration_minutes
         end = start + timedelta(minutes=duration)
         title = str(arguments.get("title") or (getattr(appt_type, "name", "") or "Cita"))
 
@@ -872,25 +913,23 @@ class CalendarSkill(BaseSkill):
                 "missing": ["attendee_email"],
             }
 
-        # Validación DURA en el servidor (HU-CAL-02): no confiar en que el LLM
-        # haya llamado antes a check_availability. Solo agenda interna; en modo
-        # google manda la disponibilidad de Google.
-        if source != "google":
-            if multi:
-                conflict = await self._validate_internal_slot(config, start, end, agenda=agenda)
-            else:
-                conflict = await self._validate_internal_slot(config, start, end)
-            if conflict is not None:
-                return {
-                    "status": "rejected",
-                    "reason": conflict,
-                    "message": {
-                        "occupied": "Ese horario ya está ocupado. Ofrecé otro de free_slots.",
-                        "outside_hours": "Ese horario está fuera del horario de atención.",
-                        "in_past": "Esa fecha/hora ya pasó.",
-                        "invalid_range": "El fin debe ser posterior al inicio.",
-                    }.get(conflict, "Horario inválido."),
-                }
+        # Validación DURA en el servidor (HU-CAL-02), en los DOS modos: los bloqueos y las
+        # citas locales viven solo en la BD (nunca se empujan a Google), así que Google no
+        # puede rechazarlos. Antes `source == "google"` saltaba toda la validación y la
+        # agenda quedaba abierta en un "fuera de oficina".
+        conflict = await self._validate_internal_slot(
+            config, start, end, agenda=agenda if multi else None
+        )
+        if conflict is not None:
+            alternativas = await self._sugerencias(
+                config, context, start, duration, agenda if multi else None
+            )
+            return {
+                "status": "rejected",
+                "reason": conflict,
+                "message": _MOTIVO_MSG.get(conflict, "Horario inválido."),
+                **alternativas,
+            }
 
         google_event_id: str | None = None
         business = await self._business_name()
@@ -1403,22 +1442,25 @@ class CalendarSkill(BaseSkill):
         end = start + timedelta(minutes=duration)
 
         # Validación DURA al reagendar (HU-CAL-02): el nuevo horario no puede
-        # chocar con otra cita/bloqueo. Se excluye la propia cita.
-        if source != "google":
-            conflict = await self._validate_internal_slot(
-                config, start, end, exclude_appt_id=appt.id, **({"agenda": agenda_cita} if multi else {})
+        # chocar con otra cita/bloqueo. Se excluye la propia cita. Aplica en los DOS
+        # modos: los bloqueos son locales y Google no los conoce.
+        conflict = await self._validate_internal_slot(
+            config,
+            start,
+            end,
+            exclude_appt_id=appt.id,
+            agenda=agenda_cita if multi else None,
+        )
+        if conflict is not None:
+            alternativas = await self._sugerencias(
+                config, context, start, duration, agenda_cita if multi else None
             )
-            if conflict is not None:
-                return {
-                    "status": "rejected",
-                    "reason": conflict,
-                    "message": {
-                        "occupied": "Ese horario ya está ocupado. Ofrecé otro de free_slots.",
-                        "outside_hours": "Ese horario está fuera del horario de atención.",
-                        "in_past": "Esa fecha/hora ya pasó.",
-                        "invalid_range": "El fin debe ser posterior al inicio.",
-                    }.get(conflict, "Horario inválido."),
-                }
+            return {
+                "status": "rejected",
+                "reason": conflict,
+                "message": _MOTIVO_MSG.get(conflict, "Horario inválido."),
+                **alternativas,
+            }
 
         calendar_link = _calendar_link(
             start, end, appt.title or "Cita", f"Cita agendada con {await self._business_name()}", config.timezone
@@ -1715,12 +1757,17 @@ class CalendarSkill(BaseSkill):
         calendar_id: uuid.UUID | None = None,
         agenda: Agenda | None = None,
     ) -> str | None:
-        """Validación DURA del horario en modo interno (HU-CAL-02).
+        """Validación DURA del horario contra la data LOCAL (HU-CAL-02).
 
-        Recalcula los ocupados reales del día y rechaza solapamiento, fuera de
-        horario o fecha pasada. Devuelve el motivo o None. No aplica a `google`
-        (allí manda la disponibilidad de Google Calendar). Con varias agendas
-        (`agenda` o `calendar_id`) solo cuentan las citas y bloqueos de esa agenda.
+        Recalcula los ocupados reales del día y rechaza solapamiento con citas o
+        bloqueos, fuera de horario o fecha pasada. Devuelve el motivo o `None`.
+
+        Aplica en los dos modos: los bloqueos y las citas locales viven solo en la
+        BD y nunca se empujan a Google, así que Google no puede rechazarlos. En modo
+        `google` no reemplaza la disponibilidad de Google (los eventos nativos de la
+        cuenta no se consultan aquí), pero sí cierra la agenda en los bloqueos y en
+        el horario configurado. Con varias agendas (`agenda` o `calendar_id`) solo
+        cuentan las citas y bloqueos de esa agenda.
         """
         tz = ZoneInfo(config.timezone)
         if end <= start:
@@ -1739,6 +1786,47 @@ class CalendarSkill(BaseSkill):
             end,
             buffer_minutes=config.buffer_minutes,
         )
+
+    async def _sugerencias(
+        self,
+        config: CalendarConfig,
+        context: ToolContext,
+        start: datetime,
+        duration_minutes: int,
+        agenda: Agenda | None = None,
+        *,
+        dias: int = 3,
+    ) -> dict[str, Any]:
+        """Alternativas reales para un rechazo (HU-CAL-02).
+
+        Devuelve los libres del día pedido y, si no queda ninguno, los próximos
+        días con cupo. El modelo ofrece una alternativa en vez de solo decir
+        "ocupado". Fail-open: si el calendario no responde, el rechazo sigue
+        saliendo sin alternativas.
+        """
+        tz = ZoneInfo(config.timezone)
+        dia = start.astimezone(tz).date().isoformat()
+        consulta: dict[str, Any] = {"date": dia, "duration_minutes": duration_minutes}
+        proximos_args: dict[str, Any] = {"days": dias, "duration_minutes": duration_minutes}
+        if agenda is not None:
+            consulta["calendar"] = str(agenda.id)
+            proximos_args["calendar"] = str(agenda.id)
+
+        async def _calcular() -> tuple[list[str], list[dict[str, Any]]]:
+            mismo_dia = await self.check_availability(consulta, context)
+            libres = [str(h) for h in (mismo_dia.get("free_slots") or [])]
+            if libres:
+                return libres, []
+            proximos = await self.find_next_available(proximos_args, context)
+            return [], list(proximos.get("days") or [])
+
+        try:
+            # Tope de espera: un rechazo nunca debe colgar el turno si Google no responde.
+            libres, siguientes = await asyncio.wait_for(_calcular(), timeout=_AGENDA_TIMEOUT_SECONDS)
+        except Exception:
+            log.warning("calendar_sugerencias_failed", exc_info=True)
+            return {"date": dia, "free_slots": [], "next_days": []}
+        return {"date": dia, "free_slots": libres, "next_days": siguientes}
 
     async def _busy_for_day(
         self,
@@ -1780,10 +1868,12 @@ class CalendarSkill(BaseSkill):
             for e in events
         ]
         intervals = [iv for iv in (_google_interval(e, tz) for e in events) if iv is not None]
-        if agenda is not None:
-            locales, locales_iv = await self._local_busy(day, tz, agenda=agenda, solo_sin_google=True)
-            busy += locales
-            intervals += locales_iv
+        # Los bloqueos y las citas locales cuentan SIEMPRE, también con una sola agenda: los
+        # bloqueos se crean solo en la BD (nunca se empujan a Google), y sin esto el asistente
+        # ofrecía y reservaba encima de un "fuera de oficina" del panel.
+        locales, locales_iv = await self._local_busy(day, tz, agenda=agenda, solo_sin_google=True)
+        busy += locales
+        intervals += locales_iv
         return busy, intervals
 
     async def _consulta_dia(
@@ -1834,7 +1924,6 @@ class CalendarSkill(BaseSkill):
         context: ToolContext,
     ) -> list[tuple[Agenda, dict[str, Any]]]:
         """Disponibilidad del día en varias agendas, en paralelo. Una que falla se marca `unavailable`."""
-        import asyncio
 
         async def una(agenda: Agenda) -> dict[str, Any]:
             cfg = agendas.config_de(agenda, config)

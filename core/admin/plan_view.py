@@ -54,20 +54,45 @@ async def credito_del_mes(
     """Crédito consumido en el mes del ciclo (HU-BILL-04/06, ADR-0144), o None si no se pudo
     medir (sin suscripción, schema sin migrar o fallo): el panel muestra «medición pendiente» en
     vez de una barra falsa. Ventana: `periodos.ventana_mensual` desde `period_start`."""
-    from core.billing.creditos import creditos_enteros, medir_creditos
+    from core.billing.creditos import (
+        PLAYGROUND_GRATIS_POR_CICLO,
+        creditos_enteros,
+        leer_abonos,
+        medir_creditos,
+        repartir,
+    )
     from core.billing.periodos import ventana_mensual
+    from core.billing.plans import get_plan
 
     if overview is None or overview.period_start is None:
         return None
     inicio, fin = ventana_mensual(overview.period_start, overview.dia_ancla, now or datetime.now(UTC))
+    plan = get_plan(overview.plan_id or "")
     try:
         async with tenant_scope(tenant_id):
             async with get_session() as session:
                 consumo = await medir_creditos(session, tenant_id, desde=inicio, hasta=fin, por_agente=True)
+                abonos = await leer_abonos(session, tenant_id, inicio)
     except Exception as exc:
         log.warning("billing_credit_failed", tenant_id=str(tenant_id), error=type(exc).__name__)
         return None
+    # Mismo reparto que el turno (`creditos._saldo_del_mes`): mes → acumulado → bonificaciones → recargas
+    # (ADR-0209 §2, ADR-0213 §2).
+    reparto = repartir(consumo.total, (plan.monthly_credits if plan else None) or 0, abonos)
     return {
+        "balance": {
+            "total": float(reparto.total),
+            "month": float(reparto.mes),
+            "accumulated": float(reparto.acumulado),
+            "accumulated_expires_at": reparto.acumulado_vence_en,
+            "bonuses": float(reparto.bonificaciones),
+            "top_ups": float(reparto.recargas),
+            "used_month": float(reparto.usado_mes),
+            "used_accumulated": float(reparto.usado_acumulado),
+            "used_bonuses": float(reparto.usado_bonificaciones),
+            "used_top_ups": float(reparto.usado_recargas),
+            "over_balance": float(reparto.sobre_el_saldo),
+        },
         "used": float(consumo.total),
         "used_rounded": creditos_enteros(consumo.total),
         "period_start": inicio,
@@ -76,11 +101,19 @@ async def credito_del_mes(
         "by_agent": [
             {"agent_id": a.agent_id, "name": a.name, "used": float(a.used)} for a in consumo.por_agente
         ],
+        # Playground (ADR-0208 §15): consumo del ciclo, gratuito restante y lo que ya se cobra.
+        "playground": {
+            "used": float(consumo.playground_usado),
+            "free_limit": float(PLAYGROUND_GRATIS_POR_CICLO),
+            "free_remaining": float(consumo.playground_gratis_restante),
+            "charged": float(consumo.por_concepto.get("playground", 0)),
+        },
     }
 
 
 async def billing_payments(tenant_id: uuid.UUID, limit: int = 20) -> list[dict[str, Any]]:
-    """Historial de pagos del plan (más recientes primero)."""
+    """Historial de pagos de la plataforma, más recientes primero: los del plan y las recargas de créditos
+    (`concepto`, con sus `creditos`; ADR-0209 §5), para que una recarga no se lea como pago del plan."""
     from core.db.models import SubscriptionPayment
 
     try:
@@ -110,9 +143,52 @@ async def billing_payments(tenant_id: uuid.UUID, limit: int = 20) -> list[dict[s
             "paid_at": p.paid_at,
             "checkout_url": p.checkout_url,
             "periodo": p.periodo,
+            "concepto": p.concepto or "plan",
+            "creditos": float(p.creditos) if p.creditos is not None else None,
         }
         for p in rows
     ]
+
+
+async def paquetes_de_recarga(tenant_id: uuid.UUID) -> list[dict[str, Any]]:
+    """Paquetes de recarga con el precio del plan vigente (ADR-0209 §5), o [] si el negocio no puede
+    comprar (sin suscripción activa o en Free) o no se pudo leer la suscripción."""
+    from core.billing.checkout import recarga_disponible
+    from core.billing.plans import PAQUETES_DE_RECARGA, descuento_de_recarga, precio_de_recarga
+    from core.db.models import TenantSubscription
+
+    try:
+        async with tenant_scope(tenant_id):
+            async with get_session() as session:
+                sub = (
+                    await session.execute(
+                        select(TenantSubscription).where(
+                            TenantSubscription.tenant_id == tenant_id, TenantSubscription.deleted_at.is_(None)
+                        )
+                    )
+                ).scalar_one_or_none()
+    except Exception as exc:  # no tumbar el panel
+        log.warning("billing_recargas_failed", tenant_id=str(tenant_id), error=type(exc).__name__)
+        return []
+    plan = recarga_disponible(sub)
+    if plan is None:
+        return []
+    descuento = descuento_de_recarga(plan) or 0
+    paquetes: list[dict[str, Any]] = []
+    for paquete in PAQUETES_DE_RECARGA:
+        precio = precio_de_recarga(paquete, plan)
+        if precio is None:
+            continue
+        paquetes.append(
+            {
+                "id": paquete.id,
+                "creditos": paquete.creditos,
+                "precio_lista_cop": paquete.precio_cop,
+                "descuento_pct": descuento,
+                "precio_cop": precio,
+            }
+        )
+    return paquetes
 
 
 async def cobro_del_periodo(tenant_id: uuid.UUID) -> tuple[dict[str, Any] | None, bool]:

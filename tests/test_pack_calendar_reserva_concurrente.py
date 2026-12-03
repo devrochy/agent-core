@@ -100,8 +100,9 @@ def test_en_modo_interno_sin_fila_no_dice_que_quedo_agendada() -> None:
     skill._agendas = lambda _c: _valor(([principal], False))  # type: ignore[method-assign]
     skill._tenant_config = lambda: _valor(config)  # type: ignore[method-assign]
     skill._appointment_type = lambda _id: _valor(None)  # type: ignore[method-assign]
+    skill._tipos_activos = lambda: _valor([])  # type: ignore[method-assign]
     skill._email_provided_by_client = lambda _e, _c: _valor(True)  # type: ignore[method-assign]
-    skill._validate_internal_slot = lambda _c, _s, _e: _valor(None)  # type: ignore[method-assign]
+    skill._validate_internal_slot = lambda _c, _s, _e, **_k: _valor(None)  # type: ignore[method-assign]
     skill._business_name = lambda: _valor("Negocio")  # type: ignore[method-assign]
     skill._mirror_appointment = lambda *_a, **_k: _valor(None)  # type: ignore[method-assign]
 

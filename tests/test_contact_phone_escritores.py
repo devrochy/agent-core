@@ -25,7 +25,12 @@ _ESCRITURA = re.compile(
 # archivo → cuántas escrituras se revisaron.
 ESCRITORES_REVISADOS = {
     "core/orchestrator/consumer.py": 4,  # alta del Customer (wa_id) y teléfono compartido en Telegram
-    "packages/pack-commerce/pack_commerce/api.py": 2,  # intake web, `channel == "web"`
+    "core/leads/intake.py": 2,  # intake web, `channel == "web"`
+    # Alta manual/importación del panel: el cliente nace `channel == "manual"`, que el enlace perezoso de cobranza no
+    # acepta; el teléfono lo escribe una persona, no un canal.
+    "core/leads/alta.py": 2,
+    # Alta pública de la landing (ADR-0215): el cliente nace `channel == "web"` con el teléfono que tecleó, sin verificar.
+    "core/provisioning/landing.py": 1,
 }
 
 

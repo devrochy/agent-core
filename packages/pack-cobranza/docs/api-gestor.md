@@ -62,13 +62,13 @@ exigen contraseña del admin y quedan en la auditoría. El `export-pdf` de v1 es
 |---|---|---|
 | `PATCH /gestor/carteras/:id` `{nombre,descripcion}` | `{id,nombre}` | `Cartera` |
 | `PATCH /gestor/carteras/:id/configuracion` `{tipoInteres,numCuotas}` | `{id,tipoInteres,numCuotas}` | `Cartera`/`CarteraConfig` |
-| `PATCH /gestor/carteras/:id/clientes/:cid` (geo) | `ClienteGestorPublic` | `Cliente` |
+| `PATCH /gestor/carteras/:id/clientes/:cid` (geo; acepta `direccionNegocio` y `direccionDomicilio`, que se geocodifican) | `ClienteGestorPublic` (con `direccionNegocio`, `direccionDomicilio` y `geoEstado`) | `Cliente` |
 | `POST /gestor/carteras/:id/visitas/pago` | `VisitaPublic` | `Visita` + `Pago`/`Abono` |
 | `POST /gestor/carteras/:id/visitas/no-pago` | `VisitaPublic` | `Visita` |
 | `POST /gestor/carteras/:id/gastos` (multipart) | `GastoPublic` | `Gasto` + evidencias en disco |
 | `POST /gestor/carteras/:id/trayectoria-real` `{puntos}` | `{id,tipo:"real"}` | `CarteraOptimizadaLog(tipo=real)` |
 | `POST /gestor/carteras/:id/trayecto` (generar) | `TrayectoPublic` | `CarteraOptimizadaLog` (nearest-neighbor) |
-| `POST /gestor/carteras/:id/clientes` (multipart) | `ClienteGestorPublic` | `Cliente` + `ClienteEvidencia` |
+| `POST /gestor/carteras/:id/clientes` (multipart; `direccionNegocio` y `direccionDomicilio` opcionales) | `ClienteGestorPublic` | `Cliente` + `ClienteEvidencia` |
 | `POST /gestor/carteras/:id/clientes/:cid/evidencias` (multipart) | `{clienteId}` | `ClienteEvidencia` |
 | `POST /gestor/carteras/:id/prestamos` | `PrestamoPublic` | `Prestamo` + `Cuota` |
 | `PATCH /gestor/carteras/:id/cuotas/:cid` `{valorEsperado,password,motivo}` | `CuotaPublic` | `Cuota` (+ auditoría) |

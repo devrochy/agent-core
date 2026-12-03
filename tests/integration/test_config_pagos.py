@@ -26,7 +26,6 @@ PASSWORD = "clave-segura-123"
 
 async def _tenant_id() -> uuid.UUID:
     """Primer tenant del admin de test (el que el middleware resuelve sin cookie)."""
-    from sqlalchemy import select
 
     from core.db.models import Admin
     from core.db.session import get_session
@@ -57,31 +56,13 @@ async def _switch(app_client, session: str, tenant_id: uuid.UUID) -> str:
 
 
 async def _set_pack(tenant_id: uuid.UUID, pack: str, enabled: bool) -> None:
-    from core.agents.spec import load_active_spec
-    from core.db.models import AgentSpecRecord
-    from core.db.session import get_session
-    from core.shared.tenant import tenant_scope
+    """La habilidad es del negocio si algún agente activo la tiene instalada (HU-AOS-91)."""
+    from _habilidades import dar_habilidades, quitar_habilidades
 
-    async with tenant_scope(tenant_id):
-        await load_active_spec()
-        async with get_session() as session:
-            row = (
-                await session.execute(
-                    select(AgentSpecRecord)
-                    .where(
-                        AgentSpecRecord.tenant_id == tenant_id,
-                        AgentSpecRecord.is_active.is_(True),
-                        AgentSpecRecord.deleted_at.is_(None),
-                    )
-                    .order_by(AgentSpecRecord.created_at.desc())
-                    .limit(1)
-                )
-            ).scalar_one()
-            data = dict(row.spec)
-            packs = set(data.get("packs", []))
-            packs.add(pack) if enabled else packs.discard(pack)
-            data["packs"] = sorted(packs)
-            row.spec = data
+    if enabled:
+        await dar_habilidades(tenant_id, [pack])
+    else:
+        await quitar_habilidades(tenant_id, [pack])
 
 
 async def test_tab_pagos_solo_con_pack_habilitado(app_client) -> None:
@@ -203,8 +184,9 @@ async def test_tabs_cerebro_memoria_habilidades_renderizan(app_client) -> None:
         ("identidad", "Asistente"),
         ("cerebro", "Modelo del agente"),
         ("memoria", "Memoria del agente"),
-        ("habilidades", "Habilidades (tools)"),
-        ("avanzado", "Versiones del AgentSpec"),
+        # Las tools y las versiones del AgentSpec v2 del negocio se retiraron (HU-AOS-91): quedan el flujo y los evals.
+        ("habilidades", "Flujo de atención"),
+        ("avanzado", "Calidad (evals)"),
     ):
         r = await app_client.get(f"/admin/configuracion?tab={tab}", headers={"Cookie": session})
         assert r.status_code == 200, tab
@@ -232,7 +214,6 @@ async def test_barra_de_tabs_completa_en_identidad_y_pagos(app_client) -> None:
 
 
 async def test_guardar_cerebro_y_memoria_persiste_en_spec(app_client) -> None:
-    from core.agents.spec import load_active_spec
     from core.shared.tenant import tenant_scope
 
     tid = await _tenant_id()
@@ -260,8 +241,10 @@ async def test_guardar_cerebro_y_memoria_persiste_en_spec(app_client) -> None:
     )
     assert r.status_code == 303
 
+    from core.agents import defaults_negocio
+
     async with tenant_scope(tid):
-        spec = await load_active_spec()
+        spec = await defaults_negocio.leer(tid)  # ADR-0206 §6: viven en `agent_defaults`
     assert spec.model.temperature == 0.7
     assert spec.model.fallback == "deepseek-reasoner"
     assert spec.model.router == "deepseek-reasoner"

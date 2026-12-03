@@ -27,7 +27,7 @@ EXCHANGE = "/api/v1/pack/cobranza/gestor-token"
 
 
 async def _tenant(email: str, slug: str, packs: list[str]) -> uuid.UUID:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
 
     tid, _ = await onboard_tenant(
         name=f"Tenant {slug}",
@@ -106,7 +106,7 @@ async def test_gestor_intercambia_y_requiere_vinculacion(app_client) -> None:
     assert body["gestor"]["nombre"] == "Gestor Ex"
     assert body["requiereVinculacion"] is True
     assert body["estadoDispositivo"] == "pendiente"
-    assert len(body["permisos"]) == 14
+    assert len(body["permisos"]) == 17
     assert all(not p["habilitado"] for p in body["permisos"])
 
 

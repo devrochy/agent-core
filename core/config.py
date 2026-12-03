@@ -70,6 +70,18 @@ class Settings(BaseSettings):
     # Rol `tester` del centro de pruebas (SPEC-30, ADR-0134): master sin Colaboradores.
     # SOLO en test. Apagado (producción), un tester no inicia sesión ni se puede crear.
     qa_testers_enabled: bool = Field(default=False, alias="QA_TESTERS_ENABLED")
+    # Pruebas del agente por el dueño (SPEC-53, ADR-0212 §3 y §5). Apagada en producción hasta pasar las pruebas del
+    # dueño: sin ella el estimado y las corridas responden 404. `k` es el número de intentos por escenario: valor por
+    # defecto y tope de plataforma; el master baja o sube el tope de un negocio (`tenants.settings.pruebas.k_maximo`).
+    pruebas_agente_enabled: bool = Field(default=False, alias="PRUEBAS_AGENTE_ENABLED")
+    pruebas_k_por_defecto: int = Field(default=1, ge=1, alias="PRUEBAS_K_POR_DEFECTO")
+    pruebas_k_maximo: int = Field(default=4, ge=1, alias="PRUEBAS_K_MAXIMO")
+    # Modelo FIJO de plataforma del cliente simulado y del juez (ADR-0212 §3): no depende del nivel de IA del agente ni
+    # de la llave del negocio. Vacío = el modelo por defecto del proveedor de plataforma (`LLM_MODEL`).
+    pruebas_modelo: str = Field(default="", alias="PRUEBAS_MODELO")
+    # Reportes de clientes (SPEC-54, ADR-0213). Apagada hasta las pruebas del dueño: sin ella las rutas de
+    # `/api/v1/feedback` responden 404.
+    feedback_enabled: bool = Field(default=False, alias="FEEDBACK_ENABLED")
     # HU-CRM-06 (ADR-0150): números (con o sin `+`) que pueden recibir un envío a un segmento
     # cuando el entorno no es producción real (desarrollo o test con QA_TESTERS_ENABLED). Vacío =
     # en esos entornos no sale ningún envío a un segmento. En producción no se mira.
@@ -295,6 +307,22 @@ class Settings(BaseSettings):
     inbound_reclaim_idle_ms: int = Field(default=300_000, alias="INBOUND_RECLAIM_IDLE_MS")
     claim_stale_seconds: int = Field(default=600, alias="CLAIM_STALE_SECONDS")
 
+    # --- Salientes atascadas (H3) ---
+    # El barrido (`core/tasks/outbound_sweeper.py`, cada 5 min) reencola el primer outbound
+    # `queued` de una conversación que lleva más de `outbound_sweep_minutos` sin tarea viva (sin
+    # claim ni reintento programado). Tras `outbound_sweep_max_reencolados` reencolados sin que
+    # avance, lo marca `failed` y escala la conversación a una persona.
+    outbound_sweep_minutos: int = Field(default=10, ge=2, le=1440, alias="OUTBOUND_SWEEP_MINUTOS")
+    outbound_sweep_max_reencolados: int = Field(
+        default=3, ge=1, le=50, alias="OUTBOUND_SWEEP_MAX_REENCOLADOS"
+    )
+    # Celery con broker Redis reentrega una tarea sin ack pasado este plazo. Tiene que superar
+    # `task_time_limit` (300 s) y el countdown más largo de la salida (QUOTA: 3600 s); si no, la
+    # misma tarea se reentrega mientras espera y corre dos veces.
+    celery_visibility_timeout_s: int = Field(
+        default=4200, ge=600, alias="CELERY_VISIBILITY_TIMEOUT_S"
+    )
+
     # --- Retención de los streams de entrada (ADR-0053, docs/MULTITENANT.md) ---
     # Llevan texto y teléfono de los clientes. Lo procesado se borra al ackear (XDEL);
     # como red, el consumer recorta lo ackeado más viejo que `inbound_stream_retention_hours`
@@ -356,12 +384,20 @@ class Settings(BaseSettings):
     # Va en el worker (ahí corre el despachador del outbox). No hay token de servicio.
     # Desde HU-SH-04 (ADR-0123) también es el canal asistente del cobro de la plataforma.
     provisioning_seller_tenants: str = Field(default="", alias="PROVISIONING_SELLER_TENANTS")
+    # Programa de referidos (SPEC-55, ADR-0214 §7): techo duro, en créditos, de un abono de recompensa. La configuración
+    # del programa no lo puede superar: un monto mal digitado no se corrige después de abonado.
+    referidos_max_recompensa: int = Field(default=50_000, ge=1, alias="REFERIDOS_MAX_RECOMPENSA")
     # Antiabuso del alta (HU-SH-07, ADR-0125). Pedidos de planes de la plataforma por hora
     # desde un mismo origen (el cliente del chat): pasado el cupo, se frenan. Va en la app,
     # donde corren las tools.
     alta_pedidos_por_hora: int = Field(default=3, ge=1, le=100, alias="ALTA_PEDIDOS_POR_HORA")
     # Pedidos de alta de la misma persona (cliente, teléfono o documento) en 24 h a partir de
     # los cuales el alta va a revisión humana («muchos intentos»). Va en el worker.
+    # Alta pública desde la landing (ADR-0215): cupos propios, no `ALTA_PEDIDOS_POR_HORA` (la landing llega por una IP).
+    alta_landing_por_hora: int = Field(default=3, ge=1, le=100, alias="ALTA_LANDING_POR_HORA")
+    alta_landing_por_ip_hora: int = Field(default=20, ge=1, le=1000, alias="ALTA_LANDING_POR_IP_HORA")
+    alta_landing_por_dia: int = Field(default=300, ge=1, le=100000, alias="ALTA_LANDING_POR_DIA")
+    alta_landing_token_ttl_s: int = Field(default=24 * 3600, ge=300, le=7 * 24 * 3600, alias="ALTA_LANDING_TOKEN_TTL_S")
     alta_intentos_revision: int = Field(default=3, ge=2, le=100, alias="ALTA_INTENTOS_REVISION")
     # Crédito mensual (HU-BILL-04/06, ADR-0144): COP por USD con que se convierten los costos de
     # proveedor a créditos AL ESCRIBIR el ledger. Cada fila guarda la tasa que usó
@@ -379,6 +415,14 @@ class Settings(BaseSettings):
     billing_vision_costo_referencia_usd: float = Field(
         default=0.003, ge=0, le=1, alias="BILLING_VISION_COSTO_REFERENCIA_USD"
     )
+
+    # --- Revisión de reportes de clientes (SPEC-54, HU-FB-04, ADR-0213 §4) ---
+    # Topes de los créditos de regalo que el master acredita al aprobar un reporte: por reporte y
+    # por negocio en la ventana mensual de su suscripción. Cambiarlos no pide otro ADR.
+    feedback_creditos_max_reporte: int = Field(default=5000, ge=1, alias="FEEDBACK_CREDITOS_MAX_REPORTE")
+    feedback_creditos_max_mes_negocio: int = Field(default=10000, ge=1, alias="FEEDBACK_CREDITOS_MAX_MES_NEGOCIO")
+    # Correo del equipo que recibe el aviso de un reporte nuevo. Vacío = sin aviso (solo log).
+    feedback_aviso_email: str = Field(default="", alias="FEEDBACK_AVISO_EMAIL")
 
     # --- Observabilidad ---
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")

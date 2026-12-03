@@ -1,7 +1,7 @@
 {
   "contract": "procedure/1",
   "id": "pack_subscriptions.contratar_plan",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "title": "Contratar un plan",
   "triggers": {
     "description": "El cliente quiere comprar o contratar un plan del negocio. No es para pagar el período de una suscripción que ya tiene (eso es sub_link_pago) ni para cambiarse de plan (es «Cambiar de plan»).",
@@ -143,7 +143,8 @@
       "goal": "Si el cliente ya tiene una suscripción con un cargo pendiente y quiere pagarlo, mándale el link con sub_link_pago y cierra este recorrido con cancelar_tarea; no le preguntes qué plan quiere. Si no, que el cliente elija un plan con precios reales del catálogo. Si ya nombró el plan, fija plan_code con sus palabras (el sistema encuentra el plan); si no, pregúntale cuál plan quiere por su nombre, nunca por su código o SKU.",
       "actions": [
         "sub_listar_planes",
-        "sub_link_pago"
+        "sub_link_pago",
+        "registrar_codigo_de_referido"
       ],
       "exitWhen": {
         "slots": [
@@ -156,7 +157,8 @@
       "goal": "Cotizar el plan elegido con el precio del servidor y, si el cliente da un código de promoción, con su descuento.",
       "actions": [
         "sub_cotizar_inscripcion",
-        "sub_listar_planes"
+        "sub_listar_planes",
+        "registrar_codigo_de_referido"
       ],
       "exitWhen": {
         "slots": [
@@ -168,7 +170,8 @@
       "id": "datos",
       "goal": "Pedir en un solo mensaje, como lista numerada, los datos que el negocio exige para el plan; si el cliente da una parte, pedir solo lo que falta. Teléfono: si el perfil del cliente ya tiene contact_phone, úsalo para telefono sin pedirlo; si no lo tiene y existe la herramienta pedir_telefono, pídelo con ella y deja el resto en la lista; si responde canal_sin_pedir_contacto, inclúyelo en la lista.",
       "actions": [
-        "sub_listar_planes"
+        "sub_listar_planes",
+        "registrar_codigo_de_referido"
       ],
       "exitWhen": {
         "slots": [

@@ -43,6 +43,8 @@ PROD_RESOURCES = {
     "gk9bagcojtdrtofcx8tdxkiq": "Redis de producción",
     "hwh7s5gscnn1k3yqf88xceja": "beat de producción",
     "wv6kycjeae0lmfj11dprkasq": "worker de producción",
+    "5tunkm0hek7kjn7zzgggqc5b": "panel de producción",
+    "fupeqdguanrrt61pncihbwzf": "landing de producción",
 }
 PROD_DB_PORTS = ("5439", "6381")  # Postgres y Redis de producción en el loopback
 PROD_HOST = "app.solvershub.site"

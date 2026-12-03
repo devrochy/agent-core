@@ -15,7 +15,7 @@ from typing import Any
 from pydantic import SecretStr, ValidationError
 from sqlalchemy import select
 
-from core.agents.spec import DEFAULT_SPEC, load_active_spec, save_spec_if_changed
+from core.agents import defaults_negocio
 from core.db.models import AppSettings, Tenant
 from core.db.session import get_session
 from core.presets import PresetError, PresetManifest, load_fragment, load_preset
@@ -61,17 +61,17 @@ def _rango(plan_id: str) -> int:
 
 
 def _validar_plan(manifest: PresetManifest, plan: Any, modules: dict[str, Any]) -> None:
-    requerido = max(
-        [_rango(manifest.plan_minimo), *(_rango(getattr(m, "min_plan", "free")) for m in modules.values())]
-    )
-    if plan is None or plan.sort_order < requerido:
+    from core.billing.plans import plan_alcanza
+
+    pedidos = [manifest.plan_minimo, *(getattr(m, "min_plan", "free") for m in modules.values())]
+    for pedido in pedidos:
+        _rango(pedido)  # un plan desconocido en el preset o en un pack es un error del preset
+    # La misma comparación que habilitar una habilidad en un agente (`billing.habilidades_del_plan`, HU-BILL-19).
+    if plan is None or not all(plan_alcanza(plan.id, pedido) for pedido in pedidos):
         nombre = plan.id if plan else "sin plan"
         raise PresetError(
             f"El preset {manifest.id} necesita un plan más alto (plan actual: {nombre})."
         )
-    limite = (plan.limits or {}).get("plugins")
-    if limite is not None and len(manifest.packs) > limite:
-        raise PresetError(f"El plan {plan.id} permite {limite} habilidades; el preset usa {len(manifest.packs)}.")
 
 
 # ------------------------------------------------------------------ config
@@ -107,7 +107,7 @@ async def _configurar_pack(pack_id: str, module: Any, vertical: str) -> tuple[bo
     return True, "configurado"
 
 
-# ------------------------------------------------------------------ spec y settings
+# ------------------------------------------------------------------ valores por defecto y settings
 def _playbook_refs(packs: list[str], nombres: list[str]) -> list[dict[str, str]]:
     from core.onboarding import _pack_playbook_refs
 
@@ -117,20 +117,28 @@ def _playbook_refs(packs: list[str], nombres: list[str]) -> list[dict[str, str]]
     return refs
 
 
-async def _actualizar_spec(manifest: PresetManifest, habilitados: list[str], tenant_id: uuid.UUID) -> str | None:
-    spec = await load_active_spec()
-    data: dict[str, Any] = spec.model_dump(mode="json")
-    data["packs"] = sorted({*data.get("packs", []), *habilitados})
-    existentes = {p["name"] for p in data.get("playbooks", [])}
-    for ref in _playbook_refs(habilitados, manifest.playbooks):
-        if ref["name"] not in existentes:
-            data["playbooks"].append(ref)
-    defaults = DEFAULT_SPEC["persona"]
-    for clave, valor in manifest.persona.model_dump(exclude_none=True).items():
-        # Solo si el negocio no lo cambió (sigue en el default del spec).
-        if data["persona"].get(clave) == defaults.get(clave):
-            data["persona"][clave] = valor
-    return await save_spec_if_changed(spec, data, tenant_id)
+async def _actualizar_persona(manifest: PresetManifest, tenant_id: uuid.UUID) -> None:
+    """La persona del preset va a los valores por defecto de los agentes del negocio (`agent_defaults`, ADR-0206 §6),
+    clave por clave y solo si el negocio no la cambió (sigue en el por defecto)."""
+    del_preset = manifest.persona.model_dump(exclude_none=True)
+    if not del_preset:
+        return
+    async with get_session() as session:
+        fila = (
+            await session.execute(
+                select(AppSettings)
+                .where(AppSettings.tenant_id == tenant_id, AppSettings.deleted_at.is_(None))
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if fila is None:
+            fila = AppSettings(tenant_id=tenant_id)
+            session.add(fila)
+        actual = defaults_negocio.desde_dict(fila.agent_defaults).persona
+        por_defecto = defaults_negocio.POR_DEFECTO.persona
+        cambios = {k: v for k, v in del_preset.items() if getattr(actual, k) == getattr(por_defecto, k)}
+        if cambios:
+            defaults_negocio.escribir(fila, {"persona": cambios})
 
 
 async def _actualizar_app_settings(manifest: PresetManifest, tenant_id: uuid.UUID) -> None:
@@ -185,32 +193,6 @@ async def _registrar(tenant_id: uuid.UUID, resultado: PresetResult) -> None:
     )
 
 
-async def _agentes_v2(tenant_id: uuid.UUID, manifest: PresetManifest, resultado: PresetResult) -> None:
-    """Presets v2 (ADR-0139, HU-AOS-46): los agentes especialistas y las reglas del Coordinador,
-    del negocio. Un error se registra y el preset sigue
-    aplicado (ADR-0110 §3: el alta no falla); se reintenta con `agent-core db presets-v2`."""
-    if not manifest.es_v2:
-        return
-    from core.presets.agentes import aplicar_agentes
-
-    try:
-        reporte = await aplicar_agentes(tenant_id, manifest)
-    except Exception as exc:
-        log.error(
-            "preset_agentes_fallo", tenant_id=str(tenant_id), preset=manifest.id,
-            error_type=type(exc).__name__,
-        )
-        resultado.pasos.append("agentes del preset: falló (reintenta con `agent-core db presets-v2`)")
-        return
-    if reporte.omitido:
-        return
-    resultado.agentes = reporte.resumen()
-    for agente in reporte.agentes:
-        resultado.pasos.append(f"agente {agente.key}: {agente.estado}")
-    if reporte.releases:
-        resultado.pasos.append("releases candidatas (sin activar): " + ", ".join(sorted(reporte.releases.values())))
-
-
 # ------------------------------------------------------------------ entrada
 async def apply_preset(tenant_id: uuid.UUID, preset_id: str, *, sembrar_ejemplos: bool = True) -> PresetResult:
     """Aplica `preset_id` al negocio (ver ADR-0110 § 3). Lanza `PresetError` sin
@@ -246,7 +228,7 @@ async def apply_preset(tenant_id: uuid.UUID, preset_id: str, *, sembrar_ejemplos
                 resultado.pendientes.append({"pack": pack_id, "paso": f"configurar_{pack_id}", "detalle": detalle})
                 resultado.pasos.append(f"{pack_id} pendiente de configurar ({detalle})")
 
-        resultado.spec_version = await _actualizar_spec(manifest, resultado.habilitados, tenant_id)
+        await _actualizar_persona(manifest, tenant_id)
         await _actualizar_app_settings(manifest, tenant_id)
         if manifest.proveedor_suscripciones in resultado.habilitados:
             from core.subscriptions import guardar_proveedor
@@ -260,7 +242,8 @@ async def apply_preset(tenant_id: uuid.UUID, preset_id: str, *, sembrar_ejemplos
                 resultado.pasos.extend(await modules[pack_id].seed_data(tenant_id, fragmento.seed))
 
         await _registrar(tenant_id, resultado)
-        await _agentes_v2(tenant_id, manifest, resultado)
+        # ADR-0205 §1: el alta no crea especialistas; el dueño crea su primer agente en la bienvenida. Los agentes
+        # del preset quedan como sugerencia del recorrido y `agent-core db presets-v2` los aplica a mano.
 
     resultado.pasos.insert(0, f"preset {manifest.id} v{manifest.version} aplicado")
     log.info(

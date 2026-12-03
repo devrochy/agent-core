@@ -1,7 +1,7 @@
 """SPEC-40 · el toque con el ENTORNO REAL: la tool corre por `_execute_tool_safely` fuera del loop (HU-OPC-03).
 
 Prueba el punto más frágil del ADR-0172: fuera de un turno no hay release ni spec. El entorno del toque los
-resuelve como un turno (`load_active_spec` → `fijar_release_del_turno` → `spec_del_turno` bajo la ranura de la
+resuelve como un turno (`fijar_release_del_turno` → `del_turno` bajo la ranura de la
 release) y la tool corre con sus bindings reales, en negocio_opciones. También el camino
 completo del consumer: bandera apagada = comportamiento de siempre; encendida = toque → respuesta fija con el LLM
 invocado cero veces.
@@ -92,22 +92,6 @@ async def _sql(tid: uuid.UUID | None, sql: str, **params: Any) -> list[Any]:
 
 
 async def _binding(tid: uuid.UUID, *, enabled: bool = True, confirmar: bool = False, ninguno: bool = False) -> None:
-    from sqlalchemy import select
-
-    from core.agents.spec import load_active_spec
-    from core.db.models import AgentSpecRecord
-    from core.db.session import get_session
-    from core.shared.tenant import tenant_scope
-
-    async with tenant_scope(tid):
-        spec = await load_active_spec()
-        datos = spec.model_dump(mode="json")
-        datos["tools"] = [] if ninguno else [
-            {"tool": TOOL, "enabled": enabled, "scopes": [], "maxCallsPerConversation": None, "requiresConfirmation": confirmar}
-        ]
-        async with get_session() as s:
-            fila = (await s.execute(select(AgentSpecRecord).where(AgentSpecRecord.tenant_id == tid, AgentSpecRecord.is_active.is_(True)))).scalar_one()
-            fila.spec = datos
     # En v3 el binding vive en la versión del agente de la release (ADR-0191): se concede ahí.
     from release_de_prueba import conceder_herramientas
 
@@ -154,9 +138,9 @@ async def tocar_real(envio: Envio, payload: str, conversation: Any, customer: An
 
 @pytest.fixture(scope="module")
 async def negocio_opciones() -> AsyncIterator[tuple[uuid.UUID, str]]:
+    from _habilidades import onboard_tenant
     from release_de_prueba import montar_release_en
 
-    from core.alta_negocio import onboard_tenant
     from core.tenants import deactivate_tenant, purge_tenant
 
     slug = f"opte-{uuid.uuid4().hex[:8]}"
@@ -194,7 +178,8 @@ async def test_la_tool_corre_por_el_loop_con_el_binding_real_y_la_idempotencia_d
 
 
 async def test_sin_binding_explicito_la_tool_no_corre_aunque_el_loop_la_dejaria(negocio_opciones, herramienta) -> None:
-    from core.agents.spec import load_active_spec
+    from _turno_sin_release import agente_desde_el_negocio
+
     from core.orchestrator.loop import _tool_denial
     from core.shared.tenant import tenant_scope
 
@@ -204,7 +189,8 @@ async def test_sin_binding_explicito_la_tool_no_corre_aunque_el_loop_la_dejaria(
     conv, cust = await _objetos(tid, conv_id, cliente)
     envio = await crear_envio(tid, conv_id)
     async with tenant_scope(tid):
-        assert await _tool_denial(await load_active_spec(), TOOL, conv_id) is None, "el fail-open transitorio del loop"
+        # Fuera de una release, un agente sin el binding no deniega (el fail-open transitorio del loop).
+        assert await _tool_denial(await agente_desde_el_negocio(), TOOL, conv_id) is None, "el fail-open transitorio del loop"
 
     outcome, salida = await tocar_real(envio, envio.payload(), conv, cust)
 
@@ -252,7 +238,8 @@ async def test_tool_gobernada_por_un_procedimiento_no_corre(negocio_opciones, he
 
 
 async def test_binding_con_requires_confirmation_confirma_con_optc_y_ejecuta_sin_el_pendiente_del_loop(negocio_opciones, herramienta) -> None:
-    from core.agents.spec import load_active_spec
+    from _turno_sin_release import agente_desde_el_negocio
+
     from core.llm.types import LLMToolCall
     from core.orchestrator.loop import _execute_tool_safely
     from core.shared.tenant import tenant_scope
@@ -273,7 +260,9 @@ async def test_binding_con_requires_confirmation_confirma_con_optc_y_ejecuta_sin
 
     # sin `ya_confirmada`, el mismo binding frena a una llamada normal (es lo que el parámetro salta)
     async with tenant_scope(tid):
-        spec = await load_active_spec()
+        spec = await agente_desde_el_negocio(
+            bindings=[{"tool": TOOL, "enabled": True, "scopes": [], "requiresConfirmation": True}]
+        )
         frenada = await _execute_tool_safely(conv, cust, LLMToolCall(id="x", name=TOOL, arguments={"pedido": "A-1"}), spec)
     assert frenada["status"] == "confirmation_required" and len(herramienta.llamadas) == 1
 
@@ -285,9 +274,9 @@ async def v3() -> AsyncIterator[tuple[tuple[uuid.UUID, uuid.UUID], tuple[uuid.UU
 
     (Un binding AUSENTE no sirve de caso negativo: la conversión a v3 crea uno por cada acción ofrecida sin
     binding —el consentimiento del lector tolerante— y la release ya lo trae explícito.)"""
+    from _habilidades import onboard_tenant
     from release_de_prueba import release_inicial
 
-    from core.alta_negocio import onboard_tenant
     from core.plugin_manager import plugin_manager
     from core.releases.packs import sync_packs
     from core.tenants import deactivate_tenant, purge_tenant

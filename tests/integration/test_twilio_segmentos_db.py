@@ -96,7 +96,8 @@ def _plantilla(tid: uuid.UUID, conexion: uuid.UUID, nombre: str, **extra: Any) -
 
 async def _negocio() -> dict[str, Any]:
     """Negocio con una conexión de Twilio, plantillas de cada clase y dos clientes con consentimiento (ana, eva)."""
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
+
     from core.db.models import Conversation, Customer, CustomerConsent
     from core.db.session import get_session
     from core.gateway.twilio import alta, bandera
@@ -104,6 +105,7 @@ async def _negocio() -> dict[str, Any]:
 
     slug = uniq("twseg")
     tid, _ = await onboard_tenant(
+        plan="empresarial",  # todos los canales y cupo de conexiones (HU-BILL-19)
         name=f"Segmentos {slug}", slug=slug, persona={"tone": "cercano"}, admin_email="admin@local",
         packs=["pack_commerce"], sembrar_ejemplos=False,
     )

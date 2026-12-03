@@ -4,8 +4,9 @@ Dos niveles, ambos deterministas y calculados en vivo:
 
 - **Tenant no operacional**: suscripción vencida/cancelada/past_due o con el
   período/trial vencido. El webhook y el consumer cortan todo el procesamiento.
-- **Cuota alcanzada**: se bloquea la nueva unidad de la métrica (crear cliente,
-  abrir conversación, procesar audio/imagen, activar pack, iniciar turno).
+- **Cuota alcanzada**: se bloquea la nueva unidad de un tope estructural (crear cliente,
+  publicar agente, invitar colaborador, subir documento) o, con el crédito del mes agotado,
+  el turno (D-79, ADR-0208, HU-BILL-18: el crédito es el único tope de consumo).
 
 Un tenant SIN suscripción se considera operacional (grandfathered): el gate
 solo bloquea ante evidencia positiva de impago, para no cortar datos legados o
@@ -20,7 +21,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.billing.metrics import count_metric, get_metric
 from core.billing.plans import PACK_LIMIT_KEYS, get_plan
@@ -29,14 +30,12 @@ from core.db.models import Tenant
 from core.shared.logger import get_logger
 from core.tenants import cargar_tenant_activo
 
+if TYPE_CHECKING:
+    from core.billing.creditos import DecisionDelTurno
+
 log = get_logger(__name__)
 
 BLOCKING_STATUSES = ("expired", "canceled", "past_due")
-
-# Métricas que se evalúan en la cabecera del turno (no tienen un "alta" de
-# entidad donde bloquear la unidad; cortar el turno es el punto natural).
-TURN_METRICS = ("mensajes", "costo_llm_usd")
-
 
 class QuotaExceeded(Exception):
     """La acción excede una cuota del plan. Recuperable: el caller decide qué hacer."""
@@ -46,6 +45,19 @@ class QuotaExceeded(Exception):
         self.used = used
         self.limit = limit
         super().__init__(f"Cuota agotada: {metric} ({used}/{limit})")
+
+
+class PlanNoIncluye(Exception):
+    """El plan del negocio no incluye un canal o una habilidad (ADR-0208 §9-10). Recuperable: el caller
+    responde 409 con `code` (`plan_channel_not_included`, `plan_plugin_not_included`) y `details`, sin
+    escribir nada. Las subclases viven en `canales_del_plan` y `habilidades_del_plan`."""
+
+    code = "plan_not_included"
+
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
+        self.message = message
+        self.details = dict(details or {})
+        super().__init__(message)
 
 
 @dataclass(frozen=True)
@@ -126,7 +138,7 @@ async def enforce_metric(tenant_id: uuid.UUID, key: str, *, session=None) -> Non
 # Métricas estructurales de D-35 (ADR-0142): se cuentan en vivo y solo bloquean CRECER. Un
 # negocio que ya está por encima del tope (plan bajado, catálogo nuevo) sigue operando igual;
 # lo único que se rechaza es la siguiente unidad.
-GROWTH_METRICS = ("agentes", "colaboradores")
+GROWTH_METRICS = ("agentes", "colaboradores", "conexiones", "correos")
 
 
 async def lock_growth(tenant_id: uuid.UUID, key: str, *, session) -> None:
@@ -137,6 +149,12 @@ async def lock_growth(tenant_id: uuid.UUID, key: str, *, session) -> None:
 
     if key not in GROWTH_METRICS and key not in PACK_LIMIT_KEYS:
         raise ValueError(f"{key} no es una métrica estructural")
+    # El lock, el plan y el conteo corren en la sesión del caller, con la RLS de su scope: con otro `tenant_id` el
+    # conteo vería 0 y el lock serializaría a otro negocio (auditor-multitenant, HU-BILL-19).
+    from core.shared.tenant import get_current_tenant_id
+
+    if get_current_tenant_id() != tenant_id:
+        raise ValueError("lock_growth: tenant_id distinto del tenant_scope vigente")
     await session.execute(
         text("select pg_advisory_xact_lock(hashtext(:m), hashtext(:t))"), {"m": f"billing:{key}", "t": str(tenant_id)}
     )
@@ -195,16 +213,19 @@ async def enforce_pack_growth(
         raise QuotaExceeded(key, math.ceil(usado), limite)
 
 
-async def can_activate_plugin(tenant_id: uuid.UUID) -> bool:
-    return await check_metric(tenant_id, "plugins")
+async def turn_quota_metric(tenant_id: uuid.UUID, conversation_id: uuid.UUID) -> DecisionDelTurno:
+    """Decisión del turno con el saldo del negocio: `normal`, `colchon` o `agotado` (ADR-0208 §2-6).
 
+    Lectura sin lock consultivo (`creditos.decidir_turno`). La conversación decide si está abierta
+    (colchón) con el episodio releído, así que se llama después de `fijar_release_del_turno`. Con
+    `BILLING_BLOQUEAR_POR_CREDITOS` apagado siempre es `normal`."""
+    from core.billing.creditos import decidir_turno
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
 
-async def turn_quota_metric(tenant_id: uuid.UUID) -> str | None:
-    """Primera métrica de turno (`mensajes`/`costo_llm_usd`) agotada, o None."""
-    for key in TURN_METRICS:
-        if not await check_metric(tenant_id, key):
-            return key
-    return None
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            return await decidir_turno(session, tenant_id, conversation_id)
 
 
 @dataclass(frozen=True)

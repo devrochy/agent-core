@@ -40,14 +40,15 @@ def _ambiente(monkeypatch) -> None:
 
 @pytest.fixture(scope="module")
 async def conexion() -> AsyncIterator[dict[str, Any]]:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
+
     from core.config import get_settings
     from core.gateway.telegram import alta
     from core.shared.tenant import tenant_scope
     from core.tenants import deactivate_tenant, purge_tenant
 
     slug = f"tlm-{uuid.uuid4().hex[:8]}"
-    tid, _ = await onboard_tenant(name=f"Telegram {slug}", slug=slug, packs=[], sembrar_ejemplos=False)
+    tid, _ = await onboard_tenant(plan="empresarial", name=f"Telegram {slug}", slug=slug, packs=[], sembrar_ejemplos=False)
     settings = get_settings()
     antes = (settings.public_base_url, settings.telegram_habilitado)
     settings.public_base_url, settings.telegram_habilitado = BASE, True

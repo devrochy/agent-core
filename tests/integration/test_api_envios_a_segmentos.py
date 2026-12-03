@@ -37,12 +37,13 @@ def _sin_guarda_de_test(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _negocio() -> uuid.UUID:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
 
     slug = uniq("envios")
     tid, _ = await onboard_tenant(
         name=f"Envios {slug}", slug=slug, persona={"tone": "cercano"}, admin_email="admin@local",
         packs=["pack_commerce"], sembrar_ejemplos=False,
+        plan="premium",  # el envío a segmento es de campañas completas (HU-BILL-26)
     )
     return tid
 

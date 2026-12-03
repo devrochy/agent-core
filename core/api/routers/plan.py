@@ -7,6 +7,10 @@ Mismos datos que la vista SSR `/admin/plan` (ADR-0045).
 Desde HU-SH-04 (ADR-0123) es también el **canal panel** del cobro de la plataforma: muestra el
 período que toca pagar (`cobro`) con su referencia, si ya lo pagó el asistente, y
 `POST /subscribe` responde 409 `ya_pagado` en vez de cobrar dos veces el mismo período.
+
+Desde HU-BILL-23 (ADR-0209 §4 y §5): `recargas` lista los paquetes de créditos con el precio del plan
+vigente, `POST /recargas` devuelve el link de Wompi de un paquete y el historial de pagos distingue las
+recargas (`concepto`, `creditos`).
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from core.admin.plan_view import (
     billing_usage,
     cobro_del_periodo,
     credito_del_mes,
+    paquetes_de_recarga,
     subscription_overview_or_none,
 )
 from core.api.deps import Principal, require
@@ -56,6 +61,17 @@ class CreditByAgent(BaseModel):
     used: float
 
 
+class PlaygroundCredit(BaseModel):
+    """Consumo del playground del panel en el mes del ciclo (D-79, ADR-0208 §15). Es gratis hasta
+    `free_limit` créditos; lo que pasa (`charged`) ya está sumado en `used` del crédito y en
+    `by_concept.playground`. El playground lo lee para avisar antes de empezar a descontar."""
+
+    used: float
+    free_limit: float
+    free_remaining: float
+    charged: float
+
+
 class CreditUsage(BaseModel):
     """Crédito mensual del plan (D-35, ADR-0142; medición ADR-0144). `used` en créditos con
     décimas (1 crédito = COP 10), `percent` sin tope de 100 (puede pasarse: hoy solo se avisa).
@@ -67,15 +83,46 @@ class CreditUsage(BaseModel):
     percent: float | None = None
     period_start: datetime | None = None
     period_end: datetime | None = None
-    # Desglose por concepto: llm_turn | stt | vision | template_sent.
+    # Desglose por concepto: llm_turn | stt | vision | tts | template_sent | playground (lo cobrado
+    # del playground por encima del gratuito, ADR-0208 §15). Suma `used`.
     by_concept: dict[str, float] | None = None
     # Por agente (no por instancia), mayor consumo primero y el renglón sin agente al final.
     # Como mucho `MAX_AGENTES_EN_CREDITO` agentes con nombre; `by_agent_truncated` avisa si hay más.
     by_agent: list[CreditByAgent] | None = None
     by_agent_truncated: bool = False
+    # Playground del panel: consumo, gratuito restante y cobrado (null si no se pudo medir).
+    playground: PlaygroundCredit | None = None
+    # Saldo del ciclo desglosado (HU-BILL-22). `limit`/`percent` siguen siendo del crédito mensual del plan;
+    # `balance_percent` es lo usado sobre el saldo total (mes + acumulado + regalos + recargas). Null si no
+    # se midió.
+    balance: CreditBalance | None = None
+    balance_percent: float | None = None
 
 
 MAX_AGENTES_EN_CREDITO = 50
+
+
+class CreditBalance(BaseModel):
+    """Saldo del ciclo desglosado (ADR-0209 §2 y §5, HU-BILL-22; ADR-0213 §10): el crédito del mes del plan
+    más lo acumulado (sobrante de ciclos anteriores, en Premium y Empresarial), las bonificaciones
+    («Regalos»: créditos de regalo por reportes aprobados, no vencen) y las recargas. Se gasta en ese
+    orden: mes, acumulado (el que vence antes primero), regalos y recargas. `over_balance` es lo consumido por
+    encima del saldo (colchón de las conversaciones abiertas, lo absorbe la plataforma). En créditos con
+    décimas (1 crédito = COP 10)."""
+
+    total: float
+    month: float
+    accumulated: float = 0
+    # Vencimiento más próximo de lo acumulado que todavía queda (fin del último ciclo en que cuenta).
+    accumulated_expires_at: datetime | None = None
+    # Créditos de regalo del ciclo («Regalos» en el panel, ADR-0213 §10). Entran en `total`.
+    bonuses: float = 0
+    top_ups: float = 0
+    used_month: float = 0
+    used_accumulated: float = 0
+    used_bonuses: float = 0
+    used_top_ups: float = 0
+    over_balance: float = 0
 
 
 class PlanOverview(BaseModel):
@@ -97,6 +144,20 @@ class Payment(BaseModel):
     checkout_url: str | None
     # HU-SH-04: referencia del período que cubre (`plat-<slug>-<AAAAMM>`).
     periodo: str | None = None
+    # ADR-0209 §5 (HU-BILL-23): `plan` | `recarga`. Una recarga no tiene `periodo` y trae sus `creditos`.
+    concepto: str = "plan"
+    creditos: float | None = None
+
+
+class TopUpPackage(BaseModel):
+    """Paquete de recarga de créditos con el precio del plan vigente (ADR-0209 §4, D-79): el de lista
+    menos `features.descuento_recarga` del plan, en pesos enteros."""
+
+    id: str
+    creditos: int
+    precio_lista_cop: int
+    descuento_pct: int
+    precio_cop: int
 
 
 class Cobro(BaseModel):
@@ -123,6 +184,12 @@ class PlanResponse(BaseModel):
     credit: CreditUsage | None = None
     # El negocio lo creó el asistente de SolversHub: su plan se cambia por el asistente.
     plan_por_el_asistente: bool = False
+    # Paquetes de recarga que puede comprar (vacío sin suscripción activa o en Free, HU-BILL-23).
+    recargas: list[TopUpPackage] = []
+
+
+def _decima(valor: Any) -> Any:
+    return round(valor, 1) if isinstance(valor, float) else valor
 
 
 @router.get("", response_model=PlanResponse)
@@ -137,6 +204,7 @@ async def get_plan(
     usage = await billing_usage(tenant_id, overview) if tenant_id else []
     payments = await billing_payments(tenant_id) if tenant_id else []
     cobro, por_el_asistente = await cobro_del_periodo(tenant_id) if tenant_id else (None, False)
+    recargas = await paquetes_de_recarga(tenant_id) if tenant_id else []
 
     current_plan_id = overview.plan_id if overview else None
     plan_actual = plan_del_catalogo(current_plan_id) if current_plan_id else None
@@ -159,6 +227,13 @@ async def get_plan(
                 by_concept={k: round(v, 1) for k, v in medido["by_concept"].items()},
                 by_agent=[CreditByAgent(**a) for a in agentes],
                 by_agent_truncated=len(con_nombre) > MAX_AGENTES_EN_CREDITO,
+                playground=PlaygroundCredit(**medido["playground"]) if medido.get("playground") else None,
+                balance=CreditBalance(**{k: _decima(v) for k, v in medido["balance"].items()}),
+                balance_percent=(
+                    100.0
+                    if medido["balance"]["total"] <= 0
+                    else round(medido["used"] * 100.0 / medido["balance"]["total"], 1)
+                ),
             )
     return PlanResponse(
         overview=(
@@ -191,6 +266,7 @@ async def get_plan(
         cobro=Cobro(**cobro) if cobro else None,
         credit=credito,
         plan_por_el_asistente=por_el_asistente,
+        recargas=[TopUpPackage(**r) for r in recargas],
     )
 
 
@@ -229,4 +305,38 @@ async def subscribe_to_plan(
         raise ApiError.bad_request(
             "La pasarela de pago no está configurada.", "checkout_unavailable"
         )
+    return SubscribeResponse(checkout_url=checkout_url)
+
+
+class TopUpRequest(BaseModel):
+    paquete: str
+
+
+@router.post("/recargas", response_model=SubscribeResponse)
+async def comprar_recarga(
+    payload: TopUpRequest,
+    principal: Annotated[Principal, Depends(require("plan", write=True))],
+) -> SubscribeResponse:
+    """Link de pago de un paquete de recarga de créditos (ADR-0209 §4, HU-BILL-23). Mismo permiso que
+    `POST /subscribe`. El precio lo arma el servidor con el descuento del plan vigente.
+
+    400 `unknown_package`: paquete desconocido.
+    409 `recarga_no_disponible`: sin suscripción activa o en Free.
+    409 `recarga_bajo_minimo`: el precio queda bajo el mínimo de Wompi del ambiente (sandbox: 150.000 COP)."""
+    from core.billing.checkout import RecargaBajoElMinimo, RecargaNoDisponible, start_recarga
+    from core.billing.plans import get_paquete_de_recarga
+
+    if get_paquete_de_recarga(payload.paquete) is None:
+        raise ApiError.bad_request("Paquete de recarga desconocido.", "unknown_package")
+
+    try:
+        checkout_url = await start_recarga(payload.paquete)
+    except (RecargaNoDisponible, RecargaBajoElMinimo) as exc:
+        raise ApiError(409, exc.code, str(exc)) from exc
+    except Exception as exc:
+        log.exception("plan_recarga_failed", paquete=payload.paquete)
+        # El detalle (respuesta del proveedor, ids) va al log, no al cliente.
+        raise ApiError(502, "checkout_failed", "No se pudo iniciar el pago. Intenta de nuevo en unos minutos.") from exc
+    if checkout_url is None:
+        raise ApiError.bad_request("La pasarela de pago no está configurada.", "checkout_unavailable")
     return SubscribeResponse(checkout_url=checkout_url)

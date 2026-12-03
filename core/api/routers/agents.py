@@ -3,7 +3,8 @@
 - `GET  /api/v1/admin/agents` — agentes con su última versión.
 - `POST /api/v1/admin/agents` — `{key, kind, name, description}` → agente + borrador.
 - `GET/PATCH /api/v1/admin/agents/{id}` — detalle (con borrador y versiones) / nombre,
-  descripción y estado (`key` y `kind` no cambian).
+  descripción, estado y `nivel_ia` (`key` y `kind` no cambian). `nivel_ia` (`estandar` | `avanzado`,
+  ADR-0210) se aplica al publicar; 409 `plan_nivel_ia_not_included` si el plan no incluye el nivel.
 - `GET/PUT /api/v1/admin/agents/{id}/draft` — `{content, lock_version}`: 409 si otro lo
   cambió (`lock_version` viejo), 422 con los errores del contrato (el mismo validador del CLI
   y de CI) si el spec es inválido.
@@ -33,18 +34,22 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.admin.roles import actua_como_master
+from core.agents import modelo_oculto
 from core.agents import versiones as svc
 from core.agents.aviso_retiros import CODIGO_AVISO, problemas_de_publicacion
 from core.agents.contrato_v3 import MAX_SPEC_BYTES
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
 from core.kernel.procedures import Issue, catalogo_de_acciones
+from core.llm import niveles
 from core.plugin_manager import plugin_manager
 
 router = APIRouter(prefix="/admin/agents", tags=["admin · agentes"])
 
 _MAX_BODY_BYTES = MAX_SPEC_BYTES + 1024
 Kind = Literal["core", "specialist", "backoffice"]
+NivelIa = Literal["estandar", "avanzado"]
 
 
 # ------------------------------------------------------------------ esquemas
@@ -64,6 +69,8 @@ class AgentPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=1000)
     status: Literal["active", "archived"] | None = None
+    # Nivel de IA (ADR-0210): se aplica al publicar. `avanzado` solo en un plan que lo incluye (409).
+    nivel_ia: NivelIa | None = None
 
 
 class AgentSummary(BaseModel):
@@ -80,6 +87,12 @@ class AgentSummary(BaseModel):
     paused: bool = False
     paused_at: datetime | None = None
     paused_reason: str | None = None
+    # Nivel de IA elegido (ADR-0210 §1): el modelo que corre por debajo no se expone (§5).
+    nivel_ia: NivelIa = Field(
+        default="estandar",
+        description="Nivel de IA del agente. Cambiarlo se aplica al publicar; si el plan ya no lo incluye, el "
+        "agente atiende en Estándar.",
+    )
 
 
 class AgentPauseIn(BaseModel):
@@ -232,6 +245,7 @@ def _summary(agente: Any, ultima: int | None) -> AgentSummary:
         paused=getattr(agente, "paused_at", None) is not None,
         paused_at=getattr(agente, "paused_at", None),
         paused_reason=getattr(agente, "paused_reason", None),
+        nivel_ia=niveles.normalizar(getattr(agente, "nivel_ia", None)),
     )
 
 
@@ -244,19 +258,24 @@ def _version(v: Any) -> AgentVersionSummary:
         content_hash=v.content_hash,
         flow_hash=v.flow_hash,
         notes=v.notes,
-        legacy=v.legacy_agent_spec_id is not None,
+        legacy=False,  # `legacy_agent_spec_id` se borró con agent_specs (0157, HU-AOS-91)
         created_at=v.created_at,
     )
 
 
-def _draft(d: Any) -> AgentDraft:
+def _draft(d: Any, *, ve_modelo: bool) -> AgentDraft:
     return AgentDraft(
-        content=d.content,
+        content=d.content if ve_modelo else modelo_oculto.sin_modelo(d.content),
         flow=d.flow,
         lock_version=d.lock_version,
         base_version_id=d.base_version_id,
         updated_at=d.updated_at,
     )
+
+
+def _ve_modelo(principal: Principal) -> bool:
+    """El modelo del agente solo lo ve el master (ADR-0210 §1); el negocio ve el nivel de IA."""
+    return actua_como_master(principal.admin)
 
 
 def _tenant(principal: Principal) -> uuid.UUID:
@@ -422,15 +441,33 @@ async def get_agent(
     tid = _tenant(principal)
     try:
         agente = await svc.obtener_agente(tid, agent_id)
-        borrador = await svc.obtener_borrador(tid, agent_id)
         versiones = await svc.listar_versiones(tid, agent_id)
+        try:
+            borrador = _draft(await svc.obtener_borrador(tid, agent_id), ve_modelo=_ve_modelo(principal))
+        except svc.AgenteNoEncontrado:
+            # El Coordinador sembrado por el alta no tiene borrador (sus opciones viven en `/admin/coordinator`,
+            # HU-AOS-98): su ficha se abre igual, con un borrador vacío que no se guarda.
+            if agente.kind != "core":
+                raise
+            borrador = AgentDraft(content={}, flow=None, lock_version=0, base_version_id=None, updated_at=agente.updated_at)
     except svc.AgenteNoEncontrado:
         raise ApiError.not_found("Agente no encontrado.") from None
     base = _summary(agente, versiones[0].version if versiones else None)
-    return AgentDetail(**base.model_dump(), draft=_draft(borrador), versions=[_version(v) for v in versiones])
+    return AgentDetail(**base.model_dump(), draft=borrador, versions=[_version(v) for v in versiones])
 
 
-@router.patch("/{agent_id}", response_model=AgentSummary)
+_PATCH_409: dict[int | str, dict[str, Any]] = {
+    409: {
+        "description": (
+            "`plan_nivel_ia_not_included` con `error.details = {nivel_ia, plan}` si el plan no incluye el nivel "
+            "de IA pedido (no se escribió nada); `nivel_ia_not_applicable` si el agente no es un especialista; "
+            "`agent_reserved` o `agent_in_use` al archivar."
+        )
+    }
+}
+
+
+@router.patch("/{agent_id}", response_model=AgentSummary, responses=_PATCH_409)
 async def patch_agent(
     agent_id: uuid.UUID,
     payload: AgentPatch,
@@ -439,11 +476,18 @@ async def patch_agent(
     tid = await _puede_escribir(principal)
     try:
         agente = await svc.actualizar_agente(
-            tid, agent_id, name=payload.name, description=payload.description, status=payload.status
+            tid,
+            agent_id,
+            name=payload.name,
+            description=payload.description,
+            status=payload.status,
+            nivel_ia=payload.nivel_ia,
         )
         versiones = await svc.listar_versiones(tid, agent_id)
     except svc.AgenteNoEncontrado:
         raise ApiError.not_found("Agente no encontrado.") from None
+    except niveles.NivelNoIncluido as exc:
+        raise ApiError(409, exc.code, str(exc), details=exc.details) from None
     except svc.Conflicto as exc:
         raise ApiError(409, exc.codigo, str(exc)) from None
     return _summary(agente, versiones[0].version if versiones else None)
@@ -486,7 +530,7 @@ async def get_draft(
     agent_id: uuid.UUID, principal: Annotated[Principal, Depends(require("settings"))]
 ) -> AgentDraft:
     try:
-        return _draft(await svc.obtener_borrador(_tenant(principal), agent_id))
+        return _draft(await svc.obtener_borrador(_tenant(principal), agent_id), ve_modelo=_ve_modelo(principal))
     except svc.AgenteNoEncontrado:
         raise ApiError.not_found("Agente no encontrado.") from None
 
@@ -513,17 +557,23 @@ async def save_draft(
             code="invalid_body",
             fields={"lock_version": "Obligatorio."},
         )
+    ve_modelo = _ve_modelo(principal)
+    contenido = cuerpo["content"]
     try:
+        if not ve_modelo:
+            # Quien no es master no ve ni cambia el modelo: se conserva el del borrador guardado.
+            guardado = await svc.obtener_borrador(tid, agent_id)
+            contenido = modelo_oculto.con_modelo_guardado(contenido, guardado.content)
         borrador = await svc.guardar_borrador(
-            tid, agent_id, cuerpo["content"], lock, catalogo=_catalogo(), actor=principal.admin.id
+            tid, agent_id, contenido, lock, catalogo=_catalogo(), actor=principal.admin.id
         )
     except svc.AgenteNoEncontrado:
         raise ApiError.not_found("Agente no encontrado.") from None
     except svc.ErroresDeContrato as exc:
-        raise _contrato_422(_con_avisos_simples(exc.issues, cuerpo["content"])) from None
+        raise _contrato_422(_con_avisos_simples(exc.issues, contenido)) from None
     except svc.Conflicto as exc:
         raise ApiError(409, "stale_lock_version", str(exc), fields={"lock_version": str(exc.lock_version)}) from None
-    return _draft(borrador)
+    return _draft(borrador, ve_modelo=ve_modelo)
 
 
 @router.get("/{agent_id}/retired-references", response_model=AgentRetiredNotices)
@@ -592,27 +642,30 @@ async def get_version(
     except svc.AgenteNoEncontrado:
         raise ApiError.not_found("Versión no encontrada.") from None
     return AgentVersionDetail(
-        **_version(v).model_dump(), content=v.content, flow=v.flow, procedures=await _resueltos(v)
+        **_version(v).model_dump(),
+        content=v.content if _ve_modelo(principal) else modelo_oculto.sin_modelo(v.content),
+        flow=v.flow,
+        procedures=await _resueltos(v),
     )
 
 
 async def _resueltos(v: Any) -> list[ResolvedProcedure]:
-    """Los `procedures` de un AgentSpec v3 resueltos contra los packs habilitados del negocio
-    (el binario de hoy). Vacío para un KernelSpec."""
+    """Los `procedures` de un AgentSpec v3 resueltos contra los packs del negocio (instalaciones de sus
+    agentes, ADR-0206 §5; el binario de hoy). Vacío para un KernelSpec."""
+    from core.agents.instalaciones_agente import packs_del_negocio
     from core.agents.procedimientos_de_negocio import procedimientos_publicados
-    from core.agents.spec import enabled_packs, load_active_spec
     from core.releases.procedimientos import publicados_por_id, resolver_refs
 
     refs = v.content.get("procedures") if v.contract == "agentspec/3" else None
     if not isinstance(refs, list) or not refs:
         return []
-    spec = await load_active_spec()
-    publicados = publicados_por_id(procedimientos_publicados(spec))
+    habilidades = await packs_del_negocio()
+    publicados = publicados_por_id(procedimientos_publicados(habilidades))
     salida: list[ResolvedProcedure] = []
     for ref in refs:
         if not isinstance(ref, dict) or not isinstance(ref.get("id"), str) or not isinstance(ref.get("version"), str):
             continue
-        resueltos, problemas = resolver_refs([ref], abiertos=(), publicados=publicados, habilidades=enabled_packs(spec))
+        resueltos, problemas = resolver_refs([ref], abiertos=(), publicados=publicados, habilidades=habilidades)
         salida.append(
             ResolvedProcedure(
                 id=ref["id"],

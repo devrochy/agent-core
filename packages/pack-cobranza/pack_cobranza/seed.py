@@ -162,7 +162,21 @@ async def _sembrar_cliente(session, tenant_id: uuid.UUID, cartera: Cartera, caja
             tipo_documento="CC" if documento else None,
             numero_documento=documento,
             color_riesgo=color if color in _COLORES else "blanco",
+            direccion_negocio=(str(cli.get("direccion_negocio") or "").strip()) or None,
         )
+        lat, lng = cli.get("lat"), cli.get("lng")
+        if lat is not None and lng is not None:
+            # Coordenadas que trae el dato (de prueba o ya calculadas): no se llama al proveedor.
+            cliente.lat, cliente.lng = float(lat), float(lng)
+            cliente.geo_estado = "ubicado"
+            cliente.geo_proveedor = str(cli.get("geo_proveedor") or "importado")
+        elif cliente.direccion_negocio and cli.get("geo_estado") == "sin_ubicar":
+            # Caso límite de los datos de prueba: dirección que el proveedor no encontraría.
+            cliente.geo_estado = "sin_ubicar"
+            cliente.geo_motivo = "dato_de_prueba"
+        elif cliente.direccion_negocio:
+            cliente.geo_estado = "pendiente"
+            cliente.geo_motivo = "en_cola"
         session.add(cliente)
         await session.flush()
         creados.append(("cliente", cliente.id))

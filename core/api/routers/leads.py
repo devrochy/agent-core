@@ -20,6 +20,7 @@ import io
 import re
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile
@@ -29,7 +30,7 @@ from sqlalchemy import Select, exists, func, or_, select
 
 from core.admin.lead_registry import LeadProvider, lead_registry
 from core.admin.roles import actua_como_master
-from core.agents.spec import enabled_packs, load_active_spec
+from core.agents.instalaciones_agente import packs_del_negocio
 from core.almacenamiento import (
     StorageInvalido,
     borrar,
@@ -56,7 +57,9 @@ from core.geocoding import disponible as geocoding_disponible
 from core.geocoding import geocodificar as geocodificar_direccion
 from core.memory import facts
 from core.memory import perfil as perfil_cliente
+from core.shared.csv_seguro import celda as _celda
 from core.shared.logger import get_logger
+from core.shared.telefono import normalizar_telefono
 from core.shared.tenant import tenant_slug
 from core.shared.test_mode import TEST_CHANNEL
 
@@ -66,6 +69,7 @@ router = APIRouter(prefix="/admin/leads", tags=["admin · leads"])
 
 MAX_CSV = 5000
 MAX_BYTES_AVATAR = 2 * 1024 * 1024
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # Lo que una persona puede escribir desde la ficha (los mismos límites que al agente).
 _MAX_VALOR = 500
 _MAX_CLAVES = 20
@@ -129,6 +133,12 @@ class LeadAgentOut(BaseModel):
     columns: list[LeadColumn]
 
 
+class LeadConnection(BaseModel):
+    id: uuid.UUID
+    label: str
+    channel: str
+
+
 class LeadRow(BaseModel):
     id: uuid.UUID
     cliente: str
@@ -138,6 +148,8 @@ class LeadRow(BaseModel):
     alta: str
     # Último mensaje de cualquiera de sus conversaciones (ISO 8601 con zona); `None` si no hay.
     ultima_actividad: datetime | None = None
+    # Conexiones por las que escribió el cliente (puede ser más de una).
+    conexiones: list[LeadConnection] = Field(default_factory=list)
     extras: dict[str, Any]
     perfil: LeadPerfilOut
     agentes: list[str]
@@ -166,12 +178,6 @@ class LeadsResponse(BaseModel):
     page: int
     page_size: int
     has_more: bool
-
-
-class LeadConnection(BaseModel):
-    id: uuid.UUID
-    label: str
-    channel: str
 
 
 class LeadFact(BaseModel):
@@ -303,12 +309,45 @@ class BotState(BaseModel):
     bot_paused: bool
 
 
+class LeadManualIn(BaseModel):
+    """Alta manual de un lead desde Clientes: el cliente y su lead en un solo paso."""
+
+    nombre: str = Field(min_length=1, max_length=200)
+    telefono: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=254)
+    interes: str | None = Field(default=None, max_length=500)
+    estado: Literal["nuevo", "calificado", "contactado", "convertido", "perdido"] | None = None
+    valor: Decimal | None = Field(default=None, ge=0, le=Decimal("9999999999.99"))
+    seguimiento_en: str | None = Field(default=None, max_length=40)
+    seguimiento_nota: str | None = Field(default=None, max_length=200)
+    motivo_perdida: str | None = None
+    nota_perdida: str | None = Field(default=None, max_length=300)
+
+
+class LeadCreado(BaseModel):
+    id: uuid.UUID
+    creado: bool
+
+
+class ErrorDeImportacion(BaseModel):
+    fila: int
+    mensaje: str
+
+
+class ImportacionLeadsOut(BaseModel):
+    total: int
+    creados: int
+    actualizados: int
+    omitidos: int
+    errores: list[ErrorDeImportacion]
+
+
 # ------------------------------------------------------------------ helpers
 
 
 async def _providers() -> tuple[set[str], list[LeadProvider]]:
     try:
-        enabled = enabled_packs(await load_active_spec())
+        enabled = await packs_del_negocio()
     except Exception:
         enabled = set()
     return enabled, lead_registry.providers_for(enabled)
@@ -476,6 +515,15 @@ def _filtros_de(providers: list[LeadProvider]) -> list[LeadFilter]:
     ]
 
 
+# `webchat` es el id del tipo de conexión del chat web; el cliente guarda el canal `web`. El panel y la APK ya
+# publicadas filtran con el id de la conexión, así que se acepta como alias del canal.
+_ALIAS_DE_CANAL = {"webchat": "web"}
+
+
+def _canal_del_filtro(channel: str) -> str:
+    return _ALIAS_DE_CANAL.get(channel, channel)
+
+
 async def _consulta(
     tenant_id: uuid.UUID,
     *,
@@ -499,7 +547,7 @@ async def _consulta(
             or_(Customer.name.ilike(like), Customer.external_id.ilike(like), Customer.contact_phone.ilike(like))
         )
     if channel:
-        query = query.where(Customer.channel == channel)
+        query = query.where(Customer.channel == _canal_del_filtro(channel))
     if customer_id is not None:
         query = query.where(Customer.id == customer_id)
     if connection_id is not None:
@@ -584,6 +632,39 @@ def _ultima_actividad(tenant_id: uuid.UUID, customer_ids: list[uuid.UUID] | None
     if customer_ids is not None:
         query = query.where(Conversation.customer_id.in_(customer_ids))
     return query
+
+
+async def _conexiones_de_clientes(
+    tenant_id: uuid.UUID, customer_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[LeadConnection]]:
+    """Conexiones por las que escribió cada cliente de la página, sin repetir."""
+    if not customer_ids:
+        return {}
+    async with get_session() as session:
+        filas = (
+            await session.execute(
+                select(
+                    Conversation.customer_id,
+                    ChannelConnection.id,
+                    ChannelConnection.label,
+                    ChannelConnection.channel,
+                )
+                .join(ChannelConnection, ChannelConnection.id == Conversation.connection_id)
+                .where(
+                    Conversation.tenant_id == tenant_id,
+                    Conversation.customer_id.in_(customer_ids),
+                    Conversation.deleted_at.is_(None),
+                    ChannelConnection.deleted_at.is_(None),
+                )
+                .order_by(ChannelConnection.label)
+            )
+        ).all()
+    salida: dict[uuid.UUID, list[LeadConnection]] = {}
+    for customer_id, connection_id, label, channel in filas:
+        conexiones = salida.setdefault(customer_id, [])
+        if not any(c.id == connection_id for c in conexiones):
+            conexiones.append(LeadConnection(id=connection_id, label=label, channel=channel))
+    return salida
 
 
 async def _ordenar(
@@ -821,6 +902,7 @@ async def list_leads(
                 cid: ultima
                 for cid, ultima in (await session.execute(_ultima_actividad(tenant_id, ids_pagina))).all()
             }
+    conexiones = await _conexiones_de_clientes(tenant_id, ids_pagina)
     contadores = (
         await _facetas(
             tenant_id,
@@ -849,6 +931,7 @@ async def list_leads(
                 bot_paused=bool(cliente.bot_paused),
                 alta=cliente.created_at.strftime("%Y-%m-%d") if cliente.created_at else "—",
                 ultima_actividad=actividad.get(cliente.id),
+                conexiones=conexiones.get(cliente.id, []),
                 extras=extras,
                 perfil=perfil_cliente_,
                 agentes=_agentes_de_la_fila(providers, extras, meta, cliente.id, con_datos),
@@ -957,10 +1040,106 @@ async def export_leads_csv(
     )
 
 
-def _celda(valor: Any) -> str:
-    """Texto de una celda, neutralizando fórmulas (inyección CSV en hojas de cálculo)."""
-    texto = "" if valor is None else str(valor)
-    return "'" + texto if texto[:1] in ("=", "+", "-", "@", "\t", "\r") else texto
+@router.post("", response_model=LeadCreado)
+async def create_lead(
+    body: LeadManualIn,
+    principal: Annotated[Principal, Depends(require("leads", write=True))],
+) -> LeadCreado:
+    """Alta manual de un cliente con su lead (panel › Clientes › Nuevo lead).
+
+    Si el teléfono o el correo ya son de un cliente del negocio, se reutiliza; si ese cliente ya tiene un lead con
+    datos, responde 409 con su id para abrirlo en la ficha en vez de duplicarlo.
+    """
+    from core.leads import alta
+    from core.leads import seguimiento as _seg
+
+    email = (body.email or "").strip().lower() or None
+    if email and not _EMAIL.match(email):
+        raise ApiError.bad_request("El correo no es válido.", code="datos_invalidos", fields={"email": "Revisa el correo."})
+    telefono = normalizar_telefono(body.telefono) if body.telefono else None
+    if body.telefono and not telefono:
+        raise ApiError.bad_request(
+            "El teléfono no tiene dígitos.", code="datos_invalidos", fields={"telefono": "Revisa el teléfono."}
+        )
+    if not telefono and not email:
+        raise ApiError.bad_request(
+            "Indica un teléfono o un correo.", code="datos_invalidos", fields={"telefono": "Falta un medio de contacto."}
+        )
+    if body.estado == "perdido" and not body.motivo_perdida:
+        raise ApiError.bad_request(
+            "Para marcar un lead como «perdido» hay que indicar el motivo.",
+            code="datos_invalidos",
+            fields={"motivo_perdida": "Elige el motivo."},
+        )
+
+    tenant_id = principal.tenant_id
+    try:
+        async with get_session() as session:
+            zona = await _seg.zona_del_negocio(session, tenant_id)
+            fecha = _seg.parsear_fecha(body.seguimiento_en, zona) if body.seguimiento_en else None
+            cliente, lead, lead_creado, _ = await alta.crear_desde_panel(
+                session,
+                tenant_id,
+                nombre=body.nombre,
+                telefono=telefono,
+                email=email,
+                interes=body.interes,
+                estado=body.estado,
+                valor=body.valor,
+                seguimiento_en=fecha,
+                seguimiento_nota=body.seguimiento_nota,
+                motivo_perdida=body.motivo_perdida,
+                nota_perdida=body.nota_perdida,
+            )
+    except alta.LeadYaTieneDatos as exc:
+        raise ApiError(
+            409,
+            "lead_existente",
+            "Este cliente ya tiene un lead con datos. Ábrelo para editarlo.",
+            details={"customer_id": str(exc.customer_id)},
+        ) from exc
+    except ValueError as exc:
+        raise ApiError.bad_request(str(exc), code="datos_invalidos") from exc
+
+    log.info(
+        "lead_manual_creado",
+        customer_id=str(cliente.id),
+        lead_id=str(lead.id),
+        creado=lead_creado,
+        admin_id=str(principal.admin.id),
+    )
+    return LeadCreado(id=cliente.id, creado=lead_creado)
+
+
+@router.post("/import", response_model=ImportacionLeadsOut)
+async def import_leads(
+    archivo: Annotated[UploadFile, File(description="CSV con columnas nombre, teléfono/correo e interés.")],
+    principal: Annotated[Principal, Depends(require("leads", write=True))],
+) -> ImportacionLeadsOut:
+    """Importa leads desde un CSV (panel › Clientes › Importar). Cada fila va en su propio savepoint."""
+    from core.leads import importar
+
+    contenido = await archivo.read()
+    try:
+        async with get_session() as session:
+            resumen = await importar.importar_csv(session, principal.tenant_id, contenido)
+    except importar.CsvInvalido as exc:
+        raise ApiError.bad_request(str(exc), code="csv_invalido") from exc
+    log.info(
+        "leads_importados",
+        total=resumen.total,
+        creados=resumen.creados,
+        actualizados=resumen.actualizados,
+        errores=resumen.omitidos,
+        admin_id=str(principal.admin.id),
+    )
+    return ImportacionLeadsOut(
+        total=resumen.total,
+        creados=resumen.creados,
+        actualizados=resumen.actualizados,
+        omitidos=resumen.omitidos,
+        errores=[ErrorDeImportacion(fila=e.fila, mensaje=e.mensaje) for e in resumen.errores],
+    )
 
 
 @router.get("/{lead_id}", response_model=LeadDetail)

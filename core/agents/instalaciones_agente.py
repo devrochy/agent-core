@@ -72,6 +72,8 @@ async def _agente_vivo(session, tenant_id: uuid.UUID, agent_id: uuid.UUID) -> Ag
     ).scalar_one_or_none()
     if agente is None:
         raise AgenteNoEncontrado(str(agent_id))
+    if agente.kind == "core":  # ADR-0205 §5: las habilidades del Coordinador son fijas del core
+        raise ConflictoInstalacion("coordinador_inmutable", "Las habilidades del Coordinador vienen fijas del sistema.")
     if agente.status != "active":
         raise ConflictoInstalacion("agent_archived", "El agente está archivado: no se le instalan habilidades.")
     return agente
@@ -106,6 +108,74 @@ async def instaladas_en_agente(tenant_id: uuid.UUID, agent_id: uuid.UUID, *, sol
     async with get_session() as session:
         filas = (await session.execute(query)).all()
     return [f[0] for f in filas]
+
+
+async def agentes_con_pack(tenant_id: uuid.UUID, pack_id: str) -> list[uuid.UUID]:
+    """Agentes vivos del negocio con `pack_id` instalado y activo, del más antiguo al más nuevo. Para quien actúa sin
+    un agente en foco (el alta pública de la landing) y necesita el que atiende ese pack."""
+    _exigir_scope(tenant_id)
+    async with get_session() as session:
+        filas = (
+            await session.execute(
+                select(PackInstallationRecord.agent_id)
+                .join(AgentRecord, AgentRecord.id == PackInstallationRecord.agent_id)
+                .where(
+                    PackInstallationRecord.tenant_id == tenant_id,
+                    PackInstallationRecord.scope == SCOPE_AGENTE,
+                    PackInstallationRecord.pack_id == pack_id,
+                    PackInstallationRecord.status == ACTIVA,
+                    PackInstallationRecord.deleted_at.is_(None),
+                    AgentRecord.tenant_id == tenant_id,
+                    AgentRecord.deleted_at.is_(None),
+                    AgentRecord.status == "active",
+                )
+                .order_by(PackInstallationRecord.installed_at, PackInstallationRecord.id)
+                .limit(MAX_POR_AGENTE)
+            )
+        ).all()
+    return [f[0] for f in filas if f[0] is not None]
+
+
+# Estados de una instalación que cuentan como «la tiene» (ADR-0206 §5): `pending_config` (Pagos sin cuenta) sí; una
+# instalación `disabled` o con `error`, no.
+_ESTADOS_INSTALADA = ("active", "pending_config")
+CORE_PACK_ID = "core"
+
+
+async def packs_del_negocio(tenant_id: uuid.UUID | None = None, *, con_core: bool = True) -> set[str]:
+    """Las habilidades del negocio: la ÚNICA lectura fuera del turno (ADR-0206 §5). Con `con_core` (por defecto)
+    incluye `core`, como `enabled_packs`; sin él es la cuenta del plan. `tenant_id` por defecto es el del
+    `tenant_scope`.
+
+    Una habilidad es del negocio solo si algún agente activo la tiene instalada (decisión del dueño del
+    2026-11-22, HU-AOS-91): es `packs_instalados`. `agent_specs.packs` ya no se lee ni se escribe."""
+    from core.shared.tenant import get_current_tenant_id
+
+    tid = tenant_id or get_current_tenant_id()
+    if tid is None:
+        raise PermissionError("packs_del_negocio fuera de un tenant_scope")
+    return await packs_instalados(tid, con_core=con_core)
+
+
+async def packs_instalados(tenant_id: uuid.UUID, *, con_core: bool = True) -> set[str]:
+    """Las habilidades que tiene instaladas algún agente activo (no archivado ni borrado) del negocio: la fuente de
+    `packs_del_negocio` desde la parte C de HU-AOS-91 (ADR-0206 §5)."""
+    tid = tenant_id
+    _exigir_scope(tid)
+    async with get_session() as session:
+        filas = (
+            await session.execute(
+                text(
+                    "SELECT DISTINCT i.pack_id FROM pack_installations i "
+                    "JOIN agents a ON a.tenant_id = i.tenant_id AND a.id = i.agent_id "
+                    "WHERE i.tenant_id = :t AND i.scope = 'agent' AND i.deleted_at IS NULL "
+                    "AND i.status = ANY(:estados) AND a.deleted_at IS NULL AND a.status = 'active'"
+                ),
+                {"t": tid, "estados": list(_ESTADOS_INSTALADA)},
+            )
+        ).scalars().all()
+    packs = {str(p) for p in filas} - {CORE_INSTALLATION_PACK}
+    return packs | {CORE_PACK_ID} if con_core else packs
 
 
 async def instalar_en_agente(
@@ -219,6 +289,7 @@ __all__ = [
     "MAX_POR_AGENTE",
     "SCOPE_AGENTE",
     "AgenteNoEncontrado",
+    "agentes_con_pack",
     "backfill_habilidades_por_agente",
     "config_del_agente",
     "desinstalar_de_agente",
@@ -248,6 +319,27 @@ async def _usa_conocimiento(tenant_id: uuid.UUID, agent_id: uuid.UUID) -> bool:
     return fila is not None
 
 
+async def _packs_del_spec_v2(tenant_id: uuid.UUID) -> set[str]:
+    """Los `packs` del AgentSpec v2 activo, leídos con SQL de `agent_specs` (sin el modelo, que ya no existe): solo
+    para el precheck y el backfill. Es lo que se corre si la guarda de la migración 0157 la frena; después de 0157 la
+    tabla no existe y devuelve vacío."""
+    _exigir_scope(tenant_id)
+    async with get_session() as session:
+        # La migración 0157 borra la tabla: sin ella no queda nada que comparar (es lo que el precheck ya miró).
+        if (await session.execute(text("SELECT to_regclass('agent_specs')"))).scalar() is None:
+            return set()
+        fila = (
+            await session.execute(
+                text(
+                    "SELECT spec -> 'packs' FROM agent_specs WHERE tenant_id = :t AND is_active AND deleted_at IS NULL "
+                    "LIMIT 1"
+                ),
+                {"t": tenant_id},
+            )
+        ).scalar_one_or_none()
+    return {str(p) for p in fila if isinstance(p, str)} - {CORE_PACK_ID} if isinstance(fila, list) else set()
+
+
 async def backfill_habilidades_por_agente(
     tenant_ids: list[uuid.UUID] | None = None, *, aplicar: bool = False
 ) -> list[dict[str, object]]:
@@ -255,7 +347,6 @@ async def backfill_habilidades_por_agente(
     habilidades de su plantilla (por `key` o `source_template`) y las opcionales que el negocio ya tiene, SIN borrar
     nada. Idempotente: lo que ya está instalado no se toca. Pagos nace `pending_config` (falta elegir la cuenta).
     Dry-run por defecto. Devuelve una fila por agente con lo que instaló (o instalaría)."""
-    from core.agents.spec import enabled_packs, leer_spec_activo
     from core.presets import PresetError, load_plantilla
     from core.shared.tenant import tenant_scope
 
@@ -272,8 +363,7 @@ async def backfill_habilidades_por_agente(
     filas: list[dict[str, object]] = []
     for tid, slug in negocios:
         async with tenant_scope(tid):
-            activo = await leer_spec_activo(tid)
-            del_negocio = set(enabled_packs(activo[1])) if activo else set()
+            del_negocio = await _packs_del_spec_v2(tid) | {CORE_PACK_ID}
             async with get_session() as session:
                 agentes = (
                     await session.execute(
@@ -309,4 +399,83 @@ async def backfill_habilidades_por_agente(
                         await instalar_en_agente(tid, agente.id, pack, requiere_config=pack == "pack_payments")
                 filas.append({"negocio": slug, "agente": agente.key, "instaladas": sorted(quiere), "ya": sorted(propias)})
     log.info("habilidades_por_agente_backfill", aplicar=aplicar, agentes=len(filas))
+    return filas
+
+
+async def precheck_packs_del_negocio(
+    tenant_ids: list[uuid.UUID] | None = None, *, aplicar: bool = False, quitar_sobrantes: bool = False
+) -> list[dict[str, object]]:
+    """`agent-core db packs-sin-instalacion` (ADR-0206 §5, HU-AOS-91): compara, por negocio, las habilidades de
+    `agent_specs.packs` con las que tienen instaladas sus agentes activos (la fuente nueva).
+
+    - `faltan`: en `agent_specs` y en ningún agente. Al cambiar de fuente se perderían. Con `aplicar`, una habilidad
+      transversal (voz, conocimiento, pagos) se instala en todos los especialistas activos del negocio; una de
+      especialidad no se instala sola (necesita su agente) y queda reportada.
+    - `sobran`: instaladas en algún agente activo y no en `agent_specs`. Al cambiar de fuente aparecerían. Solo con
+      `quitar_sobrantes` se desinstalan (borrado lógico) de esos agentes.
+
+    Dry-run por defecto. Idempotente. Se despliega HU-AOS-91 parte B con cero diferencias o con cada una resuelta."""
+    from core.plugin_manager import plugin_manager
+    from core.shared.tenant import tenant_scope
+
+    async with get_session() as session:
+        negocios = (
+            await session.execute(
+                text(
+                    "SELECT id, slug FROM tenants WHERE deleted_at IS NULL "
+                    "AND (cast(:ids AS uuid[]) IS NULL OR id = ANY(cast(:ids AS uuid[]))) ORDER BY slug"
+                ),
+                {"ids": [str(t) for t in tenant_ids] if tenant_ids else None},
+            )
+        ).all()
+    filas: list[dict[str, object]] = []
+    for tid, slug in negocios:
+        async with tenant_scope(tid):
+            del_spec = await _packs_del_spec_v2(tid)
+            instaladas = await packs_instalados(tid, con_core=False)
+            faltan, sobran = sorted(del_spec - instaladas), sorted(instaladas - del_spec)
+            if not faltan and not sobran:
+                continue
+            instalo: list[str] = []
+            quito: list[str] = []
+            async with get_session() as session:
+                especialistas = (
+                    await session.execute(
+                        select(AgentRecord.id).where(
+                            AgentRecord.tenant_id == tid,
+                            AgentRecord.kind == "specialist",
+                            AgentRecord.status == "active",
+                            AgentRecord.deleted_at.is_(None),
+                        )
+                    )
+                ).scalars().all()
+            for pack in faltan:
+                modulo = plugin_manager.get(pack)
+                if getattr(modulo, "tipo", "") != "transversal" or not especialistas:
+                    continue
+                if aplicar:
+                    for agent_id in especialistas:
+                        await instalar_en_agente(tid, agent_id, pack, requiere_config=pack == "pack_payments")
+                instalo.append(pack)
+            if quitar_sobrantes:
+                for pack in sobran:
+                    async with get_session() as session:
+                        con_pack = (
+                            await session.execute(
+                                text(
+                                    "SELECT i.agent_id FROM pack_installations i JOIN agents a ON a.tenant_id = "
+                                    "i.tenant_id AND a.id = i.agent_id WHERE i.tenant_id = :t AND i.scope = 'agent' "
+                                    "AND i.pack_id = :p AND i.deleted_at IS NULL AND a.deleted_at IS NULL "
+                                    "AND a.status = 'active'"
+                                ),
+                                {"t": tid, "p": pack},
+                            )
+                        ).scalars().all()
+                    if aplicar:
+                        for agent_id in con_pack:
+                            await desinstalar_de_agente(tid, agent_id, pack)
+                    quito.append(pack)
+            filas.append(
+                {"negocio": slug, "faltan": faltan, "sobran": sobran, "instala": instalo, "quita": quito}
+            )
     return filas

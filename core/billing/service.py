@@ -22,6 +22,8 @@ from core.billing.periodos import Periodo, tiene_periodo_pago
 from core.billing.plans import FREE_PLAN_ID, get_plan
 from core.db.models import SubscriptionPayment, TenantSubscription, utcnow
 from core.db.session import get_session
+from core.events.outbox import emit_domain
+from core.shared.events import ON_PLAN_PAYMENT_APPLIED
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
 
@@ -266,11 +268,13 @@ async def aplicar_pago_de_periodo(
     propio.paid_at = now
     await session.flush()
     # Otros intentos del mismo período (un link del panel sin pagar, el cobro de la
-    # renovación) ya no sirven: si alguien igual paga uno, quedará `duplicado`.
+    # renovación) ya no sirven: si alguien igual paga uno, quedará `duplicado`. Solo pagos del
+    # plan: una recarga no tiene período y su link sigue valiendo (ADR-0209 §4).
     await session.execute(
         update(SubscriptionPayment)
         .where(
             SubscriptionPayment.tenant_id == tenant_id,
+            SubscriptionPayment.concepto == "plan",
             SubscriptionPayment.periodo == referencia,
             SubscriptionPayment.status == "pendiente",
             SubscriptionPayment.id != propio.id,
@@ -280,6 +284,8 @@ async def aplicar_pago_de_periodo(
     )
 
     plan_previo = sub.plan_id
+    status_previo = sub.status
+    ciclo_previo = (sub.period_start, sub.dia_ancla)
     cubre_hoy = periodo.inicio <= now < periodo.fin
     if periodo.desde_cero or not tiene_periodo_pago(sub.plan_id, sub.status) or sub.period_end is None:
         sub.plan_id = plan.id
@@ -305,13 +311,18 @@ async def aplicar_pago_de_periodo(
     sub.provider = provider
     sub.provider_reference = provider_reference
     sub.updated_at = utcnow()
+    await _cerrar_ventana_abandonada(
+        session, tenant_id, sub, ciclo_previo=ciclo_previo, plan_previo=plan_previo, status_previo=status_previo, now=now
+    )
     if sub.plan_id != plan_previo:
         # El plan cambió: los links pendientes de otro plan dejan de servir. Si alguien paga
-        # uno igual, queda como pago doble y no devuelve el negocio al plan viejo.
+        # uno igual, queda como pago doble y no devuelve el negocio al plan viejo. Un link de
+        # recarga pendiente sigue valiendo con el plan nuevo (ADR-0209 §4): solo `concepto = 'plan'`.
         await session.execute(
             update(SubscriptionPayment)
             .where(
                 SubscriptionPayment.tenant_id == tenant_id,
+                SubscriptionPayment.concepto == "plan",
                 SubscriptionPayment.status == "pendiente",
                 SubscriptionPayment.plan_id != sub.plan_id,
                 SubscriptionPayment.deleted_at.is_(None),
@@ -327,7 +338,64 @@ async def aplicar_pago_de_periodo(
         provider=provider,
         period_end=sub.period_end.isoformat() if sub.period_end else None,
     )
+    # ADR-0214 (HU-REF-05): puerta única del pago de plan. Una fila del outbox por pago, en la
+    # misma transacción; `platform.period_paid` (solo panel) no cambia. Sin datos personales.
+    await emit_domain(
+        session,
+        tenant_id=tenant_id,
+        topic=ON_PLAN_PAYMENT_APPLIED,
+        dedupe_key=f"plan_paid:{propio.id}",
+        payload={
+            "payment_id": str(propio.id),
+            "plan_id": plan.id,
+            "referencia": referencia,
+            "monto": str(importe),
+            "provider": provider,
+        },
+    )
     return PagoDePeriodo(APLICADO, referencia, propio.id)
+
+
+async def _cerrar_ventana_abandonada(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    sub: TenantSubscription,
+    *,
+    ciclo_previo: tuple[datetime | None, int | None],
+    plan_previo: str | None,
+    status_previo: str | None,
+    now: datetime,
+) -> None:
+    """Si el pago reinició `period_start` (al volver tras cancelar o tras más de un período vencido), la
+    ventana de créditos que corría hoy se abandona: se cierra aquí, en la misma transacción, con el mismo
+    arrastre que el cron, y los abonos pasan a la ventana nueva (ADR-0209 §3, HU-BILL-22).
+
+    La ventana abandonada se mide hasta el inicio de la nueva (acotado a la abandonada), que hace de «fin del
+    ciclo que cierra» para el `vence_en` del sobrante, con el `dia_ancla` nuevo. El sobrante del mes se
+    acumula con el plan y el estado que tenía la suscripción ANTES del pago."""
+    from core.billing.cierre_de_ciclo import cerrar_ciclo, meses_que_acumula
+    from core.billing.periodos import ventana_mensual
+
+    inicio_previo, ancla_previa = ciclo_previo
+    if inicio_previo is None or sub.period_start is None or sub.period_start == inicio_previo:
+        return
+    viejo_inicio, viejo_fin = ventana_mensual(inicio_previo, ancla_previa, now)
+    nuevo_inicio, nuevo_fin = ventana_mensual(sub.period_start, sub.dia_ancla, now)
+    if nuevo_inicio == viejo_inicio:
+        return
+    hasta = min(max(nuevo_inicio, viejo_inicio), viejo_fin)
+    plan = get_plan(plan_previo or "")
+    await cerrar_ciclo(
+        session,
+        tenant_id,
+        credito_mensual=plan.monthly_credits if plan else None,
+        acumulable_meses=meses_que_acumula(plan_previo, status_previo),
+        inicio=viejo_inicio,
+        hasta=hasta,
+        siguiente_inicio=nuevo_inicio,
+        siguiente_fin=nuevo_fin,
+        dia_ancla=sub.dia_ancla,
+    )
 
 
 async def registrar_periodo_pagado(

@@ -26,6 +26,7 @@ AGENTES_POR_PRESET = {
     "restaurante": ["ventas"],
     "cobranza": ["cobranza"],
     "suscripciones": ["ventas", "agenda", "suscripciones"],
+    "plataforma-suscripciones": ["suscripciones", "agenda"],
 }
 
 
@@ -36,6 +37,23 @@ def test_presets_existentes_son_v2_con_sus_agentes() -> None:
         assert manifest.es_v2 and manifest.agentes == agentes and manifest.version >= 2
         for plantilla in plantillas_del_preset(manifest):
             assert set(plantilla.habilidades) <= set(manifest.packs)
+
+
+def test_preset_de_la_plataforma_sin_comercio_y_fuera_del_alta() -> None:
+    """HU-AOS-71: el preset propio no trae comercio, Suscripciones capta leads y no se ofrece como tipo de
+    negocio al inscribirse; el genérico `suscripciones` no cambia."""
+    from pack_subscriptions.inscripcion import _verticales
+    from pack_subscriptions.procedimientos import _presets_con_sinonimos
+
+    propio = load_preset("plataforma-suscripciones")
+    assert "pack_commerce" not in propio.packs and "ventas" not in propio.playbooks
+    assert not propio.ofrecer_en_alta and not propio.sinonimos
+    assert all(p.captar_leads for p in plantillas_del_preset(propio))
+    generico = load_preset("suscripciones")
+    assert generico.ofrecer_en_alta and "pack_commerce" in generico.packs
+    assert "plataforma-suscripciones" not in {pid for pid, _ in _verticales()}
+    assert "plataforma-suscripciones" not in {p[0] for p in _presets_con_sinonimos()}
+    assert "suscripciones" in {pid for pid, _ in _verticales()}
 
 
 def test_manifiesto_sin_agentes_es_v1() -> None:
@@ -55,7 +73,7 @@ def test_plantillas_validan_procedimientos_y_habilidades_reales() -> None:
 
 
 def test_plantilla_rechaza_prompts_keys_reservadas_y_procedimientos_ajenos() -> None:
-    base = json.loads((presets_mod.PLANTILLAS_DIR / "agenda.json").read_text(encoding="utf-8"))
+    base = load_plantilla("agenda").model_dump(mode="json", by_alias=True, exclude_none=True)
     with pytest.raises(ValidationError):
         PlantillaAgente.model_validate({**base, "prompt": "Eres el mejor vendedor"})
     with pytest.raises(ValidationError):
@@ -334,8 +352,8 @@ def test_acciones_opcionales_de_las_plantillas_existen_en_su_habilidad() -> None
     from core.plugin_manager import plugin_manager
 
     catalogo = catalogo_de_acciones(plugin_manager.scan())
-    for archivo in sorted(presets_mod.PLANTILLAS_DIR.glob("*.json")):
-        plantilla = load_plantilla(archivo.stem)
+    for key in presets_mod.keys_de_plantillas():
+        plantilla = load_plantilla(key)
         for pack, acciones in plantilla.acciones_opcionales.items():
             for accion in acciones:
                 info = catalogo.get(accion)

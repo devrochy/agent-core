@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -279,7 +280,8 @@ async def test_el_reencolado_por_cupo_saturado_conserva_los_ids(tenant_setup, mo
 
 # ---------------------------------------------------------------- bloqueos sin LLM
 async def test_negocio_pausado_bloquea_sin_llm(monkeypatch) -> None:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
+
     from core.db.models import AppSettings
     from core.db.session import get_session
     from core.orchestrator import consumer
@@ -323,8 +325,10 @@ async def test_sin_cuota_bloquea_sin_llm_y_responde_el_cierre(tenant_setup, monk
 
     t1, _t2 = tenant_setup
 
-    async def _agotada(_tid):
-        return "mensajes"
+    async def _agotada(_tid, _cid):
+        from core.billing.creditos import DecisionDelTurno, SaldoDeCreditos
+
+        return DecisionDelTurno("agotado", SaldoDeCreditos(usado=Decimal(1_500), limite=1_500))
 
     monkeypatch.setattr("core.billing.enforcement.turn_quota_metric", _agotada)
     _inmediato(monkeypatch)

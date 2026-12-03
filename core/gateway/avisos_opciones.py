@@ -2,10 +2,11 @@
 
 Un negocio puede apuntar un evento (`message_templates_map[<evento>]["option_template"]`) a la clave de una plantilla
 con opciones PUBLICADA. El aviso sale entonces con sus botones, su lista o su menú numerado según el canal, por la
-cascada que ya tiene el envío de opciones (`opciones_envio.enviar_opciones`, pistas C1/C2): interactivo con la ventana
-de 24 h abierta, plantilla de Meta aprobada (`<clave>_v<n>`) con la ventana cerrada, texto numerado en QR, chat web,
-Messenger e Instagram. El menú ES el aviso (no se manda además el texto de respaldo), así que es el último saliente y
-el «1» del cliente lo resuelve el consumer sin LLM (adenda C2): D3 es el primer emisor FUERA DE TURNO de C2.
+cascada que ya tiene el envío de opciones (`opciones_envio.enviar_opciones`, pistas C1/C2/C3): interactivo con la
+ventana de 24 h abierta o en el chat web (que pinta el navegador), plantilla de Meta aprobada (`<clave>_v<n>`) con la
+ventana cerrada, texto numerado en QR, Messenger e Instagram. El menú ES el aviso (no se manda además el texto de
+respaldo), así que es el último saliente y el «1» del cliente lo resuelve el consumer sin LLM (adenda C2): D3 es el
+primer emisor FUERA DE TURNO de C2.
 
 **Cuándo se intenta** (todo debe cumplirse; si no, `send_event_notice` sigue EXACTAMENTE como antes):
 
@@ -203,7 +204,12 @@ async def intentar(
         clave_idempotencia=notice_key,
         actor=f"evento:{evento}"[:120],
         sin_mensaje_de_fallo=True,
-        antes_de_enviar=_guarda_de_turno if tipo in ac.TIPOS_DE_TEXTO else None,
+        # Solo en los canales que contestan un menú numerado (QR, Messenger, Instagram): ahí el menú se vuelve el
+        # último saliente y un «1» del cliente ejecutaría una opción que no era la respuesta. El chat web (C3) pinta
+        # botones: no hay ambigüedad y el aviso puede salir aunque la conversación esté activa.
+        antes_de_enviar=_guarda_de_turno
+        if capacidades_de(canal, proveedor).respuesta_numerica
+        else None,
     )
     if resultado.outcome == ev.DUPLICADO:
         return NoticeResult("duplicado")

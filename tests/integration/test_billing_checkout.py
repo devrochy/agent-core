@@ -28,7 +28,7 @@ def _uniq(prefix: str) -> str:
 
 
 async def _onboard(slug: str) -> uuid.UUID:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
 
     tid, _ = await onboard_tenant(
         name=f"Tenant checkout {slug}",
@@ -39,7 +39,7 @@ async def _onboard(slug: str) -> uuid.UUID:
 
 
 # Monto firmado del webhook: el del link (ADR-0123 lo compara con el del pago).
-_CENTAVOS_POR_PLAN = {"basic": 20_000_000, "premium": 60_000_000}
+_CENTAVOS_POR_PLAN = {"basic": 12_900_000, "premium": 29_900_000}
 
 
 class _FakeProvider:
@@ -89,9 +89,9 @@ async def test_start_subscription_crea_pago_y_link(monkeypatch):
             ).scalar_one()
     assert url and url.startswith("https://checkout.test/")
     assert payment.status == "pendiente"
-    assert float(payment.amount_cop) == 200_000
+    assert float(payment.amount_cop) == 129_000
     assert payment.checkout_url == url
-    assert fake.created and fake.created[0]["amount_cop"] == 200_000
+    assert fake.created and fake.created[0]["amount_cop"] == 129_000
 
 
 async def test_apply_payment_aprobado_activa(monkeypatch):
@@ -116,7 +116,7 @@ async def test_apply_payment_aprobado_activa(monkeypatch):
                 )
             ).scalar_one()
 
-    updated = await checkout.apply_payment(provider_reference=ref, status="aprobado", amount_in_cents=_CENTAVOS_POR_PLAN["premium"])
+    updated = await checkout.apply_payment(provider_reference=ref, status="aprobado", amount_in_cents=_CENTAVOS_POR_PLAN["premium"], transaction_id=str(uuid.uuid4()))
     assert updated is True
     sub = await get_active_subscription(tid)
     assert sub.plan_id == "premium"
@@ -146,9 +146,9 @@ async def test_apply_payment_idempotente(monkeypatch):
                 )
             ).scalar_one()
 
-    assert await checkout.apply_payment(provider_reference=ref, status="aprobado", amount_in_cents=_CENTAVOS_POR_PLAN["basic"]) is True
+    assert await checkout.apply_payment(provider_reference=ref, status="aprobado", amount_in_cents=_CENTAVOS_POR_PLAN["basic"], transaction_id=str(uuid.uuid4())) is True
     # Segundo intento del webhook con el MISMO evento: no reaplica.
-    assert await checkout.apply_payment(provider_reference=ref, status="aprobado", amount_in_cents=_CENTAVOS_POR_PLAN["basic"]) is False
+    assert await checkout.apply_payment(provider_reference=ref, status="aprobado", amount_in_cents=_CENTAVOS_POR_PLAN["basic"], transaction_id=str(uuid.uuid4())) is False
     async with tenant_scope(tid):
         async with get_session() as session:
             payment = (
@@ -211,18 +211,27 @@ async def test_payment_aislado_entre_tenants(monkeypatch):
 
 
 def _signed_wompi_payload(
-    payment_link_id: str, status: str, secret: str, amount_in_cents: int = 20_000_000
+    payment_link_id: str, status: str, secret: str, amount_in_cents: int = 12_900_000
 ) -> dict:
-    """Como Wompi: la firma cubre el estado y el monto (ADR-0123 exige el monto firmado)."""
+    """Como Wompi: la firma cubre el id, el estado y el monto (ADR-0123 y la revisión de seguridad de SPEC-51)."""
     timestamp = 1700000000
+    tx = f"tx-{uuid.uuid4().hex[:8]}"
     data = {
-        "transaction": {"payment_link_id": payment_link_id, "status": status, "amount_in_cents": amount_in_cents}
+        "transaction": {
+            "id": tx,
+            "payment_link_id": payment_link_id,
+            "status": status,
+            "amount_in_cents": amount_in_cents,
+        }
     }
     checksum = hashlib.sha256(
-        (str(status) + str(amount_in_cents) + str(timestamp) + secret).encode()
+        (tx + str(status) + str(amount_in_cents) + str(timestamp) + secret).encode()
     ).hexdigest()
     return {
-        "signature": {"properties": ["transaction.status", "transaction.amount_in_cents"], "checksum": checksum},
+        "signature": {
+            "properties": ["transaction.id", "transaction.status", "transaction.amount_in_cents"],
+            "checksum": checksum,
+        },
         "timestamp": timestamp,
         "data": data,
     }
@@ -321,7 +330,7 @@ async def test_apply_payment_sin_monto_firmado_no_activa(monkeypatch):
                     select(SubscriptionPayment.provider_reference).where(SubscriptionPayment.tenant_id == tid)
                 )
             ).scalar_one()
-    assert await checkout.apply_payment(provider_reference=ref, status="aprobado", amount_in_cents=None) is False
+    assert await checkout.apply_payment(provider_reference=ref, status="aprobado", amount_in_cents=None, transaction_id=str(uuid.uuid4())) is False
     sub = await get_active_subscription(tid)
     assert sub.plan_id == "free"
     async with tenant_scope(tid):

@@ -63,12 +63,24 @@ log = get_logger(__name__)
 
 PLUGIN_ID = "pack_subscriptions"
 METODOS_DE_PAGO = ("pago_en_linea", "transferencia")
-ORIGENES = ("agente", "panel")
+ORIGENES = ("agente", "panel", "landing")
 CANAL_TRANSFERENCIA = "transferencia"
 # Estados que cuentan como «el cliente ya tiene algo» al inscribir (los mismos del único parcial).
 _VIVOS = (PENDIENTE_PAGO, "trialing", "activa", "pausada", "vencida")
 
+# Lo que recoge el formulario público de la landing (`core/provisioning/landing.py::_validar` ya lo exige todo). Una
+# lista del negocio con más campos (p. ej. `documento`) no puede bloquear un alta que el formulario no tiene cómo pedir.
+_CAMPOS_DE_LA_LANDING = frozenset({"nombre", "email", "telefono", "negocio", "vertical"})
 _LIMITES_DATOS = {"nombre": 120, "email": 254, "telefono": 40, "negocio": 120, "vertical": 60}
+# Cómo se le nombra al cliente cada dato que falta (el mensaje de `faltan_datos` lo lee el modelo).
+_ROTULO_DE_DATO = {
+    "nombre": "nombre completo",
+    "email": "correo",
+    "telefono": "teléfono",
+    "documento": "documento de identidad",
+    "negocio": "nombre del negocio",
+    "vertical": "tipo de negocio",
+}
 
 
 # ----------------------------------------------------------------------------- datos del alta
@@ -77,7 +89,7 @@ def _verticales() -> tuple[tuple[str, str], ...]:
     """(id, nombre) de los presets del core (ADR-0110): archivos del release, no datos del negocio."""
     from core.presets import list_presets
 
-    return tuple((p.id, p.nombre) for p in list_presets())
+    return tuple((p.id, p.nombre) for p in list_presets() if p.ofrecer_en_alta)
 
 
 def _opciones_de_vertical() -> list[dict[str, str]]:
@@ -99,7 +111,7 @@ def validar_datos(
 ) -> tuple[dict[str, str], str | None]:
     """Datos del alta que el servidor guarda, y el documento (solo para la huella del antiabuso).
 
-    Desde el chat (`origen='agente'`): faltan campos → `faltan_datos`; un enlace en el nombre del
+    Desde el chat o la landing (`origen='agente'|'landing'`): faltan campos → `faltan_datos`; un enlace en el nombre del
     negocio → `dato_invalido` (va en correos y avisos: sirve para phishing); un `vertical` que no es un
     preset → `dato_invalido` con las opciones. Desde el panel (`origen='panel'`) no se exige nada: el
     operador completa lo que sabe y el alta pasa por revisión humana. El documento NO se guarda."""
@@ -112,11 +124,15 @@ def validar_datos(
         "vertical": str(crudos.get("vertical") or "").strip()[: _LIMITES_DATOS["vertical"]],
     }
     documento = _texto(crudos.get("documento"), 40) or None
-    if origen == "agente":
+    if origen != "panel":  # agente y landing exigen campos y validan; el operador del panel completa lo que sabe
         faltan = [c for c in campos_requeridos if not (documento if c == "documento" else datos.get(c))]
         if faltan:
+            # Con los campos por nombre: el modelo reintentaba a ciegas con «Faltan datos del cliente».
             raise SubscriptionError(
-                "Faltan datos del cliente.", code="faltan_datos", data={"faltan": faltan}
+                "Faltan datos del cliente: " + ", ".join(_ROTULO_DE_DATO.get(c, c) for c in faltan)
+                + ". Pídeselos al cliente antes de volver a inscribir.",
+                code="faltan_datos",
+                data={"faltan": faltan},
             )
         if datos["negocio"] and contiene_url(datos["negocio"]):
             if "negocio" in campos_requeridos:
@@ -209,6 +225,21 @@ async def _advisory_lock(session, customer_id: uuid.UUID) -> None:  # type: igno
     )
 
 
+async def _requeridos_del_turno(config) -> list[str]:  # type: ignore[no-untyped-def]
+    """Datos que se exigen al inscribir en ESTE turno: la lista del módulo con la política de datos del agente
+    en foco aplicada (HU-CRM-13). Es la única fuente: la cotización (`pide_*` del procedimiento) y `inscribir` la
+    usan las dos, así lo que se le pide al cliente nunca difiere de lo que el servidor valida. Sin ajustes del
+    dueño, o si la política no se puede leer, devuelve la lista del módulo."""
+    requeridos = list(config.campos_de_inscripcion)
+    try:
+        return await requeridos_efectivos(
+            ACCION_INSCRIBIRSE, requeridos, A_LEGADO, agent_id=_agente_del_turno()
+        )
+    except Exception:
+        log.warning("subs_politica_datos_no_aplicada", exc_info=True)
+        return requeridos
+
+
 # ----------------------------------------------------------------------------- cotizar
 async def cotizar(
     plan_code: str, codigo_promocion: str | None = None, *, customer_id: uuid.UUID | None = None
@@ -247,7 +278,7 @@ async def cotizar(
         "periodicidad": plan.periodicidad,
         "trial_dias": int(plan.trial_dias or 0),
         "requiere_pago": precio > 0,
-        "datos_requeridos": list(config.campos_de_inscripcion),
+        "datos_requeridos": await _requeridos_del_turno(config),
     }
     if etiqueta is not None:
         salida["promocion"] = etiqueta
@@ -290,6 +321,14 @@ def _agente_del_turno() -> uuid.UUID | None:
     return agente.agent_id if agente is not None else None
 
 
+def _agente_de_la_inscripcion(origen: str, terminos: dict[str, Any] | None) -> uuid.UUID | None:
+    """El agente que cobra una inscripción sin agente en foco. Solo la landing lo trae, y lo arma el servidor
+    (`core/provisioning/landing.py`), nunca el visitante: con él el cargo usa la cuenta Wompi de ese agente."""
+    if origen != "landing":
+        return None
+    return _uuid((terminos or {}).get("agente_id"))
+
+
 async def inscribir(
     *,
     customer_id: uuid.UUID,
@@ -316,13 +355,9 @@ async def inscribir(
     config = await _config()
     plan = await _plan_o_error(plan_code)
     precio = Decimal(plan.precio or 0)
-    requeridos = list(config.campos_de_inscripcion)
-    try:  # política de datos del cliente (HU-CRM-13): sin ajustes del dueño la lista no cambia
-        requeridos = await requeridos_efectivos(
-            ACCION_INSCRIBIRSE, requeridos, A_LEGADO, agent_id=_agente_del_turno()
-        )
-    except Exception:
-        log.warning("subs_politica_datos_no_aplicada", exc_info=True)
+    requeridos = await _requeridos_del_turno(config)  # la misma lista que dijo la cotización
+    if origen == "landing":
+        requeridos = [c for c in requeridos if c in _CAMPOS_DE_LA_LANDING]
     try:
         datos, documento = validar_datos(requeridos, datos_alta, origen=origen)
     except SubscriptionError as error:
@@ -404,7 +439,8 @@ async def inscribir(
                 resultado = await _cambio_desde_free(session, decision, plan, evaluacion, customer_id, huella_)
             else:
                 resultado = await _crear(
-                    session, decision, customer_id, plan, datos, origen, config, pedido, evaluacion, huella_
+                    session, decision, customer_id, plan, datos, origen, config, pedido, evaluacion, huella_,
+                    agent_id=_agente_de_la_inscripcion(origen, terminos),
                 )
             vista = _view(resultado["sub"], plan_codigo=plan.codigo)
             vista["inscripcion"] = resultado["inscripcion"]
@@ -555,7 +591,7 @@ async def _antiabuso(
 ):  # type: ignore[no-untyped-def]
     """Antiabuso del core (HU-SH-07, ADR-0125): términos, cupo por origen y un Free por persona. Solo
     desde el chat; el core decide y solo actúa si el negocio vende planes de la plataforma."""
-    if origen != "agente":
+    if origen not in ("agente", "landing"):
         return None
     from core.provisioning.antiabuso import (
         FreeNoDisponible,
@@ -574,6 +610,8 @@ async def _antiabuso(
         documento=documento,
         gratis=precio == 0,
         acepta_terminos=contexto.get("acepta_terminos"),
+        aceptacion_externa=contexto.get("aceptacion_externa") if origen == "landing" else None,
+        clave_cupo=contexto.get("clave_cupo") if origen == "landing" else None,
     )
     if preparado is None or isinstance(preparado, PedidoPreparado):
         return preparado
@@ -620,6 +658,7 @@ async def _crear(
     pedido,  # type: ignore[no-untyped-def]
     evaluacion: promociones.Evaluacion | None = None,
     huella_: str | None = None,
+    agent_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     ahora = datetime.now(UTC)
     for previa in decision.reemplazar:
@@ -637,7 +676,7 @@ async def _crear(
         valor_periodo=precio,
         moneda=plan.moneda,
         periodicidad=plan.periodicidad,
-        agent_id=_agente_del_turno(),
+        agent_id=agent_id or _agente_del_turno(),
     )
     cargo: SubscriptionCharge | None = None
     if precio == 0:

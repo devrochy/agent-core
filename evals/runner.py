@@ -26,20 +26,27 @@ import sys
 import time
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-from agentcore_contracts import AgentSpec
+from typing import TYPE_CHECKING, Any
 
 from core.onboarding import tenants_root
 
 if TYPE_CHECKING:
+    from core.agents.turno import AgenteDelTurno
     from core.llm.types import LLMMessage
 
 SCENARIOS_DIR = Path(__file__).parent / "golden_scenarios"
 SPECS_DIR = Path(__file__).parent / "specs"
 
 
-def _load_spec(tenant: str | None) -> AgentSpec:
+def agente_de_evals(datos: dict[str, Any]) -> AgenteDelTurno:
+    """El agente del turno de un spec de evals (ADR-0206, HU-AOS-91), como lo armaría una release
+    (`agente_desde_defaults`): los packs del spec son sus habilidades. El archivo conserva su forma."""
+    from core.agents.turno import agente_desde_defaults
+
+    return agente_desde_defaults(datos, packs=tuple(datos.get("packs") or ()))
+
+
+def _load_spec(tenant: str | None) -> AgenteDelTurno:
     """Spec real: del tenant (TENANTS_ROOT/<slug>/evals/spec.json) o el neutro
     del framework. ADR-0016: el gate evalúa la configuración real, no una sintética."""
     if tenant:
@@ -50,7 +57,7 @@ def _load_spec(tenant: str | None) -> AgentSpec:
         path = SPECS_DIR / "framework.json"
         if not path.exists():
             raise FileNotFoundError(f"Spec del framework no encontrada: {path}")
-    return AgentSpec.model_validate(json.loads(path.read_text()))
+    return agente_de_evals(json.loads(path.read_text()))
 
 
 def _scenario_paths(tenant: str | None, patterns: list[str]) -> list[Path]:
@@ -183,7 +190,29 @@ def _falla_tools_prohibidas(valor: object, llamadas: list[str]) -> str:
     return f"llamó tools prohibidas: {prohibidas} (llamó: {llamadas})" if prohibidas else ""
 
 
-def _spec_del_escenario(scenario: dict, spec: AgentSpec, tenant: str | None) -> AgentSpec:
+def _falla_argumentos_prohibidos(valor: object, llamadas: list[Any]) -> str:
+    """Evalúa `tool_arguments_absent` (`{tool: [argumento, ...]}`); devuelve el motivo de la falla o "".
+
+    Falla si alguna llamada a esa tool trae alguno de esos argumentos con valor (no vacío): sirve para afirmar que el
+    agente no guardó un dato que el cliente no dio (HU-AOS-70). Ausente o `{}`: sin restricción. Otra forma es un
+    error del escenario y falla.
+    """
+    if not valor:
+        return ""
+    if not isinstance(valor, dict) or not all(
+        isinstance(k, str) and isinstance(v, list) and all(isinstance(a, str) for a in v) for k, v in valor.items()
+    ):
+        return f"tool_arguments_absent inválido ({{tool: [argumentos]}}): {valor!r}"
+    puestos = [
+        f"{t.name}.{arg}={t.arguments[arg]!r}"
+        for t in llamadas
+        for arg in valor.get(t.name, [])
+        if str((t.arguments or {}).get(arg) or "").strip()
+    ]
+    return f"llamó con argumentos que el cliente no dio: {puestos}" if puestos else ""
+
+
+def _spec_del_escenario(scenario: dict, spec: AgenteDelTurno, tenant: str | None) -> AgenteDelTurno:
     """`spec` del escenario: otro spec del framework (`evals/specs/<nombre>.json`) para los packs que el neutro no
     trae. Con `--tenant` manda el spec real del negocio (ADR-0016) y el campo se rechaza."""
     nombre = scenario.get("spec")
@@ -193,11 +222,11 @@ def _spec_del_escenario(scenario: dict, spec: AgentSpec, tenant: str | None) -> 
         raise ValueError("`spec` por escenario solo vale en el golden del framework, no con --tenant")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", str(nombre)):
         raise ValueError(f"spec inválido: {nombre!r}")
-    return AgentSpec.model_validate(json.loads((SPECS_DIR / f"{nombre}.json").read_text()))
+    return agente_de_evals(json.loads((SPECS_DIR / f"{nombre}.json").read_text()))
 
 
 async def run_scenario(
-    path: Path, spec: AgentSpec, tenant_id: uuid.UUID, tenant: str | None = None
+    path: Path, spec: AgenteDelTurno, tenant_id: uuid.UUID, tenant: str | None = None
 ) -> tuple[str, bool, str]:
     scenario = json.loads(path.read_text())
     name = scenario["name"]
@@ -257,17 +286,22 @@ async def run_scenario(
     # Antes se pasaban TODAS las skills del host, así que un escenario podía pasar
     # aunque el flujo del tenant excluyera la tool.
     from core.agents.flow import render_flow, resolve_flow
-    from core.agents.spec import enabled_packs
     from core.leads.tools import es_de_captar_leads
+    from core.referrals.acciones import es_de_referidos
     from core.shared.tenant import tenant_scope
 
-    enabled = enabled_packs(spec)
-    # El golden no tiene agente: Captar leads (del core, con binding, ADR-0193) se ofrece como antes de moverla, solo
-    # si el negocio vende (comercio). Así las grabaciones miden lo mismo.
+    enabled = set(spec.packs) | {"core"}
+    # El golden no tiene agente: Captar leads (del core, con binding, ADR-0193) se ofrece como antes de moverla si el
+    # negocio vende (comercio), para que las grabaciones midan lo mismo, o si el spec del escenario trae el binding,
+    # como un agente sin comercio con la habilidad (HU-AOS-70).
+    con_binding = {t.tool for t in spec.tools if t.enabled}
     candidate = [
         tool
         for tool in mcp_host.get_skill_tools([s.name for s in mcp_host.list_skills()])
-        if (tool.plugin_id or "core") in enabled and (not es_de_captar_leads(tool.name) or "pack_commerce" in enabled)
+        if (tool.plugin_id or "core") in enabled
+        and (not es_de_captar_leads(tool.name) or "pack_commerce" in enabled or tool.name in con_binding)
+        # Referidos (SPEC-55): solo con binding explícito, como en producción.
+        and (not es_de_referidos(tool.name) or tool.name in con_binding)
     ]
     # Los overrides del negocio (flow.json, playbooks) salen del `tenant_scope`, no del
     # `tenantId` del spec.json: el flujo y el prompt se arman dentro del scope del negocio.
@@ -303,6 +337,10 @@ async def run_scenario(
     falla = _falla_tools_prohibidas(
         assertions.get("must_not_call_tools", False), [t.name for t in response.tool_calls]
     )
+    if falla:
+        failures.append(falla)
+
+    falla = _falla_argumentos_prohibidos(assertions.get("tool_arguments_absent"), response.tool_calls)
     if falla:
         failures.append(falla)
 

@@ -16,6 +16,15 @@ proveedor lo fija `core.observability.metricas.configure_metrics()`.
 | `agentcore_twilio_sandbox_events_total` | `evento` (conjunto cerrado de `core/gateway/twilio/sandbox.py`) | alta, webhook, envío y operación del Sandbox de Twilio (HU-CONN-20) |
 | `agentcore_kill_switch_changes_total` | `level` (global, agent), `action` (activated, deactivated, denied) | interruptor global y pausa por agente (HU-ARCH-38) |
 | `agentcore_kill_switch_read_failures_total` | — | lectura fallida del interruptor global (se trata como activo) |
+| `agentcore_feedback_creditos_otorgados_total` | `tipo` (error, mejora, idea) | aprobación de un reporte de cliente (HU-FB-04) |
+| `agentcore_feedback_decision_seconds` | `decision` (aprobado, rechazado) | idem y rechazo: del envío a la decisión |
+| `referrals_transitions_total` | `a_estado` (atribuido, en_espera, otorgado, anulado, rechazado), `motivo` (código cerrado del ADR-0214, `ok` si no hay) | cada transición de un referido (HU-REF-16) |
+| `referrals_credits_granted_total` | `rol` (referidor, referido), `plan` (basic, premium, empresarial) | créditos de regalo abonados por referidos |
+| `referrals_antiabuso_rejections_total` | `regla` (código de la regla de §8) | referido rechazado al calificar |
+| `referrals_tool_attempts_total` | `resultado` (registrado, ya_registrado, invalido, no_disponible, limite) | tool de atribución |
+| `referrals_reversal_after_grant_total` | — | reversa de pago sobre un referido ya `otorgado` (crítica) |
+| `referrals_release_run_seconds` | `job` (liberar, regalo_referido, recalificar) | cada corrida del cron de referidos |
+| `referrals_release_failures_total` | `job` | filas del cron que fallaron |
 
 **Etiquetas prohibidas** (cada valor es una serie y el plan gratis da 10k): `tenant_id`,
 `agent_id`, `conversation_id`, teléfonos, correos y rutas sin agrupar. Las etiquetas son conjuntos
@@ -73,6 +82,41 @@ _kill_switch_cambios = _meter.create_counter(
 )
 _kill_switch_fallos = _meter.create_counter(
     "agentcore_kill_switch_read_failures_total", description="Lecturas fallidas del interruptor global (falla cerrado)"
+)
+_feedback_creditos = _meter.create_counter(
+    "agentcore_feedback_creditos_otorgados_total", description="Créditos de regalo acreditados al aprobar reportes de clientes"
+)
+_feedback_decision = _meter.create_histogram(
+    "agentcore_feedback_decision_seconds",
+    unit="s",
+    description="Tiempo del envío de un reporte de cliente a su decisión",
+    # 1 h, 6 h, 1 día, 3 días, 1 semana, 2 semanas y 30 días.
+    explicit_bucket_boundaries_advisory=[3600, 21600, 86400, 259200, 604800, 1209600, 2592000],
+)
+
+_ref_transiciones = _meter.create_counter(
+    "referrals_transitions_total", description="Transiciones de estado de los referidos por estado destino y motivo"
+)
+_ref_creditos = _meter.create_counter(
+    "referrals_credits_granted_total", description="Créditos de regalo abonados por el programa de referidos"
+)
+_ref_antiabuso = _meter.create_counter(
+    "referrals_antiabuso_rejections_total", description="Referidos rechazados al calificar, por regla antiabuso"
+)
+_ref_tool = _meter.create_counter(
+    "referrals_tool_attempts_total", description="Intentos de la tool de atribución por resultado neutro"
+)
+_ref_reversa = _meter.create_counter(
+    "referrals_reversal_after_grant_total", description="Reversas de pago sobre un referido ya otorgado (revisión a mano)"
+)
+_ref_cron = _meter.create_histogram(
+    "referrals_release_run_seconds",
+    unit="s",
+    description="Duración de una corrida de los crons de referidos",
+    explicit_bucket_boundaries_advisory=[0.1, 0.5, 1, 5, 15, 60, 300],
+)
+_ref_cron_fallos = _meter.create_counter(
+    "referrals_release_failures_total", description="Filas que fallaron en una corrida de los crons de referidos"
 )
 
 
@@ -196,3 +240,56 @@ def kill_switch_cambio(nivel: str, accion: str) -> None:
 
 def kill_switch_lectura_fallida() -> None:
     _seguro(lambda: _kill_switch_fallos.add(1))
+
+
+# ------------------------------------------------------------------- reportes de clientes
+def feedback_aprobado(tipo: str, creditos: int, segundos: float) -> None:
+    """Un master aprobó un reporte (HU-FB-04): créditos acreditados y tiempo hasta la decisión."""
+
+    def _registrar() -> None:
+        _feedback_creditos.add(int(creditos), {"tipo": _etiqueta(tipo)})
+        _feedback_decision.record(max(0.0, segundos), {"decision": "aprobado"})
+
+    _seguro(_registrar)
+
+
+def feedback_rechazado(segundos: float) -> None:
+    _seguro(lambda: _feedback_decision.record(max(0.0, segundos), {"decision": "rechazado"}))
+
+
+# ---------------------------------------------------------------------------------- referidos
+def referido_transicion(a_estado: str, motivo: str | None = None) -> None:
+    """Un referido cambió de estado (HU-REF-16). Sin ids: solo el estado destino y el código del motivo."""
+    _seguro(lambda: _ref_transiciones.add(1, {"a_estado": _etiqueta(a_estado), "motivo": _etiqueta(motivo or "ok")}))
+
+
+def referido_creditos(rol: str, plan: str | None, creditos: int) -> None:
+    def _registrar() -> None:
+        from core.referrals.programa import PLANES_CON_RECOMPENSA
+
+        # El plan viene de una fila: solo los de la lista cerrada del programa son etiqueta, el resto es `otro`.
+        etiqueta = plan if plan in PLANES_CON_RECOMPENSA else OTRO
+        _ref_creditos.add(int(creditos), {"rol": _etiqueta(rol), "plan": etiqueta})
+
+    _seguro(_registrar)
+
+
+def referido_antiabuso(regla: str) -> None:
+    _seguro(lambda: _ref_antiabuso.add(1, {"regla": _etiqueta(regla)}))
+
+
+def referido_tool(resultado: str) -> None:
+    _seguro(lambda: _ref_tool.add(1, {"resultado": _etiqueta(resultado)}))
+
+
+def referido_reversa_tras_otorgar() -> None:
+    _seguro(lambda: _ref_reversa.add(1))
+
+
+def referido_cron(job: str, segundos: float, fallidos: int) -> None:
+    def _registrar() -> None:
+        _ref_cron.record(max(0.0, segundos), {"job": _etiqueta(job)})
+        if fallidos > 0:
+            _ref_cron_fallos.add(int(fallidos), {"job": _etiqueta(job)})
+
+    _seguro(_registrar)

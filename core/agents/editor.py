@@ -4,7 +4,7 @@ Lo que necesita el panel para que un dueño arme un especialista sin ayuda técn
 piezas que ya existen (borrador y versiones de HU-AOS-12, instancias de HU-AOS-13, releases de
 HU-AOS-14 y plantillas de HU-AOS-46):
 
-- `plantillas(habilitados)`: las plantillas de `core/presets/plantillas/` con sus superpoderes
+- `plantillas(habilitados)`: los tipos de agente de los packs (ADR-0207 §1) con sus superpoderes
   (procedimientos publicados) y las frases de la habilidad. Elegir una plantilla HABILITA sus
   `habilidades` (`will_enable`, `habilitacion.asegurar_habilidades`): estar habilitadas ya no es
   precondición; solo no se ofrece si el despliegue no las trae.
@@ -51,6 +51,9 @@ log = get_logger(__name__)
 MIN_FRASES = 3
 # Tope de conexiones por publicación (una release por conexión).
 MAX_CONEXIONES = 20
+# Textos de publicar sin el nombre del modelo: el gestor nunca lo ve (ADR-0210 §5).
+NOTA_MODELO_DEL_NEGOCIO = "Se usó el modelo de IA de tu negocio: el del agente no lo sirve tu proveedor."
+AVISO_LLAVE_PROPIA = "Tu negocio usa su propia llave de IA (Configuración): su modelo manda sobre el nivel del agente."
 # Ventana del promedio de tokens por turno del costo estimado.
 DIAS_DE_CONSUMO = 30
 
@@ -151,9 +154,16 @@ class PlantillaVista:
 
 
 def keys_de_plantillas() -> list[str]:
-    from core.presets import PLANTILLAS_DIR
+    """Keys de los tipos de agente (ADR-0207 §1): las declara cada pack de especialidad en su manifiesto."""
+    from core.agents.tipos_de_agente import TipoDeAgenteInvalido
+    from core.presets import keys_de_plantillas as _keys
 
-    return sorted(p.stem for p in PLANTILLAS_DIR.glob("*.json"))
+    try:
+        return _keys()
+    except TipoDeAgenteInvalido:
+        # Un manifiesto roto (un deploy defectuoso) no tumba la lista: el CI y el arranque ya lo frenan.
+        log.error("tipos_de_agente_invalidos", exc_info=True)
+        return []
 
 
 def plantillas(habilitados: Iterable[str], instalados: Collection[str] | None = None) -> list[PlantillaVista]:
@@ -223,27 +233,21 @@ async def superpoderes_del_agente(tenant_id: uuid.UUID, agent_id: uuid.UUID) -> 
 
 
 async def habilitados_del_negocio(tenant_id: uuid.UUID) -> set[str]:
-    """Packs de negocio habilitados (la única lectura de la habilitación, ADR-0118 adenda)."""
-    from core.agents.spec import enabled_business_packs, leer_spec_activo
+    """Packs de negocio habilitados: `packs_del_negocio` (ADR-0206 §5)."""
+    from core.agents.instalaciones_agente import packs_del_negocio
 
-    leido = await leer_spec_activo(tenant_id)
-    return set(enabled_business_packs(leido[1])) if leido is not None else set()
+    return await packs_del_negocio(tenant_id, con_core=False)
 
 
 async def _base_del_negocio(tenant_id: uuid.UUID) -> dict[str, Any]:
-    """Base de un agente nuevo desde la configuración del negocio (ADR-0192 §4: sin General;
-    ADR-0191 §4: Configuración siembra el contenido inicial, no edita agentes existentes)."""
+    """Base de un agente nuevo desde los valores por defecto del negocio (ADR-0192 §4: sin General;
+    ADR-0191 §4: Configuración siembra el contenido inicial, no edita agentes existentes; ADR-0206 §6:
+    viven en `app_settings.agent_defaults`)."""
+    from core.agents import defaults_negocio
     from core.agents.base import contenido_base
-    from core.agents.spec import leer_spec_activo
-    from core.agents.versiones import contenido_inicial
     from core.presets.agentes import _playbooks_de_packs
 
-    leido = await leer_spec_activo(tenant_id)
-    if leido is None:
-        return contenido_inicial("specialist")
-    base = contenido_base(leido[1], playbooks_de_packs=_playbooks_de_packs())
-    del leido
-    return base
+    return contenido_base(await defaults_negocio.leer(tenant_id), playbooks_de_packs=_playbooks_de_packs())
 
 
 async def _agente_por_key(tenant_id: uuid.UUID, key: str) -> uuid.UUID | None:
@@ -314,6 +318,23 @@ async def crear_desde_plantilla(
     from core.billing.enforcement import enforce_metric
 
     await enforce_metric(tenant_id, "agentes")
+    # `min_plan` de TODAS las habilidades que quedarán en este agente (ADR-0208 §10, HU-BILL-19), también las que el
+    # negocio ya tiene en otro: se conservan donde están, pero no se instalan en uno nuevo. Antes de escribir nada.
+    from core.billing.habilidades_del_plan import HabilidadNoIncluida, exigir_min_plan
+
+    try:
+        await exigir_min_plan(tenant_id, plantilla.habilidades)
+    except HabilidadNoIncluida as exc:
+        raise ErrorDelEditor(
+            409,
+            exc.code,
+            exc.message,
+            {
+                "skills": ", ".join(sorted(exc.packs)),
+                "min_plan": str(exc.details.get("min_plan") or ""),
+                "plan": str(exc.details.get("plan") or ""),
+            },
+        ) from None
     por_habilitar = sorted(set(plantilla.habilidades) - habilitados)
     habilitadas: list[str] = []
     sin_configurar: dict[str, str] = {}
@@ -339,7 +360,9 @@ async def crear_desde_plantilla(
             ) from None
         habilitadas = list(resultado.habilitados_ahora)
         sin_configurar = resultado.config_pendiente
-        habilitados = await habilitados_del_negocio(tenant_id)  # lo que derivan el borrador y los avisos
+        # Quedan del negocio al instalarlas en este agente, más abajo (ADR-0206, HU-AOS-91); el borrador y los
+        # avisos ya las cuentan.
+        habilitados = habilitados | set(por_habilitar)
     publicados = _ofrecibles(habilitados)
     try:
         contenido, avisos = derivar_contenido(
@@ -467,6 +490,8 @@ class ContextoDeModelos:
     models: list[Modelo] = field(default_factory=list)
     # El que usa un agente cuyo modelo ya no sirve (HU-AOS-79): ver `modelo_del_negocio`.
     business_model: str = ""
+    # BYOK (proveedor y llave, `niveles.usa_llave_propia`): sin ella manda el nivel de IA (ADR-0210 §3).
+    llave_propia: bool = False
 
 
 def _familia(model: str) -> str:
@@ -554,7 +579,8 @@ async def contexto_de_modelos(tenant_id: uuid.UUID) -> ContextoDeModelos:
         ajustes = (
             await session.execute(
                 text(
-                    "SELECT llm_provider, llm_model FROM app_settings WHERE tenant_id = :t AND deleted_at IS NULL LIMIT 1"
+                    "SELECT llm_provider, llm_model, llm_api_key_encrypted FROM app_settings "
+                    "WHERE tenant_id = :t AND deleted_at IS NULL LIMIT 1"
                 ),
                 {"t": tenant_id},
             )
@@ -599,6 +625,7 @@ async def contexto_de_modelos(tenant_id: uuid.UUID) -> ContextoDeModelos:
         turnos,
         modelos,
         business_model=modelo_del_negocio(provider, byok, get_settings().llm_model),
+        llave_propia=bool(ajustes is not None and ajustes[0] and ajustes[2]),
     )
 
 
@@ -705,6 +732,8 @@ class ResultadoConexion:
     release_id: uuid.UUID | None = None
     release_number: int | None = None
     release_created: bool | None = None
+    # ADR-0205 §4: la release del primer especialista de una conexión que atendía solo el Coordinador se activa sola.
+    release_activated: bool = False
     error: str | None = None
 
 
@@ -746,14 +775,15 @@ async def publicar_en_conexiones(
     label: str | None = None,
 ) -> ResultadoPublicacion:
     """D-35: valida todo, publica la versión, instala el agente en cada conexión y construye su
-    release candidata sin activarla. `ErrorDelEditor` (409/422) o `versiones.ErroresDeContrato`
+    release candidata sin activarla, salvo la del primer especialista de una conexión que atendía solo el
+    Coordinador, que se activa sola (ADR-0205 §4). `ErrorDelEditor` (409/422) o `versiones.ErroresDeContrato`
     (422 por campo) antes de escribir nada."""
     from core.agents import instancias, versiones
     from core.agents.aviso_retiros import problemas_de_publicacion
     from core.agents.referencias_retiradas import binario_de
     from core.billing.enforcement import QuotaExceeded
     from core.plugin_manager import plugin_manager
-    from core.releases import build
+    from core.releases import build, promocion
 
     _exigir_scope(tenant_id)
     agente = await versiones.obtener_agente(tenant_id, agent_id)
@@ -774,13 +804,14 @@ async def publicar_en_conexiones(
         contenido, {s.id: s for s in superpoderes(habilitados)}, procedimientos_del_enfoque(agente.key)
     )
     contexto = await contexto_de_modelos(tenant_id)
-    # HU-AOS-79: el dueño ya no elige el modelo. Uno retirado o de otro proveedor no bloquea:
-    # la versión se congela con el del negocio y queda anotado.
+    # HU-AOS-79: el dueño ya no elige el modelo. Con la llave de la plataforma lo fija el nivel de IA al
+    # publicar (ADR-0210 §3). Con llave propia, uno retirado o de otro proveedor no bloquea: la versión se
+    # congela con el del negocio y queda anotado, sin nombrar el modelo (§5: la nota la lee el gestor).
     modelo_reemplazo: str | None = None
     nota_de_modelo = ""
-    if problema_de_modelo(contenido, contexto.provider) is not None:
+    if contexto.llave_propia and problema_de_modelo(contenido, contexto.provider) is not None:
         modelo_reemplazo = contexto.business_model
-        nota_de_modelo = f"Se usó el modelo de tu negocio: {modelo_reemplazo}."
+        nota_de_modelo = NOTA_MODELO_DEL_NEGOCIO
     # HU-AOS-59: lo que el binario ya retiró, en palabras simples, ANTES de publicar la versión.
     issues += problemas_de_publicacion(contenido, binario_de(plugin_manager.list_modules()))
     disponibles = {
@@ -828,10 +859,8 @@ async def publicar_en_conexiones(
         modelo=modelo_reemplazo,
     )
     avisos: list[str] = [nota_de_modelo] if nota_de_modelo else []
-    if contexto.byok_model:
-        avisos.append(
-            f"Tu negocio fija el modelo {contexto.byok_model} en Configuración: ese manda sobre el del agente."
-        )
+    if contexto.llave_propia and contexto.byok_model:
+        avisos.append(AVISO_LLAVE_PROPIA)
     resultados: list[ResultadoConexion] = []
     for cid in connection_ids:
         resultado = ResultadoConexion(cid, "existing" if disponibles[cid].installed else "created")
@@ -867,6 +896,9 @@ async def publicar_en_conexiones(
         resultado.release_id = hecha.release_id
         resultado.release_number = hecha.number
         resultado.release_created = hecha.creada
+        resultado.release_activated = await promocion.promover_primer_especialista(
+            tenant_id, cid, hecha.release_id, actor=actor
+        )
     return ResultadoPublicacion(
         version=version,
         created=creada,

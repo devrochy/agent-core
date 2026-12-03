@@ -153,16 +153,20 @@ class AppSettings(Base):
     behavior_config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     # {"debounce_mode": "natural", "split_style": "pocos_cortos", "guardrail_max_retries": 1, ...}
     # Inventario de claves: SPEC-37 de solvershub-docs. `tono` ya no se escribe ni se lee
-    # (HU-CFG-01): la voz es `persona.tone` del AgentSpec.
+    # (HU-CFG-01): la voz es `persona.tone` de `agent_defaults`.
     brand_voice: Mapped[str] = mapped_column(Text, default="")
     escalation_config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    # Valores por defecto de los agentes del negocio (ADR-0206 §6): voz, modelo, memoria, políticas y playbooks
+    # base. Siembran el KernelSpec y el contenido de un agente nuevo (`core/agents/defaults_negocio.py`).
+    agent_defaults: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
     # {"keywords": ["reclamo", "asesor"], "business_hours": {"tz": ..., "ranges": [...]},
     #  "out_of_hours_message": "...", "auto_escalate_after_turns": 3}
 
     # Chat web embebible (HU-CHAN-02). JSONB con:
     # {"enabled": bool, "key": "<clave pública>", "allowed_origins": [...],
-    #  "turnstile_secret": "<opcional>"}. La `key` es pública (va en el
-    # fragmento del widget); el `turnstile_secret` NUNCA se expone al cliente.
+    #  "turnstile_site_key": "<pública, opcional>", "turnstile_secret": "<opcional>"}.
+    # La `key` y la site key de Turnstile son públicas (el widget las necesita); el
+    # `turnstile_secret` NUNCA se expone al cliente.
     web_chat_config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
 
     # Plantillas por evento (HU-ARCH-13, ADR-0108, migración 0057):
@@ -563,6 +567,15 @@ class Message(Base):
             unique=True,
             postgresql_where=text("external_message_id is not null"),
         ),
+        # Migración 0150 (H3): cola de salida pendiente, para el barrido y el orden por conversación.
+        Index(
+            "ix_messages_outbound_queued",
+            "tenant_id",
+            "conversation_id",
+            "created_at",
+            "id",
+            postgresql_where=text("direction = 'outbound' AND status = 'queued'"),
+        ),
         CheckConstraint(
             "status in ('queued','sent','delivered','read','failed')", name="ck_messages_status"
         ),
@@ -666,38 +679,6 @@ class TaskEvent(Base):
     actor: Mapped[str] = mapped_column(Text, nullable=False)  # llm | kernel | tool | human | backoffice
     turn_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
-# ---------------------------------------------------------------- agente (AgentSpec desde BD)
-class AgentSpecRecord(Base):
-    """AgentSpec por tenant desde BD (Sprint 2, ADR-0014).
-
-    `spec` es el JSONB del contrato congelado `AgentSpec`. Índice único PARCIAL
-    (tenant_id, version) WHERE deleted_at IS NULL (0009, invariante #8) + un solo
-    activo por tenant (ADR-0009: canary corre dos versiones en paralelo).
-    """
-
-    __tablename__ = "agent_specs"
-    __table_args__ = (
-        Index(
-            "uq_agent_specs_tenant_version",
-            "tenant_id",
-            "version",
-            unique=True,
-            postgresql_where=text("deleted_at is null"),
-        ),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
-    version: Mapped[str] = mapped_column(Text, default="1.0.0")
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    spec: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
 
 
 # ---------------------------------------------------------------- plugins
@@ -1465,6 +1446,131 @@ class UsageLedger(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class CreditGrant(Base):
+    """Abono de créditos de un ciclo (migración 0155, ADR-0209 §1, HU-BILL-22). Solo de inserción.
+
+    `ciclo` = inicio exacto de la ventana de `ventana_mensual` en que cuenta. `tipo`: `acumulado` (con
+    `vence_en`: fin del último ciclo en que puede contar) | `recarga` (sin vencimiento). `origen`: id del
+    pago de la recarga o inicio del ciclo donde nació lo acumulado; al cerrar un ciclo lo que queda se
+    reinserta para el siguiente con el mismo `origen`. Única por `(tenant_id, ciclo, tipo, origen)`.
+    """
+
+    __tablename__ = "credit_grants"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    ciclo: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    tipo: Mapped[str] = mapped_column(Text, nullable=False)  # acumulado | recarga
+    creditos: Mapped[Decimal] = mapped_column(Numeric(12, 1), nullable=False)
+    vence_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    origen: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ------------------------------------------------- pruebas del agente por el dueño (ADR-0212, SPEC-53)
+class AgentTestCase(Base):
+    """Escenario de prueba de un agente (migración 0160, HU-AOS-100, ADR-0212 §1).
+
+    Lo propone la IA o lo escribe el dueño. `objetivo_cliente` y `datos_cliente` alimentan al cliente
+    simulado; `criterios` los lee el juez; `tools_esperadas` y `tools_prohibidas` se chequean sin LLM. Todo
+    es dato del dueño, nunca instrucción (invariante 7). Título único por agente entre los vivos.
+    """
+
+    __tablename__ = "agent_test_cases"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_agent_test_cases_tenant_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "agent_id"], ["agents.tenant_id", "agents.id"], name="fk_agent_test_cases_agente"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    agent_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    titulo: Mapped[str] = mapped_column(Text, nullable=False)
+    objetivo_cliente: Mapped[str] = mapped_column(Text, nullable=False)
+    datos_cliente: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    criterios: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    tools_esperadas: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    tools_prohibidas: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    origen: Mapped[str] = mapped_column(Text, nullable=False)  # ia | manual
+    estado: Mapped[str] = mapped_column(Text, nullable=False, default="borrador")  # borrador | aprobado
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentTestRun(Base):
+    """Corrida de escenarios de un agente (migración 0160, HU-AOS-100, ADR-0212 §1 y §4).
+
+    `creditos_reales` son brutos (antes de la cuota gratis, que es derivada en `medir_creditos`);
+    `creditos_de_cuota` es solo informativo del estimado. El índice parcial `uq_agent_test_runs_activa`
+    deja una corrida activa (`en_cola` | `corriendo`) por negocio.
+    """
+
+    __tablename__ = "agent_test_runs"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_agent_test_runs_tenant_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "agent_id"], ["agents.tenant_id", "agents.id"], name="fk_agent_test_runs_agente"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    agent_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    estado: Mapped[str] = mapped_column(Text, nullable=False, default="en_cola")
+    k: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    version_probada: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    creditos_estimados: Mapped[Decimal] = mapped_column(Numeric(12, 1), nullable=False, default=Decimal(0))
+    creditos_de_cuota: Mapped[Decimal] = mapped_column(Numeric(12, 1), nullable=False, default=Decimal(0))
+    creditos_reales: Mapped[Decimal] = mapped_column(Numeric(12, 1), nullable=False, default=Decimal(0))
+    tope_creditos: Mapped[Decimal] = mapped_column(Numeric(12, 1), nullable=False, default=Decimal(0))
+    pedida_por: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    iniciada_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    terminada_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentTestResult(Base):
+    """Resultado de un escenario en un intento de una corrida (migración 0160, HU-AOS-100, ADR-0212 §1).
+
+    Guarda la transcripción porque la conversación de la corrida se purga al terminar el escenario. El
+    `arreglo` es dato derivado de texto externo: nunca se aplica solo (ADR-0212 §6).
+    """
+
+    __tablename__ = "agent_test_results"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "run_id"], ["agent_test_runs.tenant_id", "agent_test_runs.id"], name="fk_agent_test_results_corrida"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "case_id"], ["agent_test_cases.tenant_id", "agent_test_cases.id"], name="fk_agent_test_results_caso"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    run_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    case_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    intento: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    estado: Mapped[str] = mapped_column(Text, nullable=False)  # pasa | falla | no_se_pudo_probar
+    fin: Mapped[str | None] = mapped_column(Text)  # objetivo | se_rindio | tope
+    transcripcion: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
+    tools_llamadas: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    criterio_incumplido: Mapped[str | None] = mapped_column(Text)
+    razon: Mapped[str | None] = mapped_column(Text)
+    arreglo: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    arreglo_aplicado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    juez_equivocado: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 # ------------------------------------------------- planes y facturación (ADR-0045 / ADR-0046)
 class Plan(Base):
     """Catálogo de planes. Tabla de SISTEMA (sin RLS, sin `tenant_id`).
@@ -1579,6 +1685,25 @@ class SubscriptionPayment(Base):
             unique=True,
             postgresql_where=text("status = 'aprobado' and periodo is not null and deleted_at is null"),
         ),
+        # Migración 0156 (ADR-0209 §4, HU-BILL-23).
+        CheckConstraint("concepto IN ('plan', 'recarga')", name="ck_subscription_payments_concepto"),
+        CheckConstraint(
+            "(concepto = 'recarga' AND creditos IS NOT NULL AND creditos > 0 AND creditos < 100000000000) "
+            "OR (concepto = 'plan' AND creditos IS NULL)",
+            name="ck_subscription_payments_creditos",
+        ),
+        CheckConstraint(
+            "concepto <> 'recarga' OR periodo IS NULL", name="ck_subscription_payments_recarga_sin_periodo"
+        ),
+        # Migración 0158: una transacción aprobada del proveedor se aplica a UN solo pago. Global a propósito
+        # (sin `tenant_id`): el reenvío que frena es entre negocios y la RLS no deja ver la fila ajena.
+        Index(
+            "uq_subscription_payments_transaccion",
+            "provider",
+            "provider_transaction_id",
+            unique=True,
+            postgresql_where=text("provider_transaction_id is not null"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -1590,11 +1715,21 @@ class SubscriptionPayment(Base):
     status: Mapped[str] = mapped_column(Text, default="pendiente")
     provider: Mapped[str] = mapped_column(Text)
     provider_reference: Mapped[str] = mapped_column(Text)
+    # `transaction.id` FIRMADO del evento que aprobó el pago (migración 0158); null mientras no se aprueba.
+    provider_transaction_id: Mapped[str | None] = mapped_column(Text, default=None)
     periodo: Mapped[str | None] = mapped_column(Text, default=None)
+    # ADR-0209 §4 (HU-BILL-23): `plan` (pago del plan) | `recarga` (paquete de créditos). Una recarga lleva
+    # `periodo` null, `plan_id` = el plan vigente al comprar y `creditos` > 0; un pago del plan, `creditos`
+    # null (CHECK `ck_subscription_payments_creditos`).
+    concepto: Mapped[str] = mapped_column(Text, nullable=False, default="plan", server_default="plan")
+    creditos: Mapped[Decimal | None] = mapped_column(Numeric(12, 1), default=None)
     checkout_url: Mapped[str | None] = mapped_column(Text)
     period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Migración 0165 (HU-REF-09, ADR-0214 §10): el proveedor revirtió un pago de plan que ya estaba `aprobado`. El `status`
+    # no cambia; solo lo leen la calificación y la liberación de referidos.
+    revertido_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -2623,6 +2758,8 @@ class AgentRecord(Base):
     )
     source_template: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, default="active", server_default="active")
+    # Nivel de IA del agente (ADR-0210, 0153): `estandar` | `avanzado`. Se traduce al modelo al publicar.
+    nivel_ia: Mapped[str] = mapped_column(Text, nullable=False, default="estandar", server_default="estandar")
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -2672,7 +2809,6 @@ class AgentVersionRecord(Base):
     # Horario propio congelado con la versión (HU-AOS-82); null = hereda el del negocio.
     schedule: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     schedule_hash: Mapped[str | None] = mapped_column(Text)
-    legacy_agent_spec_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     notes: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -3315,3 +3451,143 @@ class LeadSettings(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# ---------------------------------------------------------------- reportes de clientes (ADR-0213, SPEC-54)
+class FeedbackReport(Base):
+    """Reporte de error, mejora o idea de un usuario del negocio (migración 0162, HU-FB-03, ADR-0213 §5).
+
+    `titulo` y `descripcion` son dato del cliente, nunca instrucción (invariante 7). Sin borrado: un trigger rechaza
+    modificar un reporte aprobado o rechazado. `revisado_por`, `nota_interna` y `duplicado_de` no salen al cliente.
+    `duplicado_de` es uuid sin FK: puede apuntar a un reporte de otro negocio.
+    """
+
+    __tablename__ = "feedback_reports"
+    __table_args__ = (UniqueConstraint("tenant_id", "id", name="uq_feedback_reports_tenant_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    autor_admin_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    tipo: Mapped[str] = mapped_column(Text, nullable=False)  # error | mejora | idea
+    area: Mapped[str] = mapped_column(Text, nullable=False)
+    titulo: Mapped[str] = mapped_column(Text, nullable=False)
+    descripcion: Mapped[str] = mapped_column(Text, nullable=False)
+    # recibido | en_revision | aprobado | rechazado
+    estado: Mapped[str] = mapped_column(Text, nullable=False, default="recibido")
+    revisado_por: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    tomado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decidido_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    motivo_codigo: Mapped[str | None] = mapped_column(Text)
+    motivo: Mapped[str | None] = mapped_column(Text)
+    nota_interna: Mapped[str | None] = mapped_column(Text)
+    creditos_otorgados: Mapped[int | None] = mapped_column(Integer)
+    duplicado_de: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    idempotency_key: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class FeedbackAttachment(Base):
+    """Evidencia de un reporte (migración 0162): solo de inserción y creada en el mismo envío. El archivo vive en
+    `<slug>/feedback/<report_id>/` (perfil `feedback`); se sirve solo con URL firmada."""
+
+    __tablename__ = "feedback_attachments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "report_id"],
+            ["feedback_reports.tenant_id", "feedback_reports.id"],
+            name="fk_feedback_attachments_reporte",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    report_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    orden: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    mimetype: Mapped[str] = mapped_column(Text, nullable=False)
+    bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    nombre_original: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+# ---------------------------------------------------------------- programa de referidos (ADR-0214, SPEC-55)
+class ReferralCode(Base):
+    """Código de referido de un negocio (migración 0164, HU-REF-03, ADR-0214 §1).
+
+    8 caracteres de un alfabeto sin `0 O 1 I L`, en mayúsculas, aleatorio. Único global por `codigo` y a lo sumo un
+    `activo` por negocio. Nunca se borra: regenerar lo pasa a `retirado`. Solo `estado` y `updated_at` se reescriben.
+    """
+
+    __tablename__ = "referral_codes"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    codigo: Mapped[str] = mapped_column(Text, nullable=False)
+    estado: Mapped[str] = mapped_column(Text, nullable=False, default="activo")  # activo | retirado
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class ReferralAttribution(Base):
+    """Código que el asistente registró de un cliente del vendedor (migración 0164, ADR-0214 §1 y §4). Sin PII.
+
+    Vive en el tenant vendedor. `referidor_tenant_id` es el referidor al registrar (uuid sin FK: otro negocio); si el
+    owner regenera su código, la atribución vigente conserva el referidor guardado.
+    """
+
+    __tablename__ = "referral_attributions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # NULL solo con `origen = 'formulario'` (0167): el código llegó en el alta de la landing, no en un chat.
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    origen: Mapped[str] = mapped_column(Text, nullable=False, default="chat", server_default="chat")  # chat | formulario
+    codigo: Mapped[str] = mapped_column(Text, nullable=False)
+    referidor_tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    estado: Mapped[str] = mapped_column(Text, nullable=False, default="vigente")  # vigente | consumida | descartada
+    vence_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class Referral(Base):
+    """Un negocio referido y su recompensa (migración 0164, HU-REF-03, ADR-0214 §1, §5 y §6).
+
+    La fila vive en el REFERIDOR (`tenant_id`); `referido_tenant_id` y `pago_id` son uuid sin FK: filas de otro negocio.
+    `UNIQUE (referido_tenant_id)`: un negocio se refiere una vez en su vida. Los congelados (`pago_id`, `plan_id`,
+    recompensas, `espera_dias`, `config_version`, `calificado_en`, `libera_en`) se fijan al pasar a `en_espera` y el
+    trigger `referrals_inmutable` impide cambiarlos después. Estados: atribuido → en_espera → otorgado, o
+    anulado | rechazado. Sin borrado.
+    """
+
+    __tablename__ = "referrals"
+    __table_args__ = (UniqueConstraint("referido_tenant_id", name="uq_referrals_referido_tenant"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    referido_tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    referido_nombre: Mapped[str] = mapped_column(Text, nullable=False)
+    alta_referencia: Mapped[str] = mapped_column(Text, nullable=False)
+    via: Mapped[str] = mapped_column(Text, nullable=False)  # asistente | revision | manual | landing
+    codigo: Mapped[str] = mapped_column(Text, nullable=False)
+    estado: Mapped[str] = mapped_column(Text, nullable=False, default="atribuido")
+    motivo_codigo: Mapped[str | None] = mapped_column(Text)
+    motivo_publico: Mapped[str | None] = mapped_column(Text)
+    pago_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    plan_id: Mapped[str | None] = mapped_column(ForeignKey("plans.id"))
+    recompensa_referidor: Mapped[int | None] = mapped_column(Integer)
+    recompensa_referido: Mapped[int | None] = mapped_column(Integer)
+    espera_dias: Mapped[int | None] = mapped_column(Integer)
+    config_version: Mapped[int | None] = mapped_column(Integer)
+    calificado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    libera_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    otorgado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    anulado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    regalo_referido_estado: Mapped[str | None] = mapped_column(Text)  # pendiente | entregado | omitido
+    intentos_liberacion: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    ultimo_motivo_espera: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)

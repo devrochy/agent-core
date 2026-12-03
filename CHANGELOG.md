@@ -1,5 +1,1216 @@
 # Changelog
 
+## v0.5.0 — Créditos, referidos, feedback y pruebas del agente (2026-12-01)
+
+### Operador
+
+- **Migraciones** (la API migra y corre `sync-packs` al arrancar): core `0149` → `0167`; cobranza `0019` → `0022`; commerce `crm_0020` → `crm_0021`; subscriptions `0014` → `0015`. Ensayo sobre una copia del respaldo de producción: 7,5 s, sin pérdida de filas salvo `agent_specs` (la borra la `0157`, irreversible; su guarda no abortó con `solvershub` y `tonino`). No se corre `alembic downgrade`.
+- **Variables nuevas en la API:** `LANDING_BASE_URL=https://www.solvershub.site`, `FEEDBACK_ENABLED=true`, `FEEDBACK_AVISO_EMAIL=support@solvershub.site`, `PRUEBAS_AGENTE_ENABLED=true`, `ALTA_PEDIDOS_POR_HORA=3`, `BILLING_DIAS_RENOVACION=5`, `BILLING_WOMPI_EVENTOS_TENANT=<id del negocio solvershub en producción>`, `SLACK_ALERTS_WEBHOOK_URL`.
+- **Worker:** `FEEDBACK_ENABLED`, `FEEDBACK_AVISO_EMAIL`, `PRUEBAS_AGENTE_ENABLED`, `ALTA_INTENTOS_REVISION=3`, `BILLING_WOMPI_EVENTOS_TENANT`, `OPENAI_API_KEY`, `SLACK_ALERTS_WEBHOOK_URL`. **Beat:** `PRUEBAS_AGENTE_ENABLED`, `SLACK_ALERTS_WEBHOOK_URL`.
+- **Nunca en producción:** `QA_TESTERS_ENABLED`, `AOS_CONNECTION_ROUTING`, `TWILIO_SANDBOX_PERMITIDO`, `EVAL_*`, `SEGMENT_SEND_ALLOWLIST`, `PROVISIONING_SELLER_TENANTS`, `ONBOARDING_DESDE`, `META_*`.
+- **Captar leads y landing:** crear el secreto del intake y la secret key de Turnstile de producción en el panel; cargar el mismo secreto en la landing y redesplegarla sin caché.
+- **Orden:** respaldo de `agent_core_prod` → API (migra) → worker → beat → panel → landing. Después `/healthz`, `verify_production.py` y que no aparezca `plugin_activation_failed`.
+
+### Skills de despliegue en Coolify y de observabilidad (2026-12-02)
+
+- Nueva `coolify-diagnostico` (solo lectura) con `scripts/coolify.sh`: inventario de test y producción, estado, causa de un build fallido, imágenes para restaurar y `verificar-test` / `verificar-prod`.
+- `desplegar-test-agent-core` reescrita: despliega API, worker, beat, conector y panel al mismo commit, con respaldo previo si hay migraciones y verificación que falla con exit 1.
+- Nueva `desplegar-produccion`: guía para el dueño (el deploy de producción no lo corre Claude) con preflight, respaldo, orden, verificación y rollback. `release` ahora la referencia.
+- Nuevas `obs-verificar` (con `scripts/verificar.sh`), `obs-agregar-metrica` y `obs-alerta` sobre ADR-0188.
+- Sin cambios de código, API, migraciones ni variables de entorno.
+
+### Skill de respaldo de la base de test (2026-12-02)
+
+- Nueva `respaldo-test` con `scripts/respaldo.sh`: `crear` (nombre estándar con fecha, migración y motivo; validado antes de darlo por bueno; `--tenants` añade los artefactos de tenants), `listar`, `verificar` (restaura en una base temporal y compara) y `retener` (simulacro de borrado por antigüedad; nunca propone los 5 más recientes ni los marcados «conservar»).
+- `desplegar-test-agent-core` usa esta skill en su paso de respaldo previo.
+- Sin cambios de código, API, migraciones ni variables de entorno.
+
+### Runbook de altas en revisión: aprobar fuera de la app y altas de la landing (2026-12-02)
+
+- Nuevo § 3.c: aprobar o reintentar un alta desde un script suelto falla con «el vendedor no tiene una habilidad de pedidos» porque la fuente de datos del pack no está registrada; usar los comandos `agent-core tenant …` (o el panel) o llamar antes a `ensure_process_activation()`, y cómo recuperar un alta que quedó en revisión por un dato.
+- Nuevo § 11: pruebas repetidas desde la landing chocan con la regla «N pedidos en 24 h», cómo descartar y cancelar la suscripción, y cuándo nace el referido (`via = landing`).
+- Solo documentación: sin cambios de código, API, migraciones ni variables de entorno.
+
+### Pruebas
+- HU-REF-18: el antiabuso de la calificación rechaza (mismo correo y misma persona) un referido que entró por el formulario de la landing (`via = landing`).
+
+### El hook de guardas protege el panel y la landing de producción (2026-12-02)
+
+- `guards.py` pide confirmación ante comandos que operan sobre el panel (`5tunkm0hek7kjn7zzgggqc5b`) y la landing (`fupeqdguanrrt61pncihbwzf`) de producción, igual que con la API, el worker, el beat, Postgres y Redis. Los UUID de test siguen pasando.
+- `docs/despliegue-coolify.md` lista los dos recursos en la tabla de producción.
+
+### Docs: variables OTEL de producción (2026-12-02)
+
+- `despliegue-coolify.md`: `OTEL_RESOURCE_ATTRIBUTES` de producción es `deployment.environment=prod` (antes decía `production`) y `OTEL_EXPORTER_OTLP_HEADERS` no se define con Alloy.
+
+### Añadido
+- HU-REF-18: el formulario de alta de la landing acepta un `codigo_referido` opcional. Al solicitar solo se guarda su forma (nunca da 422 ni dice si existe); al confirmar el correo se registra la atribución (`origen = 'formulario'`, sin conversación) con los mismos límites, resolución y reemplazo que el chat, antes de inscribir. La respuesta de `confirmar` lleva `referido: registrado | no_aplicado` solo en el 200, y un fallo de referidos nunca frena la compra.
+- Migración 0167 (aditiva): `referral_attributions.conversation_id` admite `NULL`, columna `origen` (`chat` | `formulario`) con CHECK, y `referrals.via` admite `landing`. La bajada se niega si hay datos del formulario.
+- `core.referrals.atribucion.registrar_desde_alta`; `_decidir` recibe la evidencia como tipo cerrado (chat o correo verificado) y la tool sigue exigiendo conversación.
+
+### Corregido
+- Alta directa desde la landing: el cargo de la inscripción se crea con la cuenta Wompi del agente que atiende las inscripciones del vendedor (el único con Suscripciones instalada). Antes salía sin cuenta, el webhook de la cuenta lo descartaba (`wompi_webhook_cuenta_ajena`) y un pago aprobado nunca activaba el alta ni mandaba el correo de acceso. Con cero o varios agentes candidatos no se adivina y se conserva el comportamiento anterior (se registra una advertencia).
+- Nueva `core.agents.instalaciones_agente.agentes_con_pack`.
+
+### El agente pregunta el tipo de cita antes de ofrecer horarios (2026-11-30)
+
+- HU-CAL-09 (SPEC-56, Barbería Azul: el agente reservó «mañana 2 p. m.» sin averiguar el servicio). `pack_calendar.agendar_cita` 1.3.0: etapa nueva `elegir_tipo` antes de `elegir_horario`. Sale cuando corrió `list_appointment_types` y, si el negocio tiene tipos activos, `appointment_type_id` está lleno. El dato auxiliar `hay_tipos` (booleano, `setBy: action:list_appointment_types`) hace obligatorio el tipo solo con tipos activos (`requiredWhen`); sin tipos el negocio agenda con la duración por defecto, como antes. Cabe en `procedure/1` sin tocar el contrato. El horario se valida con la duración del tipo elegido (`horario_ofrecido` ya lo hacía).
+- `list_appointment_types` devuelve `hay_tipos`. `create_calendar_event` responde `needs_data` con `missing: ["appointment_type_id"]` (y los tipos activos) si el negocio tiene tipos y falta el tipo o es uno inexistente, inactivo o de otro negocio: cubre al modelo que se salte el procedimiento.
+- Con un tipo válido, su duración manda en `create_calendar_event` (antes un `duration_minutes` del modelo la pisaba); el título sigue siendo el que pasa el modelo y, si no pasa ninguno, el nombre del tipo. pack_calendar 2.9.0 (`packages/pack-versions.lock.json`); rótulo «Tipo de cita». El playbook `citas.md` no se tocó: su texto va en los cassettes del replay y editarlo los desactualiza; la instrucción vive en el `goal` de la etapa y en el respaldo del servidor.
+- Evals: journeys «no agenda sin tipo» (`10-`) y «tipo dicho de entrada» (`11-`) en `evals/journeys/procedimientos/`; el runner entiende el paso `accion: tipos_de_cita`, que crea los tipos (Corte 30 min, Barba 60 min) y los quita al terminar, así `negocio.json` no cambia y los demás escenarios conservan su huella. `agendar_cita` sale de `PENDIENTES` (3 escenarios). **No se regrabaron cassettes ni el gate** (LLM real: requiere OK del dueño).
+- **Al desplegar:** el release congela los procedimientos; hay que republicar los agentes de Agenda para que usen 1.3.0. Las tareas abiertas en 1.2.0 se revalidan al cambiar la release.
+
+### Tests: las altas SMTP por formulario envían `security` (2026-11-30)
+
+- HU-CONN-29 hizo obligatorio `security` en `email_smtp`; `test_conexiones_selector_canal.py` seguía enviando solo `use_tls` y dos tests fallaban en el CI completo de develop (alta rechazada con «Faltan campos: security»).
+- Los tres formularios del archivo (alta, alta previa a editar y edición) envían ahora `security: starttls`. Sin cambios de código de producción.
+
+### «Pagos (Wompi)» en el catálogo de conexiones (2026-11-30)
+
+- Tipo nuevo `wompi_payments` en la categoría `pagos` del catálogo de conexiones (`core/gateway/connection_types.py`): aparece en «Agregar conexión» y lleva a Conexiones › Pagos, donde se registran las cuentas Wompi (ADR-0190). No es un canal ni crea filas en `connections` (`produces_conversations=False`, sin credenciales en el tipo: las llaves siguen en `pack_payments`).
+- `sync_connection_types` lo siembra solo al arrancar (upsert); no hay migración.
+
+### Cobranza: ruta del día unificada, segmentada y comparada con lo real (HU-COB-04, SPEC-56, 2026-11-30)
+
+- `pack_cobranza/rutas.py` es el único módulo de la ruta: se borran las copias de `admin.py` y
+  `admin_api.py` y el panel, el panel clásico y la API del gestor ordenan **los mismos clientes** (préstamo
+  vigente con cuotas pendientes) con la misma regla y devuelven el mismo orden. Antes el gestor ordenaba
+  todos los clientes de la cartera.
+- Segmentación en trayectos de hasta 9 paradas agrupadas por cercanía (K-means portado de
+  `segmentacion-trayectos.ts` de la app original); el trayecto más cercano al punto de apertura va primero y
+  cada uno se ordena por vecino más cercano. Determinista. Tiempo estimado: 20 km/h + 5 min por parada.
+- Migración `pack_cobranza_0022` (aditiva): `trayectos` en `pack_cobranza_cartera_optimizada`.
+  `orden_clientes` sigue plano; los planes anteriores se leen como un solo trayecto.
+- `POST /portfolios/{id}/route/optimize` devuelve `trayectos`; `GET /portfolios/{id}/route` agrega `real`
+  (km y puntos de la trayectoria real de hoy) para comparar con el plan.
+- Corrección: el último plan ya no puede ser un registro de trayectoria real (rompía la lectura del plan y
+  el trayecto del gestor después de enviar la trayectoria).
+
+### Cobranza: borrar o editar pagos, abonos y cuotas ya no descuadra el saldo ni la caja (HU-COB-09, SPEC-56, 2026-11-30)
+
+- `pack_cobranza/movimientos.py` concentra las reglas del dinero de un préstamo y lo usan el panel y la API del gestor. Antes borrar un abono, un pago o una cuota solo marcaba `deleted_at`: el saldo del préstamo y la caja quedaban como si siguieran.
+- **Borrar un pago o un abono** devuelve su valor al saldo, lo resta de la caja y, si saldaba una cuota sin otros pagos, la deja `pendiente` (o `atrasada` si ya venció).
+- **Editar o borrar una cuota** mueve el saldo por lo que la cuota aporta (su valor mientras no esté `pagada`); no mueve la caja.
+- **Un pago o abono mayor al saldo se rechaza** (`exceeds_balance`, 400) en el panel y en el registro en línea del gestor, con tolerancia por redondeo de cuotas. El registro offline sigue aceptándolo: el dinero ya se cobró.
+- **Estatus del préstamo:** pasa a `liquidado` cuando el saldo llega a cero (o queda solo el redondeo sin cuotas por pagar) y vuelve a `vigente` si el saldo sube. Antes nada lo ponía en `liquidado`.
+- Sin migración. Pruebas: `test_pack_cobranza_reversion_dinero.py`.
+
+### Cobranza: pruebas de los huecos del panel y los crons (HU-COB-06, SPEC-56, 2026-11-30)
+
+- **Cobranza (HU-COB-06):** 4 archivos de integración cubren lo que no tenía prueba: caja (ajuste, apertura, cierre idempotente), inyecciones, liquidaciones por período, préstamo → pago → abono → cuota contra la caja, gastos (aprobar una sola vez), notas, promesas, cambios de cliente con aprobación, permisos del gestor desde el panel, y los crons `marcar_mora` y `cierre_diario` sobre préstamos reales. Sin cambios de código de producto.
+
+### Cobranza: recorrido de dos gestores en pruebas de integración (HU-COB-07, SPEC-56, 2026-11-30)
+
+- `test_pack_cobranza_dos_gestores_e2e.py`: dos gestores del mismo negocio, cada uno con su cartera. Cada uno ve solo la suya (listado, apertura por id y cobro ajeno dan 403/404), un pago en zona y otro fuera de zona se registran sin bloquear el cobro, el dueño ve el check-in fuera de zona de la cartera correcta y la notificación sin coordenadas, y la ruta de cada gestor solo trae sus clientes. Sin cambios de código de producto.
+
+### Cobranza: datos de prueba con dirección y ubicación (HU-COB-02, SPEC-56, 2026-11-30)
+
+- `pack_cobranza/ubicaciones_de_prueba.py`: asigna a los clientes de prueba una dirección y unas
+  coordenadas ficticias en tres zonas de Bogotá, sin llamar al proveedor de mapas. Los vecinos de la lista
+  comparten zona y uno de cada ocho queda con dirección y `sin_ubicar` (caso límite). Es determinista, no
+  pisa lo que el cliente ya trae y lo asigna el servidor, no el modelo.
+- Lo usan los datos de prueba del agente (`datos_de_prueba.sembrar`, el respaldo del LLM y `escenarios.py`) y
+  el seed del preset (`seed_data`). La importación de clientes reales no lo usa.
+- `seed.py`: un cliente con `geo_estado: sin_ubicar` queda con ese estado y `geo_motivo=dato_de_prueba`.
+- Los clientes ya sembrados no se actualizan: para ver la ruta en un negocio de prueba hay que regenerar el lote.
+
+### Cobranza: avisos del ciclo de cobro al propietario y al gestor (HU-COB-10, SPEC-56, 2026-11-30)
+
+- Nuevo cron `pack_cobranza.avisos_de_cobro` (cada hora, con la hora local y el candado del negocio como los otros crons de cobranza; por defecto a las 7). Lee la configuración de cada cartera que antes se guardaba sin que nadie la usara:
+  - `dias_anticipacion_notificacion` > 0: avisa cuántas cuotas (y de cuántos clientes y por cuánto) vencen en N días.
+  - `aviso_dia_cobro`: avisa lo que vence hoy.
+  - `umbral_mora_notificacion` > 0: avisa cuántos clientes tienen al menos ese número de cuotas atrasadas. Con 0 queda apagado (la app original lo trataba como «todos los morosos»).
+- Una sola notificación por cartera, tipo y día, para el propietario y para el gestor de la cartera, con la cuenta y el valor; sin nombres ni teléfonos. Repetir el cron no la duplica.
+- Solo hay aviso interno. El aviso al cliente por WhatsApp (plantillas y horario legal) queda fuera de esta HU.
+- Sin migración. Pruebas: `test_pack_cobranza_avisos_de_cobro.py`.
+
+### CI: el nivel rápido corre el núcleo de aislamiento y los tests de lo que toca la PR (2026-11-30)
+
+- ADR-0120, adenda de 2026-11-30. `-m aislamiento` ya cubría 273 de 306 archivos (2602 tests, 13 min bajo carga), así que dejó de ser un subconjunto.
+- Las PRs a develop corren ahora `tests/integration/nucleo_aislamiento.txt` (34 archivos de RLS, tenants, IDOR y webhooks) más los tests que la PR toca o que citan los módulos que toca (`scripts/seleccion_integracion.py`).
+- Migraciones, `pyproject`, `.github/`, conftest, contratos y `cli/` siguen corriendo todo lo marcado. El push a develop y la etiqueta `integracion-completa` no cambian.
+- Un test nuevo de aislamiento se agrega al archivo del núcleo, además del marker.
+
+### Chat web con botones interactivos y «escribiendo» (2026-11-30)
+
+- **C3 de las opciones directas (ADR-0172).** El canal `web` pasa a declarar `botones` y `lista` en
+  `connection_types.CAPACIDADES_POR_TIPO`: una plantilla con opciones ya no sale como texto numerado, el widget
+  recibe el interactivo en `GET /api/v1/public/web-chat/{key}/messages` y lo pinta. Deja de interpretar la respuesta
+  «1»/título (`respuesta_numerica`): con botones, el cliente toca.
+- **Toque por el mismo camino que WhatsApp.** Nuevo `POST /api/v1/public/web-chat/{key}/tap`: misma clave pública,
+  `Origin`, rate limit y Turnstile que los mensajes; valida la forma del payload y lo encola al MISMO stream con
+  `interactive_id`. Así lo atiende el consumer igual que un botón de WhatsApp: el resolver de opciones directas
+  (`opt:`/`optc:`/`optn:`), la confirmación firmada del motor (`confirmar:`) o el dato de un procedimiento
+  (`prefijo:valor`). El toque queda además como mensaje entrante del visitante en el historial.
+- **Adaptador web.** `WebOutbound.send_interactive` devuelve un id sintético: el mensaje ya está persistido con su
+  `interactive` y el widget lo lee por polling; el trabajador de salida lo marca `sent`.
+- **Indicador «escribiendo».** La respuesta de polling suma `typing`: verdadero mientras la última entrada del
+  visitante siga sin respuesta (ventana de 90 s). El widget lo usa para el globo de puntos y lo enciende también de
+  forma optimista al enviar o tocar, con tope propio.
+- **Avisos por evento.** El puente de un evento a una plantilla con opciones manda al chat web el interactivo (antes
+  el menú numerado). La guarda de «conversación activa» que protege a los menús numerados de QR/Messenger/Instagram
+  ya no frena al chat web: sus botones no se comen un «1» del cliente.
+- Sin migración de esquema. Tests: capacidades/cascada, adaptador web, guardas y encolado del endpoint de toque y
+  parser puro del widget en la landing.
+
+### Corregido
+- Alta directa desde la landing (HU-UX-06): `inscribir` con `origen='landing'` solo exige los campos que el formulario recoge (nombre, correo, teléfono, negocio, tipo de negocio). Antes, un negocio con `documento` en `campos_de_inscripcion` rechazaba toda alta con `faltan_datos` (422).
+- `POST /api/public/altas/{slug}/confirmar` devuelve el token a Redis ante un 422, como ya hacía con el 429: el enlace del correo no se quema por un rechazo que arregla el administrador del negocio.
+
+### Set del verificador con fecha fija (2026-11-29)
+
+- `tests/test_verificador_set.py::test_horarios_y_preguntas_en_active` falla desde el 2026-11-17: los
+  borradores reales dicen «el 9 de noviembre» sin año y se resolvían contra la fecha real de hoy (la
+  próxima ocurrencia pasaba a 2027), con 34 falsos positivos de `horario_sin_evidencia`.
+- `evals/verificador.py`: los casos sin `ahora` usan `AHORA_DEL_SET` (2026-11-09, el día de la
+  grabación). Sin cambios en el verificador ni en el set.
+
+### Permisos del gestor en las rutas que la matriz no gobernaba (2026-11-29)
+
+- agent-core#705, punto 1. Decisión del dueño (2026-11-29): enfoque mixto. `PATCH /gestor/carteras/{id}` y
+  `…/configuracion` exigen `actualizar_cartera` (el nombre que la APK ya listaba); `POST …/clientes` exige
+  `actualizar_cliente`; `PATCH` y `DELETE …/cuotas/{id}` exigen `editar_cuota` y `eliminar_cuota`, y el permiso se
+  comprueba antes que la contraseña del gestor.
+- `GESTOR_PERMISOS` pasa de 14 a 17. El servidor niega por defecto: los gestores que ya existen no tienen filas de
+  `actualizar_cartera`, `editar_cuota` ni `eliminar_cuota`, así que pierden esas tres acciones hasta que el dueño las
+  active en la matriz del gestor. No hay migración. El propietario no cambia.
+- Pendiente en panel (etiquetas de los tres permisos nuevos) y APK (ocultar los botones sin permiso).
+
+### Inscripción: la cotización pide lo mismo que valida `inscribir`, y un fallo en bucle ya no escala (2026-11-29)
+
+Smoke de test (Gimnasio Pollito): `sub_inscribir` falló cinco veces con `faltan_datos` y la conversación escaló por
+`max_iterations`; además la ficha del cliente quedó vacía aunque ya había dado nombre, correo y teléfono.
+
+- **Una sola lista de datos requeridos.** `pack_subscriptions.inscripcion._requeridos_del_turno` (lista del módulo con la
+  política de datos del agente en foco) la usan `cotizar` (los `pide_*` del procedimiento) e `inscribir`. Antes la
+  cotización ignoraba la política por agente: con `id_document: requerido` decía `pide_documento=false`, el agente nunca
+  pedía el documento y la inscripción lo exigía.
+- **El error dice qué falta.** `SubscriptionError.as_result` ahora lleva `faltan`, `faltan_datos`, `campo` y `opciones`
+  (antes solo `error` y `status`, y el modelo reintentaba a ciegas). El mensaje de `faltan_datos` nombra los campos
+  («Faltan datos del cliente: documento de identidad…»). El token y los documentos de los términos siguen sin llegar al modelo.
+- **Freno de acciones que fallan en bucle** (adenda de ADR-0113). Tras 3 `action_failed` de la misma acción en el turno,
+  sin cambio del recorrido de por medio (dato nuevo, otra etapa, confirmación), el motor la niega con el mensaje
+  `accion_repetida` y el modelo le explica al cliente lo que falta en vez de agotar `max_iterations` y escalar.
+- **Los datos del cliente llegan a su ficha.** `sub_inscribir` copia nombre, correo y teléfono al perfil (`name`,
+  `email`, `phone`) por la puerta de los agentes (`datos_cliente.guardar`, con consentimiento y `writeNamespaces`)
+  ANTES de inscribir: aunque la inscripción falle, no se le vuelve a pedir lo que ya dijo. El documento no se guarda.
+- Sin cambios de esquema, de contratos ni de OpenAPI. Tras desplegar, la conversación escalada no se destraba sola:
+  se prueba en una conversación nueva.
+
+### Alta pública desde la landing (2026-11-29)
+
+- HU-UX-06 / ADR-0215 (propuesto). `GET/POST /api/public/altas/{slug}` y `POST …/confirmar`: el formulario «Comprar ahora» de la landing
+  da de alta Free y planes de pago. Dos pasos con el correo verificado antes de crear nada (token de un solo uso en Redis, 24 h);
+  la solicitud responde 202 uniforme (sin oráculo de cuentas). Turnstile obligatorio y cupos por IP, por correo y diario que
+  fallan cerrado sin Redis.
+- Origen de inscripción `landing`: migración `pack_subscriptions_0015` (el CHECK de `origen` suma `landing`). El antiabuso de ADR-0125
+  corre igual (un Free por persona, términos con la versión vigente, cupo) con la aceptación sin conversación: queda en
+  `pedidos_de_alta.aceptacion` con IP y UA como huella.
+- Variables nuevas (opcionales): `ALTA_LANDING_POR_HORA` (3, por correo), `ALTA_LANDING_POR_IP_HORA` (20), `ALTA_LANDING_POR_DIA` (300),
+  `ALTA_LANDING_TOKEN_TTL_S` (86400).
+- El intake de leads guarda el correo en minúsculas (misma identidad que el alta pública).
+- Encender en producción (allowlist `PROVISIONING_SELLER_TENANTS`) requiere la enmienda de ADR-0123 §10 firmada por el dueño.
+
+### Probar la conexión SMTP con un correo real (2026-11-29)
+
+- HU-CONN-30 (SPEC-56, ADR-0215 §3). `POST /api/v1/admin/connections/email_smtp/test` conecta, saluda, asegura (`ssl` o `starttls`), autentica y envía un correo fijo solo al correo de quien prueba. Devuelve `{ok, codigo, mensaje}` con códigos estables y mensajes en español (Gmail pide contraseña de aplicación, puerto bloqueado, remitente no autorizado…). No guarda nada ni registra la contraseña, el usuario ni el texto del servidor.
+- Anti-SSRF en `core/gateway/smtp_seguro.py`: una sola resolución, todas las IP públicas (`is_global`, `ipv4_mapped`, sin NAT64/6to4/Teredo), conexión a la IP validada, TLS con `server_hostname`, puertos 25/465/587/2525, sin IP literales ni formas numéricas.
+- Límites por capas con falla cerrada (`rate_limit.hit(..., fail_closed=True)`, `acquire_slot`): por negocio y usuario, por host y usuario SMTP hasheados, por host en la plataforma y tope diario; una prueba a la vez por negocio; plazo total de 20 s.
+- La misma validación de destino corre al guardar (`POST /manual`) y al enviar (`EmailSmtpOutbound`), que ahora conecta a la IP validada. Cambiar host, puerto o usuario de una conexión exige reescribir la contraseña.
+
+### Cobranza: dirección del cliente y geocodificación (HU-COB-01, SPEC-56, 2026-11-29)
+
+- Migración `pack_cobranza_0020` (idempotente): `direccion_negocio`, `direccion_domicilio` y el estado de
+  la geocodificación (`geo_estado`: `sin_direccion`, `pendiente`, `ubicado`, `sin_ubicar`, `manual`;
+  además `geo_motivo`, `geo_precision`, `geo_proveedor`, `geo_en`). Los clientes que ya tenían
+  coordenadas quedan `manual`.
+- `pack_cobranza/ubicacion.py`: al crear o editar un cliente (API admin y API del gestor) se geocodifica
+  la dirección con `core/geocoding` (LocationIQ, con los topes de ADR-0154). Es best-effort: si el
+  proveedor falla o no está configurado el cliente se guarda igual y nunca se inventan coordenadas; unas
+  coordenadas puestas a mano ganan sobre la geocodificación; sin cambio de dirección no se vuelve a llamar.
+- Sin ubicación ya no es un error: `POST /portfolios/{id}/route/optimize` y `POST /gestor/carteras/{id}/trayecto`
+  devuelven el plan vacío con la lista `sin_ubicar` / `sinUbicar` en vez de 400.
+- `ClientIn`, `ClientRow` y `RoutePlan` suman campos opcionales; el gestor recibe `direccionNegocio`,
+  `direccionDomicilio` y `geoEstado`.
+- El alta del gestor acepta `direccionNegocio` y `ubicacionManual=1`: con dirección y sin esa marca, el pin que manda la APK (por defecto el centro del mapa) no cuenta y se geocodifica la dirección. Sin dirección se conserva el comportamiento de siempre.
+- Importación (`clientes_y_prestamos`): columna `direccion`. Al importar se ubican hasta 40 clientes con
+  el proveedor; el resto queda `pendiente` (`geo_motivo=en_cola`). `POST /portfolios/{id}/clients/geolocate`
+  ubica hasta 40 pendientes de la cartera por llamada y devuelve `ubicados`, `sin_ubicar` y `pendientes`.
+- `sembrar_cartera` acepta `direccion_negocio` y `lat`/`lng` por cliente (sin llamar al proveedor): base de los
+  datos de prueba con ubicación (HU-COB-02).
+- Pendiente de esta HU: ampliar ADR-0154 a cobranza.
+
+### Cobranza: check-in del gestor y validación de zona (HU-COB-03, SPEC-56, 2026-11-29)
+
+- Migración `pack_cobranza_0021` (idempotente, aditiva): la visita y el pago guardan `gestor_lat`,
+  `gestor_lng`, `precision_m`, `capturado_en`, `distancia_m` y `zona_estado` (`en_zona`, `fuera_de_zona`,
+  `sin_posicion`, `sin_referencia`); `radio_zona_m` por cartera (150 m por defecto, acotado a 20–5000).
+- `pack_cobranza/checkin.py`: la app manda `ubicacion {lat, lng, precisionM, capturadoEn}` en la visita o en
+  el evento offline; el servidor calcula la distancia al cliente y la zona, y nunca confía en una zona o
+  distancia que venga del cliente. Fuera de zona **no bloquea**: se registra, se marca y avisa al
+  propietario en el centro de notificaciones (`cobranza.visita_fuera_de_zona`, sin coordenadas en el aviso).
+- Los eventos offline conservan la posición del momento de captura (`capturadoEn`); reintentar no duplica la
+  visita ni el aviso.
+- Admin: `GET /portfolios/{id}/checkins` (visitas de 30 días con su zona, filtro `solo_fuera_de_zona`) y
+  `radio_zona_m` en la configuración de la cartera. La API del gestor expone `radioZonaM` en la config y
+  `zonaEstado`/`distanciaM` en la visita.
+
+### Catálogo de proveedores SMTP y seguridad explícita del correo (2026-11-29)
+
+- HU-CONN-29 (SPEC-56, ADR-0217). Nuevo `GET /api/v1/admin/connections/email-providers`: Gmail, Outlook y
+  Microsoft 365, Zoho, Yahoo, Hostinger y cPanel, Brevo, SendGrid, Mailgun, Amazon SES, Resend y «Otro», cada uno con
+  servidor, puerto, seguridad, qué va en usuario y contraseña, guía con enlaces oficiales y fecha de revisión. Sin
+  secretos; lo lee cualquier gestor con permiso de conexiones.
+- `email_smtp` suma `security` (`ssl` | `starttls`), obligatoria. Las altas nuevas sin cifrado se rechazan (400
+  `email_sin_cifrado`). Las conexiones viejas (solo `use_tls`) siguen enviando: 465 usa SSL, los demás STARTTLS si
+  `use_tls` era verdadero; si estaba apagado envían sin cifrar y su ficha (`GET /{id}/credentials`) trae un aviso en
+  `avisos`. Editar una conexión vieja sin cifrar obliga a elegir la seguridad. Sin migración.
+- Sin cambios en el probar-conexión ni en el respaldo de la plataforma (HU-CONN-30 y 32).
+
+### Agenda: un bloqueo ya no se puede reservar (2026-11-29)
+
+- HU-CAL-01/02. La validación dura de `create_calendar_event` y `update_calendar_event` corre en
+  los **dos modos** (`interno` y `google`). Antes `source == "google"` saltaba toda la validación:
+  los bloqueos del panel viven solo en `pack_calendar_blocks` (nunca se empujan a Google), así que
+  el asistente agendaba encima de un "fuera de oficina".
+- En modo Google la disponibilidad (`check_availability`, `find_next_available` y el resolver
+  `horario_ofrecido`) une Google con las citas locales y los bloqueos también con **una sola
+  agenda** (antes solo lo hacía con varias).
+- Los rechazos (`occupied`, `outside_hours`, `in_past`) traen `free_slots` del día y `next_days`
+  con los próximos días con cupo, para que el asistente ofrezca una alternativa en vez de solo
+  decir "ocupado". Fail-open: si el calendario no responde, el rechazo sale igual sin alternativas.
+- El alta y el arrastre desde el panel/API (`POST/PATCH /api/v1/pack/calendar/appointments`)
+  validan bloqueos y horario, no solo el solape cita-vs-cita.
+- El sandbox de «Probar asistente» valida contra la agenda real antes de simular la cita, así que
+  la prueba del panel se comporta como producción.
+
+### Tests: la migración de referidos ya no rompe el downgrade de otro archivo (2026-11-28)
+
+- Solo tests. `test_referrals_migracion` borra al terminar los referidos `otorgado` que siembra, y
+  `test_la_migracion_0096_sube_y_baja` limpia los que haya dejado otro archivo: con xdist, el `downgrade` de 0164 se
+  negaba a bajar y el job `integracion` fallaba de forma intermitente.
+
+### Referidos: la tool se registra en el host y llega a las etapas de `contratar_plan` (2026-11-28)
+
+- HU-REF-14 (SPEC-55). La grabación de los journeys 12-15 de solvershub (pass@1 6 %) dejó dos defectos.
+  **1) La tool no existía al ejecutar:** `registrar_codigo_de_referido` estaba en `declared_skills` del pack de
+  Suscripciones (solo alimenta el catálogo y el manifiesto) pero `on_activate` nunca la registraba en el host, así que
+  `mcp_host.get_tool` devolvía `None`: no se ofrecía al modelo y el loop respondía «no está disponible para este tenant»
+  aunque el binding la concediera. Ahora `SubscriptionsModule.on_activate` hace `host.register_skill(ReferidosSkill())`.
+  Quién la ve no cambia: binding v3 explícito del master, predicado de vendedor y canal `test` → `no_disponible`.
+  **2) La regla no llegaba al turno:** con una tarea en foco el motor solo ofrece las acciones de la etapa (más el
+  core), y la tool no estaba en ninguna, así que dentro de `contratar_plan` el modelo no podía llamarla ni preguntar
+  «¿alguien te recomendó?». `contratar_plan` 2.3.0 la agrega a las etapas `elegir_plan`, `cotizar` y `datos` (no a
+  `confirmar`/`pagar`: `atribucion` rechaza con un alta en curso); se ofrece solo a un agente con el binding. La
+  descripción de la tool lleva la regla (código en el primer mensaje → llamarla; si no, preguntar UNA vez; no inventar
+  ni sugerir; no revelar al referidor ni si el código existe; no condicionar la venta).
+- Pack de Suscripciones 0.12.0 y lock de versiones actualizado. Sin migración.
+- Falta (con OK del dueño): republicar el agente de planes de solvershub en test y regrabar los journeys 12-15.
+
+### Referidos: tool de atribución `registrar_codigo_de_referido` (2026-11-28)
+
+- HU-REF-06 (SPEC-55, ADR-0214 §4). `core/referrals/atribucion.py::registrar_atribucion` y la tool
+  `registrar_codigo_de_referido(codigo)` del pack de Suscripciones (0.11.0). Respuesta siempre neutra:
+  `registrado | ya_registrado | invalido | no_disponible | limite`. El código se normaliza y tiene que aparecer
+  literalmente, como token completo, en un mensaje **entrante** de la conversación del `ToolContext` (dentro de
+  `vigencia_atribucion_dias`). Límites en Redis (fail-open con warn): 5 intentos por hora por cliente y 10 atribuciones
+  por día por código. No registra con el programa apagado, fuera de un tenant vendedor, si el cliente ya tiene un
+  negocio o un alta en curso, ni con un código que `referral_resolve_code` no resuelve (ni el del propio vendedor).
+  Un segundo código reemplaza al vigente (queda `descartada`, motivo `reemplazada` en `audit_log`) bajo un candado por
+  (vendedor, cliente) que HU-REF-07 debe tomar con `clave_de_candado`. La tool no se enlaza sola en ningún agente
+  (`herramienta_propia`) ni aparece en el panel sin binding: el master la habilita a mano en el agente de planes de
+  solvershub. Sin migración. Nada la consume todavía; el programa sigue apagado.
+
+### Referidos: reversa del pago de plan, anulación del master y bandeja (2026-11-28)
+
+- HU-REF-09 (SPEC-55, ADR-0214 §10). Migración 0165: `subscription_payments.revertido_en` (nullable, aditiva), la función
+  del cron `referral_trabajo_pendiente` deja de contar los pagos revertidos y una sexta función definer
+  `referral_tenant_de(id)` (solo el `tenant_id`) para que el master anule por id.
+- `apply_payment`: un pago de PLAN `aprobado` que llega `rechazado` CON el `transaction.id` firmado que lo aprobó (VOIDED;
+  un DECLINED/ERROR tardío de otro intento del mismo link no cuenta) sigue `aprobado`, se marca `revertido_en` y emite
+  `billing.plan_payment_reversed` (`dedupe_key=plan_reversed:{payment_id}`) en la misma transacción. Un reenvío del webhook no
+  repite nada. La alerta de recarga revertida no cambia. Un pago `asistente` o de la renovación sigue sin camino automático
+  (salida temprana de `apply_payment`): solo lo cubre la anulación del master.
+- `on_plan_payment_reversed`: `atribuido` (sin otro pago que cuente) y `en_espera` (si el pago es el congelado) →
+  `anulado` con `pago_revertido` y aviso `referido_anulado` si ya se le avisó la calificación; `otorgado` no se deshace:
+  marca de revisión (`ultimo_motivo_espera`), alerta crítica una sola vez y el regalo del referido que aún no salió pasa
+  a `omitido` (el cron de regalos también lo omite si el pago está revertido). La calificación y el cron de liberación leen
+  `revertido_en` (una reversa anterior al nacimiento o un evento perdido no regalan créditos).
+- `GET /admin/platform/referidos` (bandeja, `referral_bandeja` + lectura bajo el scope de cada referidor) y
+  `POST /admin/platform/referidos/{id}/anular` (solo master; `atribuido | en_espera`; 409 `ya_otorgado`; idempotente por
+  estado; el motivo va a la auditoría, no al texto público). `core/referrals/anulacion.py` unifica el paso a `anulado` y avisa `referido_anulado` en toda anulación de un referido
+  que ya había calificado (también las del cron de HU-REF-08).
+- El programa sigue apagado por defecto.
+
+### Referidos: configuración del programa y endpoints del master (2026-11-28)
+
+- HU-REF-04 (SPEC-55, ADR-0214 §7). Parámetros del programa en `tenants.settings["referidos"]` del vendedor
+  (`core/referrals/programa.py`, UPDATE atómico solo de su clave, `version` que sube en cada cambio, `record_audit`),
+  con los valores por defecto de D-83 y el programa **apagado**. `GET` y `PUT /admin/platform/referidos/programa`,
+  `POST …/encender` y `…/apagar` (con motivo), solo `master` (no tester). Un abono sobre `REFERIDOS_MAX_RECOMPENSA`
+  (50.000 por defecto) es 400 `recompensa_sobre_techo` y no cambia nada; encender sin `bonificacion` en
+  `ck_credit_grants_tipo` (leído con `pg_get_constraintdef`) es 409. Sección RBAC `referidos`, solo owner.
+  Variable nueva `REFERIDOS_MAX_RECOMPENSA`. Nada consume todavía el programa.
+
+### Referidos: nacimiento y calificación (2026-11-28)
+
+- HU-REF-07 (SPEC-55, ADR-0214 §5 y §8). `core/referrals/consumidores.py`: `on_negocio_completado` da a luz la fila
+  `referrals` (`atribuido`, bajo el scope del referidor) con la atribución vigente del cliente o el código del alta
+  manual; `on_plan_payment_applied` evalúa la calificación (sale en una consulta si el negocio no es referido);
+  `evaluar_calificacion` es idempotente: con el primer pago de plan aprobado, de un proveedor que califica y con
+  monto mayor que cero, pasa a `en_espera` congelando plan, recompensas, espera, versión y `libera_en`, avisa al
+  referidor (`referido_calificado`, categoría `cobros`, sin el nombre del negocio) y audita. El antiabuso (mismo dueño,
+  mismo correo, huellas `tel:`/`doc:`) rechaza con un motivo público genérico. Un plan sin recompensa queda
+  `rechazado`; el programa apagado, Free y el pago manual del master dejan la fila `atribuido`.
+- Los dos handlers se registran en `ensure_core_handlers`. Nueva entidad de notificación `referido`.
+- Sin cron de liberación ni abonos (HU-REF-08) ni reversa (HU-REF-09). El programa sigue apagado por defecto.
+
+### Referidos: tablas, triggers y funciones (2026-11-28)
+
+- HU-REF-03 (SPEC-55, ADR-0214). Migración `0164_referrals` aditiva y reversible: `referral_codes`, `referral_attributions` y
+  `referrals` con RLS forzada, sin DELETE para `app_runtime`, `prevent_mutation()` y el trigger `referrals_inmutable`
+  (congelados e historial no cambian). `UNIQUE (referido_tenant_id)` y CHECK de autorreferido en el esquema. Cinco funciones
+  `SECURITY DEFINER` de solo lectura que devuelven solo ids o una suma (`referral_resolve_code`, `referral_del_negocio`,
+  `referral_trabajo_pendiente`, `referral_bandeja`, `referral_creditos_otorgados_mes`). Modelos `ReferralCode`,
+  `ReferralAttribution` y `Referral`. Nada las usa todavía; `subscription_payments.revertido_en` queda para HU-REF-09.
+
+### Referidos: métricas, salud y runbook (2026-11-28)
+
+- HU-REF-16 (SPEC-55, ADR-0214 §10, ADR-0188). Métricas `referrals_transitions_total{a_estado,motivo}`, `referrals_credits_granted_total{rol,plan}`, `referrals_antiabuso_rejections_total{regla}`, `referrals_tool_attempts_total{resultado}`, `referrals_reversal_after_grant_total` y las del cron `referrals_release_run_seconds{job}` y `referrals_release_failures_total{job}`; etiquetas de conjuntos cerrados, sin ids ni datos del negocio. Gauges de la API (`referrals_overdue_oldest_age_seconds`, `referrals_gift_pending_oldest_age_seconds`, `referrals_inconsistent_rows`, `referrals_program_active`) desde la función `referral_salud()` (migración 0166, `SECURITY DEFINER`, solo lectura, devuelve tres números). Runbook `docs/runbooks/referidos.md`. Las reglas y el tablero van en `solvershub-infra`.
+
+### Referidos: liberación, abonos y topes (2026-11-28)
+
+- HU-REF-08 (SPEC-55, ADR-0214 §6). `core/referrals/liberacion.py` y tres crons horarios (`core.referrals_liberar`,
+  `core.referrals_regalo`, `core.referrals_recalificar`, en `celery_app.py` y en el catálogo de ADR-0183), en serie entre
+  sí con `pg_try_advisory_xact_lock('referidos:programa')` sobre una conexión dedicada.
+- `liberar`: cada `en_espera` con `libera_en` vencido se comprueba bajo el scope del referido (pago congelado
+  `aprobado` y negocio activo; suspendido o eliminado → `anulado`; una cancelación con el período pagado no anula).
+  Transacción A bajo el referidor (suscripción → `billing:creditos:<tenant>` → fila): topes (5 y 30.000 créditos por mes
+  del referidor, 300.000 del programa; esperan al mes siguiente, no rechazan), abono `referral:<id>:referidor` con
+  `acreditar_bonificacion_unica` y `en_espera → otorgado` atómicos; si el abono ya existía con la fila en espera,
+  rollback y alerta crítica. Referidor suspendido o sin ciclo: sigue en espera (reintento diario) y a los
+  `espera_sin_ciclo_max_dias` desde `libera_en` pasa a `anulado` (`referidor_sin_ciclo`).
+- Regalo del referido en transacciones aparte (B bajo el referido, C bajo el referidor con `UPDATE` condicional): el
+  cron `regalo_referido` lo reintenta y no se duplica aunque el reintento caiga en otro ciclo. Un referido que ya no
+  está activo queda `omitido`.
+- `recalificar`: califica al `atribuido` con un pago que cumple cuyo evento se perdió, y anula al que no pagó en
+  `vigencia_pago_dias` (`sin_pago_en_vigencia`).
+- Notificaciones `referido_otorgado` (referidor) y `regalo_de_bienvenida` (referido, sin `target` hacia la fila).
+- El programa sigue apagado por defecto: apagado, los tres crons no hacen nada. Sin reversa de pagos (HU-REF-09) ni
+  métricas (HU-REF-16).
+
+### Referidos: eventos de pago de plan y de negocio completado (2026-11-28)
+
+- HU-REF-05 (SPEC-55, ADR-0214). `aplicar_pago_de_periodo` emite `billing.plan_payment_applied` por el outbox, en la misma transacción
+  y solo con resultado `APLICADO` (una fila por pago, `dedupe_key=plan_paid:{payment_id}`, payload sin datos personales). `_completar`
+  y el alta manual (`POST /admin/platform/tenants`) emiten `provisioning.negocio_completado` en el tenant del negocio nuevo con
+  `dedupe_key=negocio_completado:{tenant_id}`. Campo opcional `codigo_referido` en el alta manual. Sin consumidores todavía
+  (HU-REF-07): un topic sin handlers se marca entregado; `platform.period_paid` no cambia.
+
+### Referidos: endpoints del owner (2026-11-28)
+
+- HU-REF-10 (SPEC-55, ADR-0214 §4 y §9). `GET /api/v1/referidos/mi-codigo` (código de 8 caracteres sin `0 O 1 I L`,
+  enlace `?ref=`, estado del programa y recompensas vigentes, informativo; crea el código si no existe, idempotente por
+  el único parcial), `GET /api/v1/referidos/mis-referidos` (página por `(created_at, id)`, filtro por `estado` y resumen
+  de créditos ganados, en espera y referidos activos) y `POST /api/v1/referidos/mi-codigo/regenerar` (retira el código
+  y crea otro; `Idempotency-Key` obligatoria, guardada 24 h en Redis con candado por negocio; las atribuciones vigentes
+  siguen valiendo). Sección RBAC `referidos`, solo owner. Nunca salen `referido_tenant_id`, el motivo interno, el pago ni
+  datos personales. Sin migración. El programa sigue apagado.
+
+### El filtro «Chat web» de Clientes ya no da 0 (2026-11-28)
+
+- El panel y la APK filtran los clientes del chat web con `channel=webchat` (el id del tipo de conexión), pero el
+  cliente guarda el canal `web`, así que la lista, los contadores y la exportación siempre daban 0. `_consulta`
+  acepta `webchat` como alias de `web` antes de comparar, para los clientes ya publicados; los demás canales no
+  cambian y no hay cambio de contrato ni de datos. Cierra el síntoma de panel#203 y apk#224.
+
+### Journeys: binding de referidos opcional por negocio (2026-11-28)
+
+- HU-REF-14 (SPEC-55). `evals/journeys.py` sigue sin llevar `registrar_codigo_de_referido` en el agente de la corrida,
+  salvo que el `negocio.json` del set declare `"referidos": true` (junto con `"vendedor": true`): así se prueba el
+  playbook de solvershub (`solvershub-comercial`) sin cambiar el prompt ni las grabaciones de los demás sets. En el canal
+  `test` la tool responde `no_disponible` (no escribe atribuciones). Sin cambio de producto ni de migraciones.
+
+### La prueba de un borrador ya no intenta escribir en core_decisions (2026-11-28)
+
+- Un turno de prueba de borrador del panel (HU-AOS-72) corre con una release efímera, sin `release_id`, y aun así
+  intentaba insertar su cabecera en `core_decisions` con `outcome = 'routed'`: el CHECK `ck_core_decisions_contract`
+  la rechazaba y el worker dejaba un `core_decision_write_failed` con traza por cada turno. Ahora
+  `fijar_release_del_turno` marca el turno con `omitir_decision()` y `decidir` no escribe esa fila. El CHECK no se
+  toca; el chat de prueba normal y los turnos reales siguen escribiendo su decisión con release. Cierra #951.
+
+### Menos entrada sin caché por turno (2026-11-27)
+
+- «Capacidades activas en este turno» lista solo los nombres de las tools del turno, sin su
+  descripción, que ya va en el esquema de funciones. Eran ~930 tokens sin caché por llamada en
+  las cintas de evals; ahora son unos pocos. Sin la lista, el modelo llamaba tools que el prompt
+  nombra pero la etapa no ofrece.
+- El bloque dinámico del turno (fecha y hora, tarjeta, memorias, perfil) ahora viaja detrás
+  del historial, justo antes del mensaje del cliente, como un segundo mensaje `system`
+  (DeepSeek y demás OpenAI-compatibles). Así el historial de los turnos anteriores entra en la
+  caché por prefijo del proveedor. Con Anthropic (BYOK) el bloque se queda en `system`, como
+  hasta ahora. La fecha sigue al minuto (adenda 2026-11-27 de ADR-0117).
+- Estimación sobre las 147 llamadas grabadas: la entrada sin caché baja ~59 % (de 2.010 a
+  ~816 tokens por llamada). Se mide en test con Costos › por agente.
+- Grabaciones de los journeys del gate regrabadas con LLM real (OK del dueño): el ancla del
+  bloque entra en la clave. El golden no cambia.
+
+### Multimedia por calidad y costo (2026-11-27)
+
+- El catálogo de audio y visión ahora expone `quality` (1–5), `tier`, `legacy`, `offered`,
+  `cost_usd` y `cost_unit` por modelo. El panel puede mostrar opciones de calidad/costo sin
+  enseñar el nombre del proveedor ni del modelo.
+- Se agrega `gpt-4o-transcribe` a OpenAI audio como opción premium. `gpt-4o-mini-transcribe`
+  queda `offered=False` porque está dominado por Groq en costo y calidad; sigue resolviendo
+  configuraciones guardadas. `whisper-1` queda como legado y tampoco se ofrece.
+- Se agrega `gpt-4.1-mini` a OpenAI visión: llena el hueco entre `gpt-4o-mini` y
+  `claude-haiku-4-5` a ~US$ 0,10 por 100 imágenes. `gpt-4o` queda como legado.
+- Se corrige la lectura de precios de audio: Groq publica por hora (US$ 0,04/h turbo y
+  US$ 0,111/h large v3), no por minuto. El panel muestra el costo por 10 minutos de audio;
+  OpenAI Transcribe queda en US$ 0,06 y Groq Turbo en US$ 0,01.
+- El costo de visión por imagen es una referencia (1.200 tokens de entrada + 300 de salida);
+  el ledger sigue usando los tokens reales que informa el proveedor.
+- `docs/openapi.json` actualizado con el esquema `MediaCatalogModel`. El cambio es aditivo:
+  las respuestas anteriores siguen siendo válidas y el panel tolera campos ausentes si se
+  despliega antes que el backend.
+
+### Modelo y esfuerzo por subagente (2026-11-27)
+
+- Los subagentes de `.claude/agents/` declaran su propio `model` y `effort` en lugar de
+  heredar el modelo de la sesión: Opus alto para `arquitecto` y `auditor-multitenant`,
+  Sonnet para `plugin-dev`, `migrator`, `optimizer` y `customizer`, y Haiku bajo para
+  `eval-runner`. Solo cambia la configuración de Claude Code; no toca código ni CI.
+
+### Reportes de clientes: revisión master y créditos de regalo (HU-FB-04, SPEC-54, ADR-0213) (2026-11-27)
+
+- Revisión de reportes de clientes por el equipo de SolversHub (SPEC-54, HU-FB-04, ADR-0213):
+  `/api/v1/platform/feedback/reports` con bandeja entre negocios (cursor `(created_at, id)`), detalle con
+  adjuntos firmados y `nota_interna`, y las decisiones `tomar`, `aprobar` con créditos de regalo y `rechazar`
+  con motivo. Ver la bandeja exige actuar como master; decidir, el rol `master` estricto (el tester no decide).
+- Aprobar corre en una sola transacción con el lock del saldo del negocio: topes
+  `FEEDBACK_CREDITOS_MAX_REPORTE` (5.000) y `FEEDBACK_CREDITOS_MAX_MES_NEGOCIO` (10.000), transición
+  condicional, abono `bonificacion` con `origen = feedback:<id>` y aviso al autor. El doble clic del mismo
+  revisor responde 200 sin volver a acreditar; cualquier otra repetición, 409 `reporte_ya_decidido`.
+- Aviso por correo de sistema a `FEEDBACK_AVISO_EMAIL` cuando entra un reporte (tarea
+  `core.feedback.aviso_reporte_nuevo`).
+- Métricas `agentcore_feedback_creditos_otorgados_total`, `agentcore_feedback_decision_seconds` y el gauge
+  `agentcore_feedback_bandeja_pendientes` (función `feedback_pendientes()`, migración 0163).
+
+### Reportes de clientes: envío con evidencia (HU-FB-03, SPEC-54, ADR-0213) (2026-11-27)
+
+- Migración 0162: tablas `feedback_reports` y `feedback_attachments` con RLS forzada, CHECKs de la decisión,
+  trigger que deja inmutable un reporte aprobado o rechazado, sin borrado (`prevent_mutation`) y dos funciones
+  `SECURITY DEFINER` de solo lectura para la bandeja del master (`feedback_bandeja`, `feedback_reporte_tenant`).
+- `POST /api/v1/feedback/reports` (multipart, `Idempotency-Key` obligatoria; 201, o 200 en un replay),
+  `GET /api/v1/feedback/reports`, `GET /api/v1/feedback/reports/{id}` y `GET /api/v1/feedback/catalogo`. Cualquier
+  rol del negocio envía; cada quien ve lo suyo y el owner todo el negocio con `alcance=negocio`.
+- Perfil de almacenamiento `feedback` (imágenes y PDF, 8 MB cada uno; máximo 5 y 25 MB por envío). Cupo de 5 por
+  hora por usuario y 30 por día por negocio (429 con `Retry-After`).
+- Todo detrás de `FEEDBACK_ENABLED` (apagada por defecto). `ApiError` admite cabeceras. Nueva entidad de
+  notificación `feedback_reporte`.
+
+### Tres huecos de costo del LLM, sin tocar el prompt (2026-11-27)
+
+- El historial de respaldo desde Postgres (cuando Redis no tiene memoria) traía los 40 mensajes
+  MÁS ANTIGUOS de la conversación. Ahora trae los más recientes, en orden cronológico, y respeta
+  `shortTermTurns` del spec (con el tope de 40 de siempre, así el prompt no crece).
+- Un modelo OpenAI-compatible que no está en `PRICING` se facturaba a 0 USD en silencio. Ahora usa
+  la tarifa conservadora por defecto (3/15 USD por millón de tokens, la misma de Anthropic) y deja
+  el warning `llm_modelo_sin_tarifa` una vez por modelo y proceso: hay que agregarlo a la tabla.
+- Si el turno reventaba entre llamadas al LLM, el costo ya gastado se perdía. `process_conversation`
+  ahora escribe la fila del `usage_ledger` también en la ruta de excepción (si hubo llamadas al
+  LLM) y `_write_usage_ledger` es idempotente por turno: nunca hay dos filas.
+
+### Créditos de regalo: abono `bonificacion` (2026-11-27)
+
+- HU-FB-02 (SPEC-54, ADR-0213 §1-3 y §10): `credit_grants` admite un tercer tipo de abono,
+  `bonificacion`, para los créditos que SolversHub regala cuando aprueba un reporte de un cliente.
+  No vence (`vence_en` null, como la recarga).
+- Migración `0161`: recrea `ck_credit_grants_tipo` y `ck_credit_grants_vence_en` con `NOT VALID` y
+  `VALIDATE CONSTRAINT`, con `lock_timeout` de 5 s. Aditiva. El downgrade falla con un mensaje claro si ya
+  hay bonificaciones: en ese caso basta con volver el código.
+- Nuevo orden de gasto: mes → acumulado (el que vence antes primero) → bonificaciones → recargas. Lo
+  regalado se gasta antes que lo pagado. El saldo del turno (`_saldo_del_mes`) y `/admin/plan` suman las
+  bonificaciones al total.
+- El cierre del ciclo arrastra lo que queda de cada bonificación con su mismo `origen`, igual que la
+  recarga, también con la suscripción cancelada o vencida.
+- `GET /api/v1/admin/plan`: `CreditBalance` suma `bonuses` y `used_bonuses` («Regalos» en el panel),
+  que entran en `total` y en `balance_percent`. Aditivo: los dos campos traen 0 por defecto.
+- `core/billing/bonificacion.py::acreditar_bonificacion` inserta el abono en el ciclo actual, una sola vez
+  por `origen` (`acreditada`, `ya_acreditada` o `sin_ciclo`). Todavía no la llama nadie: la aprobación de
+  reportes llega en HU-FB-04.
+
+### Clientes: alta manual, importación CSV y filtro de datos del lead (2026-11-27)
+
+- `POST /api/v1/admin/leads` crea un cliente y su lead desde el panel (nombre y teléfono o correo), reutiliza el
+  cliente si el contacto ya existe y responde 409 con su id si ya tiene un lead con datos, en vez de duplicarlo.
+- `POST /api/v1/admin/leads/import` acepta un CSV de hasta 1000 filas y 2 MB con encabezados en español o inglés;
+  cada fila va en su propio savepoint, así una fila mala no tumba las buenas. Devuelve creados, actualizados y los
+  errores con su número de línea.
+- El provider del lead del core suma el filtro `lead_datos` (`con`/`sin`) con contadores, para que Clientes muestre
+  «Con datos» y «Sin datos» en la misma lista que el embudo y no en una pestaña aparte.
+- Pruebas puras del lector CSV e integración de alta/importación (se saltan sin `AGENT_CORE_INTEGRATION=1`).
+
+### Abono único de referidos en cualquier ciclo (2026-11-27)
+
+- HU-REF-02 (SPEC-55, ADR-0214 §6): `core/billing/bonificacion.py::acreditar_bonificacion_unica` busca el
+  `origen` (`referral:<id>:referidor` / `referral:<id>:referido`) en cualquier ciclo antes de llamar a
+  `acreditar_bonificacion`. La unicidad de `credit_grants` incluye `ciclo`: sin esto, un reintento tras
+  `cerrar_ciclo` duplicaría el regalo, y uno ya gastado ni se arrastra ni lo protege.
+- Devuelve `acreditada`, `ya_acreditada` o `sin_ciclo`, con las mismas validaciones y el mismo scope.
+  `acreditar_bonificacion` no cambia. Quien llama sostiene `pg_advisory_xact_lock('billing:creditos:<tenant>')`.
+- Sin migración ni endpoint nuevo; todavía no la llama nadie (el cron de liberación llega en HU-REF-08).
+
+### Voz y estilo: la regla de fallo vive en Calidad (2026-11-26)
+
+- `guardrail_fail_action` pasa del grupo `respuesta` al grupo `calidad` del registro de opciones
+  (HU-CFG-12). Es una regla de validación, no de voz: en el panel aparece junto a los reintentos.
+- Sin cambios de contrato, endpoints ni almacenamiento: sigue en `behavior_config` y se guarda con
+  el mismo `PUT` de identidad.
+
+### Retiro de las rutas `agent-templates` (HU-AOS-94) (2026-11-26)
+
+- Se quitan `GET /api/v1/admin/agent-templates` y `POST /api/v1/admin/agent-templates/{key}/agents`, `deprecated`
+  desde HU-AOS-94. Usa `GET /api/v1/admin/agent-types` y `POST /api/v1/admin/agent-types/{key}/agents`, que traen lo
+  mismo. Una llamada a las rutas viejas responde 404.
+- Salen del contrato los esquemas `AgentTemplate` y `Page_AgentTemplate_`; el panel y la APK regeneran sus tipos.
+
+### Datos de prueba por tester: borradores, cuentas huérfanas y descripción (2026-11-26)
+
+- **Borrador igual a la v1 en los presets v2.** `aplicar_agentes` creaba el agente con el borrador inicial (sin tools ni procedimientos) y publicaba la v1 aparte. El borrador quedaba vacío encima de la versión: Personalizar › Datos del cliente decía «Este agente no pide datos en sus operaciones». Ahora el borrador queda igual a la versión publicada. Un borrador intacto (`lock_version` 0) de un agente del preset que ya existía se repara al volver a aplicar el preset, por ejemplo al pulsar de nuevo «Preparar mis datos». Lo que el dueño guardó no se toca. Afecta a todo preset v2, no solo al negocio de prueba.
+- **`GET /admin/agents/{id}/datos-cliente`** lee la última versión publicada si el borrador está intacto y no declara tools ni procedimientos. Si el dueño guardó el borrador, se lee el borrador aunque esté vacío.
+- **Cuentas de prueba huérfanas.** Si se borra la fila de `qa_tester_datasets` y las cuentas `dueno|gestor|colaborador.<id>@pruebas.solvershub.test` quedan, «Preparar mis datos» ahora las adopta, siempre que sigan siendo solo de prueba. Antes respondía «El correo … ya pertenece a otra cuenta» en cada intento. Las cuentas se revisan antes de crear el negocio: si una no se puede usar, ya no queda un negocio a medias.
+- **Descripción del negocio de prueba.** El negocio `qa-…` nace con una descripción real de la tienda de café, así que «Generar datos de prueba» y el chat simulado ya no la piden. Al volver a preparar los datos, se reemplaza la descripción anterior (la del centro de pruebas, que contaba como vacía) o una vacía.
+
+### El agente de Ventas sabe qué métodos de entrega tiene (2026-11-26, HU-CRM-28, SPEC-49)
+
+- Referencia del turno `metodos_entrega` (solo ids y si/no) cuando el dueño apagó uno de los dos en Personalizar › Datos del cliente: el agente ya no promete «recoger en tienda» apagado antes de que `crear_pedido` lo rechace. Sale en la conversación real y en el sandbox del playground.
+- Con los dos habilitados (el valor por defecto) no hay línea: el prompt queda como antes y las grabaciones de los journeys siguen valiendo. Ningún playbook cambia.
+
+### Identidad: Voz de marca en Voz y estilo (2026-11-26)
+
+- `brand_voice` deja el grupo `identidad` del catálogo (SPEC-37) y pasa al grupo `voz`: se edita en
+  Configuración › Voz y estilo, junto al tono y la personalidad. El panel mantiene el override para
+  funcionar mientras un backend anterior todavía la mande en Identidad.
+- La explicación de `brand_voice` dice para qué se usa: entra en cada turno cuando está escrita; si
+  queda vacía, el asistente solo tiene el tono y la personalidad.
+- `IdentitySettings` devuelve `language` (solo lectura, `es` por defecto) para que el panel pueda
+  mostrar el idioma del negocio como dato, sin un selector deshabilitado que parezca roto.
+
+### Pruebas del agente: informe, arreglo sugerido y volver a probar las fallidas (HU-AOS-104) (2026-11-26)
+
+- **Informe.** `GET /api/v1/admin/agents/{agent_id}/pruebas/corridas/{run_id}`: estado, progreso, créditos (estimados, reales y cuánto cubre la cuota gratis), resumen con el porcentaje y, por escenario, sus intentos con la conversación, el criterio incumplido, la razón del juez y el arreglo con su diff contra el borrador de ahora.
+- **Arreglo sugerido.** Cuando un intento falla, el corredor propone UN arreglo tipado (`regla`, `respuesta` o `dato`) con `generar_estructurado` (`kind='prueba_agente'`, playbook del core `arreglo_de_pruebas`), una llamada por escenario fallido. Se valida contra el contrato del borrador (`AgentSpecV3` y su linter); una salida inválida deja la falla sin arreglo.
+- **Aplicar al borrador.** `POST …/resultados/{id}/aplicar` `{confirmo: true, lock_version}` escribe la regla en el borrador del agente con la confirmación explícita del dueño; nunca publica ni crea versión, es idempotente y queda auditado. Una `respuesta` o un `dato` no se aplican solos (409 `arreglo_no_aplicable` con la sección donde se editan). `GET …/resultados/{id}/arreglo` muestra el diff sin escribir.
+- **«Esto no es una falla».** `POST …/resultados/{id}/juez-equivocado`: el resultado sale del porcentaje y de volver a probar.
+- **Volver a probar las fallidas.** `POST …/corridas/{run_id}/volver-a-probar/estimado` y `…/volver-a-probar`: nueva corrida solo con los escenarios que fallaron, con su propio estimado y aprobación y la misma compuerta del dinero (una corrida activa por negocio).
+- Sin migración. Tras `PRUEBAS_AGENTE_ENABLED` (apagada). `docs/openapi.json` actualizado. El ADR-0212 queda alineado: `evals/simulador.py` no se toca.
+
+### Corredor de las pruebas del agente (HU-AOS-103) (2026-11-26)
+
+- `core/pruebas/corredor.py`: corre una corrida `en_cola` escenario por escenario y intento por intento (`k`) sobre el
+  BORRADOR del agente, en el sandbox del playground, con una conversación de prueba propia por intento
+  (`state.prueba_corrida`, cliente sintético `panel-prueba-<run_id>`). El cliente simulado conversa con el loop real
+  hasta `[OBJETIVO_CUMPLIDO]`, `[ME_RINDO]`, un relevo a una persona o 12 turnos. Al terminar cada intento se suma el
+  gasto de los turnos y del simulador en UNA fila `prueba_agente` sin conversación y se purga, en la misma
+  transacción: no se pierde ni se cobra dos veces. Termina `terminada`, `cancelada`, `cortada_por_tope` (más de 1,5× el
+  estimado, medido tras cada intento), `cortada_por_saldo` o `fallo`; siempre se cobra solo lo gastado.
+- `core/pruebas/juez.py`: primero el chequeo determinista de tools (una prohibida llamada o una esperada ausente falla
+  sin llamar al LLM); después el juez con `generar_estructurado` (`kind='prueba_agente'`), la transcripción en JSON como
+  dato y un modelo fijo de plataforma (`PRUEBAS_MODELO`, vacío = el de plataforma). Una tool con efectos sin simulador
+  deja el escenario en «no se pudo probar», sin juez. Un juez caído o con salida inválida tampoco cuenta como falla.
+- Los prompts son playbooks del core: `cliente_simulado` (el simulador de las pruebas vive en `core/pruebas/simulador.py`;
+  `evals/simulador.py` queda intacto para no invalidar los cassettes; el objetivo y los datos del escenario entran como dato aparte, no en las
+  instrucciones) y `juez_de_pruebas`.
+- Tarea Celery `core.pruebas.correr` (`core/tasks/pruebas_tasks.py`), en el worker y la cola de siempre. El reclamo
+  `en_cola → corriendo` hace de candado por negocio. Cron `core.pruebas_barrido` (cada 30 min): una corrida activa de
+  más de 2 h pasa a `fallo` y sus conversaciones huérfanas se consolidan y purgan.
+- API: `POST /admin/agents/{agent_id}/pruebas/corridas` ahora manda la corrida al worker (si el broker falla queda
+  `fallo` y responde 503 `cola_no_disponible`); nuevo `POST …/corridas/{run_id}/cancelar`. Siguen detrás de
+  `PRUEBAS_AGENTE_ENABLED` (apagada por defecto).
+- Nota: la corrida usa el borrador del agente (todo especialista lo tiene) y la cola por defecto: no hay `-Q` ni
+  `task_routes` en el repo y una cola con nombre sin worker dejaría las corridas en espera.
+
+### Estimado de créditos y aprobación de las corridas de pruebas del agente (HU-AOS-102) (2026-11-26)
+
+- `core/billing/pruebas.py::estimar_corrida`: por cada `k` de 1 al tope del negocio, `estimado`, `de_la_cuota`,
+  `del_saldo` y `saldo_despues` (k = 2 es el doble de k = 1). La cuota gratis es la misma del playground
+  (`max(0, 300 − usado)` sobre `medir_creditos`). Turnos del agente por nivel de IA, cliente simulado y juez; con llave
+  propia el agente solo paga el fee. Cifras iniciales de HU-BILL-29, a recalibrar con HU-AOS-105.
+- `POST /admin/agents/{agent_id}/pruebas/estimado` y `POST …/pruebas/corridas` (`core/api/routers/pruebas_corridas.py`,
+  `core/pruebas/corridas.py`): la corrida exige `confirmo_creditos` igual al estimado de su `k` (409 `estimado_cambio`),
+  `alcanza()` sobre lo que sale del saldo (409 `plan_limit_creditos`), una activa por negocio (409 `corrida_en_curso`),
+  5 por día (429 `corridas_por_dia`) y máx. 20 escenarios aprobados. Crea la corrida `en_cola` con `tope_creditos` =
+  estimado × 1,5; no ejecuta nada (el corredor es HU-AOS-103). El `costo_usd` por `k` solo lo ve el master.
+- Tope de `k`: `PRUEBAS_K_MAXIMO` (4) y, por negocio, `tenants.settings.pruebas.k_maximo` que fija el master con
+  `GET|PUT /admin/platform/tenants/{id}/pruebas` (1 a 10, auditado). `k` fuera del tope: 422 `k_fuera_de_rango`.
+- Variables nuevas: `PRUEBAS_AGENTE_ENABLED` (apagada: las rutas del agente responden 404), `PRUEBAS_K_POR_DEFECTO`,
+  `PRUEBAS_K_MAXIMO`.
+
+### Escenarios de prueba del agente (2026-11-26)
+
+- HU-AOS-101 (SPEC-53, ADR-0212). `/api/v1/admin/agents/{id}/pruebas`: `GET` lista los escenarios y la última corrida; `POST` escribe uno (`origen='manual'`); `PATCH` edita o aprueba; `DELETE` es lógico; `POST /proponer` pide a la IA hasta 10 en `borrador`, solo con tools del agente, y cobra una fila `generacion` (créditos de plataforma, `alcanza` antes, un pedido a la vez por agente). Máx. 50 por agente, título único sin distinguir mayúsculas, escribir exige `agents` en escritura. El prompt es el playbook del core `escenarios_de_prueba` y solo recibe la configuración del agente. Sin migración.
+
+### Modelo de datos de las pruebas del agente (HU-AOS-100) (2026-11-26)
+
+- Migración `0160_pruebas_del_agente`: tablas `agent_test_cases`, `agent_test_runs` y `agent_test_results` con RLS
+  forzada y borrado lógico (ADR-0212 §1). Un índice parcial deja una sola corrida activa por negocio y otro hace
+  único el título de un escenario por agente. `usage_ledger.kind` admite `prueba_agente`.
+- `core/billing/tipos_de_uso.py`: `prueba_agente` no es turno ni actividad del agente.
+- `core/billing/creditos.py::medir_creditos`: las filas `prueba_agente` suman al cubo del playground con una sola
+  fórmula, `max(0, playground vivo + pruebas − 300)`; la conversación de una corrida en curso
+  (`state.prueba_corrida`) no suma hasta que se consolida, y `_sin_playground` también la excluye. Sin rutas
+  nuevas: las de escenarios y corridas llegan con HU-AOS-101 y HU-AOS-102.
+
+### ADR-0212: pruebas del agente por el dueño (aceptado) (2026-11-26)
+
+- Documento de diseño para SPEC-53 / D-81 (HU-AOS-99). Escenarios por agente, corridas en el sandbox del playground con
+  cliente simulado y juez, cobro en créditos con cuota gratis compartida con el playground y arreglo sugerido sobre el
+  borrador. Sin cambios de código ni de contrato; el gate de release no cambia.
+
+### El script de migración de datos del cliente carga también Cobranza (2026-11-25)
+
+- `scripts/migrar_datos_cliente_agentes.py` no importaba `pack_cobranza.datos`: en un ambiente con política global, un agente de Cobranza habría quedado sin sus operaciones de datos del cliente (`cobranza.promesa_de_pago`, HU-AOS-93). Producción no se ve afectada: su dry-run no encontró ningún negocio con política global.
+
+### El flujo del Coordinador sin borrador ya no da 500 (2026-11-25)
+
+- `GET /api/v1/admin/agents/{id}/flow` y `GET .../flow/options` daban 500 para un Coordinador sin borrador (el sembrado por
+  el alta no lo tiene). Ahora responden 200 con un flujo vacío de semilla (`lock_version: 0`), sin escribir nada; guardarlo
+  (`PUT`) sigue dando 409 `coordinador_inmutable`. Un especialista sin borrador da 404 en lugar de 500. El contrato no cambia.
+
+### La ficha del Coordinador abre aunque no tenga borrador (HU-AOS-98) (2026-11-25)
+
+- `GET /api/v1/admin/agents/{id}` respondía 404 para un Coordinador sin borrador (8 de 11 en test), y el panel lo mostraba
+  como página inexistente: no se podía entrar a Personalizar. Para un agente `core` sin borrador devuelve ahora un borrador
+  vacío (`content: {}`, `lock_version: 0`), sin escribir nada. Un especialista sin borrador sigue dando 404. El contrato
+  no cambia.
+
+### Cobranza declara sus datos del cliente (HU-AOS-93, ADR-0198) (2026-11-25)
+
+- El agente de Cobranza declara la operación `cobranza.promesa_de_pago` (documento recomendado; teléfono, correo y
+  dirección sin pedir) y la ejecutan `cob_registrar_promesa_pago` y `cob_registrar_promesa_saldo`. Con eso los cuatro
+  especialistas (Ventas, Agenda, Cobranza y Suscripciones) tienen sus operaciones en `GET/PUT
+  /admin/agents/{id}/datos-cliente` y en `consultar_datos_cliente`. Los defaults no bloquean la promesa: el cliente de
+  cartera ya existe. Sin migraciones ni cambios de contrato.
+
+### API del catálogo de tipos y habilidades (HU-AOS-94) (2026-11-25)
+
+- Rutas nuevas: `GET /api/v1/admin/agent-types`, `GET /api/v1/admin/skill-catalog`, `GET /api/v1/admin/agents/{id}/posibles`
+  y `POST /api/v1/admin/agent-types/{key}/agents`. Las lecturas piden la sección `agents`. `agent-templates` queda
+  `deprecated` con la misma salida.
+- `PUT /api/v1/admin/agents/{id}/skills/{pack}` responde 409 `habilidad_incompatible` si el tipo del agente no admite
+  la transversal o el pack es de otra especialidad; no escribe nada.
+- El manifiesto del tipo de agente suma `habilidades_transversales`; los cuatro packs suben de versión.
+
+### Tests de integración al día con «todo Free» (2026-11-24)
+
+- Cuatro tests de integración (`test_provisioning`, `test_cobro_plataforma`, `test_primeros_pasos`, `test_presets_apply`) dejan de esperar el candado de plan sobre habilidades y presets; los que prueban el candado simulan un pack de pago con `pack_de_pago`. Solo tests.
+
+### Tests que faltaban para cerrar HU-CRM-28 (2026-11-24)
+
+- Dos agentes de Ventas del mismo negocio con políticas de datos distintas: cada uno exige lo suyo en la API y en la
+  evaluación del turno.
+- `crear_pedido` y el resolver `pack_commerce.metodo_de_entrega` rechazan un método de entrega apagado para el agente.
+- 404 al leer o guardar la política de un agente de otro negocio.
+- Script `scripts/migrar_datos_cliente_agentes.py`: el dry-run no escribe nada; `--apply` copia a cada especialista
+  solo sus operaciones, conserva el aviso del negocio, deja auditoría y es idempotente.
+- HU-AOS-63, «Precedencia»: la regla conexión › agente › negocio pasa a `packs_del_turno()` (misma conducta) y queda
+  probada en `tests/test_precedencia_de_habilidades.py`.
+
+### Retiro de la política global de datos del cliente (HU-CRM-28, ADR-0198 §5) (2026-11-24)
+
+- `GET` y `PUT /api/v1/admin/datos-cliente/politica` responden **410** `politica_por_agente`: la política de datos del
+  cliente es de cada agente (`/admin/agents/{id}/datos-cliente`). Ni el panel ni la APK las llamaban, y en test no
+  hubo llamadas. El aviso de tratamiento de datos (`/admin/datos-cliente/aviso`) sigue igual.
+- `docs/openapi.json`: las dos rutas pasan a 410 y se quitan los esquemas `PoliticaDatosOut` y `PoliticaDatosUpdate`. Los tipos del panel y de la APK se regeneran aparte.
+
+### Todas las habilidades y tipos de agente son Free (2026-11-24)
+
+- `min_plan = "free"` en `pack_commerce`, `pack_subscriptions`, `pack_cobranza` y `pack_payments`, y `plan_minimo = "free"` en los presets: Ventas, Agenda, Suscripciones y Cobranza se crean en cualquier plan, y los superpoderes (Pagos en línea, Voz, Conocimiento) también.
+- Quedan igual los topes por plan (agentes 1/2/5/sin tope, conexiones, clientes, créditos, canales, nivel de IA…). El candado por habilidad (409 `plan_plugin_not_included`) sigue vivo para limitar superpoderes más adelante; solo cambia el `min_plan` de cada pack.
+
+### Chat web con Turnstile por negocio (2026-11-23)
+
+- `PUT /api/v1/admin/settings/web-chat` acepta `turnstile_site_key` además de `turnstile_secret`:
+  o llegan las dos o ninguna. Media configuración responde `422 turnstile_incompleta` porque el
+  widget no podría pedir el token y todos los mensajes terminarían en `403`.
+- `GET /api/v1/admin/settings/web-chat` devuelve la site key pública (`turnstile_site_key`); la
+  secret key sigue sin salir nunca de la API.
+- `GET /api/v1/public/web-chat/{key}/config` devuelve `turnstile_site_key` para que el widget pueda
+  renderizar el desafío de Cloudflare. `webchat_resolve` (migración 0159) la lee de
+  `channel_connections.settings`; el secreto sigue cifrado en `credentials_encrypted`.
+- La conexión `webchat` guarda la site key en `settings` y el secreto cifrado como antes, así que
+  el backfill y la doble escritura con `app_settings` siguen funcionando.
+
+### `sentry-sdk` fijado por debajo de 3 (2026-11-23)
+
+- `sentry-sdk` 3.0.0 (publicado el 2026-11-23) quitó `sentry_sdk.scrubber`, que usa `core/observability/sentry_setup.py`. Como la imagen instala con `pip` sin el lock, la 3.0 entraba en el CI y en los despliegues. Queda `sentry-sdk>=2.69.2,<3` hasta migrar a la API nueva.
+
+### Opciones propias del Coordinador: voz, horario, nivel de IA y reglas de la recepción (2026-11-23, HU-AOS-98)
+
+- Nuevas `GET` y `PUT /api/v1/admin/coordinator` (escritura parcial, `settings`): voz e identidad, horario del negocio, nivel de IA y reglas de la recepción. 422 por campo; 409 `plan_nivel_ia_not_included`.
+- La release congela las reglas y el nivel en la clave `recepcion` del manifiesto (se omite si está vacía: el hash de las releases existentes no cambia); la vista de recepción las aplica. Una regla guardada inválida hace fallar el build (`reglas_recepcion_invalidas`), no el turno.
+- Las rutas del agente Coordinador (reglas, tools declarativas, habilidades, packs) siguen en 409 `coordinador_inmutable`. ADR-0211 aceptado.
+
+### El pack declara su tipo de agente y cada tool su efecto (HU-AOS-92, ADR-0207) (2026-11-23)
+
+- **Tipo de agente en el pack.** Ventas, Agenda, Cobranza y Suscripciones se declaran en
+  `packages/pack-<x>/pack_<x>/tipo_de_agente.json` (`AgentTypeManifest`, `BaseModule.tipo_de_agente`). Se retiran
+  `core/presets/plantillas/*.json`; `load_plantilla` lee del pack con la misma forma de antes (`PlantillaAgente`),
+  así que el editor, el alta, los presets y QA no cambian. El tipo entra al manifiesto `pack/2`
+  (`provides.agent_templates`).
+- **Efecto de cada acción.** `MCPTool.side_effect` (`read` / `write` / `irreversible`) declarado a mano en las 62 tools
+  de la plataforma: 12 irreversibles (mueven dinero, envían algo fuera o cancelan), 24 de escritura y 26 de lectura.
+  Va al manifiesto `pack/2` de cada tool.
+- **Cambio de conducta:** al cambiar la release, una tarea que solo leyó o escribió algo reversible se **cancela** en
+  vez de escalarse (`tuvo_efecto_irreversible`); con una acción irreversible o desconocida se sigue escalando.
+  `sub_link_pago`, `confirmar_pago_pedido` y `sub_inscribir` quedan como `write`, para que los 7 procedimientos
+  publicados sigan pasando el linter sin subir su versión (las releases ya publicadas se vuelven a lintear).
+- **Catálogo Habilidad → Tools.** `catalogo_de_habilidades()` arma `SkillCatalogItem` con sus `ToolCatalogItem`
+  (`ActionInfo` pasa a ser el mismo tipo, con `group`, `description` y `requires_confirmation_default`): las del
+  core (`core:datos_cliente`, `core:operacion`, `core:leads`, `core:recepcion`, textos en
+  `core/agents/habilidades_del_core.json`) y las de cada pack. Las `sub_*` cuentan como de `pack_subscriptions`.
+- **Validación al arrancar.** `validar_catalogo()` frena el arranque de la API si una tool de la plataforma no declara
+  efecto o grupo, si dos habilidades declaran la misma tool, si un tipo nombra una habilidad inexistente o si un
+  procedimiento por defecto usa acciones fuera de las habilidades del tipo. Los plugins de un negocio no cuentan.
+  Contrato en `tests/test_manifiesto_agentes_y_habilidades.py`.
+- Grupo nuevo: `comprobar_comprobante` → `pagos`, `buscar_conocimiento` → `conocimiento`.
+- Suben: pack_calendar 2.7.0, pack_cobranza 0.9.0, pack_commerce 4.6.0, pack_knowledge 0.4.0 y
+  pack_subscriptions 0.9.0 (lock regenerado).
+
+### Webhook de Wompi: transacción firmada y de un solo uso (2026-11-22, revisión de seguridad de SPEC-51)
+
+- El webhook de la plataforma (`/webhooks/billing/wompi`) y el pack de pagos rechazan un evento cuya firma no cubre `transaction.id`, `transaction.status` y `transaction.amount_in_cents` (`core/shared/wompi_firma.py`). Wompi elige las propiedades firmadas y no firma `payment_link_id`. Si llega un evento con la firma incompleta, sale una alerta crítica (una vez al día).
+- `subscription_payments.provider_transaction_id` (migración 0158) guarda el `transaction.id` que aprobó cada pago. Un índice único global impide que la misma transacción apruebe otro pago, del mismo negocio o de otro. El reenvío de un evento aprobado con el link de otro negocio responde 200 `ignored`, no aplica nada y alerta.
+- `apply_payment` recibe `transaction_id`. Un evento aprobado sin id firmado no se aplica.
+- El pack de pagos compara el checksum en tiempo constante (`hmac.compare_digest`).
+
+### El turno corre sobre AgentSpecV3 y KernelSpec (2026-11-22, HU-AOS-90)
+
+- El agente del turno (`core/agents/turno.py`, `AgenteDelTurno`) guarda el `AgentSpecV3` del foco y el `KernelSpec` de la release tal cual y expone lo que lee el loop. Se borra `core/agents/spec_de_release.py`, la vista v2: el turno ya no convierte al contrato `AgentSpec` v2 (ADR-0206 §1).
+- Guardrails y tools declarativas salen de `AgentSpecV3.guardrails` y `declarativeTools`, no de `extensions`. Las declarativas con secretos en URL o body se siguen omitiendo (ADR-0206 §2).
+- El loop y el toque de opciones dejan de llamar a `load_active_spec()` en cada turno (ya no siembran ni escriben `agent_specs`). Sin agente en foco el turno falla cerrado.
+- El texto de escalamiento del ingreso sale del playbook `respuestas` (con el override del negocio) y `load_playbook`/`get_conversation_usage` usan la allowlist y el presupuesto del agente del turno, no los de `agent_specs` (ADR-0206 §4).
+- El `usage_ledger.agent_spec_version` conserva `{key}@v3:{versión}` y `coordinador@recepcion:{versión}`.
+
+### Test del avatar estable (2026-11-22)
+
+- `test_avatar_subida_y_borrado` compara la key del objeto (vía `firmas.verificar`) en vez de la URL firmada, que cambia de un segundo a otro.
+
+### Paquetes stub borrados (2026-11-22, HU-AOS-91, parte A)
+
+- Se borran los stubs sin código `apps/{agentos,gateway,worker}` y `packages/{core-crm,core-runtime,channel-whatsapp}` (ADR-0206 §10). Nada los importaba. El glob `packages/channel-*/` del `Dockerfile` y de `install_plugins.sh` se queda: sigue instalando telegram, twilio, web y waweb.
+
+### El core ya no usa el AgentSpec v2 (2026-11-22, HU-AOS-91, parte D3)
+
+- **Módulos borrados:** `core/agents/spec.py`, `core/agents/declarativas.py` y el modelo `AgentSpecRecord`. La tabla `agent_specs` queda en la base hasta la parte E, pero nada la escribe. Solo la lee por SQL el precheck `agent-core db packs-sin-instalacion`, que hay que correr antes de desplegar C2.
+- **Alta:** `onboard_tenant` ya no crea la fila del spec. Los valores por defecto salen de `defaults_negocio.POR_DEFECTO`.
+- **Lugar nuevo:** `enabled_packs`, `CORE_PACK_ID` y `agente_desde_defaults` (el agente del turno de evals y tests) pasan a `core/agents/turno.py`.
+- **Runtime:**
+  - La allowlist de playbooks de la release sale de `agent_defaults` y de los agentes.
+  - `load_playbook` solo acepta la allowlist de un agente.
+  - Las declarativas ya no leen `extensions` del v2.
+  - El preset v2 ya no exige spec.
+- **Plantillas de opciones:** el catálogo de acciones sin `agent_id` usa la unión de los bindings de la última versión publicada de los especialistas activos (decisión del dueño). Las declarativas no entran.
+- **SSR:** la pantalla de Configuración ya no muestra tools, declarativas, guardrails, editor ni versiones.
+- **CLI:** `agent-core agent` queda solo con `lint`, y `flow` no usa el spec.
+- **`seed_demo_login`:** crea el agente de Cobranza desde su plantilla.
+- **Contratos:** el `AgentSpec` v2 sigue en `agentcore_contracts` solo para tests. Sale en la parte D4, con los contratos 4.0.0.
+
+### Retiro de las pantallas del AgentSpec v2 (2026-11-22, HU-AOS-91, parte D1)
+
+El turno no lee el AgentSpec v2 desde HU-AOS-90. Por decisión del dueño, lo que se editaba en él se retira ya.
+
+- **Rutas de la API que responden 410 `v2_retirado`:**
+  - `GET|PUT /admin/settings/advanced/spec` (el editor crudo).
+  - `POST /admin/settings/advanced/versions/{id}/activate`.
+  - `PUT /admin/settings/advanced/guardrails`.
+  - `PUT /admin/settings/skills` (las tools del negocio).
+  - `GET|PUT /admin/settings/declarative-tools`.
+- **`GET /admin/settings/advanced`** sigue devolviendo el LLM propio, el flujo (armado con las habilidades del negocio) y las corridas de evals. `versions`, `guardrails_text` y `spec` vienen vacíos, y `GET /admin/settings` trae `skills: []`, para no romper la APK instalada.
+- **Panel SSR:** `POST /admin/spec`, `POST /admin/configuracion/habilidades` y `POST /admin/configuracion/spec/activar` responden 410.
+- **CLI:** `agent-core agent activate|rollback` queda retirado. Las versiones ahora son de cada agente y las releases se revierten desde Conexiones.
+- **Pendiente:** los guardrails y las declarativas por agente (`AgentSpecV3`) van en una HU nueva. El catálogo de acciones de Plantillas de opciones sin `agent_id` sigue leyendo los bindings del spec, que ahora no tienen dónde editarse. Pasa al agente en la parte D3.
+
+### Reglas y tools HTTP por agente en el editor (2026-11-22, HU-AOS-97)
+
+- `GET/PUT /api/v1/admin/agents/{id}/guardrails` edita `AgentSpecV3.guardrails` del borrador y `GET/PUT /api/v1/admin/agents/{id}/declarative-tools` edita `declarativeTools`. Reemplazan las pantallas de Configuración que retiró HU-AOS-91 (D-78, decisión 4).
+- El `PUT` de tools valida todo antes de escribir: literales en headers sensibles, dominios internos, secretos sin valor o valores que ninguna tool usa dan 422 por campo y no se guarda nada. Después cifra los secretos nuevos en la instalación `core` del negocio, atados a los dominios de sus tools (sumados a los que ya tenían, para no romper a otros agentes), y guarda el borrador.
+- Las tools con secretos en la URL o el body se guardan con el aviso `omitted`: el turno no las ofrece (ADR-0206 §2). El Coordinador responde 409 `coordinador_inmutable`.
+- Una regla con `action: escalate` ya no gasta reintentos correctivos: va directo a la acción de falla del negocio (ADR-0051 §3). Antes solo cambiaba el texto del reintento.
+
+### Las habilidades del negocio se leen en un solo punto (2026-11-22, HU-AOS-91, parte B)
+
+- `packs_del_negocio()` (`core/agents/instalaciones_agente.py`) es la única lectura de las habilidades del negocio fuera del turno: crons de los packs, pagos, cuota `plugins` del plan, dashboard, Clientes, datos del cliente, procedimientos, admin, editor, presets, releases y CLI (ADR-0206 §5).
+- **Sin cambio de conducta:** por ahora sigue leyendo `agent_specs.packs`. La parte C mueve los escritores (alta, presets y «activar») y cambia la fuente a las instalaciones de los agentes activos (`packs_instalados`), según la decisión del dueño del 2026-11-22.
+- Nuevo `agent-core db packs-sin-instalacion [--tenant|--todos] [--aplicar] [--quitar-sobrantes]`: el precheck del cambio de fuente. Reporta lo que falta y lo que sobra por negocio; con `--aplicar` instala en los especialistas activos las habilidades transversales que faltan; con `--quitar-sobrantes` desinstala lo que sobra.
+
+### El negocio ya no ve el modelo de sus agentes (2026-11-22, HU-BILL-24)
+
+- `GET /admin/agents/{id}`, `GET/PUT /admin/agents/{id}/draft` y `GET /admin/agents/{id}/versions/{vid}` le devuelven el contenido sin `model` (AgentSpec v3), ni `modelPolicy` ni `routing.coprocessor.model` (KernelSpec) a quien no actúa como master (ADR-0210 §1). El esquema de la respuesta no cambia.
+- Al guardar su borrador, el servidor conserva el modelo guardado e ignora el que mande quien no es master. El master lo sigue viendo y editando.
+
+### El negocio tampoco ve el modelo en Costos ni en el detalle del turno (2026-11-22, HU-BILL-24)
+
+- `GET /admin/costs` devuelve `by_model` vacío a quien no actúa como master, y `GET /admin/turns/{id}` devuelve `costs[].model` en `null` (ADR-0210 §1). Lo encontró la revisión de seguridad de SPEC-51. El esquema no cambia.
+
+### Export versionado del catálogo de planes (2026-11-22, HU-BILL-28)
+
+- `scripts/export_planes.py` escribe `docs/planes.json` desde `core/billing/plans.py` (solo importa ese módulo: sin BD ni packs). Por plan: `id`, `name`, `price_cop` (mensual: no hay cobro anual por ahora, decisión del dueño del 2026-11-22), `monthly_credits`, `trial_days`, `currency`, `limits` y `features` (`null` = ilimitado). Salida determinista (`sort_keys`, `\n` final).
+- No publica «≈ conversaciones»: la landing la deriva de `monthly_credits` como estimación hasta HU-BILL-29.
+- CI: el job `rapido` regenera el JSON y falla si difiere del commiteado (en todo nivel, porque la landing lo lee de `develop`). `tests/test_export_planes.py` hace el mismo chequeo en `pytest`.
+
+### Campañas, recordatorios y seguimiento de leads por plan (2026-11-22)
+
+- HU-BILL-26 (SPEC-51, D-79, REQ-BILL-17). `features.campanas` del catálogo pasa a decidir: `ninguna` (Free) < `recordatorios` (Basic) < `completas` (Premium y Empresarial).
+- **Función central** `core/billing/campanas_del_plan.py`: `plan_incluye_campanas` (pura), `campana_permitida`, `plan_que_frena` (para los crons) y `exigir_campana`, que levanta `CampanaNoIncluida` (409 `plan_feature_not_included`, `details = {feature: "campanas", plan}`). Sin suscripción o con un plan que el catálogo no conoce no se bloquea, como el resto del enforcement.
+- **Envío a segmento** (HU-CRM-06), solo con `completas`:
+  - `POST /api/v1/admin/leads/acciones/plantilla/vista-previa` responde 409 antes de leer la conexión: no se guarda el borrador que no se podría confirmar.
+  - `POST …/acciones/plantilla/{envio_id}/confirmar` responde 409 sin tocar el envío: queda en `borrador`, vence solo y no se emite ningún lote. La repetición idempotente de un envío ya confirmado se devuelve igual.
+  - Los lotes de un envío confirmado con derecho no se cortan si después baja el plan.
+- **Recordatorios de citas** (`pack_calendar.recordatorios_de_citas`), desde `recordatorios`. En Free el evento se emite igual, marcado `frenado: plan_feature_not_included`. El core (`send_event_notice(frenado=…)`) deja un solo mensaje `failed` con ese motivo bajo el id estable del aviso, sin tocar el proveedor. La tarjeta del cron queda `skipped` con «N recordatorios no enviados». Como la `dedupe_key` y el id del aviso quedan consumidos, al subir de plan no se reenvía: el mismo criterio que la pausa (D-76).
+- **Seguimiento automático de leads** (`core.leads_follow_up`), solo con `completas`. En Free y Basic no se escribe a ningún lead, no cambia su etapa y la tarjeta del cron queda `skipped` con el motivo. No hay marca por lead: uno que sigue dentro de su ventana (≤ 24 h) cuando el negocio sube de plan recibe su primer seguimiento. No es un reenvío, porque nunca salió.
+- **Sin condicionar** (no son campañas): los avisos de cobro, mora y prueba de pack-subscriptions y pack-cobranza; la confirmación y el no-show de citas; los recordatorios de seguimiento al equipo (`core.leads_recordar_seguimientos`); y `core.cliente_esperando`.
+- **API:** el 409 `plan_feature_not_included` queda documentado en las dos rutas (`plan_limit_responses_de(funcion=True)`, `docs/openapi.json`).
+- **Seguimiento de cotizaciones** (`pack_commerce.follow_up_quotes`, decisión del dueño del 2026-11-22): solo con campañas completas, como el de leads. En Free y Basic no se envía, la cotización no se marca y la tarjeta del cron queda `skipped` con el motivo.
+
+### Marca propia, historial por plan y exportación de conversaciones (2026-11-22)
+
+- HU-BILL-25 (SPEC-51, D-79). Tres features del catálogo v3 que no gastan créditos, en `core/billing/features_del_plan.py`. Un negocio sin suscripción o con un plan desconocido no se limita, igual que en `canales_del_plan`. La excepción es la marca, que se sigue mostrando.
+- **Catálogo:** feature nueva `exportar` en los cuatro planes. Free y Basic `false`; Premium y Empresarial `true`.
+- **Marca propia:** `GET /api/v1/public/web-chat/{key}/config` trae `marca_propia`, calculada del plan: `true` en Premium y Empresarial.
+  - Si falla el billing, sale `false` y el widget no se cae.
+  - El texto «SolversHub» vive en la landing (`app/w/[key]/page.tsx`, `assistantName="SolversHub"`). Allí falta leer el campo nuevo.
+- **Historial: solo se oculta en el panel** (decisión del dueño 2026-11-22, reemplaza el «cron de retención que archiva» de la HU). No se borra, no se archiva y no hay cron.
+  - Una conversación se ve si empezó o tuvo un mensaje en los últimos `historial_dias` del plan vigente. De ella solo salen los mensajes de esa ventana. El corte se calcula en cada request: al subir de plan se ve todo al instante.
+  - Filtran el historial: `GET /admin/conversations`, `GET /admin/conversations/{id}`, `GET /admin/conversations/{id}/messages`, el buscador (`GET /search`, sección conversaciones), las recientes de `GET /admin/dashboard` y `GET /admin/agents/{ref}/conversations` (el período no empieza antes del corte).
+  - **Conversación fuera de la ventana pedida por id:** 409 `plan_feature_not_included` con `details = {feature: "historial", plan, historial_dias}`, y un mensaje que dice que no se borró nada. Se elige el aviso sobre el 404 porque la ficha del cliente, las escalaciones y las notificaciones enlazan ids de conversación.
+  - No cambian: el turno y su memoria (`_load_history`, Redis, recall), los crons, las rutas master de plataforma, las escalaciones, el tablero de fiabilidad y las acciones sobre una conversación (responder, tomar, devolver, resolver, notas).
+- **Exportar:** `GET /api/v1/admin/conversations/export.csv` (sección `conversations`).
+  - CSV UTF-8 con BOM, una fila por mensaje. Columnas: Conversación, Cliente, Identificador, Canal, Conexión, Estado de la conversación, Inicio, Cierre, Mensaje, Fecha del mensaje, Dirección, Remitente, Estado del mensaje, Contenido, Tipo de archivo, Transcripción.
+  - Respeta el historial, excluye el Centro de pruebas, no trae URLs de archivos y neutraliza fórmulas.
+  - Se transmite por lotes de 500 con un cursor del servidor, dentro de su propio `tenant_scope`, y filtra por `tenant_id`. Tope de 100 000 mensajes; si se recorta, `X-Export-Truncated: true`.
+  - En Free y Basic responde 409 `plan_feature_not_included` con `details = {feature: "exportar", plan}`.
+- **API (`docs/openapi.json`):** ruta nueva de exportación y 409 documentado en el detalle y los mensajes de una conversación. La config pública del widget no tiene `response_model`, así que `marca_propia` no aparece en el OpenAPI.
+- `celda` (neutraliza fórmulas en CSV) pasa de `leads.py` a `core/shared/csv_seguro.py`. La usan clientes y conversaciones.
+
+### Nivel de IA por agente: Estándar y Avanzado (2026-11-22, HU-BILL-24, ADR-0210)
+
+- **Migración `0154`** (aditiva, sobre `0153_usage_kind_tts`): `agents.nivel_ia text not null default 'estandar'` con CHECK `in ('estandar','avanzado')`. `agents` ya tenía RLS forzada; no hay tabla nueva.
+- **Mapa en el core** (`core/llm/niveles.py`, versionado en código): `estandar` → `deepseek-flash` / `deepseek-flash` y `avanzado` → `deepseek-v4-pro` / `deepseek-v4-pro` (`primary` / `router`). Funciones puras del nivel del plan (`features.nivel_ia`: Premium y Empresarial incluyen Avanzado) y del recorte por techo.
+- **Al publicar** (`versiones.publicar`, cubre a sus siete llamadores): con la llave de la plataforma el nivel del agente fija `model.primary` y `model.router` de la versión **antes del hash** y manda sobre el `modelo` de reemplazo del editor y sobre un modelo fijado a mano. Con llave propia (proveedor y llave en `app_settings`) no aplica y se conserva el modelo del negocio. Cambiar de nivel da una versión nueva y volver al anterior reusa la que ya existía.
+- **Techo del plan en el turno** (`loop.py`, solo la resolución del modelo, y `kernel/politica_modelo.decidir`): si el plan no incluye Avanzado, el turno usa los modelos de Estándar aunque la versión diga otra cosa. Recorta `primary`, `router`, `fallback` y `highRiskStage.model`. Con llave propia no hay techo. Sin suscripción o con un plan desconocido tampoco (grandfathered, como `quota_decision`). Si la lectura del plan falla, se cierra en Estándar. No toca el spec compilado ni el hash.
+- **API:**
+  - `PATCH /api/v1/admin/agents/{id}` acepta `nivel_ia`. Pedir `avanzado` en un plan que no lo incluye da 409 `plan_nivel_ia_not_included` con `error.details = {nivel_ia, plan}` y no escribe nada (tampoco el resto del PATCH). Elegir nivel en el Coordinador da 409 `nivel_ia_not_applicable`.
+  - `AgentSummary` y `AgentDetail` traen `nivel_ia` (por defecto `estandar`).
+- **El gestor no ve el modelo** (§5). Para quien no es master:
+  - `GET /admin/agent-models` devuelve `items` vacío, `provider` y `business_model` en `""` y `byok_model`, `effective_model` y `effective_source` en `null`. `min_phrases` y el consumo no cambian.
+  - `GET /admin/settings` devuelve `brain.model_primary` vacío (`""`) y `model_fallback` y `model_router` en `null`. `model_primary` sigue siendo texto obligatorio, así que el contrato no se rompe para la APK instalada.
+  - `PUT /admin/settings/brain` ignora los modelos que mande el gestor y guarda el resto.
+  - El catálogo de opciones marca `model_primary`, `model_router` y `model_fallback` como del master.
+  - La nota y el aviso de publicar ya no nombran el modelo.
+- **Fuera:** «≈ créditos por conversación» por nivel. El core no tiene supuestos por conversación y el número sale de la calibración de HU-BILL-29.
+
+### Recargas de créditos por Wompi (2026-11-22, HU-BILL-23)
+
+- ADR-0209 §4 y §5. Migración `0156` (aditiva): `subscription_payments.concepto` (`plan` | `recarga`, por defecto `plan`) y `creditos` (`numeric(12,1)`, `> 0` en una recarga y null en un pago del plan). Va después de `0155_credit_grants` (HU-BILL-22).
+- Catálogo de paquetes en `core/billing/plans.py` (D-79): 5.000 créditos por 55.000 COP y 20.000 por 199.000 COP. El precio es el de lista menos `features.descuento_recarga` del plan (Basic 0 %, Premium 15 %, Empresarial 25 %), en pesos enteros con mitades hacia arriba. Free no compra.
+- `POST /api/v1/admin/plan/recargas` (mismo permiso que `POST /subscribe`): crea el pago de la recarga (sin período, con el plan vigente y el monto con descuento) y devuelve el link de Wompi, que dice «Recarga de N créditos — SolversHub». Un pedido repetido del mismo paquete en menos de 20 h devuelve el mismo link. Sin suscripción `active` o en Free responde 409 `recarga_no_disponible`, y bajo el mínimo de Wompi del ambiente, 409 `recarga_bajo_minimo` sin crear el link: en el sandbox (150.000 COP) solo se pueden pagar el paquete de 20.000 en Basic (199.000) y en Premium (169.150). Los negocios que pagan el plan por el asistente también recargan por el panel.
+- `apply_payment` acredita la recarga aprobada como `credit_grant` del ciclo actual (`tipo = 'recarga'`, `origen` = id del pago), una sola vez, sin tocar el período, el plan ni el estado de la suscripción. El webhook la resuelve como pago de la plataforma y no la reenvía al negocio que vende los planes.
+- Las anulaciones de pendientes al pagar un período o cambiar de plan solo tocan pagos del plan: un link de recarga pendiente sigue valiendo después de cambiar de plan. La conciliación, la renovación y `billing_lifecycle` ya ignoraban las recargas (filtran por período).
+- `GET /api/v1/admin/plan` suma `recargas` (los paquetes con el precio del plan vigente, vacío si no puede comprar) y `concepto` y `creditos` en el historial de pagos. Contrato aditivo.
+
+### Saldo con crédito del mes, acumulado y recargas (2026-11-22, HU-BILL-22)
+
+- **Tabla nueva `credit_grants`** (migración 0155, después de la 0153 y la 0154; ADR-0209 §1 y §6). Guarda los abonos de cada ciclo: `ciclo` es el inicio exacto de la ventana de `ventana_mensual`, `tipo` es `acumulado` (con `vence_en`) o `recarga` (sin vencimiento) y `origen` es el pago de la recarga o el ciclo donde nació lo acumulado. Es única por `(tenant_id, ciclo, tipo, origen)`. Tiene RLS habilitada y forzada con la policy de aislamiento. Es solo de inserción: `prevent_mutation()` rechaza UPDATE, DELETE y TRUNCATE, y `app_runtime` solo tiene SELECT e INSERT. No lleva `deleted_at`, y `purge_tenant` la borra como al resto de las tablas con `tenant_id`.
+- **Saldo del ciclo (§2):** el límite de `alcanza` y `decidir_turno` pasa a ser `monthly_credits` más los `credit_grants` del ciclo actual. Lo consumido se sigue midiendo solo del ledger y se reparte con `creditos.repartir`, en este orden: primero el mes, después lo acumulado (el que vence antes primero) y al final las recargas. `SaldoDeCreditos.desglose` trae el reparto. No hay contador ni columna de saldo (ADR-0045).
+- **Colchón:** sigue siendo el 5 % del crédito mensual del plan (ADR-0208 §5). Lo usado del colchón se mide contra el saldo total, así que una recarga del mismo ciclo cubre primero lo consumido en él.
+- **Cierre del ciclo (§3):** el cron nuevo `core.billing_cierre_ciclo` corre cada hora (minuto 5) y cierra el ciclo que terminó en los últimos 7 días. Para el ciclo siguiente inserta:
+  - lo que queda de cada recarga;
+  - lo que queda de lo acumulado que sigue vigente;
+  - el sobrante del mes como acumulado, en Premium (vence en 1 período) y Empresarial (en 2), con `vence_en` calculado por calendario con `sumar_periodo`.
+
+  Free, Basic y las suscripciones sin período pago no acumulan el sobrante. El cierre corre también para negocios vencidos o cancelados, así sus recargas no se pierden. Es idempotente (`ON CONFLICT DO NOTHING`). Lo consumido en el colchón no se arrastra como deuda.
+- **Período reiniciado:** cuando `aplicar_pago_de_periodo` mueve `period_start` a una ventana distinta, la ventana abandonada se cierra en la misma transacción, con el mismo arrastre.
+- **`/admin/plan` (cambio de contrato, aditivo):** `credit` suma `balance` (`CreditBalance`), con `total`, `month`, `accumulated`, `accumulated_expires_at`, `top_ups`, `used_month`, `used_accumulated`, `used_top_ups` y `over_balance`, y también `balance_percent`. `limit` y `percent` siguen siendo del crédito mensual.
+- **El saldo puede llevar décimas:** el 409 `plan_limit_creditos` y la cotización de fotos informan el límite entero hacia abajo.
+
+### Todo el gasto del negocio en créditos, con tarifario v2 (2026-11-22, HU-BILL-21)
+
+- **Tarifario `v2`** (`core/billing/tarifario.py`, ADR-0208 §14). Rige desde `vigente_desde` = 2026-11-22 00:00 UTC, una fecha fija en código. Esa fecha tiene que ser anterior o igual al despliegue. Mantiene el margen ×3, la TRM por setting y los fees de `v1`: turno 0,2, nota de voz 0,5, imagen 1,0 y plantilla 0,3. `agent_run`, `embedding` y `tts` no llevan fee. `v1` no cambia. `creditos_congelados` es la única fórmula «costo → créditos» de todo lo que escribe en el ledger.
+- **Créditos congelados al escribir** (§11):
+  - `agent_run`, en `a2a.liquidar`, con `Gasto.key_mode`.
+  - Embeddings de la ingesta de conocimiento. Antes los absorbía la plataforma.
+  - `stt` y `vision` de la ingesta de WhatsApp, que salen de la sombra y cobran el costo real más el fee por fila.
+  - Una fila nueva `kind='tts'` para la voz de pack-voice. Se escribe con el servicio `core/media/consumo.py` apenas OpenAI cobra.
+  - Precios de TTS en `core/media/catalog.py`.
+  - **Migración 0153:** suma `'tts'` al CHECK `ck_usage_kind`. Es aditiva.
+- **Sin cobro doble y sin cambiar el pasado** (§12). `medir_creditos` cobra el fee de voz e imagen desde `messages` solo para los mensajes anteriores a `vigente_desde`. Las plantillas siguen cobrando desde `messages`. Las filas con `credits` NULL se interpretan con `v1`. Un ciclo cerrado antes de `v2` mide lo mismo que antes.
+- **Caché** (§13). `estimate_cost_usd` acepta `cached_tokens` y `cache_write_tokens` y los cobra a su precio, que se agrega por modelo con su fuente en DeepSeek, OpenAI y Anthropic. En Anthropic, la caché leída y escrita ahora se cobra; antes salía en 0. La firma sigue aceptando dos argumentos. El replay de las evals costea igual que el proveedor real.
+- **Playground** (§15). Es gratis hasta 300 créditos por ciclo (`PLAYGROUND_GRATIS_POR_CICLO`, D-79), contando solo sus filas desde `vigente_desde`. Lo que pasa de 300 suma al consumo, en `by_concept.playground` y en el renglón sin agente. `eval` sigue sin contar.
+- **Ingesta de conocimiento** (§16). Subir o reprocesar un documento verifica `alcanza` antes de embeber y responde 409 `plan_limit_creditos`. La cota es de un carácter por byte, con un mínimo de 0,1 créditos. `agent_run` y TTS no se cortan, solo cuentan.
+- **Contrato** (`docs/openapi.json`):
+  - `CreditUsage.playground`, nuevo y opcional, con `{used, free_limit, free_remaining, charged}`.
+  - `by_concept` suma las claves `tts` y `playground`.
+  - 409 `plan_limit_creditos` en `POST …/documents` y en `…/reprocess`.
+
+### El crédito bloquea los turnos, con colchón y avisos (2026-11-22, HU-BILL-20)
+
+- `turn_quota_metric(tenant_id, conversation_id)` devuelve una `DecisionDelTurno` con tres salidas: `normal`, `colchon` y `agotado`. Antes devolvía `"creditos"` o `None` (ADR-0208 §2). El cálculo nuevo, `creditos.decidir_turno`, reemplaza a `credito_agotado`. Usa el mismo `_saldo_del_mes` que `alcanza`, sin lock consultivo, y es el único lugar del saldo, donde HU-BILL-22 sumará las recargas. Con `BILLING_BLOQUEAR_POR_CREDITOS=false` la salida siempre es `normal`.
+- **Conversación abierta (§4):** el episodio vigente, releído después de `fijar_release_del_turno`, tiene una fila `turn` del ledger con tokens desde su inicio (`creditos.conversacion_abierta`). Un turno bloqueado escribe 0 tokens y no abre la conversación.
+- **Colchón (§5):** es el 5 % del crédito mensual (`COLCHON_FRACCION`) y se deriva como `max(0, consumido − saldo)`, sin columna. Una conversación abierta sin saldo se sigue atendiendo hasta agotarlo.
+- **Conversación nueva sin saldo (§3):** responde `quota_exhausted` una sola vez por episodio, con una llave `SET NX` en Redis que lleva el inicio del episodio. Los mensajes siguientes quedan en silencio. El corte no guarda nada en la conversación, así que con saldo otra vez (por ejemplo, en un ciclo nuevo) el siguiente mensaje se atiende sin intervención.
+- **Colchón agotado (§6):** la conversación abierta pasa a una persona con `escalate(reason="creditos_agotados")` y no se llama al LLM. El texto al cliente es el de `## escalation` de `core/playbooks/respuestas.md`: una clave nueva cambiaría el prompt del sistema de todos los agentes. La conversación queda escalada hasta que una persona la devuelva. En el playground (canal `test`) responde una vez, como una conversación nueva.
+- **Motivo de escalación nuevo:** `creditos_agotados`, con la etiqueta «Se agotó el crédito del plan». **Cambio de contrato:** el valor se suma al enum `reason_code` de `EscalationItem` y `ActiveEscalation`, y al filtro de `GET /api/v1/admin/escalations` en `docs/openapi.json`.
+- **Avisos al dueño (§7):** llegan al centro de notificaciones (sección `plan`) en tres eventos: `core.credit_80`, `core.credit_100` y `core.credit_buffer` (entrada al colchón). La clave idempotente es `creditos:<umbral>:<inicio del ciclo>`, una por negocio, umbral y ciclo. Se disparan en el turno, después de decidir, y por debajo del 80 % no hacen ninguna lectura. El aviso sale en el primer turno que encuentra el umbral cruzado, aunque la bandera esté apagada. Si un aviso falla, se registra y el turno sigue.
+
+### Conexiones, correos, canales y habilidades por plan (2026-11-22)
+
+- HU-BILL-19 (SPEC-51, D-79, ADR-0208 §8-10). Los planes v3 se diferencian por estructura, no por consumo.
+- **Métricas nuevas** `conexiones` y `correos` (`scope = lifetime`, en `GROWTH_METRICS`), con su límite en el catálogo: Free 1/0, Basic 2/1, Premium 6/3, Empresarial 20/10.
+  - `conexiones` cuenta las conexiones vivas y activas de canales conversacionales (`whatsapp`, `instagram`, `messenger`, `telegram`, `web`). No cuentan el correo, el Centro de pruebas (`test`) ni Google Calendar.
+  - `correos` cuenta las de `channel = "email"`.
+- **Todas las altas y activaciones de conexión** exigen el canal del plan y su tope con `enforce_growth`, en la transacción que escribe la fila (`core/billing/canales_del_plan.exigir_alta_de_conexion`):
+  - conexiones manuales (`save_connection_in`, `set_active` y `set_primary` al reanudar una pausada), Twilio y Telegram;
+  - WhatsApp por QR (`core/waweb/connections.py`), chat web (habilitar o reanudar el widget);
+  - las canónicas de Meta (números, Páginas de Messenger y cuentas de Instagram), solo cuando se crea la fila; volver a ligar la misma fila no cuenta.
+  - Editar una conexión que ya estaba activa no se mide: un negocio por encima del tope conserva lo que tiene y solo no crece.
+- **Canales por plan:** `plan_incluye_canal` pasa de `core/gateway/meta_messenger_alta.py` a `core/billing/canales_del_plan.py` (se reexporta) y se exige en todas las altas. WhatsApp (Meta, Twilio, Plivo y QR) y el chat web en todos los planes; Telegram desde Basic; Instagram y Messenger desde Premium. Un negocio sin suscripción no se bloquea; antes Messenger e Instagram sí lo bloqueaban.
+- **Habilidades:** instalar una habilidad en un agente exige el `min_plan` del pack (free < basic < premium < empresarial), con 409 `plan_plugin_not_included` antes de escribir nada.
+  - Lo exige `asegurar_habilidades`, al crear un agente desde una plantilla, al instalar una habilidad transversal y en los presets.
+  - Revierte la nota «NO valida `min_plan`».
+  - Una habilidad que el agente ya tiene se conserva aunque el plan baje.
+  - `plans.plan_alcanza` es la comparación única, también para `presets/apply` y `primeros_pasos`.
+- **API (409 nuevos, documentados en `docs/openapi.json`):** `plan_limit_conexiones` y `plan_limit_correos` con `{metric, used, limit}`, `plan_channel_not_included` con `{channel, plan}` y `plan_plugin_not_included` con `{skills, min_plan, plan}`.
+  - Se añaden en las rutas de conexiones, chat web, WhatsApp por QR, el asistente de WhatsApp (sesión, canje, BYOK y manual), los números de Meta, Messenger, Instagram, Twilio, Telegram y el editor de agentes.
+  - Un `QuotaExceeded` o `PlanNoIncluye` que no se tradujo sale como 409, no como 500 (handler global en `core/main.py`).
+- **Decisiones:**
+  - **`asegurar_conexion_en_vuelo` no exige el plan.** Corre en el camino del mensaje entrante y solo repara la fila canónica de un número que el negocio ya tiene conectado: fila en `phone_numbers` y cuenta fuera de `draft`, y su alta ya pasó por `numero_para_conexion`, que sí exige. Bloquear ahí dejaría sin conexión los mensajes de un canal existente. Si el negocio queda por encima del tope, se registra `conexion_en_vuelo_sobre_el_tope`.
+  - **El backfill de conexiones canónicas y la reversión de un alta BYOK fallida** tampoco exigen el plan: reconstruyen lo que ya existía.
+  - **Antes del OAuth de Meta** (intento de Messenger e Instagram, Instagram Login y sesión del asistente de WhatsApp) se mide el tope sin lock (`verificar_antes_del_oauth`). Solo se mide si el negocio no tiene ya una conexión canónica de ese canal: con una, el OAuth puede ser una reconexión, que no es un alta.
+  - **Agregar un número a la WABA** se mide antes de crearlo en Meta. El definitivo es siempre el `enforce_growth` del insert.
+  - **El sync de números de una WABA** omite, sin cortar, el número que no cabe en el plan.
+  - **Messenger e Instagram** informan la Página o la cuenta que no cabe en `skipped`, con el código del 409.
+  - **`GET /admin/meta/waweb`** ya no crea ni reanuda la conexión por QR: eso lo hace `accept-risk`, que exige el plan.
+
+### Catálogo v3 por créditos y retiro de los topes de volumen (2026-11-22, HU-BILL-18)
+
+- `core/billing/plans.py` trae el catálogo v3 (D-79, SPEC-51, ADR-0208) con los mismos `plan_id`: 0 / 129.000 / 299.000 / 799.000 COP y 1.500 / 12.000 / 40.000 / 120.000 créditos al mes. Free sigue con 30 días de prueba. `limits` queda en `clientes`, `agentes`, `colaboradores`, `documentos` y `conocimiento_mb`, y `features` trae `canales`, `nivel_ia`, `byok`, `acumulable_meses`, `descuento_recarga`, `marca_propia`, `historial_dias`, `campanas` y `soporte`. `sync_plans()` lo espeja al arrancar, sin migración de datos.
+- Basic pierde Messenger e Instagram (pasan a Premium y Empresarial). Free y Basic ganan `web` en `features.canales` y Basic gana `telegram`. Por ahora solo las altas de Messenger e Instagram exigen el canal; las demás altas de conexión lo exigirán en HU-BILL-19.
+- Salen del registro de métricas `conversaciones`, `conversaciones_audio`, `conversaciones_ocr`, `mensajes`, `costo_llm_usd` y `plugins`, con sus conteos y sus puntos de enforcement: abrir conversación (consumer), audio e imagen en el webhook y en el canal QR, y la cuota de habilidades (habilitación, presets y panel SSR). Una nota de voz o una imagen entra siempre.
+- El turno se corta por crédito (bloqueo básico hasta HU-BILL-20): `turn_quota_metric` devuelve `"creditos"` cuando lo consumido en el mes del ciclo llega a `monthly_credits`, y el ingreso responde `quota_exhausted`. Usa la nueva `creditos.credito_agotado`, que comparte el cálculo con `alcanza` pero no toma el lock. Con `BILLING_BLOQUEAR_POR_CREDITOS=false` solo registra un warning. `TURN_METRICS` y `can_activate_plugin` desaparecen.
+- El tope de `clientes` sigue bloqueando el alta de un cliente nuevo, y documentos y MB se siguen exigiendo en el pack de conocimiento.
+
+### Hallazgos menores de la revisión de seguridad de SPEC-51 (2026-11-22)
+
+- Los candados por plan (`features_del_plan`, `canales_del_plan`, `campanas_del_plan`, `habilidades_del_plan`) fallan si reciben la sesión de quien llama con otro negocio en el `tenant_scope` (`exigir_tenant_scope`). Antes, la RLS devolvía «sin suscripción» y el candado se abría. Sin sesión no cambia nada.
+- `exigir_alta_de_conexion` (siempre) y `verificar_alta_de_conexion` (con sesión) también exigen el scope, antes del atajo de los canales exentos: el conteo del tope lee con la sesión del caller.
+- `set_active`, `set_primary` y `delete_connection` buscan la conexión con `get_owned`, que filtra el `tenant_id` del scope además de la RLS.
+- La exportación de conversaciones (`GET /api/v1/admin/conversations/export.csv`) deja una fila en `audit_log` (`conversations.export`) con quién exportó, cuántos mensajes y desde cuándo.
+- `celda()` también neutraliza las celdas que empiezan por un salto de línea.
+
+### Las habilidades del negocio son las de sus agentes (2026-11-22, HU-AOS-91, parte C2)
+
+- Una habilidad es del negocio solo si algún agente activo la tiene instalada. `packs_del_negocio` lee `pack_installations` (scope `agent`) y ya no lee `agent_specs.packs`. Lo usan los crons, el panel, la cuota `plugins` y el build de releases.
+- Se retira el interruptor a nivel negocio.
+  - `POST /api/v1/admin/plugins/{id}/action` con `activate`/`deactivate` responde **410** `business_activation_retired`. `retry` sigue igual.
+  - En el panel SSR, `/admin/plugins/{id}/activar|desactivar` también responde 410 y los botones desaparecen.
+  - `PUT /admin/plugins/{id}/config` guarda y activa el código, pero no habilita la habilidad.
+- El alta no elige habilidades.
+  - `onboard_tenant` no recibe `packs`, `agent-core tenant create` no tiene `--packs`, `POST /platform/tenants` ignora `packs` y el wizard SSR no los pide.
+  - El preset solo siembra configuración, datos y persona: no habilita packs ni escribe el spec.
+- Al crear un agente desde una plantilla, sus habilidades se instalan en ese agente. `asegurar_habilidades` es el chequeo previo: que el despliegue traiga el pack, la cuota y la activación del código. Los presets v2 cuentan los packs de su manifiesto, porque los instala el agente que crean.
+- El negocio de prueba del tester suma el agente de Cobranza. La app de campo del gestor necesita que Cobranza sea del negocio, y eso solo pasa si un agente la tiene. Antes el tester la creaba desde el editor. El escenario de suscripciones crea el agente de Suscripciones desde su plantilla.
+- `/settings` filtra guardrails y tools por las habilidades del negocio.
+- Los journeys instalan las habilidades de la corrida en un agente sin versión (`habilidades_corrida`). El agente `atencion` mantiene los mismos playbooks, en el mismo orden.
+- Antes de desplegar, correr `agent-core db packs-sin-instalacion --todos` en cada entorno y resolver lo que quede habilitado sin agente.
+
+### El golden set de evals corre sobre el agente v3 (2026-11-22, HU-AOS-91, parte D2)
+
+- `evals/runner.py` arma el agente del turno (`AgenteDelTurno`) igual que una release. Del spec de evals saca el contenido `agentspec/3`, con `contenido_base` de los valores por defecto que trae y sus bindings de tools. El `KernelSpec` sale de la misma voz, y los packs del spec quedan como habilidades del agente. Ya no usa el `AgentSpec` v2. Los archivos de `evals/specs/` y los `spec.json` de cada negocio conservan su forma.
+- El prompt y las tools son idénticos a los de antes en los 38 escenarios del golden que llaman al modelo, comparados por huella contra develop. Las grabaciones siguen valiendo y no hubo que regrabar.
+- `journeys` guarda la corrida en `eval_runs` atada a la versión del agente `atencion`, no a la del AgentSpec v2.
+
+### Se borra la tabla agent_specs (2026-11-22, HU-AOS-91, parte E)
+
+- La migración **0157** borra `agent_specs` y la columna `agent_versions.legacy_agent_spec_id`, junto con su FK y su índice. Ningún código las lee desde la parte D3. Lo autoriza ADR-0206 §9.
+- **Guarda (decisión del dueño):** antes del DROP, la migración compara los `packs` del spec activo de cada negocio con las habilidades instaladas en sus agentes activos.
+  - Si algún negocio perdería una habilidad, aborta y lista negocio y habilidades.
+  - Para seguir hay dos caminos: instalarlas con `agent-core db packs-sin-instalacion --todos --aplicar`, o aceptar la pérdida con `AGENT_SPECS_DROP_ACEPTADO=1` en el entorno de la migración.
+  - En producción, C2 y esta migración llegan juntas: la guarda impide perder habilidades sin que alguien lo mire.
+- La migración requiere un rol con BYPASSRLS, igual que la 0152.
+- **Downgrade:** recrea la tabla y la columna vacías, con el mismo DDL de antes. Los datos solo vuelven desde el respaldo, así que conviene sacarlo antes de correrla en cada entorno.
+- **API:** `GET /admin/agents/{id}/versions` sigue trayendo el campo `legacy`, ahora siempre en `false`.
+- **Precheck:** `packs-sin-instalacion` sigue sirviendo si la guarda frena la migración. Después de la 0157 ya no encuentra nada.
+
+### agentcore-contracts 4.0.0: sale el AgentSpec v2 (2026-11-22, HU-AOS-91, parte D4)
+
+- `agentcore_contracts` pasa a 4.0.0 (ADR-0206 §8). Salen el `AgentSpec` v2 y los tipos que solo usaba él: `Persona`, `AgentModel`, `AgentMemory`, `PlaybookRef`, `AgentPolicies`, `ToolBinding` y `RagConfig`. Siguen `AgentSpecV3`, `KernelSpec`, `Tone`, `Emojis` y `SideEffect`.
+- Ningún pack fija la versión del contrato.
+- Configuración saca la lista de tonos y emojis de `Tone` y `Emojis`.
+- `agente_desde_defaults` conserva todos los campos de `ToolBindingV3`: `scopes`, `maxCallsPerConversation` y `requiresConfirmation`.
+- Los tests construyen el agente del turno con `agente_desde_defaults` en vez del `AgentSpec` v2.
+- `CLAUDE.md`: la invariante 3 ahora dice que los prompts viven en las versiones de cada agente (`AgentSpecV3`) o en los playbooks.
+- Sigue la parte E: la migración que borra `agent_specs` y `agent_versions.legacy_agent_spec_id`. Va después de desplegar C2 a D4, con respaldo de cada entorno.
+
+### Datos del negocio en app_settings.agent_defaults (2026-11-22, HU-AOS-91, parte C1)
+
+- Voz, tope de largo, frases prohibidas, modelo, memoria, políticas y playbooks base del negocio pasan de `agent_specs` a `app_settings.agent_defaults` (JSONB, migración 0152 con backfill desde el spec activo; ADR-0206 §6). Los lee `core/agents/defaults_negocio.py` y siembran el KernelSpec del Coordinador y el contenido de un agente nuevo.
+- Configuración (`/settings/identity`, `/brain`, `/memory`, el asistente por preguntas), el alta, los presets, `agent-core configure tone` y el panel SSR escriben ahí; ya no crean versiones de `agent_specs` para esos campos. Un guardado parcial solo cambia lo que viene.
+- El registro de opciones cambia el almacén `spec:*` por `agent_defaults:*` (visible en `GET /admin/settings/catalog`).
+- **Despliegue:** la migración 0152 exige un rol con BYPASSRLS, como 0147.
+
+### La confirmación de una cita sale en español y con el correo que dio el cliente (2026-11-22)
+
+- `pack_calendar.agendar_cita` 1.2.0: los datos se llaman como los argumentos de `create_calendar_event` (`start_datetime`, `attendee_email`, `appointment_type_id`, `calendar`). El motor ata cada argumento a su dato (HU-AOS-07): un correo que el modelo reescribe mal (`sebastian.correo@` en vez de `sebastian.correa@`, chat web de Estudio Aurora, 2026-11-19) se rechaza (`argumento_ligado`) en vez de pedirle al cliente que confirme un correo que no dio. Las tareas abiertas en 1.1.0 se revalidan al cambiar la release y vuelven a pedir la hora y el correo.
+- Agenda y Cobranza publican rótulos (`rotulos_de_datos.json`): el resumen dice «Cita», «Fecha y hora», «Detalle», «Correo», «Duración (minutos)» en vez de «Title», «Start datetime», «Attendee email». `MCPHost.register_rotulos` acepta también los argumentos de las acciones de las etapas del procedimiento (el resumen de una acción muestra sus argumentos).
+- Lint nuevo (`tests/test_rotulos_de_confirmacion.py`): todo dato que se le pregunta al cliente y todo argumento de una acción que se confirma sin resumen del pack tiene rótulo.
+- pack_calendar 2.6.0 y pack_cobranza 0.8.0 en `packages/pack-versions.lock.json`.
+
+### ADR de los planes v3 por créditos (2026-11-22)
+
+- HU-BILL-17 (SPEC-51, D-79). ADR-0208: el crédito es el único tope de consumo, con topes estructurales (conexiones, correos, canales, `min_plan`), colchón del 5 % para conversaciones abiertas y tarifario `v2`. ADR-0209: saldo con crédito del mes, acumulado y recargas (`credit_grants`). ADR-0210: nivel de IA como abstracción sobre el modelo. Notas de estado en ADR-0142 y ADR-0144. Solo documentación, sin cambios de código.
+
+### ADR-0208, ADR-0209 y ADR-0210 aceptados (2026-11-22)
+
+- HU-BILL-17: el dueño acepta los tres ADR de SPEC-51 (crédito como único tope de consumo, saldo con acumulado y recargas, nivel de IA). Se actualizan su estado, el índice y las notas de estado de ADR-0142 y ADR-0144. Solo documentación.
+
+### Tras el «Sí, confirmo» se ejecuta lo que vio el cliente (2026-11-22)
+
+- Cuando el kernel pide confirmar una acción de un procedimiento guarda sus argumentos efectivos en `conversations.state` (`accion_por_confirmar`, junto a la tarea y al hash). Si el cliente confirmó y el modelo vuelve a llamar la acción con otros argumentos (reescribió el título o el detalle: chat web de Estudio Aurora, 2026-11-19), el motor la ejecuta con los argumentos confirmados, ligados otra vez a los datos de la tarea, en vez de pedir otra confirmación. Si un dato cambió desde entonces, el hash no coincide y se pide otra vez como siempre.
+- Cubre el riesgo que dejó anotado ADR-0113 («después del toque, el modelo tiene que repetir la acción con los mismos argumentos y el historial es solo texto»). La clave se borra al ejecutarse la acción: lleva datos personales y por eso no va en `task_events` (append-only).
+- `motor.hash_confirmado`: el hash del `confirmed` vigente de una acción (mismo recorrido que `accion_confirmada`).
+
+### WhatsApp vía Twilio: ningún entrante se pierde sin rastro (2026-11-21)
+
+- Un mensaje de cliente que la conexión no procesa queda en la auditoría de webhooks con su motivo y avisa una vez por hora. Los motivos son: conexión pausada, negocio no operativo, número de destino ajeno o mensaje sin contenido. Antes respondía 200 sin dejar rastro (incidente del 2026-11-19: entrantes de producción caían en la conexión pausada de test).
+- Cron nuevo `core.twilio_reconciliacion`, cada 2 min: trae de la API de Twilio los entrantes de los últimos 30 min que no llegaron por el webhook (despliegue, túnel caído, número apuntando a otra URL) y los publica por el mismo camino, sin duplicar. Solo actúa sobre senders conectados y activos. Si recupera algo, avisa.
+- Adenda del ADR-0186 (2026-11-21). Sin cambios de esquema ni de la API `/api/v1`.
+
+### solvershub sin comercio: preset propio y ocultar comercio (HU-AOS-71, 2026-11-21)
+
+- **Preset `plataforma-suscripciones`:** el negocio que solo vende planes nace sin `pack_commerce` ni agente Ventas, con Suscripciones como agente por defecto (con Captar leads) y Agenda para las demos. `ofrecer_en_alta: false` lo saca de los tipos de negocio que un cliente elige al inscribirse. El preset genérico `suscripciones` no cambia.
+- **`agent-core tenant ocultar-comercio <negocio> [--desde ISO] [--aplicar]`:** oculta (borrado lógico) los productos, pedidos y cotizaciones de un negocio que apagó comercio. Idempotente; sin `--aplicar` solo informa. Orden seguro: exige un lead del formulario (origen `landing`) en el intake nuevo del core y comercio ya apagado; sin eso no oculta.
+- **`pack_commerce` (migración `crm_0021`):** `deleted_at` en pedidos y cotizaciones, con índice parcial de vivos. Los índices únicos de pedidos siguen completos (un pedido oculto conserva su número y su clave de idempotencia). El panel, la APK (sync: los ocultos llegan en `deletedIds`), el agente, la ficha y las columnas de Clientes, la búsqueda, el resumen y el cron de seguimiento de cotizaciones ignoran lo oculto. El webhook de pago sigue registrando un pago confirmado de un pedido oculto.
+
+### `tenant seed` siembra planes sin catalog.json (2026-11-21, HU-AOS-71)
+
+- `agent-core tenant seed <slug>` ya no termina temprano si el negocio no tiene `catalog.json`: siembra igual los `<pack>.json` (p. ej. `planes.json`) y la voz de marca. Sin esto, `solvershub` sin comercio (HU-AOS-71) quedaba sin sus planes en una base nueva. Visto al desplegar en test el 2026-11-21.
+
+### Equipo: roles de pack solo de módulos activos y quitar el perfil de gestor (2026-11-21, #870)
+
+- `GET /api/v1/admin/collaborators/pack-roles` ofrece solo los roles de los packs **activos en el negocio**: en su AgentSpec, sin apagar y con un especialista publicado que los cubra. Es la regla con la que el panel habilita cada módulo. Antes bastaba con que el pack estuviera en el spec: `solvershub` tiene `pack_cobranza` en el spec pero no tiene agente de Cobranza publicado, así que el alta ofrecía «Gestor de cobranza».
+- El alta de colaboradores y las invitaciones rechazan con 400 (`collaborator_error`) un rol de pack que el negocio no ofrece, antes de escribir nada. Al aceptar una invitación vieja se descartan los roles cuyo pack ya no está activo.
+- Nuevo `POST /api/v1/admin/collaborators/{admin_id}/pack-roles/revoke` (`{"value": "pack_cobranza:gestor"}`): quita el rol de pack en el negocio activo y la cuenta vuelve a la política de Colaborador. Vale aunque el pack ya no esté activo. Hook opcional nuevo `on_collaborator_role_removed`: Cobranza da de baja lógica el `Gestor` sin tocar pagos ni carteras, e invalida la caché de acceso. Si vuelve a recibir el rol, se revive el mismo perfil.
+- Equipo (`pack_profiles`) muestra los perfiles de todos los packs instalados, no solo de los habilitados, igual que `rol_de_acceso`.
+- Sin cambios de esquema.
+
+### Captar leads: reglas del agente y campo «negocio» (2026-11-21, HU-AOS-70 parte 4)
+
+- Playbook del kernel `captar-leads`: el agente confirma el dato con el cliente, pregunta antes de reemplazar uno que
+  contradice y nunca lo deduce. Entra al prompt de todo agente con alguna acción de Captar leads encendida, tenga o no
+  comercio (invariante 3: el texto vive en el `.md`).
+- `actualizar_lead` acepta `negocio` (el negocio del cliente): se guarda en `custom` del lead, sin migración, y se copia
+  al perfil con los `writeNamespaces` del agente. La lista de Clientes del agente `leads` lo muestra en la columna
+  «Negocio», y un lead que solo tiene el negocio ya cuenta «con datos».
+- El intake público también guarda el negocio del formulario en ese campo (el interés sigue igual).
+- La config de Captar leads trae títulos en español: el panel muestra «Secreto del formulario», «Llave secreta de
+  Turnstile», etc., en vez de los nombres técnicos.
+- Evals: aserción `tool_arguments_absent` en el golden, spec `captar-leads` (Suscripciones sin comercio) y escenarios
+  40 (no deduce datos) y 41 (pregunta antes de reemplazar el correo), sumados al gate. Grabaciones del gate regrabadas.
+- `ventas.md` remite a las reglas de Captar leads ante un dato que contradice uno guardado (pack_commerce 4.5.0).
+- No hace falta republicar: el bloque sale del binding de la versión y del playbook que viaja con el binario.
+
+### Vista de recepción del Coordinador (2026-11-21, HU-AOS-89)
+
+- Cuando la conexión no tiene especialistas, el Coordinador atiende con su vista de recepción: un `agentspec/3` en memoria, con los ids reales del Coordinador, el set cerrado de 7 tools (`crear_lead`, `get_customer_profile`, `update_customer_profile`, `pedir_telefono`, `responder_aviso_datos`, `escalate_to_human` y `set_conversation_note`), sin packs ni procedimientos, y el playbook del kernel `recepcion-coordinador` (sin override del negocio). Reemplaza el corte en silencio de HU-AOS-88.
+- `update_customer_profile` desde la recepción solo guarda nombre, teléfono y correo: lo recorta el host.
+- El `usage_ledger` anota esos turnos como `coordinador@recepcion:<versión del Coordinador>`.
+- La API responde 409 `coordinador_inmutable` a instalarle habilidades al Coordinador o cambiarle el flujo o el horario.
+
+### Conexión atendida por el Coordinador y lead base siempre (2026-11-21, HU-AOS-88)
+
+- La release de una conexión se arma aunque no tenga especialistas: lleva solo al Coordinador y él es el foco del turno (fuente `coordinador_receptor`, migración 0151). Con especialistas y ninguno por defecto, el build falla con `sin_especialista_por_defecto` (antes `sin_especialista`).
+- Ningún alta crea especialistas: ni la primera conexión (`connection.release_1`) ni el preset del alta del negocio. El dueño crea su primer agente en la bienvenida; `agent-core db presets-v2` sigue como comando explícito.
+- Al publicar el primer especialista en una conexión que atendía solo el Coordinador, su release se activa sola (`exento_primer_especialista`, una sola vez por conexión) y la conversación pasa a él en su siguiente turno. La respuesta de publicar suma `release_activated`.
+- El lead base se asegura en toda conversación real, antes de los cortes por pausa, cuota o presupuesto, tenga o no el foco Captar leads. El aviso «Lead nuevo» sale solo con el Coordinador en foco o con Captar leads.
+- Mientras no llegue la vista de recepción (HU-AOS-89), el turno con el Coordinador en foco sale en silencio. **Se despliega junto con HU-AOS-89.**
+
+### ADR-0205, ADR-0206 y ADR-0207 aceptados (2026-11-21)
+
+- HU-AOS-87: el dueño acepta los tres ADR de SPEC-50 (Coordinador receptor y lead base, corazón V3 puro, manifiesto del tipo de agente). Se actualizan su estado, el índice y las notas de estado de ADR-0112, 0190, 0191, 0192 y 0193. Solo documentación.
+
+### Salientes atascadas: barrido y claim que falla cerrado (H3, 2026-11-20)
+
+- Cron nuevo `core.outbound_sweeper` (cada 5 min, módulo Plataforma): reencola el primer
+  outbound `queued` de cada conversación que lleva más de `OUTBOUND_SWEEP_MINUTOS` (10) sin tarea
+  viva. Antes, si se perdía la tarea Celery de ese mensaje (fallo de `.delay`, excepción entre el
+  claim y el envío, fallo del update a `sent`), toda la conversación quedaba sin respuestas para
+  siempre. Tras `OUTBOUND_SWEEP_MAX_REENCOLADOS` (3) reencolados sin avance, lo marca `failed`,
+  escala a una persona y sigue con el siguiente.
+- "Tarea viva" = claim en `outbound:claim:*` o marca `outbound:programado:{tenant}:{mensaje}`, que
+  ahora deja la tarea antes de un reintento con countdown o de una pausa anti-baneo.
+- `_claim_outbound` falla cerrado: si Redis no responde, no se envía y la tarea reintenta
+  (TRANSIENT). Antes enviaba igual, lo que con el barrido podía duplicar mensajes.
+- Lo que falle entre el claim y el envío (credenciales, base, ritmo de Telegram) libera el claim y
+  reintenta. Si el proveedor acepta pero falla el update a `sent`, queda la marca
+  `outbound:enviado:*` y el siguiente intento solo registra el envío, sin repetirlo.
+- Celery fija `visibility_timeout` explícito (`CELERY_VISIBILITY_TIMEOUT_S`, 4200 s): mayor que
+  `task_time_limit` (300 s) y que el countdown más largo de la salida (QUOTA, 3600 s).
+- Migración 0150: índice parcial `ix_messages_outbound_queued` (`tenant_id, conversation_id,
+  created_at, id` donde `direction='outbound' AND status='queued'`), con `CONCURRENTLY`.
+
+### El debounce ya no pierde mensajes cuando el turno falla (H2, 2026-11-20)
+
+- Un turno diferido (el que agrupa una ráfaga de mensajes) que falla ya no se traga: antes
+  `_fire_conversation` registraba `debounce_fire_failed` y el mensaje se perdía, porque el
+  payload ya se había borrado al disparar. Ahora el payload se restaura (se reencola con su texto
+  y sus ids, igual que cuando el cupo del negocio está saturado), y el siguiente intento espera
+  5 s y luego 10 s.
+- Un `TurnTimeout` también se reencola y cuenta como intento. `TurnQueueTimeout` y el apagado del
+  proceso reencolan sin contar.
+- Al tercer fallo (`MAX_DELIVERIES`, el mismo tope del consumer) el turno va a la DLQ
+  `agent_core:inbound:dlq` con la forma de un entrante, se ve en «Mensajes fallidos» y se puede
+  reintentar con `POST /admin/dlq/{id}/retry`. El equipo recibe el aviso de mensaje fallido.
+- La recuperación de conversaciones huérfanas corre además cada 5 minutos dentro del poller del
+  debounce, no solo al arrancar la API. Solo mira inbound de entre ~5 minutos y 1 hora, salta las
+  conversaciones con un turno diferido en curso y recupera cada mensaje una sola vez.
+- Claves Redis nuevas, con el negocio primero para que las barra la purga:
+  `debounce:intentos:{tenant}:{conv}`, `debounce:en_curso:{tenant}:{conv}` y
+  `debounce:recuperado:{tenant}:{message_id}`. Sin migraciones.
+
+### Onboarding: el agente de la bienvenida no apaga el aviso (2026-11-20)
+
+- HU-UX-25 / HU-AOS-84 (SPEC-49), agent-core#856. La bienvenida de 5 estaciones crea su agente al salir de la
+  estación 1, y la regla `con_agente` (HU-SH-10) apagaba desde ahí el aviso persistente del panel y la
+  banda de la APK. Ahora `recorrido.avisar` y `recorrido.abrir` solo se apagan con un agente propio
+  **ajeno a la bienvenida**: no cuentan el Coordinador (`kind = 'core'`) ni el agente que guardó
+  `dejar-listo` en `settings.onboarding.agente_id`. Un agente creado por «Nuevo agente», o antes de
+  existir el recorrido, sigue apagando la insistencia aunque el recorrido esté omitido. Sin migración ni
+  cambio de contrato (solo las descripciones de `abrir` y `avisar` en el OpenAPI).
+
+### Arranque de la API sin reinstalar los packs (2026-11-20)
+
+- La imagen deja el sello `/app/.packs-instalados` (sha256 del `pyproject.toml` de cada pack) y el
+  entrypoint se salta los packs que ya trae. Solo instala un pack nuevo o con el `pyproject`
+  cambiado en un bind-mount de compose. El arranque de la API baja de ~41 s a ~18 s medido en
+  local; en producción eran 48 s. Es el tiempo de 502 en cada despliegue.
+- El entrypoint escribe la duración de cada etapa (`[entrypoint] etapa …: N s`).
+- `docs/runbooks/despliegue-api-sin-corte.md`: propuesta, sin ejecutar, de rolling update de la
+  API con Traefik de Coolify y health check en lugar del puerto fijo `3003`.
+
+### ADR-0205, ADR-0206 y ADR-0207: SPEC-50 (2026-11-20)
+
+- HU-AOS-87 (D-78): diseño propuesto del Coordinador receptor con lead base siempre (ADR-0205), del corazón V3 puro con retiro de `agent_specs` y `AgentSpec` v2 (ADR-0206) y del manifiesto del tipo de agente con catálogo `Habilidad → Tools` (ADR-0207). Solo documentación; el código va en HU-AOS-88 a HU-AOS-94.
+
+### Intake de leads en el core (2026-11-18, HU-AOS-70 parte 3)
+
+- El formulario de la página entra por `POST /api/public/leads/{slug}` (y `GET /api/public/leads/intake-config/{slug}`) para cualquier negocio, tenga o no comercio. La ruta vieja `/api/pack/pack_commerce/…` sigue como alias. La config sale de Captar leads (`lead_settings`), no de commerce (ADR-0193 §5).
+- Nueva `GET/PUT /api/v1/admin/captar-leads/config`: intake (activo, secreto, orígenes, Turnstile) y reenganche y avisos de seguimiento, con los secretos redactados.
+- `pack_commerce` 4.4.0: sin rutas públicas ni salida a red; los campos de leads de su config quedan ocultos (solo los lee `copiar-leads`).
+- `agent-core db copiar-leads` completa el intake de un negocio cuya config de Captar leads nació por defecto antes de la copia.
+- **Despliegue:** correr `agent-core db copiar-leads` en el mismo despliegue. Sin eso, el intake de un negocio sin config de Captar leads responde 403 `intake_disabled`. La landing sigue con la ruta vieja (alias) hasta HU-AOS-71.
+
 ## v0.4.0 — SolversHub productivo (2026-11-19)
 
 ### Operador

@@ -226,6 +226,7 @@ class CarteraConfig(TenantMixin, Base):
     aviso_dia_cobro: Mapped[bool] = mapped_column(Boolean, default=False)
     umbral_mora_notificacion: Mapped[int] = mapped_column(Integer, default=0)
     ruta_habilitada: Mapped[bool] = mapped_column(Boolean, default=False)
+    radio_zona_m: Mapped[int] = mapped_column(Integer, default=150)  # HU-COB-03
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
@@ -330,6 +331,14 @@ class Cliente(TenantMixin, Base):
     lng: Mapped[float | None] = mapped_column(Float, default=None)
     lat_domicilio: Mapped[float | None] = mapped_column(Float, default=None)
     lng_domicilio: Mapped[float | None] = mapped_column(Float, default=None)
+    # Dirección en texto y estado de la geocodificación (HU-COB-01, SPEC-56).
+    direccion_negocio: Mapped[str | None] = mapped_column(Text, default=None)
+    direccion_domicilio: Mapped[str | None] = mapped_column(Text, default=None)
+    geo_estado: Mapped[str] = mapped_column(Text, default="sin_direccion")
+    geo_motivo: Mapped[str | None] = mapped_column(Text, default=None)
+    geo_precision: Mapped[str | None] = mapped_column(Text, default=None)
+    geo_proveedor: Mapped[str | None] = mapped_column(Text, default=None)
+    geo_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     tope_maximo_deuda: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
     color_riesgo: Mapped[str] = mapped_column(Text, default="blanco")  # blanco|azul|rojo
     estatus: Mapped[str] = mapped_column(Text, default="activo")
@@ -438,6 +447,12 @@ class Pago(TenantMixin, Base):
     registrado_por: Mapped[str | None] = mapped_column(Text, default=None)  # gestor|propietario|agente|ia
     idempotency_key: Mapped[str | None] = mapped_column(Text, default=None)
     fecha_hora: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    gestor_lat: Mapped[float | None] = mapped_column(Float, default=None)
+    gestor_lng: Mapped[float | None] = mapped_column(Float, default=None)
+    precision_m: Mapped[float | None] = mapped_column(Float, default=None)
+    capturado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    distancia_m: Mapped[float | None] = mapped_column(Float, default=None)
+    zona_estado: Mapped[str | None] = mapped_column(Text, default=None)  # en_zona|fuera_de_zona|sin_posicion|sin_referencia
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -477,6 +492,12 @@ class Visita(TenantMixin, Base):
     valor_pagado: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
     metodo_pago: Mapped[str | None] = mapped_column(Text, default=None)
     creado_por: Mapped[str | None] = mapped_column(Text, default=None)
+    gestor_lat: Mapped[float | None] = mapped_column(Float, default=None)
+    gestor_lng: Mapped[float | None] = mapped_column(Float, default=None)
+    precision_m: Mapped[float | None] = mapped_column(Float, default=None)
+    capturado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    distancia_m: Mapped[float | None] = mapped_column(Float, default=None)
+    zona_estado: Mapped[str | None] = mapped_column(Text, default=None)  # en_zona|fuera_de_zona|sin_posicion|sin_referencia
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -661,6 +682,7 @@ class CarteraOptimizadaLog(TenantMixin, Base):
     cartera_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     fecha: Mapped[date] = mapped_column(Date, nullable=False)
     orden_clientes: Mapped[list[Any] | None] = mapped_column(JSONB, default=None)
+    trayectos: Mapped[list[Any] | None] = mapped_column(JSONB, default=None)  # HU-COB-04: [[id, …], …]
     distancia_estimada_km: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), default=None)
     tiempo_estimado_min: Mapped[int | None] = mapped_column(Integer, default=None)
     recalculado: Mapped[bool] = mapped_column(Boolean, default=False)

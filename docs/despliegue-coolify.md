@@ -70,7 +70,7 @@ crearlos.
 
 | Recurso (nombre en Coolify) | Nodo | Origen | Arranque | Red y puertos | Salud | Persistencia | UUID |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `agent-core-api` | prod-app | `devrochy/agent-core` · `main` · `Dockerfile` | `ENTRYPOINT` de la imagen: instala packs, **migra** y arranca uvicorn (`Dockerfile:46-47`, `scripts/entrypoint.sh:41-49`) | `127.0.0.1:3003:8000`; alias de red `agent-core-api` | HTTP `/healthz` (`core/main.py:140-142`) | volumen `agent-core-tenants` en `/app/tenants` | `<uuid-api>` |
+| `agent-core-api` | prod-app | `devrochy/agent-core` · `main` · `Dockerfile` | `ENTRYPOINT` de la imagen: **migra** y arranca uvicorn; los packs ya vienen instalados en la imagen (`Dockerfile:54-55`, `scripts/entrypoint.sh:64-83`) | `127.0.0.1:3003:8000`; alias de red `agent-core-api` | HTTP `/healthz` (`core/main.py:140-142`) | volumen `agent-core-tenants` en `/app/tenants` | `<uuid-api>` |
 | `agent-core-worker` | prod-app | el mismo repo, rama y Dockerfile | Custom Docker Options: `--entrypoint /app/scripts/entrypoint-worker.sh` | sin puertos | sin HTTP: latido en Redis cada minuto (`core/tasks/celery_app.py:165-193`) | el mismo volumen | `<uuid-worker>` |
 | `agent-core-beat` | prod-app | ídem | `--entrypoint /app/scripts/entrypoint-beat.sh` | sin puertos | igual que el worker | el mismo volumen | `<uuid-beat>` |
 | `panel-web` | prod-app | `devrochy/solvershub-panel` · `main` · base `/apps/panel-web` · Dockerfile `/Dockerfile` | `CMD` de la imagen (`node server.js`) | `127.0.0.1:3004:3000` | HTTP `/login` (la imagen trae `curl`) | — | `<uuid-panel>` |
@@ -85,7 +85,7 @@ Equivalencia con `docker-compose.yml` (la topología de desarrollo):
   `agent-core-redis`, en `prod-data`.
 - `core-api` (`:49-85`), `celery-worker` (`:87-108`) y `celery-beat` (`:110-129`) → los tres
   recursos de la misma imagen en `prod-app`. Los bind-mounts de compose (`./sdd`, `./packages`,
-  `./plugins`) no existen en Coolify: la imagen hornea los packs (`Dockerfile:22-30`). El volumen
+  `./plugins`) no existen en Coolify: la imagen hornea los packs y deja el sello `/app/.packs-instalados`, así que el entrypoint no los reinstala (`Dockerfile:26-38`). El volumen
   `tenants-data` (`:68-70`, `:155-158`) es `agent-core-tenants`.
 - `waweb-connector` (`:133-153`) **no va a producción**: WhatsApp Web no se vende en v1 (P-08) y
   `WAWEB_ENABLED` vale `false` por defecto (`core/config.py:138`).
@@ -179,7 +179,7 @@ Columnas A/W/B: la variable va en la API, el worker o el beat. Fuente de verdad 
 
 | Variable | A | W | B | Origen y valor |
 | --- | --- | --- | --- | --- |
-| `AGENT_CORE_ROLE` | ✓ | ✓ | ✓ | fijo: `api`, `worker`, `beat`. Explícito en los tres: si el worker hereda `api`, migra al arrancar (`scripts/entrypoint-worker.sh:14`, `scripts/entrypoint.sh:41-47`) |
+| `AGENT_CORE_ROLE` | ✓ | ✓ | ✓ | fijo: `api`, `worker`, `beat`. Explícito en los tres: si el worker hereda `api`, migra al arrancar (`scripts/entrypoint-worker.sh:14`, `scripts/entrypoint.sh:64-69`) |
 | `DATABASE_URL` | ✓ | ✓ | ✓ | runbook: `postgresql+asyncpg://app_runtime:<clave>@<ip-privada-data>:5432/agent_core`. Clave **generada** al crear `app_runtime`, nunca la de desarrollo |
 | `MIGRATIONS_DATABASE_URL` | ✓ | — | — | runbook: rol dueño `agent_core_migrations`. Solo la API migra; worker y beat no reciben la credencial del dueño |
 | `REDIS_URL` | ✓ | ✓ | ✓ | Coolify: `redis://default:<clave>@<ip-privada-data>:6379/0` |
@@ -189,7 +189,7 @@ Columnas A/W/B: la variable va en la API, el worker o el beat. Fuente de verdad 
 | `APP_SECRET_KEY` | ✓ | ✓ | ✓ | generar: `openssl rand -hex 32` (al cambiarla se cierran las sesiones del panel) |
 | `PUBLIC_BASE_URL` | ✓ | ✓ | ✓ | fijo: `https://app.solvershub.site`. Es la base de las URL de webhook que el panel muestra y que están registradas en Meta y Wompi (`core/tenants.py:80-89`); cambiarla a `api.` es parte de HU-ARCH-02 |
 | `PANEL_BASE_URL` | ✓ | ✓ | ✓ | fijo: `https://app.solvershub.site` (retorno de OAuth de Google, ADR-0093) |
-| `LANDING_BASE_URL` | ✓ | ✓ | ✓ | fijo: `https://www.solvershub.site` (fragmento del chat web) |
+| `LANDING_BASE_URL` | ✓ | ✓ | ✓ | fijo: `https://www.solvershub.site` (fragmento del chat web y enlace `?ref=` de referidos) |
 | `QA_TESTERS_ENABLED` | — | — | — | **no se carga en producción**: habilita el rol tester del centro de pruebas, que actúa como master (ADR-0134). Solo test la pone en `true` |
 | `ROOT_PATH` | ✓ | ✓ | ✓ | fijo: vacío |
 | `TRUSTED_PROXY_CIDRS` | ✓ | ✓ | ✓ | sin definir: el valor por defecto (redes privadas y loopback, `core/config.py:76-79`) cubre cloudflared y la red de Coolify |
@@ -220,7 +220,7 @@ Columnas A/W/B: la variable va en la API, el worker o el beat. Fuente de verdad 
 | `META_SERVICE_MESSAGE_ALLOWANCE_HYPOTHESIS_ENABLED` | ✓ | ✓ | ✓ | heredada (por defecto `false`) |
 | `WAWEB_ENABLED` | ✓ | ✓ | ✓ | fijo: `false` (P-08; no hay recurso conector) |
 | `DEMO_MODE` | ✓ | ✓ | ✓ | fijo: `false` |
-| `DEBOUNCE_MODE`, `MAX_AGENT_ITERATIONS`, `MESSAGE_SPLIT_STYLE`, `MAX_CONCURRENT_TURNS`, `MAX_TURNS_PER_TENANT`, `INBOUND_RECLAIM_IDLE_MS`, `CLAIM_STALE_SECONDS`, `INBOUND_STREAM_RETENTION_HOURS`, `INBOUND_DLQ_RETENTION_HOURS`, `TURN_TIMEOUT_S`, `TURN_QUEUE_TIMEOUT_S`, `TURN_SLOW_WARN_S` | ✓ | ✓ | ✓ | heredada, o los valores por defecto de `core/config.py` |
+| `DEBOUNCE_MODE`, `MAX_AGENT_ITERATIONS`, `MESSAGE_SPLIT_STYLE`, `MAX_CONCURRENT_TURNS`, `MAX_TURNS_PER_TENANT`, `INBOUND_RECLAIM_IDLE_MS`, `CLAIM_STALE_SECONDS`, `INBOUND_STREAM_RETENTION_HOURS`, `INBOUND_DLQ_RETENTION_HOURS`, `TURN_TIMEOUT_S`, `TURN_QUEUE_TIMEOUT_S`, `TURN_SLOW_WARN_S`, `OUTBOUND_SWEEP_MINUTOS`, `OUTBOUND_SWEEP_MAX_REENCOLADOS`, `CELERY_VISIBILITY_TIMEOUT_S` | ✓ | ✓ | ✓ | heredada, o los valores por defecto de `core/config.py` |
 | `BILLING_PROVIDER`, `BILLING_CURRENCY`, `BILLING_TRIAL_DAYS` | ✓ | ✓ | ✓ | heredada |
 | `WOMPI_BILLING_PUBLIC_KEY`, `WOMPI_BILLING_PRIVATE_KEY`, `WOMPI_BILLING_EVENTS_SECRET` | ✓ | ✓ | ✓ | proveedor: llaves de producción del comercio de la plataforma |
 | `WOMPI_BILLING_SANDBOX` | ✓ | ✓ | ✓ | `false` solo con llaves de producción |
@@ -236,11 +236,11 @@ Columnas A/W/B: la variable va en la API, el worker o el beat. Fuente de verdad 
 | `SENTRY_ENVIRONMENT` | ✓ | ✓ | ✓ | fijo: `production`. La lee `sentry-sdk`, no `core/config.py`; su valor por defecto ya es `production`, por eso **test** tiene que fijar `test` |
 | `OTEL_ENABLED` | ✓ | ✓ | ✓ | fijo: `true` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | ✓ | ✓ | ✓ | proveedor: URL **completa** de trazas, terminada en `/v1/traces`: el core la pasa tal cual al exportador (`core/observability/tracing.py:36-38`) |
-| `OTEL_EXPORTER_OTLP_HEADERS` | ✓ | ✓ | ✓ | proveedor: credencial del servicio OTLP (la lee el SDK de OpenTelemetry del entorno, no `core/config.py`) |
+| `OTEL_EXPORTER_OTLP_HEADERS` | ✓ | ✓ | ✓ | **no se define** con Alloy (ADR-0188): el backend habla con `http://alloy:4318` sin credencial y las credenciales de Grafana Cloud viven solo en Alloy. Solo aplicaría si se exportara directo a un proveedor OTLP |
 | `OTEL_SERVICE_NAME` | ✓ | ✓ | ✓ | fijo: `agent-core-api`, `agent-core-worker`, `agent-core-beat` |
 | `OTEL_METRICS_ENABLED` | ✓ | ✓ | ✓ | fijo: `true` cuando Alloy está arriba (ADR-0188); por defecto `false` = sin métricas. También en el conector |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | ✓ | ✓ | ✓ | fijo: `http://alloy:4318/v1/metrics`, URL **completa** (el core la pasa tal cual al exportador, `core/observability/metricas.py`). Sin ella, las métricas no se configuran aunque `OTEL_METRICS_ENABLED=true` |
-| `OTEL_RESOURCE_ATTRIBUTES` | ✓ | ✓ | ✓ | fijo: `deployment.environment=production` (test: `deployment.environment=test`). La lee el SDK de OpenTelemetry; distingue test de producción en Grafana |
+| `OTEL_RESOURCE_ATTRIBUTES` | ✓ | ✓ | ✓ | fijo: `deployment.environment=prod` (test: `deployment.environment=test`). **`prod`, no `production`**: Alloy, los tableros y el enrutado de alertas (`#alertas-prod`) filtran por ese valor. La lee el SDK de OpenTelemetry; distingue test de producción en Grafana |
 | `SLACK_ALERTS_WEBHOOK_URL` | ✓ | ✓ | ✓ | proveedor, opcional |
 
 Coolify inyecta `SOURCE_COMMIT` y `COOLIFY_BRANCH`: los usa el checklist de producción para decir
@@ -264,10 +264,10 @@ Las `NEXT_PUBLIC_*` se hornean en el build (Coolify las pasa como build args, `D
 | `NEXT_PUBLIC_PANEL_URL` | build | fijo: `https://app.solvershub.site` (botón "Iniciar sesión", `lib/site.ts:13-14`) |
 | `NEXT_PUBLIC_WHATSAPP_NUMBER`, `NEXT_PUBLIC_SCHEDULE_URL` | build | datos del negocio |
 | `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST` | build | proveedor (opcional) |
-| `LEAD_WEBHOOK_URL` | runtime | fijo: `http://agent-core-api:8000/api/pack/pack_commerce/leads/<slug del negocio solvershub>` |
-| `LEAD_WEBHOOK_BASE` | runtime | fijo: `http://agent-core-api:8000/api/pack/pack_commerce` (formulario alojado `/f/<slug>`) |
+| `LEAD_WEBHOOK_URL` | runtime | fijo: `http://agent-core-api:8000/api/pack/pack_commerce/leads/<slug del negocio solvershub>`. Desde ADR-0193 lo atiende el intake del core (la ruta vieja es un alias); la ruta nueva `/api/public/leads/<slug>` se adopta con HU-AOS-71 |
+| `LEAD_WEBHOOK_BASE` | runtime | fijo: `http://agent-core-api:8000/api/pack/pack_commerce` (formulario alojado `/f/<slug>`). **No** cambiarla a `/api/public/leads` hasta que la landing de HU-AOS-71 arme las rutas con la base nueva: la landing actual agrega `/leads/<slug>` y daría 404 |
 | `WEBCHAT_API_BASE` | runtime | fijo: `http://agent-core-api:8000/api/v1/public/web-chat`. Explícita: si falta, la landing la deriva de `LEAD_WEBHOOK_BASE` (`lib/webchat.ts`) |
-| `LEAD_WEBHOOK_SECRET` | runtime | heredada: el secreto del intake configurado en el pack de comercio del negocio `solvershub` |
+| `LEAD_WEBHOOK_SECRET` | runtime | heredada: el secreto del intake de la config de Captar leads del negocio `solvershub` (`/api/v1/admin/captar-leads/config`; antes en la config de comercio) |
 | `RESEND_API_KEY`, `LEAD_NOTIFY_EMAIL`, `LEAD_FROM_EMAIL` | runtime | proveedor, opcional (aviso por correo si no hay webhook) |
 
 #### Datos y borde
@@ -363,6 +363,8 @@ Entorno `production` (`mihlppg36bf846gpu7zfu2h3`):
 | App | agent-core | `ggzjdyc7zsemt6kzafx5rg7m` | `devrochy/agent-core` · `main` · `127.0.0.1:3003:8000` · health `/healthz` |
 | Beat | agent-core-beat | `hwh7s5gscnn1k3yqf88xceja` | Celery beat |
 | Worker | agent-core-worker | `wv6kycjeae0lmfj11dprkasq` | Celery worker |
+| Panel | panel-web | `5tunkm0hek7kjn7zzgggqc5b` | `devrochy/solvershub-panel` · `main` |
+| Landing | solvershub-landing | `fupeqdguanrrt61pncihbwzf` | `devrochy/solvershub-landing` · `main` |
 
 En Coolify la app, el worker y el beat de la heredada figuran como `agent-core-test`,
 `agent-core-test-worker` y `agent-core-test-beat` (por herencia): guiarse siempre por el UUID y la
@@ -376,7 +378,7 @@ etiqueta `coolify.environmentName`.
 - Roles: el runtime conecta como `app_runtime` **con la clave de desarrollo** que pone la
   migración 0003 (`alembic/versions/0003_multitenant_core.py:236`); las migraciones, como
   `agent_core_migrations`. El VPS no repite esto: ver [Variables por recurso](#variables-por-recurso).
-- No tiene panel nuevo ni landing.
+- El panel y la landing de producción corren en este mismo Coolify (entorno `production`) y también están en `PROD_RESOURCES`.
 
 ## Test (máquina de desarrollo)
 
@@ -525,7 +527,7 @@ cobranza en `evidencias/`) viven en **`TENANTS_ROOT`** (`/app/tenants`) en el fi
 - **Coolify**: el **mismo volumen nombrado** (`agent-core-tenants` en producción) montado en
   `/app/tenants` en la API, el worker y el beat; con nombres distintos se desincronizan. Los tres
   están en `prod-app`, así que comparten el volumen de Docker.
-- **Dueño del volumen**: la imagen corre como `app` (`Dockerfile:12`, `:37-38`) pero no trae
+- **Dueño del volumen**: la imagen corre como `app` (`Dockerfile:15`, `:45-46`) pero no trae
   `/app/tenants`, así que un volumen nuevo nace de `root` y `app` no puede escribir en él
   (comprobado con la misma base de imagen). Se arregla una vez, después del primer deploy:
   `docker exec -u root <contenedor-api> chown -R app:app /app/tenants`. Si el `Dockerfile` crea

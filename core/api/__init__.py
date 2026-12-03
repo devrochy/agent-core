@@ -20,12 +20,14 @@ from core.api.routers import (
     audit,
     auth,
     automatizaciones,
+    captar_leads,
     collaborators,
     connection_agents,
     connection_releases,
     connections,
     conversation_tasks,
     conversations,
+    coordinator,
     costs,
     crons,
     dashboard,
@@ -36,6 +38,7 @@ from core.api.routers import (
     dlq,
     domain_events,
     escalations,
+    feedback,
     fiabilidad,
     files,
     invitations,
@@ -58,12 +61,19 @@ from core.api.routers import (
     plantillas_opciones,
     platform,
     platform_altas,
+    platform_feedback,
     platform_meta_es,
+    platform_referidos,
+    platform_referidos_filas,
     playground,
     plugins,
     procedures,
+    pruebas_corridas,
+    pruebas_escenarios,
+    pruebas_informe,
     push,
     qa,
+    referidos,
     search,
     settings,
     skill_installations,
@@ -81,6 +91,7 @@ api_router.include_router(me.router)
 api_router.include_router(push.router)
 api_router.include_router(access.router)
 api_router.include_router(notifications.router)
+api_router.include_router(feedback.router)
 api_router.include_router(search.router)
 api_router.include_router(sync.router)
 api_router.include_router(audit.router)
@@ -95,15 +106,21 @@ api_router.include_router(playground.router)
 api_router.include_router(escalations.router)
 api_router.include_router(leads.router)
 api_router.include_router(leads_acciones.router)
+api_router.include_router(captar_leads.router)
 api_router.include_router(plugins.router)
 api_router.include_router(skill_installations.router)
 api_router.include_router(procedures.router)
+api_router.include_router(pruebas_escenarios.router)
 # HU-AOS-47: antes que `agents` (su `/{agent_id}` capturaría `/overview`).
 api_router.include_router(agent_data.router)
 api_router.include_router(datos_de_prueba.router)
 api_router.include_router(datos_de_prueba.modulos_router)
+api_router.include_router(pruebas_corridas.router)
+api_router.include_router(pruebas_corridas.plataforma_router)
+api_router.include_router(pruebas_informe.router)
 api_router.include_router(agents.router)
 api_router.include_router(agent_editor.router)
+api_router.include_router(coordinator.router)
 # ADR-0186: antes que `connections` (su `/{connection_id}` capturaría `/twilio`).
 api_router.include_router(twilio_connections.router)
 # ADR-0199: antes que `connections` (su `/{connection_id}` capturaría `/telegram`).
@@ -132,6 +149,10 @@ api_router.include_router(plan.router)
 api_router.include_router(platform.router)
 api_router.include_router(platform_altas.router)
 api_router.include_router(platform_meta_es.router)
+api_router.include_router(platform_feedback.router)
+api_router.include_router(platform_referidos.router)
+api_router.include_router(platform_referidos_filas.router)
+api_router.include_router(referidos.router)
 api_router.include_router(crons.router)
 api_router.include_router(kill_switch.router)
 api_router.include_router(automatizaciones.router)

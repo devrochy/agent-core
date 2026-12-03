@@ -38,10 +38,11 @@ async def _switch_tenant(app_client, session_cookie: str, tenant_id: uuid.UUID) 
 
 
 async def _new_tenant():
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
 
     slug = _uniq("selector-canal")
     tid, _ = await onboard_tenant(
+        plan="empresarial",  # todos los canales y cupo de conexiones (HU-BILL-19)
         name=f"Tenant selector canal {slug}", slug=slug, business_description="Test del selector de canal.",
         persona={"tone": "cercano"}, admin_email="admin@local",
     )
@@ -117,7 +118,7 @@ async def test_formulario_generico_guarda_conexion_de_correo(app_client):
                 "username": "usuario",
                 "password": "secreto",
                 "from_address": from_address,
-                "use_tls": "on",
+                "use_tls": "on", "security": "starttls",
             },
         )
         assert r.status_code == 303
@@ -175,7 +176,7 @@ async def test_editar_conexion_manual_conserva_secretos(app_client):
         data={
             "type_id": "email_smtp", "label": "Correo", "host": "smtp.viejo.com",
             "port": "587", "username": "u", "password": "secreto1",
-            "from_address": original, "use_tls": "on",
+            "from_address": original, "use_tls": "on", "security": "starttls",
         },
     )
     async with tenant_scope(tid):
@@ -198,7 +199,7 @@ async def test_editar_conexion_manual_conserva_secretos(app_client):
         data={
             "type_id": "email_smtp", "connection_id": str(connection_id),
             "label": "Correo editado", "host": "smtp.nuevo.com", "port": "587",
-            "username": "u", "password": "", "from_address": nuevo, "use_tls": "on",
+            "username": "u", "password": "", "from_address": nuevo, "use_tls": "on", "security": "starttls",
         },
     )
     assert r.status_code == 303

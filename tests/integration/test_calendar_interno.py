@@ -27,8 +27,7 @@ FECHA = "2027-03-15"  # fecha fija futura (con todos los días abiertos es indif
 
 async def _tenant_calendario() -> uuid.UUID:
     from _api_helpers import ADMIN_EMAIL
-
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
 
     slug = uniq("cal-int")
     tenant_id, _ = await onboard_tenant(
@@ -331,6 +330,277 @@ async def test_create_event_rechaza_solapamiento_y_pasado() -> None:
             ctx,
         )
         assert pasado["reason"] == "in_past"
+
+
+async def test_create_event_no_agenda_sobre_un_bloqueo_y_ofrece_alternativas() -> None:
+    """HU-CAL-02: un bloqueo rechaza la cita y el rechazo trae horarios libres reales."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from pack_calendar.models import CalendarBlock
+    from pack_calendar.skills import CalendarSkill
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tenant_id = await _tenant_calendario()
+    await _configurar(tenant_id)
+    tz = ZoneInfo("America/Bogota")
+    ctx = _contexto()
+    await _seed_email(tenant_id, ctx.conversation_id, "bloqueo@ejemplo.com")
+
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            session.add(
+                CalendarBlock(
+                    tenant_id=tenant_id,
+                    start_at=datetime.fromisoformat(f"{FECHA}T10:00:00").replace(tzinfo=tz),
+                    end_at=datetime.fromisoformat(f"{FECHA}T11:00:00").replace(tzinfo=tz),
+                    reason="Almuerzo",
+                )
+            )
+
+        res = await CalendarSkill().create_event(
+            {
+                "title": "Demo bloqueada",
+                "start_datetime": f"{FECHA}T10:00:00",
+                "attendee_email": "bloqueo@ejemplo.com",
+            },
+            ctx,
+        )
+        assert res["status"] == "rejected"
+        assert res["reason"] == "occupied"
+        assert "10:00" not in res["free_slots"]
+        assert res["free_slots"], "el rechazo debe traer alternativas del día"
+        assert (await CalendarSkill().list_appointments({}, ctx))["total"] == 0
+
+
+async def test_reagendar_a_un_bloqueo_se_rechaza_y_ofrece_alternativas() -> None:
+    """HU-CAL-02: mover una cita encima de un bloqueo devuelve alternativas y no la mueve."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from pack_calendar.models import CalendarBlock
+    from pack_calendar.skills import CalendarSkill
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tenant_id = await _tenant_calendario()
+    await _configurar(tenant_id)
+    tz = ZoneInfo("America/Bogota")
+    ctx = _contexto()
+    await _seed_email(tenant_id, ctx.conversation_id, "mover@ejemplo.com")
+
+    async with tenant_scope(tenant_id):
+        skill = CalendarSkill()
+        creada = await skill.create_event(
+            {
+                "title": "Demo a mover",
+                "start_datetime": f"{FECHA}T09:00:00",
+                "attendee_email": "mover@ejemplo.com",
+            },
+            ctx,
+        )
+        async with get_session() as session:
+            session.add(
+                CalendarBlock(
+                    tenant_id=tenant_id,
+                    start_at=datetime.fromisoformat(f"{FECHA}T10:00:00").replace(tzinfo=tz),
+                    end_at=datetime.fromisoformat(f"{FECHA}T11:00:00").replace(tzinfo=tz),
+                    reason="Almuerzo",
+                )
+            )
+        res = await skill.update_event(
+            {"event_id": creada["event_id"], "start_datetime": f"{FECHA}T10:00:00"}, ctx
+        )
+        assert res["status"] == "rejected"
+        assert res["reason"] == "occupied"
+        assert "10:00" not in res["free_slots"]
+        assert res["free_slots"]
+        citas = await skill.list_appointments({}, ctx)
+        assert "T09:00:00" in citas["appointments"][0]["start"]
+
+
+async def test_modo_google_tambien_respeta_los_bloqueos(monkeypatch) -> None:
+    """HU-CAL-01: los bloqueos son locales; en modo Google la validación no se salta."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from pack_calendar import agendas, google_api
+    from pack_calendar.models import CalendarBlock
+    from pack_calendar.skills import CalendarSkill
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tenant_id = await _tenant_calendario()
+    await _configurar_con(
+        tenant_id, source="google", client_id="cid-prueba", client_secret="secreto-prueba"
+    )
+    tz = ZoneInfo("America/Bogota")
+    ctx = _contexto()
+    await _seed_email(tenant_id, ctx.conversation_id, "google@ejemplo.com")
+
+    # Sin conexión real: la agenda principal se resuelve y Google devuelve un día vacío.
+    monkeypatch.setattr(agendas, "disponibles", lambda lista, config: list(lista))
+    async def _token(_self, _config, _http):
+        return "token-prueba"
+
+    async def _sin_eventos(*_args, **_kwargs):
+        return []
+
+    async def _no_crear_en_google(*_args, **_kwargs):
+        raise AssertionError("no debió llegar a Google: el bloqueo se rechaza antes")
+
+    monkeypatch.setattr(CalendarSkill, "_google_token", _token)
+    monkeypatch.setattr(google_api, "list_events", _sin_eventos)
+    monkeypatch.setattr(google_api, "create_event", _no_crear_en_google)
+
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            session.add(
+                CalendarBlock(
+                    tenant_id=tenant_id,
+                    start_at=datetime.fromisoformat(f"{FECHA}T10:00:00").replace(tzinfo=tz),
+                    end_at=datetime.fromisoformat(f"{FECHA}T11:00:00").replace(tzinfo=tz),
+                    reason="Fuera de oficina",
+                )
+            )
+        skill = CalendarSkill()
+        res = await skill.create_event(
+            {
+                "title": "Demo en Google",
+                "start_datetime": f"{FECHA}T10:00:00",
+                "attendee_email": "google@ejemplo.com",
+            },
+            ctx,
+        )
+        assert res["status"] == "rejected"
+        assert res["reason"] == "occupied"
+        _busy, intervals = await skill._busy_for_day(
+            await skill._tenant_config(), "google", FECHA, tz, ctx
+        )
+        assert any(
+            inicio.astimezone(tz).strftime("%H:%M") == "10:00" for inicio, _fin in intervals
+        ), "la disponibilidad de Google también debe ver el bloqueo"
+
+
+async def test_api_no_crea_cita_sobre_un_bloqueo(app_client) -> None:
+    """HU-CAL-02: el alta desde el panel/API valida bloqueos y horario, no solo el solape."""
+    from _api_helpers import api_headers
+
+    tenant_id = await _tenant_calendario()
+    await _configurar(tenant_id)
+    headers = await api_headers(app_client, tenant_id)
+
+    r = await app_client.post(
+        "/api/v1/pack/calendar/blocks",
+        headers=headers,
+        json={
+            "start_at": f"{FECHA}T10:00:00-05:00",
+            "end_at": f"{FECHA}T11:00:00-05:00",
+            "reason": "Almuerzo",
+        },
+    )
+    assert r.status_code == 201, r.text
+
+    r = await app_client.post(
+        "/api/v1/pack/calendar/appointments",
+        headers=headers,
+        json={
+            "title": "Demo desde el panel",
+            "start_at": f"{FECHA}T10:00:00-05:00",
+            "end_at": f"{FECHA}T11:00:00-05:00",
+        },
+    )
+    assert r.status_code == 400, r.text
+    error = r.json()["error"]
+    assert error["code"] == "horario_ocupado"
+    assert error["details"]["reason"] == "occupied"
+
+
+async def test_api_no_mueve_una_cita_sobre_un_bloqueo(app_client) -> None:
+    """HU-CAL-02: arrastrar una cita desde el panel a un bloqueo se rechaza y no la mueve."""
+    from _api_helpers import api_headers
+    from pack_calendar.skills import CalendarSkill
+
+    from core.shared.tenant import tenant_scope
+
+    tenant_id = await _tenant_calendario()
+    await _configurar(tenant_id)
+    ctx = _contexto()
+    await _seed_email(tenant_id, ctx.conversation_id, "arrastre@ejemplo.com")
+    async with tenant_scope(tenant_id):
+        creada = await CalendarSkill().create_event(
+            {
+                "title": "Demo a arrastrar",
+                "start_datetime": f"{FECHA}T09:00:00",
+                "attendee_email": "arrastre@ejemplo.com",
+            },
+            ctx,
+        )
+    headers = await api_headers(app_client, tenant_id)
+    r = await app_client.post(
+        "/api/v1/pack/calendar/blocks",
+        headers=headers,
+        json={
+            "start_at": f"{FECHA}T10:00:00-05:00",
+            "end_at": f"{FECHA}T11:00:00-05:00",
+            "reason": "Almuerzo",
+        },
+    )
+    assert r.status_code == 201, r.text
+
+    r = await app_client.patch(
+        f"/api/v1/pack/calendar/appointments/{creada['event_id']}",
+        headers=headers,
+        json={"start_at": f"{FECHA}T10:00:00-05:00", "end_at": f"{FECHA}T11:00:00-05:00"},
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["error"]["code"] == "occupied"
+
+
+async def test_sandbox_no_agenda_sobre_un_bloqueo_y_ofrece_alternativas() -> None:
+    """HU-ARCH-14: "Probar asistente" valida contra la agenda real, como producción."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from pack_calendar import sandbox
+    from pack_calendar.models import CalendarBlock
+
+    from core.db.session import get_session
+    from core.mcp.sandbox import SandboxPrueba
+    from core.shared.tenant import tenant_scope
+
+    tenant_id = await _tenant_calendario()
+    await _configurar(tenant_id)
+    tz = ZoneInfo("America/Bogota")
+    ctx = _contexto()
+    ctx.sandbox = SandboxPrueba(tenant_id, ctx.conversation_id)
+
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            session.add(
+                CalendarBlock(
+                    tenant_id=tenant_id,
+                    start_at=datetime.fromisoformat(f"{FECHA}T10:00:00").replace(tzinfo=tz),
+                    end_at=datetime.fromisoformat(f"{FECHA}T11:00:00").replace(tzinfo=tz),
+                    reason="Almuerzo",
+                )
+            )
+        res = await sandbox.simular_create_event(
+            {
+                "title": "Demo simulada",
+                "start_datetime": f"{FECHA}T10:00:00",
+                "attendee_email": "simulada@ejemplo.com",
+            },
+            ctx,
+        )
+    assert res["status"] == "rejected"
+    assert res["reason"] == "occupied"
+    assert "10:00" not in res["free_slots"]
+    assert res["free_slots"], "el sandbox debe ofrecer alternativas como producción"
 
 
 async def test_email_fallback_sin_conexion() -> None:

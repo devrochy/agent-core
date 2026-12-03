@@ -63,6 +63,20 @@ def decide(tool_name: str, tool_input: dict, cwd: Path | None = None) -> str:
             "curl -s -X POST http://127.0.0.1:8000/api/v1/applications/tr0vpdei5av6szcgwpe1vwcg/start",
             "allow",
         ),
+        (
+            "curl -s -X POST http://127.0.0.1:8000/api/v1/applications/5tunkm0hek7kjn7zzgggqc5b/start",
+            "ask",
+        ),
+        (
+            "curl -s -X POST http://127.0.0.1:8000/api/v1/applications/fupeqdguanrrt61pncihbwzf/start",
+            "ask",
+        ),
+        ("docker restart 5tunkm0hek7kjn7zzgggqc5b-20261120", "ask"),
+        ("docker logs fupeqdguanrrt61pncihbwzf-20261130 --tail 50", "allow"),
+        (
+            "curl -s -X POST http://127.0.0.1:8000/api/v1/applications/eyfamlms7ipmba4h6cct2i4a/start",
+            "allow",
+        ),
         ('docker exec 48h2r2laml64eyrggfg6eqld psql -U postgres -tAc "select 1"', "allow"),
         ("psql -h 127.0.0.1 -p 5439 -U postgres agent_core", "ask"),
         ("curl -X POST https://app.solvershub.site/api/v1/admin/tenants -d '{}'", "ask"),

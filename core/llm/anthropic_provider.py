@@ -41,6 +41,13 @@ PRICING: dict[str, tuple[float, float]] = {
     "claude-sonnet-4-5": (3.00, 15.00),
     "claude-haiku-4-5": (1.00, 5.00),
 }
+# USD por millón de tokens (lectura, escritura de 5 min) de la caché (ADR-0208 §13): lectura 0,1× y
+# escritura 1,25× la entrada. Anthropic NO incluye lo cacheado en `input_tokens`: se suma aparte.
+# Fuente: https://platform.claude.com/docs/en/about-claude/pricing (2026-11-22).
+PRECIOS_CACHE: dict[str, tuple[float, float]] = {
+    "claude-sonnet-4-5": (0.30, 3.75),
+    "claude-haiku-4-5": (0.10, 1.25),
+}
 
 
 class AnthropicProvider(BaseLLMProvider):
@@ -50,6 +57,8 @@ class AnthropicProvider(BaseLLMProvider):
         self.api_key = api_key
         self.model = model
         self.pricing_per_mtok = PRICING.get(model, (3.00, 15.00))
+        self.cache_pricing_per_mtok = PRECIOS_CACHE.get(model)
+        self.input_includes_cache = False
 
     # ------------------------------------------------------------ serialización
     @staticmethod
@@ -57,7 +66,12 @@ class AnthropicProvider(BaseLLMProvider):
         """Una sola marca de caché, al final de lo fijo (adenda HU-AOS-35 de ADR-0117): por
         convención del loop el último bloque es el dinámico, así que la marca va en el
         penúltimo; con un solo bloque no hay prefijo fijo que marcar. La API acepta hasta 4
-        marcas: marcar cada bloque la rompía con 4 playbooks o más."""
+        marcas: marcar cada bloque la rompía con 4 playbooks o más.
+
+        El bloque del turno (`BloqueDelTurno`) se queda aquí, en `system`, y no detrás del historial
+        como en OpenAI-compatible: la API no acepta `system` entre los mensajes, y como texto del
+        usuario quedaría unido al mensaje del cliente, que podría imitar sus rótulos (auditoría de
+        la adenda 2026-11-27 de ADR-0117)."""
         textos = [t for t in system_blocks if t]
         blocks: list[dict[str, Any]] = [{"type": "text", "text": t} for t in textos]
         if len(blocks) >= 2:

@@ -1,7 +1,7 @@
 """Eventos de notificación que son del core (ADR-0167).
 
 Los textos de los eventos de un pack viven en el pack. Aquí solo están los de core:
-escalación, conexión pausada y mensajes fallidos. Son constantes de código (infraestructura
+escalación, conexión pausada, mensajes fallidos y consumo del crédito. Son constantes de código (infraestructura
 determinista, no prompts) y `data` lleva solo ids, nunca datos del cliente.
 """
 
@@ -220,6 +220,53 @@ def cliente_esperando(
     )
 
 
+# ---------------------------------------------------------------- consumo del crédito (HU-BILL-20, ADR-0208 §7)
+UMBRALES_DE_CONSUMO = ("80", "100", "colchon")
+_AVISOS_DE_CONSUMO: dict[str, tuple[str, str, str, str]] = {
+    # umbral: (event_key, severidad, título, cuerpo)
+    "80": (
+        "core.credit_80",
+        "warning",
+        "Usaste el 80 % del crédito del mes",
+        "Tu negocio ya consumió el 80 % del crédito de este ciclo. Revisa el consumo en Plan y consumo.",
+    ),
+    "100": (
+        "core.credit_100",
+        "critical",
+        "Usaste todo el crédito del mes",
+        "Tu negocio consumió todo el crédito de este ciclo. Revisa el consumo y tu plan en Plan y consumo.",
+    ),
+    "colchon": (
+        "core.credit_buffer",
+        "critical",
+        "Tus conversaciones usan la reserva",
+        "Sin crédito en este ciclo, las conversaciones que ya estaban en curso se atienden con una reserva "
+        "pequeña. Cuando se acabe, pasan a una persona de tu equipo.",
+    ),
+}
+
+
+def consumo_de_credito(umbral: str, *, ciclo: datetime) -> NotificationSpec:
+    """El negocio cruzó un umbral de consumo del crédito del ciclo: 80 %, 100 % o la entrada al colchón.
+
+    `ciclo` (inicio de `ventana_mensual`) acota la deduplicación: un aviso por negocio, umbral y ciclo."""
+    event_key, severidad, titulo, cuerpo = _AVISOS_DE_CONSUMO[umbral]
+    return NotificationSpec(
+        event_key=event_key,
+        category="sistema",
+        severity=severidad,
+        title=titulo,
+        body=cuerpo,
+        dedupe_key=consumo_dedupe_key(umbral, ciclo=ciclo),
+        section="plan",
+        data={"type": "core.credit_threshold", "threshold": umbral},
+    )
+
+
+def consumo_dedupe_key(umbral: str, *, ciclo: datetime) -> str:
+    return f"creditos:{umbral}:{int(ciclo.timestamp())}"
+
+
 # ---------------------------------------------------------------- canary (HU-AOS-32, adenda de ADR-0117 §6)
 _MOTIVOS_CANARY = {
     "senal_dura": "varias conversaciones recientes le llegaron mal a los clientes",
@@ -309,3 +356,121 @@ def canary_lentitud(
         body=f"{_version(numero)} tarda más de un 30 % más en responder que la actual. No se retira por esto: decide antes de publicarla.",
     )
 
+
+
+# ------------------------------------------------------------------ reportes de clientes (SPEC-54)
+_MOTIVOS_DE_RECHAZO = {
+    "duplicado": "ya lo había reportado alguien más",
+    "no_reproducible": "no pudimos reproducirlo",
+    "fuera_de_alcance": "queda fuera de lo que cubre SolversHub",
+    "informacion_insuficiente": "le falta información para revisarlo",
+    "otro": "no aplica para el programa",
+}
+
+
+def _miles(n: int) -> str:
+    return f"{n:,}".replace(",", ".")
+
+
+def feedback_aprobado(report_id: uuid.UUID | str, autor_admin_id: uuid.UUID, creditos: int) -> NotificationSpec:
+    """El equipo de SolversHub aprobó un reporte y acreditó créditos de regalo al negocio (HU-FB-04).
+
+    Dirigida al autor (`audience_admin_id`): la ve aunque sea colaborador sin acceso a nada; el dueño y los
+    masters también. Sin título ni descripción del reporte en el texto: el detalle está en «Mis reportes»."""
+    return NotificationSpec(
+        event_key="core.feedback_approved",
+        category="sistema",
+        severity="success",
+        title="Reporte aprobado",
+        body=f"Gracias por tu reporte: el negocio recibió {_miles(creditos)} créditos de regalo.",
+        dedupe_key=f"feedback_aprobado:{report_id}",
+        section=None,
+        audience_admin_id=autor_admin_id,
+        data={"type": "core.feedback_approved", "reportId": str(report_id), "creditos": creditos},
+        target={"entity": "feedback_reporte", "id": str(report_id), "section": None},
+    )
+
+
+def feedback_rechazado(report_id: uuid.UUID | str, autor_admin_id: uuid.UUID, motivo_codigo: str) -> NotificationSpec:
+    """El equipo de SolversHub rechazó un reporte (HU-FB-04). El motivo escrito por el revisor se lee en el
+    detalle del reporte; aquí solo el código, y nunca a qué reporte duplica."""
+    razon = _MOTIVOS_DE_RECHAZO.get(motivo_codigo, _MOTIVOS_DE_RECHAZO["otro"])
+    return NotificationSpec(
+        event_key="core.feedback_rejected",
+        category="sistema",
+        severity="info",
+        title="Reporte revisado",
+        body=f"Revisamos tu reporte y esta vez no aplica para créditos: {razon}. Mira el detalle en «Mis reportes».",
+        dedupe_key=f"feedback_rechazado:{report_id}",
+        section=None,
+        audience_admin_id=autor_admin_id,
+        data={"type": "core.feedback_rejected", "reportId": str(report_id), "motivoCodigo": motivo_codigo},
+        target={"entity": "feedback_reporte", "id": str(report_id), "section": None},
+    )
+
+
+# ------------------------------------------------------------------ programa de referidos (SPEC-55, ADR-0214)
+def referido_calificado(referral_id: uuid.UUID | str, libera_en: datetime, espera_dias: int) -> NotificationSpec:
+    """Un negocio que refirió el dueño hizo su primer pago de plan y quedó en espera (HU-REF-07).
+
+    Sin el nombre del negocio referido en el título ni en el cuerpo (el push sale al teléfono): el nombre se ve dentro
+    del panel. `data` lleva solo el id del referido, nunca el `tenant_id` del otro negocio."""
+    return NotificationSpec(
+        event_key="core.referido_calificado",
+        category="cobros",
+        severity="success",
+        title="Tu referido ya calificó",
+        body=f"Un negocio que referiste hizo su primer pago. Tu regalo se libera en unos {espera_dias} días.",
+        dedupe_key=f"referido_calificado:{referral_id}",
+        section=None,
+        data={"type": "core.referido_calificado", "referralId": str(referral_id), "liberaEn": libera_en.isoformat()},
+        target={"entity": "referido", "id": str(referral_id), "section": None},
+    )
+
+
+def referido_otorgado(referral_id: uuid.UUID | str, creditos: int) -> NotificationSpec:
+    """El regalo del referidor se acreditó al terminar la espera (HU-REF-08). Sin el nombre del negocio referido: el
+    push sale al teléfono. `data` lleva solo el id del referido, nunca el `tenant_id` del otro negocio."""
+    return NotificationSpec(
+        event_key="core.referido_otorgado",
+        category="cobros",
+        severity="success",
+        title="Recibiste tu regalo por referir",
+        body=f"Acreditamos {_miles(creditos)} créditos de regalo a tu negocio por el negocio que referiste.",
+        dedupe_key=f"referido_otorgado:{referral_id}",
+        section=None,
+        data={"type": "core.referido_otorgado", "referralId": str(referral_id), "creditos": creditos},
+        target={"entity": "referido", "id": str(referral_id), "section": None},
+    )
+
+
+def referido_anulado(referral_id: uuid.UUID | str) -> NotificationSpec:
+    """Un referido que ya había calificado se anuló (reversa del pago, o el master) antes de otorgar (HU-REF-09). Solo
+    se avisa si antes se avisó la calificación. Texto genérico y sin el nombre del negocio: nunca dice por qué."""
+    return NotificationSpec(
+        event_key="core.referido_anulado",
+        category="cobros",
+        severity="warning",
+        title="Un referido ya no recibirá regalo",
+        body="Un negocio que referiste ya no cumple las condiciones del programa: su regalo no se acreditará.",
+        dedupe_key=f"referido_anulado:{referral_id}",
+        section=None,
+        data={"type": "core.referido_anulado", "referralId": str(referral_id)},
+        target={"entity": "referido", "id": str(referral_id), "section": None},
+    )
+
+
+def regalo_de_bienvenida(referral_id: uuid.UUID | str, creditos: int) -> NotificationSpec:
+    """El negocio referido recibe su regalo de bienvenida (HU-REF-08). Vive en el negocio referido, que NO ve la fila
+    `referrals` (RLS: es del referidor): sin `target` hacia ella y sin nada que revele quién lo refirió."""
+    return NotificationSpec(
+        event_key="core.regalo_de_bienvenida",
+        category="cobros",
+        severity="success",
+        title="Recibiste un regalo de bienvenida",
+        body=f"Tu negocio llegó recomendado y recibió {_miles(creditos)} créditos de regalo.",
+        dedupe_key=f"regalo_de_bienvenida:{referral_id}",
+        section=None,
+        data={"type": "core.regalo_de_bienvenida", "creditos": creditos},
+        target=None,
+    )

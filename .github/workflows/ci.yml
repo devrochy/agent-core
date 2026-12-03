@@ -43,7 +43,7 @@ env:
   APP_ENV: development
   # Rutas que cubren los tests de integración: si una PR rápida no toca ninguna,
   # se salta el job de integración.
-  RUTAS_INTEGRACION: '^(core/|packages/|plugins/|alembic/|cli/|tests/integration/|tests/conftest\.py$|alembic\.ini$|scripts/init_db\.py$|scripts/install_plugins\.sh$|pyproject\.toml$|uv\.lock$|\.github/|docker/postgres/)'
+  RUTAS_INTEGRACION: '^(core/|packages/|plugins/|alembic/|cli/|tests/integration/|tests/conftest\.py$|alembic\.ini$|scripts/init_db\.py$|scripts/install_plugins\.sh$|pyproject\.toml$|uv\.lock$|\.github/|docker/postgres/|scripts/seleccion_integracion\.py$)'
   # Rutas del modelo C4 (ADR-0189): si una PR rápida no toca ninguna, no se levanta el MCP.
   RUTAS_C4: '^(docs/architecture/|scripts/export_c4\.py$|\.github/workflows/ci\.yml$)'
   # Versión fija: otra versión puede exportar otro Mermaid. Al subirla, regenerar c4.md y cambiar su `docker run`.
@@ -132,6 +132,17 @@ jobs:
         # Aparte del paso anterior: también corre si el CI se cancela con un push nuevo.
         if: always()
         run: docker rm -f "c4-mcp-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" > /dev/null 2>&1 || true
+
+      - name: Catálogo de planes sin drift (docs/planes.json)
+        # HU-BILL-28: la landing copia `docs/planes.json` de `develop` (`scripts/sync-planes.mjs`),
+        # así que se verifica en todo nivel, no solo hacia main. Solo importa
+        # `core.billing.plans`: sin BD ni packs.
+        run: |
+          python scripts/export_planes.py
+          if ! git diff --exit-code -- docs/planes.json; then
+            echo "::error file=docs/planes.json::docs/planes.json no coincide con core/billing/plans.py. Corre python scripts/export_planes.py y commitea el resultado."
+            exit 1
+          fi
 
       - name: Contrato OpenAPI sin drift (hacia main)
         # Checklist de release: `docs/openapi.json` refleja `/api/v1` (ADR-0077).
@@ -258,6 +269,11 @@ jobs:
             CAMBIOS="$(git diff --no-renames --name-only "origin/${BASE}...HEAD")"
             if grep -E "$RUTAS_INTEGRACION" <<< "$CAMBIOS" > /dev/null; then
               echo "relevante=true" >> "$GITHUB_OUTPUT"
+              # Núcleo de aislamiento + tests de lo que toca la PR (adenda 2026-11-30 de ADR-0120).
+              # `completa` = cambio transversal (alembic, db, config, .github…): todo lo marcado `aislamiento`.
+              python3 scripts/seleccion_integracion.py <<< "$CAMBIOS" > "$RUNNER_TEMP/seleccion.txt"
+              echo "seleccion=$(head -1 "$RUNNER_TEMP/seleccion.txt")" >> "$GITHUB_OUTPUT"
+              echo "::notice title=Integración rápida::$(head -1 "$RUNNER_TEMP/seleccion.txt"): $(tail -n +2 "$RUNNER_TEMP/seleccion.txt" | wc -l) archivos de test"
             else
               echo "relevante=false" >> "$GITHUB_OUTPUT"
               echo "::notice title=Integración omitida::La PR no toca rutas que cubre la integración."
@@ -303,8 +319,14 @@ jobs:
       # los fixtures de scope `module` queden dentro de un solo proceso. Cada worker clona la base migrada y
       # sembrada arriba (`agent_core_gwN`) y usa su propia base de Redis: ver tests/integration/_aislamiento_xdist.py.
       # Sin `-n auto`: el host comparte CPU con otros runners.
-      - name: Integración — subconjunto crítico (nivel rápido)
-        if: steps.nivel.outputs.relevante == 'true' && steps.nivel.outputs.nivel == 'rapido'
+      - name: Integración — núcleo de aislamiento + lo que toca la PR (nivel rápido)
+        if: steps.nivel.outputs.relevante == 'true' && steps.nivel.outputs.nivel == 'rapido' && steps.nivel.outputs.seleccion == 'parcial'
+        env:
+          AGENT_CORE_INTEGRATION: "1"
+        run: pytest $(tail -n +2 "$RUNNER_TEMP/seleccion.txt") -q -n 3 --dist loadfile --durations=40 --junitxml="$RUNNER_TEMP/integracion-junit.xml"
+
+      - name: Integración — subconjunto marcado (nivel rápido, cambio transversal)
+        if: steps.nivel.outputs.relevante == 'true' && steps.nivel.outputs.nivel == 'rapido' && steps.nivel.outputs.seleccion != 'parcial'
         env:
           AGENT_CORE_INTEGRATION: "1"
         # `--durations` y el junit sirven para medir dónde se va el tiempo (HU de CI rápido,

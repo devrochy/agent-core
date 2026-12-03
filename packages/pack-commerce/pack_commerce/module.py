@@ -36,12 +36,10 @@ from core.shared.events import ON_PROCEDURE_SLOTS_SET
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 from core.shared.test_mode import TEST_CHANNEL
-from pack_commerce import api as leads_api
 
 # Registra las columnas y filtros del pack en la vista global de clientes (ADR-0056, HU-UX-16).
 from pack_commerce import providers as _lead_provider  # noqa: F401
 from pack_commerce.admin_api import router as admin_api_router
-from pack_commerce.api import router as leads_router
 from pack_commerce.config import CRMConfig
 from pack_commerce.models import (
     Category,
@@ -60,6 +58,7 @@ from pack_commerce.skills import (
     classify_customer,
     referencias_vigentes,
 )
+from pack_commerce.vivos import pedido_vivo
 
 if TYPE_CHECKING:
     from core.mcp.host import MCPHost
@@ -336,6 +335,7 @@ async def crm_dashboard(request: Request):
             await session.execute(
                 select(Order).where(
                     Order.tenant_id == tenant_id,
+                    Order.deleted_at.is_(None),
                     ~Order.customer_id.in_(de_prueba),
                 )
             )
@@ -389,7 +389,9 @@ async def _leads_list() -> list[dict[str, Any]]:
         order_customer_ids = set(
             (
                 await session.execute(
-                    select(Order.customer_id).where(Order.tenant_id == tenant_id).distinct()
+                    select(Order.customer_id)
+                    .where(Order.tenant_id == tenant_id, Order.deleted_at.is_(None))
+                    .distinct()
                 )
             )
             .scalars()
@@ -398,7 +400,9 @@ async def _leads_list() -> list[dict[str, Any]]:
         quote_customer_ids = set(
             (
                 await session.execute(
-                    select(Quote.customer_id).where(Quote.tenant_id == tenant_id).distinct()
+                    select(Quote.customer_id)
+                    .where(Quote.tenant_id == tenant_id, Quote.deleted_at.is_(None))
+                    .distinct()
                 )
             )
             .scalars()
@@ -425,7 +429,7 @@ async def _leads_list() -> list[dict[str, Any]]:
                         func.count().label("pedidos"),
                         func.max(Order.created_at).label("ultima_compra"),
                     )
-                    .where(Order.tenant_id == tenant_id, Order.status != "expirado")
+                    .where(Order.tenant_id == tenant_id, Order.status != "expirado", Order.deleted_at.is_(None))
                     .group_by(Order.customer_id)
                 )
             ).all()
@@ -989,13 +993,17 @@ async def crm_orders(request: Request):
         orders = (
             await session.execute(
                 select(Order)
-                .where(Order.tenant_id == tenant_id, ~Order.customer_id.in_(de_prueba))
+                .where(Order.tenant_id == tenant_id, Order.deleted_at.is_(None), ~Order.customer_id.in_(de_prueba))
                 .order_by(Order.created_at.desc())
                 .limit(200)
             )
         ).scalars().all()
         items = (
-            await session.execute(select(OrderItem).where(OrderItem.tenant_id == tenant_id))
+            await session.execute(
+                select(OrderItem).where(
+                    OrderItem.tenant_id == tenant_id, OrderItem.order_id.in_([o.id for o in orders])
+                )
+            )
         ).scalars().all()
         variants = (
             await session.execute(
@@ -1046,7 +1054,7 @@ async def order_update_status(request: Request, order_id: uuid.UUID, status: str
     if await _require_admin(request) is None:
         return _login_redirect()
     async with get_session() as session:
-        order = await get_owned(session, Order, order_id, get_current_tenant_id())
+        order = await pedido_vivo(session, order_id, get_current_tenant_id())
         if order is not None and status in ("abierto", "despachado", "entregado", "cancelado", "expirado"):
             order.status = status
             order.status_changed_at = datetime.now(UTC)
@@ -1062,6 +1070,7 @@ class CRMModule(BaseModule):
         "consultar_estado_pedido": "pedidos",
         "confirmar_pago_pedido": "pagos",
         "verificar_pago_pedido": "pagos",
+        "comprobar_comprobante": "pagos",
         "consultar_inventario": "catalogo",
         "recomendar_producto": "catalogo",
         "aplicar_promocion": "catalogo",
@@ -1072,11 +1081,11 @@ class CRMModule(BaseModule):
     config_agente = config_de_agente(CRMConfig, ("scoring_mode", "monto_alto_threshold", "order_status_visible", "order_confirmed_message", "order_confirmed_transfer_message", "completion_claims_disabled", "completion_claims_custom", "payment_forms", "transfer_accounts", "transfer_proof_required", "transfer_ocr_enabled",), "ConfigDeAgenteDeVentas")
     id = PLUGIN_ID
     name = "CRM"
-    version = "4.3.0"  # 4.3: pago_en_linea no atiende la mensualidad de una suscripción. SPEC-48: segundo comprobante (4.1 instrucciones, 4.2 la acción en «resultado»). ADR-0193: los leads pasan al core (LeadSkill, crons y provider de leads salen del pack)
+    version = "4.7.0"  # 4.7: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 4.6: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92). 4.5: ventas.md remite a las reglas de Captar leads ante un dato que contradice (HU-AOS-70). 4.4: el intake público de leads pasa al core (ADR-0193 §5). 4.3: pago_en_linea no atiende la mensualidad de una suscripción. SPEC-48: segundo comprobante (4.1 instrucciones, 4.2 la acción en «resultado»). ADR-0193: los leads pasan al core (LeadSkill, crons y provider de leads salen del pack)
     description = "Catálogo (menú), promociones, cotizaciones y pedidos para el negocio"
     display_name = "Comercio"
     category = "Ventas"
-    min_plan = "basic"
+    min_plan = "free"
     action_summary: ClassVar[list[str]] = ["Cotizar", "Tomar pedidos", "Aplicar promociones"]
     # Dominios de superpoderes (SPEC-48, HU-AOS-83): "Pago en línea" y "Comprobar transferencia"
     # no son poderes sueltos, son del dominio Formas de pago. Los dos nacen en HU-COM-23/24.
@@ -1092,8 +1101,8 @@ class CRMModule(BaseModule):
     setup_guide = "Carga tu catálogo (CSV o a mano) y define cómo cierras pedidos y cobras."
     requires_config = True
     config_schema = CRMConfig
-    # Salida a red (ADR-0052): solo el `siteverify` de Turnstile del intake de leads.
-    network_allowlist: ClassVar[tuple[str, ...]] = leads_api.NETWORK
+    # Sin salida a red (ADR-0052): el `siteverify` de Turnstile era del intake de leads, que pasó al core (ADR-0193 §5).
+    network_allowlist: ClassVar[tuple[str, ...]] = ()
     admin_menu: list[dict[str, str]] = [  # noqa: RUF012
         {"label": "Dashboard", "path": "/crm/"},
         {"label": "Leads", "path": "/admin/packs/pack_commerce/leads"},
@@ -1112,9 +1121,14 @@ class CRMModule(BaseModule):
         OrderSkill,
     ]
 
-    def public_routes(self) -> list[Any]:
-        """API pública del pack (ADR-0057): intake de leads desde landings."""
-        return [leads_router]
+    async def ocultar_datos(self, tenant_id: uuid.UUID, *, aplicar: bool) -> dict[str, int]:
+        """HU-AOS-71: oculta (borrado lógico) productos, pedidos y cotizaciones del negocio del scope; sin
+        `aplicar`, solo los cuenta. Lo llama `agent-core tenant ocultar-comercio` tras sus guardas."""
+        from dataclasses import asdict
+
+        from pack_commerce.ocultar import contar_vivos, ocultar_comercio
+
+        return asdict(await ocultar_comercio(tenant_id) if aplicar else await contar_vivos(tenant_id))
 
     async def seed_data(self, tenant_id: uuid.UUID, data: dict[str, Any]) -> list[str]:
         """Catálogo de ejemplo o del negocio (ADR-0083, ADR-0110). Idempotente."""
@@ -1310,7 +1324,7 @@ class CRMModule(BaseModule):
         """Completa el lead del cliente con los datos de contacto de un recorrido de ESTE pack
         (`tomar_pedido`): con foco, `crear_lead`/`actualizar_lead` no se
         ofrecen. Solo si el pack está habilitado para el negocio; nunca crea un lead."""
-        from core.agents.spec import enabled_packs, load_active_spec
+        from core.agents.instalaciones_agente import packs_del_negocio
 
         if not str(procedure_id).startswith(f"{self.id}.") or not isinstance(datos, dict):
             return
@@ -1326,7 +1340,7 @@ class CRMModule(BaseModule):
         from core.leads import servicio as leads
 
         try:
-            if self.id not in enabled_packs(await load_active_spec(actual)):
+            if self.id not in await packs_del_negocio(actual):
                 return
             async with get_session() as session:
                 await leads.completar_contacto(
@@ -1367,10 +1381,9 @@ class CRMModule(BaseModule):
         tenant_id = get_current_tenant_id()
         if tenant_id is None:
             return
-        from core.agents.spec import enabled_packs, load_active_spec
+        from core.agents.instalaciones_agente import packs_del_negocio
 
-        spec = await load_active_spec(tenant_id)
-        if self.id not in enabled_packs(spec):
+        if self.id not in await packs_del_negocio(tenant_id):
             return
 
         # La referencia puede venir versionada (`OC-0001-r2`): se normaliza a la
@@ -1385,6 +1398,8 @@ class CRMModule(BaseModule):
         async with get_session() as session:
             order = (
                 await session.execute(
+                    # Sin filtrar `deleted_at` a propósito (HU-AOS-71): un pago confirmado de un pedido oculto
+                    # se registra igual; el pedido sigue sin verse en ningún lado.
                     select(Order).where(
                         Order.tenant_id == tenant_id,
                         Order.public_order_number == base_reference,

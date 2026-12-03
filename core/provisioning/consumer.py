@@ -44,6 +44,7 @@ from core.alta_acceso import correo_valido
 from core.billing.periodos import Periodo
 from core.db.models import ProvisioningRequest, Tenant
 from core.db.session import get_owned, get_session
+from core.events.outbox import emit_domain
 from core.provisioning import (
     ACTOR,
     AltaEnRevision,
@@ -51,7 +52,11 @@ from core.provisioning import (
     AltaOcupada,
     AltaTransitoria,
 )
-from core.provisioning.antiabuso import aceptacion_del_pedido, motivos_de_revision
+from core.provisioning.antiabuso import (
+    aceptacion_del_pedido,
+    huella_del_correo,
+    motivos_de_revision,
+)
 from core.provisioning.fuentes import DatosDeAlta, fuentes_de_alta
 from core.provisioning.revision import (
     aprobar_alta,
@@ -61,6 +66,7 @@ from core.provisioning.revision import (
 )
 from core.provisioning.vendedores import es_vendedor
 from core.shared.audit import record_audit
+from core.shared.events import ON_NEGOCIO_COMPLETADO
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id, tenant_scope
 from core.shared.texto_seguro import contiene_url
@@ -119,11 +125,6 @@ def nombre_del_negocio(datos: Mapping[str, Any], referencia: str) -> str:
         if valor and not contiene_url(valor):
             return valor[:_MAX_NOMBRE].rstrip()
     return f"Negocio {referencia}"[:_MAX_NOMBRE]
-
-
-def huella_del_correo(email: str) -> str:
-    """Huella del correo para reconocer altas repetidas sin guardar el correo en la fila."""
-    return hashlib.sha256(email.encode()).hexdigest()
 
 
 def _uuid(valor: Any) -> uuid.UUID | None:
@@ -780,6 +781,23 @@ async def _completar(
     aviso = None
     if entrega.get("estado") != "ya_es_miembro" and entrega.get("correo") != "enviado":
         aviso = "el acceso no salió por correo (sin SMTP): hay que enviárselo al dueño"
+    # ADR-0214 (HU-REF-05): el evento va en el tenant del negocio nuevo (RLS), antes de cerrar la fila
+    # del vendedor: si el cierre falla y el alta se reintenta, la `dedupe_key` lo vuelve un no-op.
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            await emit_domain(
+                session,
+                tenant_id=tenant_id,
+                topic=ON_NEGOCIO_COMPLETADO,
+                dedupe_key=f"negocio_completado:{tenant_id}",
+                payload={
+                    "origen": "automatica",
+                    "plan_id": plan_id,
+                    "vendedor_slug": vendedor_slug,
+                    "customer_id": str(registro.customer_id) if registro.customer_id else None,
+                    "provisioning_request_id": str(registro.id),
+                },
+            )
     async with get_session() as session:
         fila = await _fila(session, vendedor, registro.id)
         fila.estado = "completado"

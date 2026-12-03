@@ -19,13 +19,21 @@ from core.db.models import Conversation, Customer
 from core.db.session import get_session
 from core.notifications.service import on_notification_created
 from core.provisioning.consumer import on_alta_aprobada, on_subscription_activated
+from core.referrals.consumidores import (
+    on_negocio_completado,
+    on_plan_payment_applied,
+    on_plan_payment_reversed,
+)
 from core.shared.events import (
     ON_ALTA_APROBADA,
     ON_APPOINTMENT_CONFIRMED,
     ON_APPOINTMENT_NO_SHOW,
     ON_APPOINTMENT_REMINDER,
     ON_CONNECTION_RELEASE_1,
+    ON_NEGOCIO_COMPLETADO,
     ON_NOTIFICATION_CREATED,
+    ON_PLAN_PAYMENT_APPLIED,
+    ON_PLAN_PAYMENT_REVERSED,
     ON_PLATFORM_PERIOD_PAID,
     ON_PLATFORM_RENEWAL_DUE,
     ON_SEGMENT_SEND_BATCH,
@@ -148,6 +156,11 @@ async def _avisar_suscripcion(topic: str, payload: dict[str, Any]) -> None:
             "enlace": payload.get("enlace") or "",
         },
     }
+    # Recordatorio de cita en un plan sin recordatorios (HU-BILL-26): lo marca el cron del pack; no sale y queda
+    # `failed` con el motivo bajo el id del aviso (al subir de plan no se reenvía).
+    from core.gateway.event_notices import MOTIVOS_FRENADO
+
+    frenado = payload.get("frenado") if payload.get("frenado") in MOTIVOS_FRENADO else None
     result = await send_event_notice(
         conversation.id,
         topic,
@@ -156,6 +169,7 @@ async def _avisar_suscripcion(topic: str, payload: dict[str, Any]) -> None:
         default_fallback_text=str(payload.get("texto") or ""),
         # Solo se pasa con la bandera encendida: apagada, la llamada es la de siempre.
         **({"por_canal": True} if por_canal else {}),
+        **({"frenado": frenado} if frenado else {}),
     )
     log.info(
         "event_notice_resultado",
@@ -216,18 +230,15 @@ async def on_appointment_no_show(**payload: Any) -> None:
 
 
 async def on_connection_release_1(connection_id: str | None = None, **_: Any) -> None:
-    """Conexión nueva (ADR-0191, ADR-0192 §1): si nadie atiende, aplica los agentes del preset del
-    negocio (el primer especialista nace con la primera conexión) y construye la release 1 de las
-    conexiones sin release activa. Idempotente; sin especialista posible no reintenta (lo registra).
-    Un error del build sube para que el outbox reintente."""
+    """Conexión nueva (ADR-0191): construye la release 1 de las conexiones sin release activa. No crea
+    especialistas (ADR-0205 §1, enmienda ADR-0192 §1): sin ellos la release lleva solo al Coordinador, que atiende
+    hasta que el dueño cree su agente. Idempotente. Un error del build sube para que el outbox reintente."""
     tenant_id = get_current_tenant_id()
     if tenant_id is None:
         raise RuntimeError("connection.release_1 fuera del tenant_scope de su negocio")
-    from core.presets.agentes import backfill_presets_v2
     from core.releases.release_uno import backfill_releases
 
     tid = uuid.UUID(str(tenant_id))
-    await backfill_presets_v2(tenant_ids=[tid], aplicar=True)
     reporte = await backfill_releases(dry_run=False, tenant_id=tid)
     if reporte.fallo:
         problema = reporte.errores[0]
@@ -260,6 +271,11 @@ _HANDLERS = (
     (ON_NOTIFICATION_CREATED, on_notification_created),
     # ADR-0191: la release 1 de cada conexión conversacional nueva.
     (ON_CONNECTION_RELEASE_1, on_connection_release_1),
+    # HU-REF-07 (ADR-0214): el referido nace con el alta y califica con su primer pago de plan.
+    (ON_NEGOCIO_COMPLETADO, on_negocio_completado),
+    (ON_PLAN_PAYMENT_APPLIED, on_plan_payment_applied),
+    # HU-REF-09: el pago de plan revertido anula la espera (o alerta si ya se otorgó).
+    (ON_PLAN_PAYMENT_REVERSED, on_plan_payment_reversed),
 )
 
 

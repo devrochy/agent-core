@@ -10,10 +10,9 @@
    (ADR-0191 §4) y cada agente congela su última versión (o la `fijada` que pase el llamador).
 2. **Habilidades.** Las efectivas en el scope de la conexión (ADR-0118 §2, HU-AOS-16): si la
    conexión tiene instalaciones propias vivas (`pack_installations`, scope `connection`),
-   SOLO esas, sin merge; si no, las habilitadas del negocio (`enabled_business_packs` del v2
-   activo). Una instalación de conexión de un pack que el negocio no tiene habilitado hace
-   fallar el build (`instalacion_sin_habilitar`: en la parte 1 de la HU la activación del
-   código, la config y las tools siguen colgando de `spec.packs`). Las de la plataforma con su
+   SOLO esas, sin merge; si no, las habilitadas del negocio (`packs_del_negocio`,
+   ADR-0206 §5: las instaladas en sus agentes activos). Una instalación de conexión de un pack que
+   el negocio no tiene hace fallar el build (`instalacion_sin_habilitar`). Las de la plataforma con su
    versión exacta, registrada en `pack_versions` con el mismo `manifest_hash` y no retirada; los
    plugins del negocio solo por nombre.
 3. **Procedimientos.** Cada `ProcedureRef` de las versiones `agentspec/3` resuelve a una
@@ -145,9 +144,13 @@ async def _componentes(
         ).all()
         if not any(rol == "core" for _i, _a, _k, rol, _d in instancias):
             raise ErrorDelBuild("sin_coordinador", "La conexión no tiene Coordinador.")
-        # ADR-0192 §2: sin un especialista habilitado por defecto no hay release (ni a medias).
-        if not any(rol == "specialist" and defecto for _i, _a, _k, rol, defecto in instancias):
-            raise ErrorDelBuild("sin_especialista", "La conexión no tiene un agente por defecto que atienda.")
+        # ADR-0205 §2 (enmienda ADR-0192 §2): sin especialistas la release lleva solo al Coordinador, que atiende;
+        # con especialistas, uno tiene que ser el por defecto (no hay release a medias).
+        especialistas = [defecto for _i, _a, _k, rol, defecto in instancias if rol == "specialist"]
+        if especialistas and not any(especialistas):
+            raise ErrorDelBuild(
+                "sin_especialista_por_defecto", "La conexión tiene agentes pero ninguno atiende por defecto."
+            )
         # ADR-0190 §5: ids de las habilidades ACTIVAS instaladas en cada agente (solo la referencia, nunca config).
         habilidades_por_agente: dict[uuid.UUID, list[str]] = {}
         for agente_id, pack_id in (
@@ -237,11 +240,10 @@ async def habilidades_efectivas(tenant_id: uuid.UUID, connection_id: uuid.UUID |
     """Habilidades que un build usaría hoy: las del scope de la conexión (`_efectivas`) o, sin
     conexión, las habilitadas del negocio. Lectura pura; `ErrorDelBuild` si una instalación de
     conexión no está habilitada en el negocio (el mismo fail-closed del build)."""
-    from core.agents.spec import enabled_business_packs, leer_spec_activo
+    from core.agents.instalaciones_agente import packs_del_negocio
 
     _exigir_scope(tenant_id)
-    leido = await leer_spec_activo(tenant_id)
-    del_negocio = set(enabled_business_packs(leido[1])) if leido else set()
+    del_negocio = await packs_del_negocio(tenant_id, con_core=False)
     if connection_id is None:
         return del_negocio
     return await _efectivas(tenant_id, connection_id, del_negocio)
@@ -469,6 +471,28 @@ def _overrides(slug: str | None, nombres: Iterable[str]) -> dict[str, str]:
     return salida
 
 
+async def _recepcion(tenant_id: uuid.UUID) -> dict[str, Any]:
+    """Reglas y nivel de IA de la recepción del Coordinador (ADR-0211). Una regla guardada que ya no pasa el contrato
+    es dato malo (invariante 7): el build la rechaza para que el turno nunca lance por ella."""
+    from core.coordinador.recepcion_config import ReglasInvalidas, para_release
+
+    async with get_session() as session:
+        fila = (
+            await session.execute(
+                text("SELECT behavior_config FROM app_settings WHERE tenant_id = :t AND deleted_at IS NULL"),
+                {"t": tenant_id},
+            )
+        ).first()
+    try:
+        return para_release(fila[0] if fila is not None else None)
+    except ReglasInvalidas as exc:
+        raise ErrorDelBuild(
+            "reglas_recepcion_invalidas",
+            "Las reglas de la recepción del Coordinador no se pueden congelar.",
+            [f"{r}: {m}" for r, m in exc.problemas][:10],
+        ) from exc
+
+
 async def _app_settings(tenant_id: uuid.UUID) -> dict[str, str | None]:
     from core.config import get_settings
 
@@ -534,16 +558,17 @@ async def armar_con_instancias(
 ) -> dict[str, Any]:
     """Pasos 2 a 5 del build con los agentes ya leídos. También lo usa la prueba del borrador
     (`core.releases.efimera`, adenda HU-AOS-72 de ADR-0191), que arma las instancias en memoria."""
+    from core.agents import defaults_negocio
     from core.agents.flow import read_tenant_flow_raw
-    from core.agents.spec import enabled_business_packs, leer_spec_activo
+    from core.agents.instalaciones_agente import packs_del_negocio
     from core.releases.cargar import derivar_procedimientos
     from core.shared.tenant import tenant_slug
 
     _exigir_scope(tenant_id)
-    leido = await leer_spec_activo(tenant_id)
-    del_negocio = set(enabled_business_packs(leido[1])) if leido else set()
-    allowlist: set[str] = {p.name for p in leido[1].playbooks} if leido else set()
-    del leido
+    del_negocio = await packs_del_negocio(tenant_id, con_core=False)
+    # Los playbooks base del negocio (`agent_defaults`, ADR-0206 §6; los que antes listaba el AgentSpec v2) más los
+    # que declara cada agente.
+    allowlist: set[str] = {p.name for p in (await defaults_negocio.leer(tenant_id)).playbooks}
     for inst in instancias:
         for ref in inst.contenido.get("playbooks") or []:
             if isinstance(ref, dict) and isinstance(ref.get("name"), str):
@@ -588,6 +613,7 @@ async def armar_con_instancias(
         app_settings=await _app_settings(tenant_id),
         built_with=_built_with(),
         a2a_graph=grafo,
+        recepcion=await _recepcion(tenant_id),
     )
 
 

@@ -82,7 +82,8 @@ class TwilioFalso:
 
 @pytest.fixture(scope="module")
 async def negocios() -> AsyncIterator[tuple[uuid.UUID, uuid.UUID]]:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
+
     from core.shared.tenant import tenant_scope
     from core.tenants import deactivate_tenant, purge_tenant
 
@@ -90,6 +91,7 @@ async def negocios() -> AsyncIterator[tuple[uuid.UUID, uuid.UUID]]:
     for prefijo in ("twa", "twb"):
         slug = f"{prefijo}-{uuid.uuid4().hex[:8]}"
         tid, _ = await onboard_tenant(
+            plan="empresarial",  # todos los canales y cupo de conexiones (HU-BILL-19)
             name=f"Twilio {slug}", slug=slug, packs=[], sembrar_ejemplos=False
         )
         creados.append((tid, slug))

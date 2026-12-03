@@ -226,6 +226,67 @@ def _como_vendedor(tenant_id: uuid.UUID) -> None:
 
 
 # ------------------------------------------------------------------ negocio y cliente
+# Playbooks de los packs de la corrida, en el orden en que los tenía el spec v2 del negocio: el agente de la corrida
+# los lleva igual que antes de HU-AOS-91 para que las grabaciones midan lo mismo.
+_PLAYBOOKS_DE_LA_CORRIDA: dict[uuid.UUID, list[dict[str, str]]] = {}
+# Negocios de la corrida cuyo `negocio.json` declara `"referidos": true`: su agente lleva el binding de
+# `registrar_codigo_de_referido`, que el master habilita a mano en producción (SPEC-55, HU-REF-14). Sin la clave
+# el agente no la lleva, para que las grabaciones de los demás sets midan lo mismo.
+_CON_REFERIDOS: set[uuid.UUID] = set()
+KEY_ATENCION = "atencion"
+# Las habilidades de la corrida van en un agente propio, sin versión: no entra en ninguna release (y no choca con el
+# `atencion` de la foto que importa el gate) y `atencion` queda como antes, sin habilidades propias, con las del
+# negocio.
+KEY_HABILIDADES = "habilidades_corrida"
+
+
+async def _pendientes_del_preset(tenant_id: uuid.UUID) -> list[dict[str, Any]]:
+    from core.db.models import Tenant
+    from core.db.session import get_session
+
+    async with get_session() as session:
+        tenant = await session.get(Tenant, tenant_id)
+    registro = ((tenant.settings or {}).get("preset") or {}) if tenant is not None else {}
+    return [p for p in registro.get("pendientes") or [] if isinstance(p, dict)]
+
+
+async def _habilidades_de_la_corrida(tenant_id: uuid.UUID, definicion: dict[str, Any]) -> None:
+    """Las habilidades de la corrida (los `packs` del set, los del preset y los que trae `config`) quedan instaladas en
+    el agente `habilidades_corrida`: el alta no las elige (ADR-0206, HU-AOS-91)."""
+    from core.agents import versiones
+    from core.agents.habilitacion import asegurar_habilidades
+    from core.agents.instalaciones_agente import instalar_en_agente
+    from core.onboarding import _pack_playbook_refs
+    from core.presets import load_preset
+    from core.presets.apply import _playbook_refs
+
+    packs = list(definicion.get("packs", []))
+    refs = _pack_playbook_refs(packs)
+    if definicion.get("preset"):
+        manifest = load_preset(definicion["preset"])
+        packs += [p for p in manifest.packs if p not in packs]
+        # Como el spec v2 de antes: los playbooks de los packs que el preset dejó configurados, no los pendientes.
+        pendientes = {p.get("pack") for p in await _pendientes_del_preset(tenant_id)}
+        refs += _playbook_refs([p for p in manifest.packs if p not in pendientes], list(manifest.playbooks))
+    packs += [p for p in (definicion.get("config") or {}) if p not in packs]
+    # Y al final los de todo pack habilitado que faltaran, como hacía `load_active_spec` al leer el v2.
+    refs += _pack_playbook_refs(packs)
+    unicos: dict[str, dict[str, str]] = {}
+    for ref in refs:
+        unicos.setdefault(ref["name"], ref)
+    _PLAYBOOKS_DE_LA_CORRIDA[tenant_id] = list(unicos.values())
+    if not packs:
+        return
+    await asegurar_habilidades(tenant_id, packs, actor=None)
+    agente = await versiones.crear_agente(
+        tenant_id, key=KEY_HABILIDADES, kind="specialist", name="Habilidades de la corrida"
+    )
+    # Activas, también Pagos: el negocio de la corrida las tenía todas habilitadas y la config de Pagos del set es del
+    # negocio.
+    for pack in packs:
+        await instalar_en_agente(tenant_id, agente.id, pack)
+
+
 async def preparar_negocio(
     definicion: dict[str, Any],
     pagos: PagoSimulado,
@@ -237,7 +298,6 @@ async def preparar_negocio(
     `replica`, además los artefactos del negocio copiados a su directorio (catálogo, seed de
     packs y voz de marca, como `agent-core tenant seed --voz-de-marca`) y sin ejemplos. El motor de
     procedimientos corre en todo negocio (ADR-0191): no hay nada que encender."""
-    from core.admin.views import set_pack_for_tenant
     from core.alta_negocio import onboard_tenant
     from core.plugin_manager import plugin_manager
     from core.shared.tenant import tenant_scope
@@ -247,7 +307,6 @@ async def preparar_negocio(
         name=definicion.get("nombre", "Negocio de journeys"),
         slug=slug,
         business_description=definicion.get("descripcion", "Negocio de prueba de los journeys."),
-        packs=list(definicion.get("packs", [])),
         preset=definicion.get("preset"),
         plan=definicion.get("plan", "premium"),
         sembrar_ejemplos=not definicion.get("catalogo") and not definicion.get("planes") and not replica,
@@ -256,9 +315,7 @@ async def preparar_negocio(
     async with tenant_scope(tenant_id):
         for pack_id, config in (definicion.get("config") or {}).items():
             await plugin_manager.save_config(pack_id, config)
-            error = await set_pack_for_tenant(pack_id, True)
-            if error:
-                raise RuntimeError(f"No se pudo habilitar {pack_id}: {error}")
+        await _habilidades_de_la_corrida(tenant_id, definicion)
     if replica:
         from core.onboarding import sembrar_artefactos
 
@@ -275,6 +332,8 @@ async def preparar_negocio(
         await seed_planes(tenant_id, definicion["planes"])
     if definicion.get("vendedor"):
         _como_vendedor(tenant_id)
+        if definicion.get("referidos"):
+            _CON_REFERIDOS.add(tenant_id)
     await publicar_documentos_legales(tenant_id, definicion.get("documentos_legales") or [])
     pagos.instalar()
     return tenant_id
@@ -338,61 +397,69 @@ async def agentes_nativos(tenant_id: uuid.UUID, conexion: uuid.UUID, modulos: li
     que hacía el General para la corrida. Devuelve el id del especialista."""
     from sqlalchemy import select
 
-    from core.agents import versiones
+    from core.agents import defaults_negocio, versiones
     from core.agents.base import asegurar_coordinador, contenido_base
+    from core.agents.instalaciones_agente import packs_del_negocio
     from core.agents.instancias import (
         ConflictoInstancia,
         agregar_instancia,
         asegurar_instancias_base,
     )
     from core.agents.procedimientos_de_negocio import declarados, procedimientos_publicados
-    from core.agents.spec import enabled_packs, leer_spec_activo, load_active_spec
     from core.db.models import AgentRecord
     from core.db.session import get_session
     from core.kernel.procedures import catalogo_de_acciones
     from core.kernel.procedures.catalogo import CORE_OWNER
     from core.leads.tools import ACCIONES_CAPTAR_LEADS
+    from core.referrals.acciones import ACCIONES_REFERIDOS
     from core.shared.tenant import tenant_scope
     from core.subscriptions.tools import SOLO_PROCEDIMIENTO
 
     async with tenant_scope(tenant_id):
-        await load_active_spec(tenant_id)  # siembra el default si el negocio no tiene uno
         await asegurar_coordinador(tenant_id, modules=modulos)
         async with get_session() as session:
             await asegurar_instancias_base(session, tenant_id, conexion)
             existente = (
                 await session.execute(
                     select(AgentRecord.id).where(
-                        AgentRecord.tenant_id == tenant_id, AgentRecord.key == "atencion", AgentRecord.deleted_at.is_(None)
+                        AgentRecord.tenant_id == tenant_id, AgentRecord.key == KEY_ATENCION, AgentRecord.deleted_at.is_(None)
                     )
                 )
             ).scalar_one_or_none()
-        if existente is not None:  # idempotente: negocios de prueba que se reusan entre módulos
-            try:
+        if existente is not None:
+            try:  # idempotente: negocios de prueba que se reusan entre módulos
                 await agregar_instancia(tenant_id, conexion, existente, is_default=True)
             except ConflictoInstancia as exc:
                 if exc.code != "already_assigned":
                     raise
             return existente
-        leido = await leer_spec_activo(tenant_id)
-        if leido is None:
-            raise SystemExit("El negocio de la corrida no tiene AgentSpec activo.")
-        spec = leido[1]
-        habilitados = enabled_packs(spec)
+        habilitados = await packs_del_negocio(tenant_id)
         catalogo = catalogo_de_acciones(modulos)
-        contenido = contenido_base(spec)
+        contenido = contenido_base(await defaults_negocio.leer(tenant_id))
+        # Los playbooks de los packs (ADR-0206 §6 solo movió los base): sin ellos el agente de la corrida cambiaría
+        # respecto de las grabaciones.
+        presentes = {p["name"] for p in contenido["playbooks"]}
+        contenido["playbooks"] = [
+            *contenido["playbooks"],
+            *(
+                {"name": ref["name"], "description": ref.get("description", "")[:300]}
+                for ref in _PLAYBOOKS_DE_LA_CORRIDA.pop(tenant_id, [])
+                if ref["name"] not in presentes
+            ),
+        ][:60]
+        con_referidos = tenant_id in _CON_REFERIDOS
         contenido["tools"] = [
             {"tool": nombre, "enabled": True, "scopes": list(getattr(info, "scopes", ()))}
             for nombre, info in sorted(catalogo.items())
             if (info.owner in habilitados or info.owner == CORE_OWNER)
             and nombre not in SOLO_PROCEDIMIENTO
+            and (con_referidos or nombre not in ACCIONES_REFERIDOS)  # SPEC-55: solo con binding explícito del master
             # Captar leads es del core pero necesita binding (ADR-0193): como antes de moverla, la lleva el agente de
             # la corrida si el negocio vende (comercio), para que las grabaciones midan lo mismo.
             and (nombre not in ACCIONES_CAPTAR_LEADS or "pack_commerce" in habilitados)
         ]
-        contenido["procedures"] = declarados(procedimientos_publicados(spec), set())
-        del leido, spec
-        agente = await versiones.crear_agente(tenant_id, key="atencion", kind="specialist", name="Atención")
+        contenido["procedures"] = declarados(procedimientos_publicados(habilitados), set())
+        agente = await versiones.crear_agente(tenant_id, key=KEY_ATENCION, kind="specialist", name="Atención")
         await versiones.publicar(
             tenant_id, agente.id, catalogo=catalogo, contenido=contenido, notes="Agente de la corrida de journeys."
         )
@@ -904,6 +971,30 @@ async def paso_verifica(ctx: Contexto, paso: dict[str, Any], registro: list[str]
         ctx.variables[datos["guardar_como"]] = {k: (str(v) if v is not None else None) for k, v in filas[0].items()}
 
 
+async def _poner_tipos_de_cita(tenant_id: uuid.UUID, tipos: list[dict[str, Any]]) -> None:
+    """Deja como únicos tipos de cita activos del negocio los dados (`[{"name", "duration_minutes"}]`, HU-CAL-09);
+    los que había se dan de baja (`deleted_at`). Con una lista vacía, el negocio queda sin tipos."""
+    from pack_calendar.models import AppointmentType
+    from sqlalchemy import update
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            await session.execute(
+                update(AppointmentType)
+                .where(AppointmentType.tenant_id == tenant_id, AppointmentType.deleted_at.is_(None))
+                .values(active=False, deleted_at=datetime.now(UTC))
+            )
+            for tipo in tipos:
+                session.add(
+                    AppointmentType(
+                        tenant_id=tenant_id, name=str(tipo["name"]), duration_minutes=int(tipo["duration_minutes"])
+                    )
+                )
+
+
 async def paso_accion(ctx: Contexto, paso: dict[str, Any], registro: list[str]) -> None:
     """Acciones del contrato del core, sin conversación (preparan estados largos)."""
     accion = paso["accion"]
@@ -936,6 +1027,10 @@ async def paso_accion(ctx: Contexto, paso: dict[str, Any], registro: list[str]) 
             vista = await cap.get(sub.id)
         ctx.variables["suscripcion"] = dict(vista or {})
         registro.append(f"    acción activar_suscripcion: {(vista or {}).get('estado')}")
+        return
+    if accion == "tipos_de_cita":
+        await _poner_tipos_de_cita(ctx.tenant_id, list(datos.get("tipos") or []))
+        registro.append(f"    acción tipos_de_cita: {len(datos.get('tipos') or [])} tipo(s)")
         return
     raise FallaJourney(f"acción desconocida: {accion!r}")
 
@@ -1173,20 +1268,35 @@ def _solo_bases_de_prueba() -> None:
         raise SystemExit(f"Los journeys solo corren contra una base local, no contra {host!r}.")
 
 
+async def _version_de_atencion(tenant_id: uuid.UUID) -> int | None:
+    from sqlalchemy import text
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            return (
+                await session.execute(
+                    text(
+                        "select max(v.version) from agent_versions v join agents a on a.id = v.agent_id "
+                        "and a.tenant_id = v.tenant_id where v.tenant_id = :t and a.key = :k"
+                    ),
+                    {"t": tenant_id, "k": KEY_ATENCION},
+                )
+            ).scalar_one_or_none()
+
+
 async def _guardar(tenant_id: uuid.UUID, set_id: str, resultados: list, k: int, simulador: dict) -> None:  # type: ignore[type-arg]
-    """`eval_runs` del negocio de la corrida, atado a la versión de su AgentSpec."""
+    """`eval_runs` del negocio de la corrida, atado a la versión publicada del agente de la corrida (`atencion`)."""
     try:
         from consistencia import persistir
-
-        from core.agents.spec import load_active_spec
-        from core.shared.tenant import tenant_scope
 
         sys.path.insert(0, str(EVALS_DIR))
         from runner import _git_ref  # type: ignore[import-not-found]
 
-        async with tenant_scope(tenant_id):
-            spec = await load_active_spec()
-        await persistir(tenant_id, f"journeys:{set_id}@{spec.version}", _git_ref(), resultados, k, simulador)
+        version = await _version_de_atencion(tenant_id)
+        await persistir(tenant_id, f"journeys:{set_id}@{KEY_ATENCION}:{version}", _git_ref(), resultados, k, simulador)
     except Exception as exc:  # no rompe la corrida: el resultado ya se imprimió
         print(f"(no se guardó la corrida: {type(exc).__name__}: {exc})")
 

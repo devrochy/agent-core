@@ -11,13 +11,14 @@ from __future__ import annotations
 
 from typing import Any, get_args
 
-from agentcore_contracts import KernelSpec, Persona
+from agentcore_contracts import KernelSpec, Tone
+from agentcore_contracts.kernelspec import Emojis
 from annotated_types import Ge, Le
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
 from core.admin.envios_segmento import PALABRAS_DE_BAJA_POR_DEFECTO
-from core.agents.spec import DEFAULT_SPEC
+from core.agents.defaults_negocio import POR_DEFECTO
 from core.config import DEBOUNCE_DELAY_MS, Settings
 from core.config_limites import rango
 from core.config_registro.modelo import Dependencia, Opcion, ValorPosible
@@ -42,7 +43,7 @@ from core.waweb.policy import (
     MODE_REPLY_ONLY,
 )
 
-_PERSONA_POR_DEFECTO: dict[str, Any] = DEFAULT_SPEC["persona"]
+_PERSONA_POR_DEFECTO: dict[str, Any] = POR_DEFECTO.persona.model_dump(mode="json")
 _CAMPOS_SETTINGS = Settings.model_fields
 
 
@@ -101,7 +102,7 @@ _NOTA_TONO = {
 }
 VALORES_TONO = [
     ValorPosible(valor=t, etiqueta=_ETIQUETA_TONO.get(t, t), nota=_NOTA_TONO.get(t, ""))
-    for t in get_args(Persona.model_fields["tone"].annotation)
+    for t in get_args(Tone)
 ]
 
 _ETIQUETA_EMOJIS = {"none": "Ninguno", "sparse": "Pocos", "free": "Libres"}
@@ -112,7 +113,7 @@ _NOTA_EMOJIS = {
 }
 VALORES_EMOJIS = [
     ValorPosible(valor=e, etiqueta=_ETIQUETA_EMOJIS.get(e, e), nota=_NOTA_EMOJIS.get(e, ""))
-    for e in get_args(Persona.model_fields["emojis"].annotation)
+    for e in get_args(Emojis)
 ]
 
 _ETIQUETA_IDIOMA = {"es": "Español", "en": "Inglés", "pt": "Portugués"}
@@ -164,16 +165,6 @@ IDENTIDAD = [
         ejemplo="Panadería artesanal en Manizales con domicilios en el centro.",
         por_defecto="",
         almacen="columna:business_description",
-    ),
-    Opcion(
-        clave="brand_voice",
-        grupo="identidad",
-        tipo="texto_largo",
-        etiqueta="Voz de marca",
-        explicacion="Guía el estilo de las respuestas. Si queda vacía, el asistente no tiene una voz propia de tu marca.",
-        ejemplo="Cercana y breve; nunca promete tiempos de entrega.",
-        por_defecto="",
-        almacen="columna:brand_voice",
     ),
     Opcion(
         clave="language",
@@ -255,22 +246,6 @@ RESPUESTA = [
         por_defecto=_CAMPOS_SETTINGS["message_split_style"].default,
         almacen="behavior_config:split_style",
     ),
-    Opcion(
-        clave="guardrail_fail_action",
-        grupo="respuesta",
-        tipo="elegir_una",
-        etiqueta="Si el asistente no logra corregir su respuesta",
-        explicacion=(
-            "Qué hace cuando agota los reintentos de una validación. Responder que va a verificar "
-            "no pausa el asistente; el escalamiento por turnos sin resolver sigue activo."
-        ),
-        valores=_valores(
-            ("escalate", "Escalar a una persona", "pasa la conversación a tu equipo"),
-            ("neutral", "Responder que va a verificar", "el asistente sigue atendiendo"),
-        ),
-        por_defecto="escalate",
-        almacen="behavior_config:guardrail_fail_action",
-    ),
 ]
 
 CALIDAD = [
@@ -287,6 +262,22 @@ CALIDAD = [
         maximo=rango("guardrail_max_retries").maximo,
         por_defecto=MAX_GUARDRAIL_RETRIES,
         almacen="behavior_config:guardrail_max_retries",
+    ),
+    Opcion(
+        clave="guardrail_fail_action",
+        grupo="calidad",
+        tipo="elegir_una",
+        etiqueta="Si el asistente no logra corregir su respuesta",
+        explicacion=(
+            "Qué hace cuando agota los reintentos de una validación. Responder que va a verificar "
+            "no pausa el asistente; el escalamiento por turnos sin resolver sigue activo."
+        ),
+        valores=_valores(
+            ("escalate", "Escalar a una persona", "pasa la conversación a tu equipo"),
+            ("neutral", "Responder que va a verificar", "el asistente sigue atendiendo"),
+        ),
+        por_defecto="escalate",
+        almacen="behavior_config:guardrail_fail_action",
     ),
     Opcion(
         clave="disabled_guardrails",
@@ -527,6 +518,19 @@ ESCALAMIENTO = [
 
 VOZ = [
     Opcion(
+        clave="brand_voice",
+        grupo="voz",
+        tipo="texto_largo",
+        etiqueta="Voz de marca",
+        explicacion=(
+            "Guía el estilo de cada respuesta. Se usa en todos los turnos cuando está escrita; "
+            "si queda vacía, el asistente solo tiene el tono y la personalidad de abajo."
+        ),
+        ejemplo="Cercana y breve; nunca promete tiempos de entrega.",
+        por_defecto="",
+        almacen="columna:brand_voice",
+    ),
+    Opcion(
         clave="persona_tone",
         grupo="voz",
         tipo="elegir_una",
@@ -534,7 +538,7 @@ VOZ = [
         explicacion="Cómo suena el asistente: más formal o más cercano al hablar con tus clientes.",
         valores=VALORES_TONO,
         por_defecto=_PERSONA_POR_DEFECTO["tone"],
-        almacen="spec:persona.tone",
+        almacen="agent_defaults:persona.tone",
     ),
     Opcion(
         clave="persona_warmth",
@@ -545,7 +549,7 @@ VOZ = [
         minimo=rango("persona_warmth").minimo,
         maximo=rango("persona_warmth").maximo,
         por_defecto=_PERSONA_POR_DEFECTO["warmth"],
-        almacen="spec:persona.warmth",
+        almacen="agent_defaults:persona.warmth",
     ),
     Opcion(
         clave="persona_emojis",
@@ -555,7 +559,7 @@ VOZ = [
         explicacion="Con qué frecuencia usa emojis en sus respuestas.",
         valores=VALORES_EMOJIS,
         por_defecto=_PERSONA_POR_DEFECTO["emojis"],
-        almacen="spec:persona.emojis",
+        almacen="agent_defaults:persona.emojis",
     ),
     Opcion(
         clave="persona_max_length",
@@ -567,7 +571,7 @@ VOZ = [
         minimo=rango("persona_max_length").minimo,
         maximo=rango("persona_max_length").maximo,
         por_defecto=_PERSONA_POR_DEFECTO["maxLength"],
-        almacen="spec:persona.maxLength",
+        almacen="agent_defaults:persona.maxLength",
     ),
     Opcion(
         clave="persona_forbidden",
@@ -577,7 +581,7 @@ VOZ = [
         explicacion="Frases que el asistente nunca debe decir.",
         ejemplo="garantizado, sin falta",
         por_defecto=list(_PERSONA_POR_DEFECTO["forbiddenPhrases"]),
-        almacen="spec:persona.forbiddenPhrases",
+        almacen="agent_defaults:persona.forbiddenPhrases",
     ),
 ]
 
@@ -831,9 +835,9 @@ AGENT_OS: list[Opcion] = [
 # Solo texto para personas: cada una se guarda con su propio `PUT` (`/brain`, `/memory`, `/web-chat`, `/media`).
 # El proveedor, el modelo y la llave de audio y visión quedan fuera: su catálogo cambia por proveedor y la
 # llave es un secreto que el registro no describe.
-_MODELO_POR_DEFECTO = DEFAULT_SPEC["model"]
-_POLITICAS_POR_DEFECTO = DEFAULT_SPEC["policies"]
-_MEMORIA_POR_DEFECTO = DEFAULT_SPEC["memory"]
+_MODELO_POR_DEFECTO = POR_DEFECTO.model.model_dump(mode="json")
+_POLITICAS_POR_DEFECTO = POR_DEFECTO.policies.model_dump(mode="json")
+_MEMORIA_POR_DEFECTO = POR_DEFECTO.memory.model_dump(mode="json")
 # Los decimales no están en `config_limites` (solo enteros): se espejan de los modelos de entrada de la API y
 # `tests/test_cfg02_registro_opciones.py` vigila que coincidan.
 TEMPERATURA = (0.0, 2.0)
@@ -852,7 +856,9 @@ CEREBRO = [
             "las respuestas."
         ),
         por_defecto=_MODELO_POR_DEFECTO["primary"],
-        almacen="spec:model.primary",
+        almacen="agent_defaults:model.primary",
+        # El gestor elige el nivel de IA del agente, no el modelo (ADR-0210 §5).
+        editable_por="master",
     ),
     Opcion(
         clave="model_router",
@@ -861,7 +867,9 @@ CEREBRO = [
         etiqueta="Modelo para turnos complejos",
         explicacion="Modelo que se usa en los turnos difíciles que no necesitan herramientas. Vacío, usa el principal.",
         por_defecto="",
-        almacen="spec:model.router",
+        almacen="agent_defaults:model.router",
+        # El gestor elige el nivel de IA del agente, no el modelo (ADR-0210 §5).
+        editable_por="master",
     ),
     Opcion(
         clave="model_fallback",
@@ -870,7 +878,9 @@ CEREBRO = [
         etiqueta="Modelo de respaldo",
         explicacion="Se usa si el modelo principal falla. Vacío, no hay respaldo y el cliente recibe un aviso.",
         por_defecto="",
-        almacen="spec:model.fallback",
+        almacen="agent_defaults:model.fallback",
+        # El gestor elige el nivel de IA del agente, no el modelo (ADR-0210 §5).
+        editable_por="master",
     ),
     Opcion(
         clave="model_temperature",
@@ -884,7 +894,7 @@ CEREBRO = [
         minimo=TEMPERATURA[0],
         maximo=TEMPERATURA[1],
         por_defecto=_MODELO_POR_DEFECTO["temperature"],
-        almacen="spec:model.temperature",
+        almacen="agent_defaults:model.temperature",
     ),
     Opcion(
         clave="policy_max_tool_calls",
@@ -898,7 +908,7 @@ CEREBRO = [
         minimo=rango("policy_max_tool_calls").minimo,
         maximo=rango("policy_max_tool_calls").maximo,
         por_defecto=_POLITICAS_POR_DEFECTO["maxToolCallsPerTurn"],
-        almacen="spec:policies.maxToolCallsPerTurn",
+        almacen="agent_defaults:policies.maxToolCallsPerTurn",
     ),
     Opcion(
         clave="policy_budget",
@@ -910,7 +920,7 @@ CEREBRO = [
         minimo=PRESUPUESTO_USD[0],
         maximo=PRESUPUESTO_USD[1],
         por_defecto=_POLITICAS_POR_DEFECTO["budgetUsdPerConversation"],
-        almacen="spec:policies.budgetUsdPerConversation",
+        almacen="agent_defaults:policies.budgetUsdPerConversation",
     ),
 ]
 
@@ -925,7 +935,7 @@ MEMORIA = [
         minimo=rango("short_term_turns").minimo,
         maximo=rango("short_term_turns").maximo,
         por_defecto=_MEMORIA_POR_DEFECTO["shortTermTurns"],
-        almacen="spec:memory.shortTermTurns",
+        almacen="agent_defaults:memory.shortTermTurns",
     ),
     Opcion(
         clave="rag_top_k",
@@ -939,7 +949,7 @@ MEMORIA = [
         minimo=rango("rag_top_k").minimo,
         maximo=rango("rag_top_k").maximo,
         por_defecto=0,
-        almacen="spec:memory.rag.topK",
+        almacen="agent_defaults:memory.rag.topK",
     ),
     Opcion(
         clave="rag_min_score",
@@ -953,7 +963,7 @@ MEMORIA = [
         minimo=SIMILITUD_RAG[0],
         maximo=SIMILITUD_RAG[1],
         por_defecto=SIMILITUD_RAG_POR_DEFECTO,
-        almacen="spec:memory.rag.minScore",
+        almacen="agent_defaults:memory.rag.minScore",
     ),
 ]
 

@@ -32,10 +32,11 @@ PLATFORM_SECRET = "platform-secret-test"
 
 # ------------------------------------------------------------------ helpers
 async def _new_tenant(prefix: str) -> uuid.UUID:
-    from core.alta_negocio import onboard_tenant
+    from _habilidades import onboard_tenant
 
     slug = uniq(prefix)
     tid, _ = await onboard_tenant(
+        plan="empresarial",  # todos los canales y cupo de conexiones (HU-BILL-19)
         name=f"Tenant {slug}", slug=slug, business_description="Test de credenciales de Meta.",
         persona={"tone": "cercano"}, admin_email=ADMIN_EMAIL,
     )

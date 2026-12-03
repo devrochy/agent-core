@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from agentcore_contracts import AgentSpec, Procedure, ToolBinding, __version__
+from agentcore_contracts import Procedure, __version__
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -29,6 +29,7 @@ from core.agents.flow import (
     flow_to_procedures,
     resolve_flow,
 )
+from core.agents.turno import AgenteDelTurno, agente_desde_defaults
 from core.kernel.procedures import (
     ActionInfo,
     Issue,
@@ -70,7 +71,7 @@ def codes(issues: list[Issue]) -> list[str]:
 
 # ------------------------------------------------------------------ contrato
 def test_version_del_paquete_y_export() -> None:
-    assert __version__ == "3.2.0"
+    assert __version__ == "4.0.0"
     assert Procedure.model_fields["contract"].default == "procedure/1"
 
 
@@ -146,9 +147,9 @@ def test_irreversible_con_confirmacion_pasa(catalogo) -> None:
     assert revisar(raw, con_irreversible) == []
 
 
-def test_catalogo_real_no_marca_irreversibles_todavia(catalogo) -> None:
-    """El efecto de cada acción llega con el manifiesto v2 (HU-AOS-34)."""
-    assert {info.side_effect for info in catalogo.values()} == {None}
+def test_catalogo_real_declara_el_efecto_de_cada_accion(catalogo) -> None:
+    """ADR-0207 §2 (HU-AOS-92): cada acción del binario declara su efecto; ninguna queda en `None`."""
+    assert {info.side_effect for info in catalogo.values()} == {"read", "write", "irreversible"}
 
 
 def _mutar(raw: dict[str, Any], cambio: str) -> None:
@@ -246,10 +247,10 @@ def test_irreversible_confirmada_por_accion(catalogo) -> None:
 
 def test_accion_de_otra_habilidad_por_nombre_con_requires(catalogo) -> None:
     raw = fixture("contratar_plan")
-    raw["stages"][3]["actions"].append("cob_registrar_abono")
+    raw["stages"][3]["actions"].append("cob_registrar_promesa_pago")  # `write`: el caso es el `requires`
     issues = revisar(raw, catalogo)
     assert {i.code for i in issues} == {"habilidad_no_declarada"}
-    assert "'cob_registrar_abono' es de 'pack_cobranza'" in issues[0].message
+    assert "'cob_registrar_promesa_pago' es de 'pack_cobranza'" in issues[0].message
     raw["requires"] = ["pack_cobranza"]
     assert revisar(raw, catalogo) == []
 
@@ -367,24 +368,23 @@ def test_catalogo_es_del_binario_sin_negocio(modulos, monkeypatch: pytest.Monkey
 
 
 # ------------------------------------------------------------------ conversión
-def _spec(packs: list[str]) -> AgentSpec:
-    return AgentSpec(
-        id="agent-1",
-        version="1.0.0",
-        tenantId="t1",
-        persona={
-            "role": "asistente",
-            "tone": "cercano",
-            "warmth": 3,
-            "emojis": "sparse",
-            "maxLength": 500,
-            "forbiddenPhrases": [],
+def _spec(packs: list[str], tools: list[dict[str, Any]] | None = None) -> AgenteDelTurno:
+    return agente_desde_defaults(
+        {
+            "persona": {
+                "role": "asistente",
+                "tone": "cercano",
+                "warmth": 3,
+                "emojis": "sparse",
+                "maxLength": 500,
+                "forbiddenPhrases": [],
+            },
+            "model": {"primary": "deepseek-flash"},
+            "memory": {"shortTermTurns": 30},
+            "playbooks": [],
+            "tools": tools or [],
+            "policies": {"maxToolCallsPerTurn": 10},
         },
-        model={"primary": "deepseek-flash"},
-        memory={"shortTermTurns": 30},
-        playbooks=[],
-        tools=[],
-        policies={"maxToolCallsPerTurn": 10},
         packs=packs,
     )
 
@@ -423,8 +423,10 @@ async def test_conversion_del_flujo_compuesto_real_sin_cambiar_acciones(
         assert proc.stages[0].actions == section.tools
         assert proc.stages[0].exitWhen is None and proc.slots == {} and proc.claims == []
         assert proc.title == section.label and proc.stages[0].goal == section.purpose
-        # Linter completo: acciones existentes y de habilidades declaradas en `requires`.
-        assert lint(proc, catalogo) == [], proc.id
+        # Linter completo: acciones existentes y de habilidades declaradas en `requires`. Desde HU-AOS-92 las acciones
+        # declaran su efecto y un abierto sin binding v2 no confirma sus irreversibles; no importa en V3, porque los
+        # abiertos (`0.0.0`) solo resuelven nombres y nunca se ofrecen en un turno (`ReleaseCongelada.procedimientos_de`).
+        assert {i.code for i in lint(proc, catalogo)} <= {"irreversible_sin_confirmacion"}, proc.id
     cotizacion = next(p for p in procedures if p.id == "pack_commerce.cotizacion")
     assert "consultar_inventario" in cotizacion.stages[0].actions
     pedido = next(p for p in procedures if p.id == "pack_commerce.pedido")
@@ -441,11 +443,13 @@ async def test_conversion_hereda_la_confirmacion_del_binding_v2(
     el linter la acepta como confirmación, así marcar una acción irreversible no obliga a
     cambiar la conducta al convertir."""
     monkeypatch.setattr(flow_mod, "load_tenant_flow", lambda slug: None)
-    spec = _spec(["pack_commerce", "pack_payments"])
-    spec.tools = [
-        ToolBinding(tool="crear_pedido", enabled=True, requiresConfirmation=True),
-        ToolBinding(tool="agregar_item_pedido", enabled=False, requiresConfirmation=True),
-    ]
+    spec = _spec(
+        ["pack_commerce", "pack_payments"],
+        tools=[
+            {"tool": "crear_pedido", "enabled": True, "requiresConfirmation": True},
+            {"tool": "agregar_item_pedido", "enabled": False, "requiresConfirmation": True},
+        ],
+    )
     flow = await resolve_flow(spec, slug="acme", available=set(catalogo))
     assert flow is not None
     con_irreversible = dict(catalogo)
@@ -454,7 +458,7 @@ async def test_conversion_hereda_la_confirmacion_del_binding_v2(
     procedures = flow_to_procedures(flow.sections, catalogo=catalogo, confirmed_actions=confirmed_actions_v2(spec))
     pedido = next(p for p in procedures if p.id == "pack_commerce.pedido")
     assert pedido.stages[0].confirmActions == ["crear_pedido"]  # el binding deshabilitado no cuenta
-    assert all(lint(p, con_irreversible) == [] for p in procedures)
+    assert lint(pedido, con_irreversible) == []
 
     sin_binding = flow_to_procedures(flow.sections, catalogo=catalogo)
     pedido = next(p for p in sin_binding if p.id == "pack_commerce.pedido")

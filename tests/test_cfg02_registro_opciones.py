@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import get_args
 
 import pytest
-from agentcore_contracts import Persona
+from agentcore_contracts import Tone
+from agentcore_contracts.kernelspec import Emojis
 from pydantic import ValidationError
 
 from core.config import DEBOUNCE_DELAY_MS
@@ -49,6 +50,12 @@ def test_las_opciones_de_identidad_son_las_31_del_primer_recorte_y_el_modo_del_h
     assert len(claves) == len(set(claves))
     identidad = {o.clave for o in OPCIONES if o.grupo not in GRUPOS_AMPLIADOS}
     assert identidad == CLAVES_ESPERADAS and len(identidad) == 32
+
+
+def test_la_voz_de_marca_vive_en_voz_y_el_idioma_sigue_siendo_solo_lectura() -> None:
+    assert POR_CLAVE["brand_voice"].grupo == "voz"
+    assert POR_CLAVE["language"].grupo == "identidad"
+    assert POR_CLAVE["language"].solo_lectura is True
 
 
 def test_cada_opcion_tiene_etiqueta_y_explicacion_en_espanol() -> None:
@@ -114,9 +121,9 @@ def test_estilo_de_envio_sale_de_caps() -> None:
     assert {v.valor: v.nota for v in o.valores}["varios_cortos"] == f"hasta {CAPS['varios_cortos']} por respuesta"
 
 
-def test_tono_y_emojis_salen_del_contrato_de_persona() -> None:
-    assert [v.valor for v in POR_CLAVE["persona_tone"].valores] == list(get_args(Persona.model_fields["tone"].annotation))
-    assert [v.valor for v in POR_CLAVE["persona_emojis"].valores] == list(get_args(Persona.model_fields["emojis"].annotation))
+def test_tono_y_emojis_salen_del_contrato_de_la_voz() -> None:
+    assert [v.valor for v in POR_CLAVE["persona_tone"].valores] == list(get_args(Tone))
+    assert [v.valor for v in POR_CLAVE["persona_emojis"].valores] == list(get_args(Emojis))
 
 
 def test_los_rangos_de_whatsapp_web_son_los_de_la_politica() -> None:
@@ -286,7 +293,9 @@ def _registradas() -> dict[str, set[str]]:
 NO_LECTORES = {
     "core/admin/settings_service.py", "core/admin/views.py", "core/agents/spec.py", "core/alta_negocio.py",
     "core/api/routers/settings.py", "core/api/routers/datos_cliente.py", "core/datos_cliente/ajustes.py", "core/datos_cliente/aviso_chat.py", "core/datos_cliente/guardar.py", "core/api/routers/leads_acciones.py", "core/db/models.py", "core/llm/difficulty_router.py", "core/mcp/host.py",
-    "core/orchestrator/guardrails.py", "core/orchestrator/verificador/verificador.py", "core/presets/apply.py",
+    "core/orchestrator/guardrails.py", "core/pruebas/generador.py", "core/orchestrator/verificador/verificador.py", "core/presets/apply.py",
+    # HU-AOS-98 (ADR-0211): las claves `recepcion_*` del Coordinador no son del registro del asistente de Configuración.
+    "core/releases/build.py", "core/coordinador/recepcion_config.py", "core/api/routers/coordinator.py",
 }  # fmt: skip
 
 

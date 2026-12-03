@@ -18,6 +18,7 @@ from core.gateway.email_templates import (
     html_password_reset,
     html_renovacion,
 )
+from core.gateway.smtp_seguro import DestinoValidado
 from core.gateway.system_email import _build_message
 
 _PLANTILLAS = Path(__file__).parents[1] / "core" / "gateway" / "email_templates"
@@ -168,25 +169,20 @@ def test_el_canal_envuelve_el_texto_del_asistente_en_el_diseno(monkeypatch: pyte
     capturado: list[dict] = []
 
     class _Smtp:
-        def __init__(self, *args, **kwargs) -> None:
-            pass
-
-        def __enter__(self) -> "_Smtp":
-            return self
-
-        def __exit__(self, *args) -> None:
-            return None
-
-        def starttls(self, context=None) -> None:
-            return None
-
         def login(self, username: str, password: str) -> None:
             return None
 
         def send_message(self, msg) -> None:
             capturado.append({"multipart": msg.is_multipart(), "tipos": [p.get_content_type() for p in msg.iter_parts()]})
 
-    monkeypatch.setattr("core.gateway.channels.email.smtplib.SMTP", _Smtp)
+        def quit(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "core.gateway.channels.email.validar_destino",
+        lambda host, port: DestinoValidado(host=host, ip="93.184.216.34", port=port),
+    )
+    monkeypatch.setattr("core.gateway.channels.email.abrir_cliente", lambda *a, **k: _Smtp())
     html = render_outbound_html("Tu cita", "Hola,\n\nTe espero.")
     assert html and "SOLVERS" in html
     _channel_send(credenciales, "ana@example.com", "Tu cita", "Hola,\n\nTe espero.", html)

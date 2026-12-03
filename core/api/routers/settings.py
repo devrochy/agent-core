@@ -2,9 +2,11 @@
 
 `GET /api/v1/admin/settings` devuelve la configuración del tenant activo;
 `PUT .../identity` y `PUT .../brain` la actualizan, y `PUT .../bot-paused` pausa
-o reactiva el asistente sin tocar el resto de la identidad. Reusa la maquinaria de
-versionado del `AgentSpec` (`core.agents.spec`) para no duplicar lógica con el
-panel SSR. Requiere la sección `settings`.
+o reactiva el asistente sin tocar el resto de la identidad. La persona, el modelo,
+la memoria y las políticas son los valores por defecto de los agentes del negocio
+(`app_settings.agent_defaults`, ADR-0206 §6, `core.agents.defaults_negocio`). Lo que
+era del AgentSpec v2 (tools del negocio, versiones, guardrails, editor crudo) responde 410
+(HU-AOS-91). Requiere la sección `settings`.
 
 Nota de alcance: cubre Identidad (incl. persona) y Cerebro. Las pestañas Memoria,
 Habilidades y Avanzado del panel SSR quedan pendientes.
@@ -17,7 +19,6 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from agentcore_contracts import AgentSpec
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
@@ -26,21 +27,16 @@ from core.admin.envios_segmento import PALABRAS_DE_BAJA_POR_DEFECTO, limpiar_pal
 from core.admin.roles import actua_como_master
 from core.admin.settings_service import (
     read_memory,
-    read_skills,
     save_memory,
-    save_skills,
     validate_business_ranges,
 )
-from core.agents.spec import (
-    con_tenant_de_la_fila,
-    enabled_packs,
-    leer_spec_activo,
-    load_active_spec,
-    save_spec_if_changed,
-    save_spec_version,
-)
+from core.agents import defaults_negocio
+from core.agents.defaults_negocio import DefaultsDelNegocio
+from core.agents.instalaciones_agente import packs_del_negocio
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
+from core.api.plan_limits import plan_limit_error, plan_limit_responses_de
+from core.billing.enforcement import PlanNoIncluye, QuotaExceeded
 from core.config import DEBOUNCE_DELAY_MS, get_settings
 from core.config_limites import leer_entero, rango
 from core.config_registro import (
@@ -91,6 +87,9 @@ class IdentitySettings(BaseModel):
     business_description: str
     brand_voice: str
     brand_voice_warning: bool = False  # True si quedó vacía (#158): el asistente no tiene voz de marca
+    # Idioma del negocio (se fija al crear el negocio). Solo lectura: la UI lo muestra como dato y
+    # no lo ofrece como control; el catálogo ya lo describe con `solo_lectura`.
+    language: str = "es"
     # Obsoleto (HU-CFG-01, D-SPEC-37-3): ningún código lo lee; la voz es `persona_tone`. Se sigue
     # devolviendo para la APK instalada, hasta que la mínima soportada deje de leerlo.
     tono: str = Field(default="calido", deprecated=True)
@@ -222,6 +221,8 @@ class BotPausedState(BaseModel):
 
 
 class BrainSettings(BaseModel):
+    # Los modelos solo los ve y los cambia el master (ADR-0210 §5): para el gestor `model_primary` viene vacío
+    # (sigue siendo texto obligatorio: la APK instalada lo lee así) y `fallback`/`router` en null.
     model_primary: str
     model_fallback: str | None = None
     model_router: str | None = None
@@ -271,18 +272,21 @@ class SkillsUpdate(BaseModel):
 
 class WebChatSettings(BaseModel):
     """Configuración del chat web embebible (HU-CHAN-02). El secreto de Turnstile
-    NUNCA se devuelve; solo si está configurado (`turnstile_configured`)."""
+    NUNCA se devuelve; solo si está configurado (`turnstile_configured`). La site key
+    es pública (la necesita el widget para pedir el token)."""
 
     enabled: bool = False
     key: str = ""  # clave pública que va en el fragmento del widget
     allowed_origins: list[str] = []
     turnstile_configured: bool = False
+    turnstile_site_key: str = ""  # site key pública de Turnstile ("" = sin protección)
     snippet: str = ""  # fragmento <script> listo para pegar
 
 
 class WebChatUpdate(BaseModel):
     enabled: bool = False
     allowed_origins: list[str] = []
+    turnstile_site_key: str | None = None  # None = no tocar; "" = borrar
     turnstile_secret: str | None = None  # None = no tocar; "" = borrar
     rotate_key: bool = False
 
@@ -307,12 +311,29 @@ async def _load_app_settings(tenant_id) -> AppSettings | None:
         ).scalar_one_or_none()
 
 
-def _available_guardrails(spec) -> list[str]:
-    """Guardrails de los packs habilitados más los interruptores del verificador
-    del core (ADR-0119): sin ellos, guardar la configuración borraría lo que el
-    negocio había apagado."""
-    enabled = enabled_packs(spec)
+def _available_guardrails(enabled: set[str]) -> list[str]:
+    """Guardrails de los packs del negocio (`packs_del_negocio`, ADR-0206 §5) más los interruptores del
+    verificador del core (ADR-0119): sin ellos, guardar la configuración borraría lo que el negocio había
+    apagado."""
     return sorted({g.name for g in mcp_host.get_guardrails() if g.plugin_id in enabled} | set(TOGGLES))
+
+
+_TURNSTILE_SITE_KEY = re.compile(r"^0x[0-9A-Za-z_-]{10,80}$")
+
+
+def _normalize_turnstile_site_key(value: str | None) -> str | None:
+    """Site key pública de Turnstile: `None` = no tocar, `""` = borrar. Se valida el
+    formato para no guardar cualquier texto que luego se pinte como atributo."""
+    if value is None:
+        return None
+    site_key = value.strip()
+    if not site_key:
+        return ""
+    if not _TURNSTILE_SITE_KEY.fullmatch(site_key):
+        raise ApiError(
+            422, "turnstile_site_key", "La site key de Turnstile no tiene un formato válido."
+        )
+    return site_key
 
 
 def _normalize_origins(origins: list[str]) -> list[str]:
@@ -347,6 +368,7 @@ def _web_chat_out(app_settings: AppSettings | None) -> WebChatSettings:
         key=key,
         allowed_origins=list(config.get("allowed_origins", []) or []),
         turnstile_configured=bool(str(config.get("turnstile_secret", "") or "").strip()),
+        turnstile_site_key=str(config.get("turnstile_site_key", "") or "").strip(),
         snippet=snippet,
     )
 
@@ -363,15 +385,21 @@ def _modo_efectivo(guardado: object, validos: dict, defecto: str, si_desconocido
     return guardado if isinstance(guardado, str) and guardado in validos else si_desconocido
 
 
-def _identity_out(app_settings: AppSettings | None, spec, available: list[str]) -> IdentitySettings:
+def _defaults_de(app_settings: AppSettings | None) -> DefaultsDelNegocio:
+    """Los valores por defecto de los agentes guardados en la fila (los del código si no hay fila)."""
+    return defaults_negocio.desde_dict(app_settings.agent_defaults if app_settings else None)
+
+
+def _identity_out(app_settings: AppSettings | None, available: list[str]) -> IdentitySettings:
     behavior = dict((app_settings.behavior_config if app_settings else {}) or {})
     escalation = dict((app_settings.escalation_config if app_settings else {}) or {})
-    persona = (spec.model_dump(mode="json").get("persona") or {})
+    persona = _defaults_de(app_settings).persona
     return IdentitySettings(
         assistant_name=(app_settings.assistant_name if app_settings else "") or "",
         business_description=(app_settings.business_description if app_settings else "") or "",
         brand_voice=(app_settings.brand_voice if app_settings else "") or "",
         brand_voice_warning=not bool(((app_settings.brand_voice if app_settings else "") or "").strip()),
+        language=(app_settings.language if app_settings and app_settings.language else "es"),
         tono=behavior.get("tono", "calido"),
         debounce_mode=_modo_efectivo(behavior.get("debounce_mode"), DEBOUNCE_DELAY_MS, "natural", "inmediato"),
         split_style=_modo_efectivo(behavior.get("split_style"), CAPS, "un_mensaje", "pocos_cortos"),
@@ -397,11 +425,11 @@ def _identity_out(app_settings: AppSettings | None, spec, available: list[str]) 
             app_settings.assistant_name if app_settings else None,
         ),
         auto_escalate_after_turns=leer_entero(escalation, "auto_escalate_after_turns", 0),
-        persona_tone=persona.get("tone", "") or "",
-        persona_warmth=rango("persona_warmth").recortar(int(persona.get("warmth", 3) or 0)),
-        persona_emojis=persona.get("emojis", "sparse") or "sparse",
-        persona_max_length=rango("persona_max_length").recortar(int(persona.get("maxLength", 500) or 0)),
-        persona_forbidden=list(persona.get("forbiddenPhrases", []) or []),
+        persona_tone=persona.tone,
+        persona_warmth=rango("persona_warmth").recortar(persona.warmth),
+        persona_emojis=persona.emojis,
+        persona_max_length=rango("persona_max_length").recortar(persona.maxLength),
+        persona_forbidden=list(persona.forbiddenPhrases),
         bot_paused=bool(app_settings.bot_paused) if app_settings else False,
         business_tz=str(((escalation.get("business_hours") or {}).get("tz")) or ""),
         business_ranges=validate_business_ranges(
@@ -411,18 +439,22 @@ def _identity_out(app_settings: AppSettings | None, spec, available: list[str]) 
     )
 
 
-def _brain_out(spec) -> BrainSettings:
-    data = spec.model_dump(mode="json")
-    model = data.get("model") or {}
-    policies = data.get("policies") or {}
+def _brain_out(defaults: DefaultsDelNegocio, *, master: bool) -> BrainSettings:
+    """`master=False` (gestor): sin los modelos, el negocio elige el nivel de IA del agente (ADR-0210 §5)."""
+    model, policies = defaults.model, defaults.policies
     return BrainSettings(
-        model_primary=model.get("primary", "") or "",
-        model_fallback=model.get("fallback"),
-        model_router=model.get("router"),
-        model_temperature=float(model.get("temperature", 0.3) or 0.0),
-        policy_max_tool_calls=int(policies.get("maxToolCallsPerTurn", 10) or 10),
-        policy_budget=float(policies.get("budgetUsdPerConversation", 0.5) or 0.0),
+        model_primary=model.primary if master else "",
+        model_fallback=model.fallback if master else None,
+        model_router=model.router if master else None,
+        model_temperature=float(model.temperature),
+        policy_max_tool_calls=policies.maxToolCallsPerTurn,
+        policy_budget=float(policies.budgetUsdPerConversation or 0.0),
     )
+
+
+def _defaults_invalidos(exc: ValueError) -> ApiError:
+    """Un valor que `DefaultsDelNegocio` rechaza (fuera de rango o de la lista): 422, sin guardar nada."""
+    return ApiError(422, "validation_error", f"Valor inválido: {str(exc)[:240]}")
 
 
 # ------------------------------------------------------------------ endpoints
@@ -430,13 +462,14 @@ def _brain_out(spec) -> BrainSettings:
 async def get_settings_api(
     principal: Annotated[Principal, Depends(require("settings"))],
 ) -> SettingsResponse:
-    spec = await load_active_spec()
     app_settings = await _load_app_settings(principal.tenant_id)
+    defaults = _defaults_de(app_settings)
     return SettingsResponse(
-        identity=_identity_out(app_settings, spec, _available_guardrails(spec)),
-        brain=_brain_out(spec),
-        memory=MemorySettings(**read_memory(spec)),
-        skills=[SkillBinding(**item) for item in read_skills(spec)],
+        identity=_identity_out(app_settings, _available_guardrails(await packs_del_negocio())),
+        brain=_brain_out(defaults, master=actua_como_master(principal.admin)),
+        memory=MemorySettings(**read_memory(defaults)),
+        # Las tools del negocio eran del AgentSpec v2 (ADR-0206, HU-AOS-91): vacío, para no romper la APK instalada.
+        skills=[],
     )
 
 
@@ -447,10 +480,9 @@ async def get_catalog_api(
     """Catálogo de opciones de Identidad y comportamiento (SPEC-37, ADR-0166): qué es cada una,
     qué valores acepta, qué cambia y quién la edita. Las del master solo las ve el master; la lista
     de guardrails se calcula con los packs habilitados del negocio activo."""
-    spec = await load_active_spec()
     return catalogo_para(
         es_master=actua_como_master(principal.admin),
-        guardrails_disponibles=_available_guardrails(spec),
+        guardrails_disponibles=_available_guardrails(await packs_del_negocio()),
         guardrails_info={g.name: (g.etiqueta, g.explicacion) for g in mcp_host.get_guardrails()},
     )
 
@@ -460,8 +492,8 @@ async def save_identity(
     payload: IdentityUpdate,
     principal: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> IdentitySettings:
-    spec = await load_active_spec()
-    available = _available_guardrails(spec)
+    _exigir_negocio(principal)
+    available = _available_guardrails(await packs_del_negocio())
 
     async with get_session() as session:
         app_settings = (
@@ -523,21 +555,32 @@ async def save_identity(
             app_settings.escalation_config["business_hours_mode"] = payload.business_hours_mode
         if payload.bot_paused is not None:
             app_settings.bot_paused = payload.bot_paused
-
-    persona_data = spec.model_dump(mode="json")
-    persona_data["persona"].update(
-        {
-            "tone": payload.persona_tone or persona_data["persona"].get("tone", ""),
-            "warmth": rango("persona_warmth").recortar(payload.persona_warmth),
-            "emojis": payload.persona_emojis or persona_data["persona"].get("emojis", "sparse"),
-            "maxLength": rango("persona_max_length").recortar(payload.persona_max_length),
-            "forbiddenPhrases": [p.strip() for p in payload.persona_forbidden if p.strip()],
-        }
-    )
-    await save_spec_if_changed(spec, persona_data, principal.tenant_id)
+        # La persona es un valor por defecto de los agentes (ADR-0206 §6): va a `agent_defaults` en la misma
+        # transacción, sin versión del spec. Solo cambia lo que vino (un tono o emojis vacíos no cambian).
+        try:
+            defaults_negocio.escribir(app_settings, {"persona": _persona_del_payload(payload)})
+        except ValueError as exc:
+            raise _defaults_invalidos(exc) from None
 
     refreshed = await _load_app_settings(principal.tenant_id)
-    return _identity_out(refreshed, spec, available)
+    return _identity_out(refreshed, available)
+
+
+def _persona_del_payload(payload: IdentityUpdate) -> dict[str, Any]:
+    """Las claves de la persona que trae el PUT, con los recortes de siempre; las que no vinieron no se tocan."""
+    venidos = payload.model_fields_set
+    persona: dict[str, Any] = {}
+    if "persona_tone" in venidos and payload.persona_tone:
+        persona["tone"] = payload.persona_tone
+    if "persona_emojis" in venidos and payload.persona_emojis:
+        persona["emojis"] = payload.persona_emojis
+    if "persona_warmth" in venidos:
+        persona["warmth"] = rango("persona_warmth").recortar(payload.persona_warmth)
+    if "persona_max_length" in venidos:
+        persona["maxLength"] = rango("persona_max_length").recortar(payload.persona_max_length)
+    if "persona_forbidden" in venidos:
+        persona["forbiddenPhrases"] = [p.strip() for p in payload.persona_forbidden if p.strip()]
+    return persona
 
 
 # ------------------------------------------------------------------ asistente de configuración
@@ -552,22 +595,20 @@ class AsistenteAplicar(AsistenteRespuestas):
     huella: str
 
 
-def _actuales_del_registro(app_settings: AppSettings | None, spec) -> dict[str, Any]:
+def _actuales_del_registro(app_settings: AppSettings | None, enabled: set[str]) -> dict[str, Any]:
     """Los valores de hoy con las claves del registro (las de `IdentitySettings` son las mismas)."""
-    identidad = _identity_out(app_settings, spec, _available_guardrails(spec))
+    identidad = _identity_out(app_settings, _available_guardrails(enabled))
     return {k: v for k, v in identidad.model_dump().items() if k in POR_CLAVE}
 
 
-async def _proponer(seccion: str, respuestas: dict[str, Any], tenant_id) -> tuple[Propuesta, Any]:
-    spec = await load_active_spec()
+async def _proponer(seccion: str, respuestas: dict[str, Any], tenant_id) -> Propuesta:
     app_settings = await _load_app_settings(tenant_id)
     try:
-        propuesta = resolver(seccion, respuestas, _actuales_del_registro(app_settings, spec))
+        return resolver(seccion, respuestas, _actuales_del_registro(app_settings, await packs_del_negocio()))
     except RespuestasInvalidas as exc:
         raise ApiError(422, "validation_error", "Revisa las respuestas marcadas.", fields=exc.por_pregunta) from None
     except ValueError as exc:
         raise ApiError(404, "not_found", str(exc)) from None
-    return propuesta, spec
 
 
 def _escribir_opcion(app_settings: AppSettings, persona: dict[str, Any], clave: str, valor: Any) -> None:
@@ -588,7 +629,7 @@ def _escribir_opcion(app_settings: AppSettings, persona: dict[str, Any], clave: 
         else:
             escalation[ruta] = valor
         app_settings.escalation_config = escalation
-    elif tipo == "spec" and ruta.startswith("persona."):
+    elif tipo == "agent_defaults" and ruta.startswith("persona."):
         persona[ruta.removeprefix("persona.")] = [p.strip() for p in valor if p.strip()] if isinstance(valor, list) else valor
     else:
         raise ValueError(f"El asistente no escribe «{clave}».")
@@ -602,8 +643,7 @@ async def asistente_vista_previa(
 ) -> Propuesta:
     """Qué cambiaría el asistente con esas respuestas (valor actual → propuesto), sin escribir nada."""
     _exigir_negocio(principal)
-    propuesta, _ = await _proponer(seccion, payload.respuestas, principal.tenant_id)
-    return propuesta
+    return await _proponer(seccion, payload.respuestas, principal.tenant_id)
 
 
 @router.post("/asistente/{seccion}/aplicar", response_model=Propuesta)
@@ -613,14 +653,11 @@ async def asistente_aplicar(
     principal: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> Propuesta:
     """Escribe lo que mostró la vista previa. Todo o nada: la configuración del negocio y la persona
-    del agente se guardan en una sola transacción, y si lo que se escribiría ya no es lo que se vio
-    (la configuración cambió en medio) responde 409 sin escribir."""
+    de los valores por defecto de los agentes (`agent_defaults`) van en la misma fila de `app_settings` y
+    en una sola transacción, y si lo que se escribiría ya no es lo que se vio (la configuración cambió en
+    medio) responde 409 sin escribir."""
     _exigir_negocio(principal)
-    # La fila del spec de la que parte la propuesta se lee ANTES de calcularla: si otra edición del
-    # agente (habilidades, cerebro…) confirma una versión en medio, no se pisa en silencio.
-    activo = await leer_spec_activo(principal.tenant_id)
-    base_id = activo[0] if activo else None
-    propuesta, spec = await _proponer(seccion, payload.respuestas, principal.tenant_id)
+    propuesta = await _proponer(seccion, payload.respuestas, principal.tenant_id)
     if propuesta.huella != payload.huella:
         raise ApiError(409, "conflict", "La configuración cambió mientras decidías: revisa los cambios de nuevo.")
     if not propuesta.cambios:
@@ -638,15 +675,14 @@ async def asistente_aplicar(
         if app_settings is None:
             app_settings = AppSettings(tenant_id=principal.tenant_id)
             session.add(app_settings)
-        datos = spec.model_dump(mode="json")
-        persona = dict(datos.get("persona") or {})
+        persona: dict[str, Any] = {}
         for cambio in propuesta.cambios:
             _escribir_opcion(app_settings, persona, cambio.clave, cambio.propuesto)
-        datos["persona"] = persona
-        nuevo = AgentSpec.model_validate({**datos, "tenantId": str(principal.tenant_id)})
-        if nuevo.model_dump(mode="json") != spec.model_dump(mode="json"):
-            if await save_spec_version(nuevo, principal.tenant_id, base_id=base_id, session=session) is None:
-                raise ApiError(409, "conflict", "El agente cambió mientras guardabas: vuelve a intentarlo.")
+        if persona:
+            try:
+                defaults_negocio.escribir(app_settings, {"persona": persona})
+            except ValueError as exc:
+                raise _defaults_invalidos(exc) from None
         session.add(
             AuditLog(
                 tenant_id=principal.tenant_id,
@@ -936,19 +972,35 @@ async def save_brain(
     payload: BrainUpdate,
     principal: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> BrainSettings:
-    spec = await load_active_spec()
-    data: dict[str, Any] = spec.model_dump(mode="json")
-    if payload.model_primary:
-        data["model"]["primary"] = payload.model_primary.strip()
-    data["model"]["fallback"] = (payload.model_fallback or "").strip() or None
-    data["model"]["router"] = (payload.model_router or "").strip() or None
-    data["model"]["temperature"] = max(0.0, min(2.0, payload.model_temperature))
-    data["policies"]["maxToolCallsPerTurn"] = max(1, min(50, payload.policy_max_tool_calls))
-    data["policies"]["budgetUsdPerConversation"] = max(0.0, payload.policy_budget)
-    await save_spec_if_changed(spec, data, principal.tenant_id)
+    """Modelo y políticas de los valores por defecto de los agentes (`agent_defaults`, ADR-0206 §6): sin versión
+    del spec. Solo cambia lo que vino; un modelo principal vacío no cambia. Los modelos solo los cambia el master
+    (ADR-0210 §5): del gestor se ignoran y la respuesta no los trae."""
+    _exigir_negocio(principal)
+    master = actua_como_master(principal.admin)
+    try:
+        defaults = await defaults_negocio.guardar(principal.tenant_id, _cerebro_del_payload(payload, master=master))
+    except ValueError as exc:
+        raise _defaults_invalidos(exc) from None
+    return _brain_out(defaults, master=master)
 
-    updated = await load_active_spec()
-    return _brain_out(updated)
+
+def _cerebro_del_payload(payload: BrainUpdate, *, master: bool = True) -> dict[str, Any]:
+    venidos = payload.model_fields_set
+    model: dict[str, Any] = {}
+    policies: dict[str, Any] = {}
+    if master and (payload.model_primary or "").strip():
+        model["primary"] = (payload.model_primary or "").strip()
+    if master and "model_fallback" in venidos:
+        model["fallback"] = (payload.model_fallback or "").strip() or None
+    if master and "model_router" in venidos:
+        model["router"] = (payload.model_router or "").strip() or None
+    if "model_temperature" in venidos:
+        model["temperature"] = max(0.0, min(2.0, payload.model_temperature))
+    if "policy_max_tool_calls" in venidos:
+        policies["maxToolCallsPerTurn"] = max(1, min(50, payload.policy_max_tool_calls))
+    if "policy_budget" in venidos:
+        policies["budgetUsdPerConversation"] = max(0.0, payload.policy_budget)
+    return {"model": model, "policies": policies}
 
 
 @router.get("/web-chat", response_model=WebChatSettings)
@@ -960,23 +1012,24 @@ async def get_web_chat_settings(
     return _web_chat_out(app_settings)
 
 
-@router.put("/web-chat", response_model=WebChatSettings)
+@router.put("/web-chat", response_model=WebChatSettings, responses=plan_limit_responses_de("conexiones", canal=True))
 async def save_web_chat_settings(
     payload: WebChatUpdate,
     principal: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> WebChatSettings:
     """Habilita/deshabilita el chat web, edita dominios permitidos, rota la clave
-    o cambia el secreto de Turnstile. Se guarda en `app_settings.web_chat_config`
-    (JSONB, migración 0047) y, en la misma transacción, en la conexión `webchat` del
-    negocio (ADR-0115 §4, doble escritura hasta el *contract*: `chat_web_conexion`). El
-    primer guardado crea la conexión con sus instancias de agentes si el negocio ya las
-    tiene (HU-AOS-11 parte 2)."""
+    o cambia la protección de Turnstile (site key + secret key). Se guarda en
+    `app_settings.web_chat_config` (JSONB, migración 0047) y, en la misma transacción, en
+    la conexión `webchat` del negocio (ADR-0115 §4, doble escritura hasta el *contract*:
+    `chat_web_conexion`). El primer guardado crea la conexión con sus instancias de agentes
+    si el negocio ya las tiene (HU-AOS-11 parte 2)."""
     from sqlalchemy.exc import IntegrityError
 
     from core.gateway import chat_web_conexion
 
     if principal.tenant_id is None:
         raise ApiError.bad_request("Selecciona un negocio.", code="no_tenant")
+    site_key = _normalize_turnstile_site_key(payload.turnstile_site_key)
     try:
         async with get_session() as session:
             # Estado previo y nuevo dentro de la misma transacción, bajo el candado de `app_settings`.
@@ -987,9 +1040,15 @@ async def save_web_chat_settings(
                 enabled=bool(payload.enabled),
                 allowed_origins=_normalize_origins(payload.allowed_origins),
                 rotar_clave=bool(payload.rotate_key),
+                turnstile_site_key=site_key,
                 turnstile_secret=payload.turnstile_secret,
             )
             despues = await chat_web_conexion.estado_bajo_candado(session, principal.tenant_id)
+    except chat_web_conexion.TurnstileIncompleto as exc:
+        raise ApiError(422, "turnstile_incompleta", str(exc)) from None
+    except (QuotaExceeded, PlanNoIncluye) as exc:
+        # Habilitar el widget es un alta de conexión (ADR-0208 §8-9, HU-BILL-19): no se guardó nada.
+        raise plan_limit_error(exc) from None
     except IntegrityError:
         # Sin el detalle de la BD: un choque de la clave (índice global `uq_cc_webchat_key`)
         # no debe delatar que otro negocio la usa. Con 192 bits aleatorios no pasa en la práctica.
@@ -1012,29 +1071,35 @@ async def save_memory_settings(
     payload: MemoryUpdate,
     principal: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> MemorySettings:
-    """Memoria del agente: turnos de contexto y recall RAG."""
-    await save_memory(
+    """Memoria de los valores por defecto de los agentes (`agent_defaults`): turnos de contexto y recall RAG."""
+    _exigir_negocio(principal)
+    defaults = await save_memory(
         principal.tenant_id,
         short_term_turns=payload.short_term_turns,
         rag_top_k=payload.rag_top_k,
         rag_min_score=payload.rag_min_score,
     )
-    spec = await load_active_spec()
-    return MemorySettings(**read_memory(spec))
+    return MemorySettings(**read_memory(defaults or defaults_negocio.POR_DEFECTO))
 
 
-@router.put("/skills", response_model=list[SkillBinding])
+_V2_RETIRADO = (
+    "Esta configuración era del AgentSpec v2, que el turno ya no lee (ADR-0206, HU-AOS-91). Los guardrails y las "
+    "tools de cada agente se configuran en el agente."
+)
+_RESPUESTA_RETIRADA = {410: {"description": "Retirado con el AgentSpec v2: `error.code = v2_retirado` (ADR-0206, HU-AOS-91)."}}
+
+
+def _retirado() -> ApiError:
+    return ApiError(410, "v2_retirado", _V2_RETIRADO)
+
+
+@router.put("/skills", response_model=list[SkillBinding], responses=_RESPUESTA_RETIRADA)
 async def save_skills_settings(
     payload: SkillsUpdate,
     principal: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> list[SkillBinding]:
-    """On/off y límites por herramienta (solo tools de packs habilitados)."""
-    await save_skills(
-        principal.tenant_id,
-        tools=[tool.model_dump() for tool in payload.tools],
-    )
-    spec = await load_active_spec()
-    return [SkillBinding(**item) for item in read_skills(spec)]
+    """Retirado: las tools del negocio vivían en el AgentSpec v2 (410 `v2_retirado`)."""
+    raise _retirado()
 
 
 # ------------------------------------------------------------------ avanzado
@@ -1109,45 +1174,26 @@ class AdvancedResponse(BaseModel):
 async def get_advanced(
     principal: Annotated[Principal, Depends(require("settings"))],
 ) -> AdvancedResponse:
-    """Versiones del AgentSpec, LLM, guardrails, flow de atención y evals."""
-    from core.admin.advanced_service import (
-        list_spec_versions,
-        read_custom_guardrails,
-        read_flow,
-        read_llm,
-        recent_eval_runs,
-    )
-    from core.agents.declarativas import spec_para_mostrar
+    """LLM propio, flujo de atención y corridas de evals. `versions`, `guardrails_text` y `spec` quedan vacíos: eran
+    del AgentSpec v2 (ADR-0206, HU-AOS-91) y se mantienen para no romper la APK instalada."""
+    from core.admin.advanced_service import read_flow, read_llm, recent_eval_runs
 
-    spec = await load_active_spec()
     return AdvancedResponse(
-        # Los literales sensibles de tools declarativas viejas nunca salen (HU-AOS-12).
-        spec=spec_para_mostrar(spec.model_dump(mode="json")),
-        versions=[SpecVersion(**v) for v in await list_spec_versions(principal.tenant_id)],
+        versions=[],
         llm=LlmSettings(**await read_llm(principal.tenant_id)),
-        guardrails_text=read_custom_guardrails(spec),
-        flow=FlowResponse(**await read_flow(spec)),
+        guardrails_text="",
+        flow=FlowResponse(**await read_flow()),
         eval_runs=[EvalRunItem(**r) for r in await recent_eval_runs(principal.tenant_id)],
     )
 
 
-@router.post("/advanced/versions/{version_id}/activate", response_model=SpecVersion)
+@router.post("/advanced/versions/{version_id}/activate", response_model=SpecVersion, responses=_RESPUESTA_RETIRADA)
 async def activate_spec_version_endpoint(
     version_id: str,
     principal: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> SpecVersion:
-    """Activa (o revierte a) una versión concreta del AgentSpec (ADR-0051)."""
-    from core.admin.advanced_service import activate_version, list_spec_versions
-
-    _version, error = await activate_version(principal.tenant_id, version_id)
-    if error is not None:
-        raise ApiError.bad_request(error, "activate_failed")
-
-    versions = await list_spec_versions(principal.tenant_id)
-    active = next((v for v in versions if v["is_active"]), None)
-    if active is None:
-        raise ApiError(502, "activate_failed", "No quedó una versión activa.")
-    return SpecVersion(**active)
+    """Retirado con el AgentSpec v2 (410 `v2_retirado`)."""
+    raise _retirado()
 
 
 @router.put("/advanced/llm", response_model=LlmSettings)
@@ -1167,98 +1213,34 @@ async def save_llm_settings(
     return LlmSettings(**await read_llm(principal.tenant_id))
 
 
-@router.put("/advanced/guardrails", response_model=GuardrailsSettings)
+@router.put("/advanced/guardrails", response_model=GuardrailsSettings, responses=_RESPUESTA_RETIRADA)
 async def save_guardrails_settings(
     payload: GuardrailsUpdate,
     principal: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> GuardrailsSettings:
-    """Guardrails personalizados del tenant (DSL seguro, una regla por línea)."""
-    from core.admin.advanced_service import (
-        read_custom_guardrails,
-        save_custom_guardrails_report,
-    )
-
-    error, ignoradas = await save_custom_guardrails_report(
-        principal.tenant_id, payload.guardrails_text
-    )
-    if error is not None:
-        raise ApiError.bad_request(error, "invalid_guardrails")
-    spec = await load_active_spec()
-    return GuardrailsSettings(
-        guardrails_text=read_custom_guardrails(spec), ignored=ignoradas
-    )
+    """Retirado: los guardrails personalizados vivían en el AgentSpec v2 (410 `v2_retirado`)."""
+    raise _retirado()
 
 
 class SpecPayload(BaseModel):
     spec: dict[str, Any]
 
 
-@router.get("/advanced/spec", response_model=SpecPayload)
+@router.get("/advanced/spec", response_model=SpecPayload, responses=_RESPUESTA_RETIRADA)
 async def get_raw_spec(
     principal: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> SpecPayload:
-    """AgentSpec activo (editor crudo de Configuración → Avanzado), con los headers sensibles
-    de las tools declarativas enmascarados (HU-AOS-12). El `tenantId` mostrado es el del
-    negocio de la sesión, aunque la fila traiga otro."""
-    from core.agents.declarativas import spec_para_mostrar
-
-    spec = await load_active_spec()
-    if principal.tenant_id is not None:
-        spec = con_tenant_de_la_fila(spec, principal.tenant_id)
-    return SpecPayload(spec=spec_para_mostrar(spec.model_dump(mode="json")))
+    """Retirado: el editor crudo del AgentSpec v2 (410 `v2_retirado`)."""
+    raise _retirado()
 
 
-@router.put("/advanced/spec", response_model=SpecPayload)
+@router.put("/advanced/spec", response_model=SpecPayload, responses=_RESPUESTA_RETIRADA)
 async def save_raw_spec(
     payload: SpecPayload,
     principal: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> SpecPayload:
-    """Valida el JSON contra el contrato del AgentSpec y guarda si cambió.
-
-    `save_spec_if_changed` solo crea versión cuando el contenido difiere, así que
-    guardar el mismo spec es un no-op (no ensucia el historial). El `tenantId` es
-    siempre el del negocio de la sesión: el del cuerpo se ignora.
-    """
-    from agentcore_contracts import AgentSpec
-    from pydantic import ValidationError
-
-    from core.agents.declarativas import (
-        ErroresDeclarativas,
-        spec_para_mostrar,
-        tools_del_editor_crudo,
-    )
-    from core.agents.secretos import SecretoInvalido
-
-    if principal.tenant_id is None:
-        raise ApiError(400, "sin_negocio", "Selecciona un negocio (X-Tenant-Id).")
-    try:
-        nuevo = AgentSpec.model_validate(payload.spec)
-    except ValidationError as exc:
-        raise ApiError.bad_request(f"Spec inválido: {str(exc)[:240]}", "invalid_spec") from exc
-    nuevo = con_tenant_de_la_fila(nuevo, principal.tenant_id)
-    spec = await load_active_spec()
-    data = nuevo.model_dump(mode="json")
-    # Las tools declarativas pasan por el mismo validador que su editor (sin literales
-    # sensibles, secretos atados a dominios): el editor crudo no es una segunda puerta.
-    ext = dict(data.get("extensions") or {})
-    try:
-        tools = await tools_del_editor_crudo(
-            principal.tenant_id, ext.get("tools"), (spec.extensions or {}).get("tools"), actor=principal.admin.id
-        )
-    except ErroresDeclarativas as exc:
-        raise ApiError(
-            422, "invalid_declarative_tools", "Las tools declarativas no son válidas.",
-            fields={f"extensions.{k}": v for k, v in exc.errores.items()},
-        ) from None
-    except SecretoInvalido as exc:
-        raise ApiError(422, "invalid_secret", str(exc)) from None
-    if tools is None:
-        ext.pop("tools", None)
-    else:
-        ext["tools"] = tools
-    data["extensions"] = ext
-    await save_spec_if_changed(spec, data, principal.tenant_id)
-    return SpecPayload(spec=spec_para_mostrar(data))
+    """Retirado: el editor crudo del AgentSpec v2 (410 `v2_retirado`)."""
+    raise _retirado()
 
 
 # ---------------------------------------------------------------- plantillas por evento
@@ -1736,6 +1718,17 @@ class MediaVisionSettings(MediaAudioSettings):
 class MediaCatalogModel(BaseModel):
     id: str
     label: str
+    # Escala 1–5 definida por capacidad; el panel la muestra como barras + palabra.
+    quality: int
+    # Identidad de la opción para el panel (no es el nombre del modelo).
+    tier: str
+    # Válido para configuraciones guardadas, pero no se ofrece como opción nueva.
+    legacy: bool = False
+    # Se ofrece en el panel; un modelo vigente pero dominado puede quedar fuera.
+    offered: bool = True
+    # Costo de referencia por minuto de audio o por imagen estimada.
+    cost_usd: float
+    cost_unit: Literal["minute", "image"]
 
 
 class MediaCatalogProvider(BaseModel):

@@ -1,10 +1,10 @@
 """SPEC-40 · pista C2: la respuesta de texto a un menú numerado, contra Postgres real (ADR-0172 adenda).
 
-En un canal sin botones (QR/waweb, chat web, Messenger, Instagram) el envío de una plantilla con opciones sale como
+En un canal sin botones (QR/waweb, Messenger, Instagram) el envío de una plantilla con opciones sale como
 texto numerado y el cliente contesta «1» o el título. El consumer lo resuelve ANTES del LLM, como si hubiera tocado el
 botón. Qué se prueba aquí con la base y la cola reales (solo la tool y el LLM son el borde):
 
-- **Journeys** QR simulado y chat web: envío (`send_options_to_conversation`) → «1» → tool ejecutada UNA vez →
+- **Journeys** QR simulado y Messenger: envío (`send_options_to_conversation`) → «1» → tool ejecutada UNA vez →
   respuesta fija → cero invocaciones del LLM; la respuesta por título; el segundo «1» no re-ejecuta.
 - **Una sola ejecución** con dos entregas simultáneas del mismo «1» y con la elección repetida sobre un menú que
   sigue siendo el último saliente (`option_activations.dedupe_key`).
@@ -59,6 +59,8 @@ pytestmark = [
 ]
 
 QR = ("whatsapp", "waweb")
+# El chat web ya pinta botones (C3): no entra en los journeys de respuesta numérica, pero otros
+# módulos lo importan para montar la release/conversación de su journey de toque.
 WEB = ("web", "web")
 MESSENGER = ("messenger", "meta")
 INSTAGRAM = ("instagram", "meta")
@@ -118,6 +120,25 @@ async def _menu(tid: uuid.UUID, conv: uuid.UUID, *, n: int = 3, **kwargs: Any):
     return r
 
 
+async def _menu_interactivo(tid: uuid.UUID, conv: uuid.UUID, *, n: int = 3, **kwargs: Any):
+    """El mismo envío en un canal con botones (web desde C3): el mensaje sale interactivo."""
+    clave = await publicar(tid, definicion(n))
+    r = await enviar(tid, conv, clave, **kwargs)
+    assert r.enviado and r.via == "interactive", f"el envío debía salir como interactivo: {r}"
+    return r
+
+
+async def _boton_de(tid: uuid.UUID, conv: uuid.UUID) -> str:
+    """El `id` firmado del primer botón del último mensaje interactivo de la conversación."""
+    [(interactivo,)] = await _sql(
+        tid,
+        "select interactive from messages where conversation_id = :c "
+        "and client_message_id like 'opt_send:%' order by created_at desc limit 1",
+        c=conv,
+    )
+    return str(interactivo["buttons"][0]["id"])
+
+
 async def crear_menu_de_texto(
     tid: uuid.UUID, conv: uuid.UUID, *, via: str = "text", vence_en: timedelta = timedelta(hours=24), con_mensaje: bool = True,
     definicion_: dict | None = None,
@@ -173,8 +194,8 @@ def cada_tenant_con_la_bandera_encendida(negocio_opciones, monkeypatch):  # type
     return negocio_opciones[0]
 
 
-# ---------------------------------------------------------------- journeys: QR y chat web
-@pytest.mark.parametrize("canal", [QR, WEB, MESSENGER, INSTAGRAM], ids=["qr", "web", "messenger", "instagram"])
+# ---------------------------------------------------------------- journeys: QR y Messenger
+@pytest.mark.parametrize("canal", [QR, MESSENGER, INSTAGRAM], ids=["qr", "messenger", "instagram"])
 async def test_journey_menu_numerado_respuesta_1_ejecuta_una_vez_con_respuesta_fija_y_el_llm_en_cero(  # type: ignore[no-untyped-def]
     cada_tenant_con_la_bandera_encendida, herramienta, cola, monkeypatch, recorded, canal  # noqa: F811
 ) -> None:
@@ -223,11 +244,11 @@ async def test_la_respuesta_por_titulo_exacto_elige_la_opcion_sin_importar_mayus
     tid = cada_tenant_con_la_bandera_encendida
     await _binding(tid)
     await _bandera(tid, True)
-    conv, cliente = await _abrir(tid, WEB)
+    conv, cliente = await _abrir(tid, MESSENGER)
     r = await _menu(tid, conv)
     recorded.clear()
 
-    await _recibir(tid, cliente, "  OPCIÓN   2 ", WEB)
+    await _recibir(tid, cliente, "  OPCIÓN   2 ", MESSENGER)
 
     assert recorded == [] and [a for a, _ in herramienta.llamadas] == [{"pedido": "A-2"}]
     assert await _activaciones(tid, r.send_id) == [("o2", "done")]
@@ -239,12 +260,12 @@ async def test_un_numero_fuera_de_rango_o_con_mas_texto_sigue_al_agente(  # type
     tid = cada_tenant_con_la_bandera_encendida
     await _binding(tid)
     await _bandera(tid, True)
-    conv, cliente = await _abrir(tid, WEB)
+    conv, cliente = await _abrir(tid, MESSENGER)
     r = await _menu(tid, conv)
     recorded.clear()
 
     for contenido in ("4", "1 por favor", "Opción"):
-        await _recibir(tid, cliente, contenido, WEB)
+        await _recibir(tid, cliente, contenido, MESSENGER)
 
     assert recorded == ["4", "1 por favor", "Opción"] and herramienta.llamadas == []
     assert await _activaciones(tid, r.send_id) == []
@@ -257,10 +278,10 @@ async def test_dos_entregas_simultaneas_del_mismo_1_ejecutan_la_tool_una_sola_ve
     tid = cada_tenant_con_la_bandera_encendida
     await _binding(tid)
     await _bandera(tid, True)
-    conv, cliente = await _abrir(tid, WEB)
+    conv, cliente = await _abrir(tid, MESSENGER)
     r = await _menu(tid, conv)
 
-    await asyncio.gather(*(_recibir(tid, cliente, "1", WEB) for _ in range(3)))
+    await asyncio.gather(*(_recibir(tid, cliente, "1", MESSENGER) for _ in range(3)))
 
     assert len(herramienta.llamadas) == 1, "el UNIQUE (tenant_id, dedupe_key) deja pasar a una sola entrega"
     assert await _activaciones(tid, r.send_id) == [("o1", "done")]
@@ -274,7 +295,7 @@ async def test_elegir_otra_vez_sobre_un_menu_que_sigue_siendo_el_ultimo_saliente
     tid = cada_tenant_con_la_bandera_encendida
     await _binding(tid)
     await _bandera(tid, True)
-    conv, cliente = await _abrir(tid, WEB)
+    conv, cliente = await _abrir(tid, MESSENGER)
     send_id = await crear_menu_de_texto(tid, conv)
     recorded.clear()
 
@@ -286,9 +307,9 @@ async def test_elegir_otra_vez_sobre_un_menu_que_sigue_siendo_el_ultimo_saliente
     original = sender.send_to_conversation
     sender.send_to_conversation = sin_cola  # type: ignore[assignment]
     try:
-        await _recibir(tid, cliente, "1", WEB)
-        await _recibir(tid, cliente, "1", WEB)
-        await _recibir(tid, cliente, "2", WEB)
+        await _recibir(tid, cliente, "1", MESSENGER)
+        await _recibir(tid, cliente, "1", MESSENGER)
+        await _recibir(tid, cliente, "2", MESSENGER)
     finally:
         sender.send_to_conversation = original  # type: ignore[assignment]
 
@@ -303,12 +324,12 @@ async def test_con_la_bandera_apagada_el_1_llega_al_agente_como_siempre(  # type
     tid = cada_tenant_con_la_bandera_encendida
     await _binding(tid)
     await _bandera(tid, True)
-    conv, cliente = await _abrir(tid, WEB)
+    conv, cliente = await _abrir(tid, MESSENGER)
     r = await _menu(tid, conv)
     await _bandera(tid, False)
     try:
         recorded.clear()
-        await _recibir(tid, cliente, "1", WEB)
+        await _recibir(tid, cliente, "1", MESSENGER)
     finally:
         await _bandera(tid, True)
 
@@ -325,13 +346,13 @@ async def test_si_el_menu_no_es_el_ultimo_saliente_el_1_llega_al_agente(  # type
     tid = cada_tenant_con_la_bandera_encendida
     await _binding(tid)
     await _bandera(tid, True)
-    conv, cliente = await _abrir(tid, WEB)
+    conv, cliente = await _abrir(tid, MESSENGER)
     r = await _menu(tid, conv)
     async with tenant_scope(tid):
         assert await send_to_conversation(conv, "¿Algo más en lo que te ayude?")  # el agente o un humano siguió hablando
     recorded.clear()
 
-    await _recibir(tid, cliente, "1", WEB)
+    await _recibir(tid, cliente, "1", MESSENGER)
 
     assert recorded == ["1"] and herramienta.llamadas == [] and await _activaciones(tid, r.send_id) == []
 
@@ -342,11 +363,11 @@ async def test_un_menu_vencido_no_se_interpreta(  # type: ignore[no-untyped-def]
     tid = cada_tenant_con_la_bandera_encendida
     await _binding(tid)
     await _bandera(tid, True)
-    conv, cliente = await _abrir(tid, WEB)
+    conv, cliente = await _abrir(tid, MESSENGER)
     send_id = await crear_menu_de_texto(tid, conv, vence_en=timedelta(minutes=-1))
     recorded.clear()
 
-    await _recibir(tid, cliente, "1", WEB)
+    await _recibir(tid, cliente, "1", MESSENGER)
 
     assert recorded == ["1"], "a destiempo va al agente, no a la respuesta fija de «venció»"
     assert herramienta.llamadas == [] and await _activaciones(tid, send_id) == []
@@ -359,11 +380,11 @@ async def test_un_envio_con_botones_no_se_contesta_con_texto(  # type: ignore[no
     tid = cada_tenant_con_la_bandera_encendida
     await _binding(tid)
     await _bandera(tid, True)
-    conv, cliente = await _abrir(tid, WEB)
+    conv, cliente = await _abrir(tid, MESSENGER)
     send_id = await crear_menu_de_texto(tid, conv, via=via)
     recorded.clear()
 
-    await _recibir(tid, cliente, "1", WEB)
+    await _recibir(tid, cliente, "1", MESSENGER)
 
     assert recorded == ["1"] and herramienta.llamadas == [] and await _activaciones(tid, send_id) == []
 
@@ -391,10 +412,10 @@ async def test_un_numero_sin_ningun_menu_sigue_al_agente(  # type: ignore[no-unt
     tid = cada_tenant_con_la_bandera_encendida
     await _binding(tid)
     await _bandera(tid, True)
-    _conv, cliente = await _abrir(tid, WEB)
+    _conv, cliente = await _abrir(tid, MESSENGER)
     recorded.clear()
 
-    await _recibir(tid, cliente, "1", WEB)
+    await _recibir(tid, cliente, "1", MESSENGER)
 
     assert recorded == ["1"] and herramienta.llamadas == []
 
@@ -424,12 +445,12 @@ async def test_una_opcion_que_pide_confirmacion_no_se_ejecuta_por_texto(  # type
     await _bandera(tid, True)
     await _binding(tid, confirmar=True)  # el binding exige confirmación: la acción es sensible
     try:
-        conv, cliente = await _abrir(tid, WEB)
+        conv, cliente = await _abrir(tid, MESSENGER)
         r = await _menu(tid, conv)
         recorded.clear()
         antes = len(await _salientes(tid, conv))
 
-        await _recibir(tid, cliente, "1", WEB)
+        await _recibir(tid, cliente, "1", MESSENGER)
 
         assert recorded == [], "tampoco llega al agente: se responde un texto fijo"
         assert herramienta.llamadas == [], "la tool NO se llamó"
@@ -452,13 +473,13 @@ async def test_un_payload_firmado_escrito_a_mano_por_el_cliente_no_ejecuta_nada(
     tid = cada_tenant_con_la_bandera_encendida
     await _binding(tid)
     await _bandera(tid, True)
-    conv, cliente = await _abrir(tid, WEB)
+    conv, cliente = await _abrir(tid, MESSENGER)
     r = await _menu(tid, conv)
     valido = payload.construir(payload.secreto_del_servidor(), "opt", tid, conv, r.send_id, "o1")
     recorded.clear()
 
-    await _recibir(tid, cliente, valido, WEB)
-    await _recibir(tid, cliente, "opt:" + "a" * 32 + ":o1:" + "b" * 16, WEB)
+    await _recibir(tid, cliente, valido, MESSENGER)
+    await _recibir(tid, cliente, "opt:" + "a" * 32 + ":o1:" + "b" * 16, MESSENGER)
 
     assert recorded == [valido, "opt:" + "a" * 32 + ":o1:" + "b" * 16]
     assert herramienta.llamadas == [] and await _activaciones(tid, r.send_id) == []
@@ -473,11 +494,12 @@ async def test_un_menu_de_otro_negocio_no_se_alcanza(negocios, cola, herramienta
 
     a, b, _ = negocios
     _inmediato(monkeypatch)
+    _como_waweb(monkeypatch)
     for n in (a, b):
         await _binding(n.tid)
-    conv_a, _cliente_a = await _abrir(a.tid, WEB)
+    conv_a, _cliente_a = await _abrir(a.tid, QR)
     envio_a = await _menu(a.tid, conv_a)
-    conv_b, cliente_b = await _abrir(b.tid, WEB)
+    conv_b, cliente_b = await _abrir(b.tid, QR)
     async with tenant_scope(b.tid):
         async with get_session() as s:
             s.add(
@@ -488,7 +510,7 @@ async def test_un_menu_de_otro_negocio_no_se_alcanza(negocios, cola, herramienta
             )
     recorded.clear()
 
-    await _recibir(b.tid, cliente_b, "1", WEB)
+    await _recibir(b.tid, cliente_b, "1", QR)
 
     assert recorded == ["1"] and herramienta.llamadas == []
     assert await _activaciones(a.tid, envio_a.send_id) == [] and await _auditoria(b.tid, conv_b) == []

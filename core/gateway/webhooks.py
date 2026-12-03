@@ -42,7 +42,8 @@ from core.gateway.webhook_secrets import CacheDeSecretos
 from core.gateway.webhook_verify import constant_time_equal
 from core.memory.working import get_redis
 from core.shared.logger import get_logger
-from core.shared.tenant import get_current_tenant_id, tenant_scope
+from core.shared.tenant import tenant_scope
+from core.shared.wompi_firma import firma_cubre_lo_obligatorio
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -761,11 +762,11 @@ async def publish_inbound_message(
     tenant_id: uuid.UUID, message: Any, *, connection_id: uuid.UUID | None = None
 ) -> str:
     """Publica un mensaje entrante ya verificado en el stream del core (capa 2 de idempotencia incluida).
-    Devuelve `"enqueued"`, `"duplicate"` (ya visto: Meta o Twilio reintentan) o `"dropped"` (cuota de medios
-    agotada, ADR-0045). Lo usan el webhook de Meta y el de Twilio (ADR-0186). `connection_id` es la conexión que el
-    webhook ya validó (Twilio): viaja en el stream para que el consumer no la vuelva a buscar por número.
+    Devuelve `"enqueued"` o `"duplicate"` (ya visto: Meta o Twilio reintentan). Lo usan el webhook de Meta y el
+    de Twilio (ADR-0186). `connection_id` es la conexión que el webhook ya validó (Twilio): viaja en el stream para
+    que el consumer no la vuelva a buscar por número.
 
-    Si algo falla después del claim (cuota, Redis), el claim se libera: el reintento del proveedor no llega como
+    Si algo falla después del claim (Redis), el claim se libera: el reintento del proveedor no llega como
     duplicado y el mensaje no se pierde."""
     from core.gateway.idempotency import release_message_claim
 
@@ -779,13 +780,8 @@ async def publish_inbound_message(
 
 
 async def _publicar(tenant_id: uuid.UUID, message: Any, connection_id: uuid.UUID | None) -> str:
-    if message.media:
-        processed = await _try_process_media(message)
-        if processed is None:
-            # Cuota de audio/OCR agotada: se descarta el mensaje (ADR-0045).
-            return "dropped"
-        message = processed
-
+    # La media entra siempre (ADR-0208 §1): el consumer la descarga, guarda y entiende (SPEC-04,
+    # ADR-0151) y el crédito del mes la cobra; ya no hay tope de audios ni de imágenes.
     await get_redis().xadd(
         INBOUND_STREAM,
         {
@@ -896,36 +892,28 @@ async def count_stalled_webhook_events(older_than_minutes: int = 5) -> int:
         ).scalar() or 0
 
 
-def _media_metric(message: Any) -> str | None:
-    """Métrica de cuota que consume un mensaje multimedia (audio u OCR)."""
-    for item in getattr(message, "media", []) or []:
-        mime = str(item.get("type", ""))
-        if mime.startswith("audio"):
-            return "conversaciones_audio"
-        if mime.startswith("image"):
-            return "conversaciones_ocr"
-    return None
+async def webhook_events_existentes(
+    meta_app_id: str, tenant_id: uuid.UUID, external_ids: list[str]
+) -> set[str]:
+    """Cuáles de `external_ids` ya tienen fila de auditoría de este negocio (llegaron por el webhook o ya se
+    reconciliaron). Lo usa la reconciliación de Twilio para no volver a publicar lo que ya entró; vive acá por
+    ADR-0028 (solo este módulo toca `webhook_events`)."""
+    from sqlalchemy import select
 
+    from core.db.models import WebhookEvent
+    from core.db.session import get_session
 
-async def _try_process_media(message: Any) -> Any:
-    """Cuota de media en el webhook; el procesamiento real vive en el consumer.
-
-    Descargar/transcribir aquí expondría el webhook a los timeouts de Meta. Esta
-    función solo aplica el bloqueo duro de cuota (ADR-0045) y deja el mensaje
-    intacto; el consumer lo descarga, guarda y entiende (SPEC-04, ADR-0151).
-
-    Devuelve None si la cuota de audio/OCR del plan está agotada: el mensaje se
-    descarta y no se encola.
-    """
-    metric = _media_metric(message)
-    tenant_id = get_current_tenant_id()
-    if metric is not None and tenant_id is not None:
-        from core.billing.enforcement import check_metric
-
-        if not await check_metric(tenant_id, metric):
-            log.warning("media_quota_exceeded", tenant_id=str(tenant_id), metric=metric)
-            return None
-    return message
+    if not external_ids:
+        return set()
+    async with get_session() as session:
+        filas = await session.execute(
+            select(WebhookEvent.external_id).where(
+                WebhookEvent.meta_app_id == meta_app_id,
+                WebhookEvent.tenant_id == tenant_id,
+                WebhookEvent.external_id.in_(external_ids),
+            )
+        )
+        return {str(fila[0]) for fila in filas}
 
 
 # ---------------------------------------------------------------- webhook de billing (ADR-0046)
@@ -965,6 +953,17 @@ async def receive_billing_wompi(request: Request) -> Response:
 
     if not provider.verify_webhook_signature(payload):
         log.warning("billing_webhook_signature_invalid")
+        if isinstance(payload, dict) and payload.get("signature") and not firma_cubre_lo_obligatorio(payload):
+            # Si Wompi dejara de firmar el id, el estado o el monto, ningún pago entraría: que se vea.
+            from core.shared.alerts import send_alert_once
+
+            await send_alert_once(
+                "billing_webhook_firma_incompleta",
+                "Evento de Wompi con firma incompleta",
+                "Llegó un evento cuya firma no cubre transaction.id, transaction.status y "
+                "transaction.amount_in_cents. Se rechazó (401): revisar si Wompi cambió las propiedades firmadas.",
+                severity="critical",
+            )
         return Response(status_code=401)
 
     event = provider.parse_webhook_event(payload)
@@ -972,7 +971,7 @@ async def receive_billing_wompi(request: Request) -> Response:
         log.warning("billing_webhook_sin_referencia")
         return Response(status_code=200, content=json.dumps({"status": "ignored"}), media_type="application/json")
 
-    from core.billing.checkout import apply_payment, tenant_del_pago
+    from core.billing.checkout import TransaccionYaAplicada, apply_payment, tenant_del_pago
 
     try:
         tenant_id = await tenant_del_pago(event.provider_reference)
@@ -992,7 +991,21 @@ async def receive_billing_wompi(request: Request) -> Response:
             status=event.status,
             tenant_id=tenant_id,
             amount_in_cents=_monto_firmado(payload, event.amount_in_cents),
+            transaction_id=event.transaction_id,
         )
+    except TransaccionYaAplicada as exc:
+        # Un evento aprobado de una transacción que ya aprobó otro pago, reenviado con otro link: no se aplica
+        # y no se reintenta (200). Se alerta: o es un reenvío malicioso o el proveedor cambió algo.
+        from core.shared.alerts import send_alert
+
+        log.error("billing_webhook_transaccion_repetida", tenant_id=str(exc.tenant_id))
+        await send_alert(
+            "Pago de plataforma con una transacción ya usada",
+            f"Negocio {exc.tenant_id}, link {event.provider_reference}: llegó aprobada la transacción "
+            f"{exc.transaction_id}, que ya había aprobado otro pago. No se aplicó: revisarlo.",
+            severity="critical",
+        )
+        return Response(status_code=200, content=json.dumps({"status": "ignored"}), media_type="application/json")
     except Exception:
         log.exception("billing_webhook_apply_failed")
         # 500 a propósito: Wompi reintenta el evento.

@@ -1,7 +1,7 @@
 """HU-BILL-05 · planes por agentes: agentes publicados, colaboradores y crédito (D-35, ADR-0142).
 
 - Free (1 agente): el primer especialista entra (y queda por defecto); al tope, crear otro
-  borrador (`agent-templates` y `from-script`) o publicar una versión da 409 `plan_limit_agentes`,
+  borrador (`agent-types` y `from-script`) o publicar una versión da 409 `plan_limit_agentes`,
   sin escribir nada.
 - Premium permite 5 agentes; el sexto da 409. Un agente que ya está en una conexión no ocupa otro cupo.
 - El Coordinador no cuenta; el especialista por defecto sí, como cualquiera (ADR-0192 §7: sin General).
@@ -74,9 +74,10 @@ def _ruteo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def _negocio(plan: str) -> tuple[uuid.UUID, uuid.UUID]:
     """Negocio v3 en `plan` con una conexión conversacional y su Coordinador (ADR-0192: sin General)."""
+    from _habilidades import onboard_tenant
+
     from core.agents.base import asegurar_coordinador
     from core.agents.instancias import asegurar_instancias_base
-    from core.alta_negocio import onboard_tenant
     from core.db.session import get_session
     from core.shared.tenant import tenant_scope
 
@@ -198,7 +199,7 @@ async def test_free_el_editor_no_crea_el_borrador_si_no_hay_cupo(app_client) -> 
 
     # Ni desde plantilla ni desde el guion: 409 y nada escrito (tampoco se habilitan habilidades).
     for ruta, cuerpo in (
-        ("/api/v1/admin/agent-templates/ventas/agents", {}),
+        ("/api/v1/admin/agent-types/ventas/agents", {}),
         ("/api/v1/admin/agents/from-script", {"template_key": "cobranza", "answers": {}}),
     ):
         r = await app_client.post(ruta, headers=h, json=cuerpo)
@@ -216,8 +217,9 @@ async def test_free_el_editor_no_crea_el_borrador_si_no_hay_cupo(app_client) -> 
 async def test_free_el_editor_no_publica_la_version_si_no_hay_cupo(app_client) -> None:
     tid, cid = await _negocio("free")
     h = await _dueno(app_client, tid)
-    # El borrador se crea con cupo libre; después se llena el cupo y publicar ya no entra.
-    r = await app_client.post("/api/v1/admin/agent-templates/ventas/agents", headers=h, json={})
+    # El borrador se crea con cupo libre; después se llena el cupo y publicar ya no entra. Agenda: su habilidad es de
+    # Free (Ventas pide Basic desde HU-BILL-19).
+    r = await app_client.post("/api/v1/admin/agent-types/agenda/agents", headers=h, json={})
     assert r.status_code == 201, r.text
     aid = r.json()["agent"]["id"]
     hm = await api_headers(app_client, tid)
@@ -426,9 +428,9 @@ async def test_aislamiento_entre_negocios_y_plan_en_la_api(app_client) -> None:
     assert (uso["colaboradores"]["used"], uso["colaboradores"]["limit"]) == (2, 2)
     assert "plugins" not in uso
     # Crédito medido (ADR-0144): el negocio no ha gastado nada en el mes.
-    assert (cuerpo["credit"]["limit"], cuerpo["credit"]["used"], cuerpo["credit"]["percent"]) == (2500, 0.0, 0.0)
+    assert (cuerpo["credit"]["limit"], cuerpo["credit"]["used"], cuerpo["credit"]["percent"]) == (1500, 0.0, 0.0)
     catalogo = {p["id"]: p for p in cuerpo["plans"]}
-    assert catalogo["premium"]["monthly_credits"] == 75000
+    assert catalogo["premium"]["monthly_credits"] == 40000
     assert catalogo["empresarial"]["limits"]["agentes"] is None
 
 

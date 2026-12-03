@@ -13,14 +13,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from agentcore_contracts import AgentSpec
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 
 from core.admin.advanced_service import (
-    list_spec_versions,
     save_llm,
 )
 from core.admin.auth import (
@@ -95,20 +93,9 @@ from core.admin.waweb_service import (
 from core.admin.waweb_service import (
     session_state as waweb_session_state,
 )
-from core.agents.habilitacion import (
-    configure_plugin_for_tenant,
-    set_pack_for_tenant,
-)
-from core.agents.habilitacion import ensure_pack_activated as _ensure_pack_activated
-from core.agents.spec import (
-    CORE_PACK_ID,
-    activate_spec_version,
-    enabled_packs,
-    load_active_spec,
-    next_spec_version,
-    save_spec_if_changed,
-    save_spec_version,
-)
+from core.agents import defaults_negocio
+from core.agents.habilitacion import configure_plugin_for_tenant
+from core.agents.instalaciones_agente import CORE_PACK_ID, packs_del_negocio
 from core.billing.enforcement import QuotaExceeded
 from core.billing.tipos_de_uso import NO_ES_ACTIVIDAD, NO_SON_TURNOS
 from core.config import get_settings
@@ -173,6 +160,16 @@ def _render(name: str, ctx: dict[str, Any], status_code: int = 200):  # type: ig
 
 
 # ------------------------------------------------------------------ leads globales
+
+def _campos_invalidos(exc: ValueError) -> str:
+    """Solo los campos rechazados (sin el valor): el aviso va en la query string y termina en los logs de acceso."""
+    errores = getattr(exc, "errors", None)
+    if callable(errores):
+        campos = sorted({".".join(str(p) for p in e.get("loc", ())) for e in errores()})
+        return ", ".join(c for c in campos if c)[:140] or "revisa los valores"
+    return "revisa los valores"
+
+
 @router.get("/leads", response_class=HTMLResponse)
 async def leads_global(request: Request) -> HTMLResponse:
     """Vista global de leads (ADR-0056): `Customer` + columnas que aportan los packs.
@@ -185,7 +182,6 @@ async def leads_global(request: Request) -> HTMLResponse:
 
     from core.admin.lead_registry import lead_registry
     from core.admin.permissions import require_section
-    from core.agents.spec import enabled_packs, load_active_spec
     from core.db.models import Customer
     from core.db.session import get_session
     from core.shared.tenant import get_current_tenant_id
@@ -213,7 +209,7 @@ async def leads_global(request: Request) -> HTMLResponse:
         ).scalars().all()
 
     try:
-        enabled = enabled_packs(await load_active_spec())
+        enabled = await packs_del_negocio()
     except Exception:
         enabled = set()
     providers = lead_registry.providers_for(enabled)
@@ -288,15 +284,11 @@ async def login_submit(request: Request, email: str = Form(...), password: str =
 
 async def _pack_view_allowed(plugin_id: str) -> bool:
     """Enablement del pack para el tenant (ADR-0019): la vista por descriptor solo
-    se sirve si el pack está activo y habilitado en el spec del tenant, igual que
-    las tools en el orchestrator (`_tool_denial`). RLS aísla los datos igualmente,
-    pero un pack no provisionado no debe exponer su UI."""
-    from core.agents.spec import enabled_packs, load_active_spec
-
+    se sirve si el pack está activo y entre los packs del negocio (`packs_del_negocio`, ADR-0206 §5).
+    RLS aísla los datos igualmente, pero un pack no provisionado no debe exponer su UI."""
     if not plugin_manager.is_active(plugin_id):
         return False
-    spec = await load_active_spec()
-    return plugin_id in enabled_packs(spec)
+    return plugin_id in await packs_del_negocio()
 
 
 @router.get("/packs/{plugin_id}/{view}", response_class=HTMLResponse)
@@ -504,7 +496,6 @@ async def tenants_new(request: Request):
         return _login_redirect()
     if not await _require_master(request):
         return RedirectResponse("/admin?flash=requiere_admin_master&flash_type=danger", status_code=303)
-    ctx["available_packs"] = sorted({m.id for m in plugin_manager.list_modules()} - {CORE_PACK_ID})
     return _render("tenants_new.html", ctx)
 
 
@@ -516,7 +507,6 @@ async def tenants_create(
     business: str = Form(default=""),
     language: str = Form(default="es"),
     tone: str = Form(default="cercano"),
-    packs: list[str] = Form(default=[]),  # noqa: B008
     escalation_triggers: str = Form(default=""),
     connect_whatsapp: bool = Form(default=False),
     wa_app_id: str = Form(default=""),
@@ -566,7 +556,6 @@ async def tenants_create(
             language=language,
             persona={"role": "asistente", "tone": tone},
             escalation_triggers=triggers or None,
-            packs=packs or None,
             # Un tester no queda como owner del negocio (ADR-0134): ya los ve todos.
             admin_email=admin_email or (None if es_tester(admin) else admin.email),
             admin_password=admin_password or None,
@@ -1040,12 +1029,7 @@ async def collaborators_toggle(request: Request, admin_id: uuid.UUID):
     return _collab_redirect(f"usuario {state}")
 
 
-# ------------------------------------------------------------------ AgentSpec
-async def _spec_versions() -> list[dict[str, Any]]:
-    """Delegación a `advanced_service.list_spec_versions` (fuente única)."""
-    return await list_spec_versions(get_current_tenant_id())
-
-
+# ------------------------------------------------------------------ horario
 def _format_business_ranges(escalation_config: dict) -> str:
     """Delegación a `settings_service.format_business_ranges` (fuente única)."""
     return format_business_ranges(escalation_config)
@@ -1054,17 +1038,6 @@ def _format_business_ranges(escalation_config: dict) -> str:
 def _parse_business_ranges(text: str) -> list[dict[str, Any]]:
     """Delegación a `settings_service.parse_business_ranges` (fuente única)."""
     return parse_business_ranges(text)
-
-
-def _declarative_tools_json(spec) -> str:  # type: ignore[no-untyped-def]
-    """Definiciones declarativas del tenant a JSON editable (ADR-0052). Los headers sensibles
-    literales salen enmascarados: el panel nunca muestra un secreto (HU-AOS-12)."""
-    import json as _json
-
-    from core.agents.declarativas import enmascarar
-
-    tools = enmascarar((spec.extensions or {}).get("tools") or [])
-    return _json.dumps(tools, indent=2, ensure_ascii=False) if tools else ""
 
 
 async def _recent_eval_runs(limit: int = 10) -> list[dict[str, Any]]:
@@ -1095,134 +1068,72 @@ async def _recent_eval_runs(limit: int = 10) -> list[dict[str, Any]]:
     ]
 
 
-async def _next_spec_version() -> str:
-    """Delegación a `core.agents.spec.next_spec_version` (fuente única)."""
-    tid = get_current_tenant_id()
-    if tid is None:
-        return "1.0.0"
-    return await next_spec_version(tid)
+_V2_RETIRADO_SSR = "Retirado con el AgentSpec v2: los guardrails y las tools se configuran en cada agente."
 
 
 @router.get("/spec")
 async def spec_editor() -> RedirectResponse:
-    """El editor de AgentSpec vive ahora en la tab "Avanzado" de Configuración
-    (ADR-0050). Se conserva la ruta por compatibilidad con enlaces/docs."""
+    """El editor del AgentSpec v2 se retiró (HU-AOS-91): la ruta se conserva por enlaces viejos y lleva a
+    Avanzado."""
     return RedirectResponse("/admin/configuracion?tab=avanzado", status_code=307)
 
 
-async def _save_spec_version(new_spec: AgentSpec) -> str | None:
-    """Delegación a `core.agents.spec.save_spec_version` (fuente única)."""
-    return await save_spec_version(new_spec)
+async def _save_defaults_from_spec_form(form: Any) -> RedirectResponse:
+    """`/admin/spec` sin JSON crudo: persona, modelo y políticas son valores por defecto de los agentes del
+    negocio (`agent_defaults`, ADR-0206 §6), no una versión del spec. Solo cambia lo que trae el formulario."""
+
+    def _num(clave: str, tipo: type) -> Any:
+        try:
+            return tipo(form[clave]) if str(form.get(clave) or "").strip() else None
+        except ValueError:
+            return None
+
+    persona: dict[str, Any] = {}
+    for clave, campo in (("persona_role", "role"), ("persona_tone", "tone"), ("persona_emojis", "emojis")):
+        if str(form.get(clave) or "").strip():
+            persona[campo] = str(form[clave]).strip()
+    if (calidez := _num("persona_warmth", int)) is not None:
+        persona["warmth"] = rango("persona_warmth").recortar(calidez)
+    if (largo := _num("persona_max_length", int)) is not None:
+        persona["maxLength"] = max(0, largo)
+    if "persona_forbidden" in form:
+        persona["forbiddenPhrases"] = [p.strip() for p in str(form["persona_forbidden"]).split(",") if p.strip()]
+    model: dict[str, Any] = {}
+    if str(form.get("model_primary") or "").strip():
+        model["primary"] = str(form["model_primary"]).strip()
+    if (temperatura := _num("model_temperature", float)) is not None:
+        model["temperature"] = max(0.0, min(2.0, temperatura))
+    policies: dict[str, Any] = {}
+    if (presupuesto := _num("policy_budget", float)) is not None:
+        policies["budgetUsdPerConversation"] = max(0.0, presupuesto)
+    if (topes := _num("policy_max_tool_calls", int)) is not None:
+        policies["maxToolCallsPerTurn"] = max(1, min(50, topes))
+    return await _save_defaults_from_form({"persona": persona, "model": model, "policies": policies}, "avanzado")
+
+
+async def _save_defaults_from_form(cambios: dict[str, Any], tab: str) -> RedirectResponse:
+    """Guarda en `agent_defaults` del negocio activo (merge) y redirige a la tab de origen."""
+    tid = get_current_tenant_id()
+    if tid is None:
+        return RedirectResponse(
+            f"/admin/configuracion?tab={tab}&flash=sin tenant activo&flash_type=danger", status_code=303
+        )
+    try:
+        await defaults_negocio.guardar(tid, cambios)
+    except ValueError as exc:
+        return RedirectResponse(
+            f"/admin/configuracion?tab={tab}&flash=valor inválido: {_campos_invalidos(exc)}&flash_type=danger",
+            status_code=303,
+        )
+    return RedirectResponse(f"/admin/configuracion?tab={tab}&flash={tab} guardado&flash_type=success", status_code=303)
 
 
 @router.post("/spec")
 async def spec_save(request: Request):
-    admin = await current_admin(request)
-    if admin is None:
+    """Retirado con el AgentSpec v2 (ADR-0206, HU-AOS-91): el turno ya no lo lee."""
+    if await current_admin(request) is None:
         return _login_redirect()
-    form = await request.form()
-    persona_role = str(form.get("persona_role", ""))
-    persona_tone = str(form.get("persona_tone", ""))
-    try:
-        persona_warmth = int(form.get("persona_warmth", 3) or 3)
-    except ValueError:
-        persona_warmth = 3
-    try:
-        persona_max_length = int(form.get("persona_max_length", 500) or 500)
-    except ValueError:
-        persona_max_length = 500
-    persona_forbidden = str(form.get("persona_forbidden", ""))
-    persona_emojis = str(form.get("persona_emojis", "sparse"))
-    model_primary = str(form.get("model_primary", ""))
-    try:
-        model_temperature = float(form.get("model_temperature", 0.3) or 0.3)
-    except ValueError:
-        model_temperature = 0.3
-    try:
-        policy_budget = float(form.get("policy_budget", 0.5) or 0.5)
-    except ValueError:
-        policy_budget = 0.5
-    try:
-        policy_max_tool_calls = int(form.get("policy_max_tool_calls", 10) or 10)
-    except ValueError:
-        policy_max_tool_calls = 10
-    raw_json = str(form.get("raw_json", ""))
-
-    current = await load_active_spec()
-    try:
-        if raw_json.strip():
-            # fallback de poder: JSON completo validado por el contrato congelado
-            data = json.loads(raw_json)
-            new_spec = AgentSpec.model_validate(data)
-            # Las tools declarativas pasan por el mismo validador que su editor (HU-AOS-12):
-            # sin literales sensibles nuevos ni secretos fuera de sus dominios.
-            from core.agents.declarativas import tools_del_editor_crudo
-
-            data = new_spec.model_dump(mode="json")
-            ext = dict(data.get("extensions") or {})
-            tools = await tools_del_editor_crudo(
-                get_current_tenant_id(), ext.get("tools"), (current.extensions or {}).get("tools")
-            )
-            if tools is None:
-                ext.pop("tools", None)
-            else:
-                ext["tools"] = tools
-            data["extensions"] = ext
-            new_spec = AgentSpec.model_validate(data)
-        else:
-            # Los packs ya no se editan acá: se activan/desactivan por tenant
-            # desde /admin/plugins (una sola pantalla, sin redundancia).
-            data = current.model_dump(mode="json")
-            data["persona"].update(
-                {
-                    "role": persona_role or data["persona"].get("role", ""),
-                    "tone": persona_tone or data["persona"].get("tone", ""),
-                    "warmth": persona_warmth,
-                    "emojis": persona_emojis or data["persona"].get("emojis", "sparse"),
-                    "maxLength": persona_max_length,
-                    "forbiddenPhrases": [
-                        p.strip() for p in persona_forbidden.split(",") if p.strip()
-                    ],
-                }
-            )
-            if model_primary:
-                data["model"]["primary"] = model_primary
-            data["model"]["temperature"] = model_temperature
-            data["policies"]["budgetUsdPerConversation"] = policy_budget
-            data["policies"]["maxToolCallsPerTurn"] = policy_max_tool_calls
-            # `policies.escalation.triggers` NO se toca acá -- ese campo del
-            # contrato nunca se lee en runtime (ver `AppSettings.escalation_config`
-            # en /admin/configuracion, que sí es lo que usa el orchestrator).
-            new_spec = AgentSpec.model_validate(data)
-    except Exception as exc:
-        return RedirectResponse(
-            f"/admin/configuracion?tab=avanzado&flash=spec_invalido: {exc}&flash_type=danger", status_code=303
-        )
-
-    # `raw_json` es el único camino que puede seguir tocando `packs` (fallback
-    # de poder); si agrega alguno nuevo, se activa igual que desde Plugins.
-    activation_errors = [
-        err
-        for pack in set(new_spec.packs) - set(current.packs)
-        if (err := await _ensure_pack_activated(pack)) is not None
-    ]
-
-    version = await _save_spec_version(new_spec)
-    if version is None:
-        return RedirectResponse(
-            "/admin/configuracion?tab=avanzado&flash=hubo una edición concurrente, reintenta&flash_type=danger",
-            status_code=303,
-        )
-    if activation_errors:
-        return RedirectResponse(
-            f"/admin/configuracion?tab=avanzado&flash=spec guardado (v{version}), pero no se pudo activar: "
-            f"{'; '.join(activation_errors)}&flash_type=danger",
-            status_code=303,
-        )
-    return RedirectResponse(
-        f"/admin/configuracion?tab=avanzado&flash=spec guardado y activado (v{version})&flash_type=success",
-        status_code=303,
-    )
+    return HTMLResponse(_V2_RETIRADO_SSR, status_code=410)
 
 
 # ------------------------------------------------------------------ dashboard
@@ -1304,10 +1215,8 @@ async def dashboard(request: Request):
     llm_model = (app_settings.llm_model if app_settings else None) or settings.llm_model
 
     # Packs de negocio habilitados del tenant (sin el core): mismo valor que la
-    # métrica `plugins` del plan y que la lista `/admin/plugins` (ADR-0045).
-    from core.agents.spec import count_tenant_packs
-
-    tenant_packs = count_tenant_packs(await load_active_spec())
+    # métrica `plugins` del plan y que la lista `/admin/plugins` (ADR-0045, ADR-0206 §5).
+    tenant_packs = len(await packs_del_negocio(con_core=False))
 
     ctx.update(
         kpi={
@@ -1483,19 +1392,16 @@ async def escalations_list(request: Request):
 async def plugins_list(request: Request):
     """Packs disponibles y si están habilitados para el TENANT ACTUAL.
 
-    Activar/desactivar acá edita `AgentSpec.packs` de este tenant únicamente
-    (nueva versión del spec, igual que antes hacía el formulario de AgentSpec —
-    esa sección se eliminó de ahí por redundante). El estado "instalado"/"error"
-    es informativo y de sistema (¿está el código cargado en el servidor?); no
-    determina el botón, que refleja el consentimiento de este tenant.
+    Habilitado = algún agente activo del negocio la tiene instalada (`packs_del_negocio`, ADR-0206 §5); aquí ya no
+    se activa ni se desactiva (HU-AOS-91). El estado "instalado"/"error" es informativo y de sistema (¿está el código
+    cargado en el servidor?).
     """
     ctx = await _base_context(request, "plugins")
     if ctx is None:
         return _login_redirect()
     async with get_session() as session:
         records = {r.id: r for r in (await session.execute(select(PluginRecord))).scalars().all()}
-    spec = await load_active_spec()
-    enabled = enabled_packs(spec)
+    enabled = await packs_del_negocio()
     tenant_id = get_current_tenant_id()
     async with get_session() as session:
         tenant_state = {
@@ -1595,8 +1501,6 @@ async def plugin_config_save(request: Request, plugin_id: str):
     try:
         values = parse_form_values(module.config_schema, form_data, previous)
         await configure_plugin_for_tenant(plugin_id, values)
-    except QuotaExceeded as exc:
-        return _quota_redirect(exc)
     except Exception as exc:
         log.exception("plugin_config_save_failed", plugin=plugin_id)
         return RedirectResponse(
@@ -1605,36 +1509,14 @@ async def plugin_config_save(request: Request, plugin_id: str):
     return RedirectResponse("/admin/plugins?flash=Plugin configurado y activado", status_code=303)
 
 
-def _quota_redirect(exc: QuotaExceeded) -> RedirectResponse:
-    return RedirectResponse(
-        f"/admin/plugins?flash=Tu plan no permite habilitar más plugins "
-        f"({exc.used}/{exc.limit}). Mejorá tu plan en /admin/plan.&flash_type=danger",
-        status_code=303,
-    )
-
-
 @router.post("/plugins/{plugin_id}/activar")
-async def plugin_activate(request: Request, plugin_id: str):
-    """Habilita `plugin_id` para el TENANT ACTUAL únicamente (AgentSpec.packs)."""
-    if await current_admin(request) is None:
-        return _login_redirect()
-    try:
-        error = await set_pack_for_tenant(plugin_id, True)
-    except QuotaExceeded as exc:
-        return _quota_redirect(exc)
-    if error is not None:
-        return RedirectResponse(f"/admin/plugins?flash=Error: {error}&flash_type=danger", status_code=303)
-    return RedirectResponse("/admin/plugins?flash=Plugin activado para este tenant", status_code=303)
-
-
 @router.post("/plugins/{plugin_id}/desactivar")
-async def plugin_deactivate(request: Request, plugin_id: str):
-    """Deshabilita `plugin_id` para el TENANT ACTUAL únicamente. El código sigue
-    cargado en el servidor por si otro tenant lo usa."""
+async def plugin_activacion_retirada(request: Request, plugin_id: str):
+    """Retirado (ADR-0206, HU-AOS-91): una habilidad es del negocio si algún agente activo la tiene instalada; se
+    instala o se quita en el agente que la usa."""
     if await current_admin(request) is None:
         return _login_redirect()
-    await set_pack_for_tenant(plugin_id, False)
-    return RedirectResponse("/admin/plugins?flash=Plugin desactivado para este tenant", status_code=303)
+    return HTMLResponse("Las habilidades se instalan por agente: instálala en el agente que la usa.", status_code=410)
 
 
 @router.post("/plugins/{plugin_id}/reintentar")
@@ -2150,7 +2032,6 @@ async def meta_connection_plantillas_page(request: Request, connection_id: str):
 def _build_template_components(form: dict[str, str]) -> list[dict[str, Any]]:
     """Arma `components` a partir de los campos planos del formulario --
     permite validar param_name<->texto ANTES de serializar nada."""
-    import json
 
     components: list[dict[str, Any]] = []
     parameter_format = form.get("parameter_format") or None
@@ -2632,6 +2513,7 @@ def _renderable_plans(current_plan_id: str | None) -> list[dict]:
                 "current": plan.id == current_plan_id,
                 "limits": plan.limits,
                 "features": plan.features,
+                "monthly_credits": plan.monthly_credits,
             }
         )
     return result
@@ -2679,8 +2561,7 @@ async def settings_page(request: Request):
         async with get_session() as session:
             app_settings = AppSettings(tenant_id=get_current_tenant_id())
             session.add(app_settings)
-    spec = await load_active_spec()
-    enabled = enabled_packs(spec)
+    enabled = await packs_del_negocio()
     from core.orchestrator.verificador import TOGGLES, normalizar_desactivados
 
     all_guardrails = [
@@ -2692,13 +2573,13 @@ async def settings_page(request: Request):
     # archivo del tenant, ADR-0017/0026). `resolve_flow` cae al default del pack
     # si el tenant todavía no tiene flow.json. Se filtra por las tools realmente
     # habilitadas para el tenant, mismo criterio que el runtime.
+    from core.admin.advanced_service import _PacksDelNegocio
     from core.agents.flow import resolve_flow
-    from core.mcp.declarative import tools_for_spec
 
-    available_tool_names = {
-        t.name for t in mcp_host.get_tools() if t.plugin_id in enabled or t.plugin_id == "core"
-    } | {t.name for t in tools_for_spec(spec)}
-    resolved_flow = await resolve_flow(spec, available=available_tool_names)
+    available_tool_names = {t.name for t in mcp_host.get_tools() if t.plugin_id in enabled or t.plugin_id == "core"}
+    resolved_flow = await resolve_flow(
+        _PacksDelNegocio(tuple(sorted(enabled - {CORE_PACK_ID}))), available=available_tool_names
+    )
     ctx.update(
         tab=request.query_params.get("tab", "identidad"),
         s=app_settings,
@@ -2713,11 +2594,9 @@ async def settings_page(request: Request):
         escalation=dict(app_settings.escalation_config or {}),
         escalation_ranges_text=_format_business_ranges(app_settings.escalation_config or {}),
         payments_enabled="pack_payments" in enabled,
-        # Cerebro / memoria / habilidades (ADR-0050): lo versionable del spec.
-        spec=spec.model_dump(mode="json"),
-        versions=await _spec_versions(),
-        guardrails_text=_format_custom_guardrails((spec.extensions or {}).get("guardrails") or []),
-        declarative_tools_json=_declarative_tools_json(spec),
+        # Persona, cerebro y memoria son los valores por defecto de los agentes del negocio (`agent_defaults`,
+        # ADR-0206 §6).
+        defaults=defaults_negocio.a_guardar(defaults_negocio.desde_dict(app_settings.agent_defaults)),
         eval_runs=await _recent_eval_runs(),
         config_tabs=await config_tabs(request),
         all_tools=[
@@ -2745,19 +2624,22 @@ async def settings_brain_save(
     policy_max_tool_calls: int = Form(default=10),
     policy_budget: float = Form(default=0.5),
 ):
-    """Modelo del agente (ADR-0050): primario, fallback, razonamiento y temperatura."""
+    """Modelo de los agentes (ADR-0050): primario, fallback, razonamiento y temperatura. Valor por defecto del
+    negocio en `agent_defaults` (ADR-0206 §6), sin versión del spec."""
     if await current_admin(request) is None:
         return _login_redirect()
-    current = await load_active_spec()
-    data = current.model_dump(mode="json")
-    if model_primary:
-        data["model"]["primary"] = model_primary.strip()
-    data["model"]["fallback"] = model_fallback.strip() or None
-    data["model"]["router"] = model_router.strip() or None
-    data["model"]["temperature"] = max(0.0, min(2.0, model_temperature))
-    data["policies"]["maxToolCallsPerTurn"] = max(1, min(50, policy_max_tool_calls))
-    data["policies"]["budgetUsdPerConversation"] = max(0.0, policy_budget)
-    return await _save_spec_from_form(request, data, "cerebro")
+    model: dict[str, Any] = {
+        "fallback": model_fallback.strip() or None,
+        "router": model_router.strip() or None,
+        "temperature": max(0.0, min(2.0, model_temperature)),
+    }
+    if model_primary.strip():
+        model["primary"] = model_primary.strip()
+    policies = {
+        "maxToolCallsPerTurn": max(1, min(50, policy_max_tool_calls)),
+        "budgetUsdPerConversation": max(0.0, policy_budget),
+    }
+    return await _save_defaults_from_form({"model": model, "policies": policies}, "cerebro")
 
 
 @router.post("/configuracion/memoria")
@@ -2767,7 +2649,7 @@ async def settings_memory_save(
     rag_top_k: int = Form(default=0),
     rag_min_score: float = Form(default=0.6),
 ):
-    """Memoria del agente (ADR-0050): turnos de contexto y recall RAG."""
+    """Memoria de los agentes (ADR-0050): turnos de contexto y recall RAG, en `agent_defaults` (ADR-0206 §6)."""
     if await current_admin(request) is None:
         return _login_redirect()
     await save_memory(
@@ -2781,178 +2663,10 @@ async def settings_memory_save(
 
 @router.post("/configuracion/habilidades")
 async def settings_skills_save(request: Request):
-    """Tools on/off + límites por tool (ADR-0050): edita `spec.tools`."""
+    """Retirado con el AgentSpec v2 (ADR-0206, HU-AOS-91): el turno ya no lo lee."""
     if await current_admin(request) is None:
         return _login_redirect()
-    form = await request.form()
-    current = await load_active_spec()
-    data = current.model_dump(mode="json")
-    enabled = enabled_packs(current)
-
-    # Solo se editan tools de packs HABILITADOS (mismo criterio que el GET): así
-    # no se pisan los bindings de packs deshabilitados ni se persiste basura.
-    editable = {t.name for t in mcp_host.get_tools() if t.plugin_id in enabled}
-    bindings_by_tool = {b["tool"]: dict(b) for b in data.get("tools", [])}
-    for tool_name in editable:
-        max_calls_raw = str(form.get(f"tool_maxcalls:{tool_name}", "") or "").strip()
-        try:
-            max_calls = int(max_calls_raw)
-        except ValueError:
-            max_calls = 0
-        binding = bindings_by_tool.get(tool_name, {"tool": tool_name, "scopes": []})
-        binding["enabled"] = form.get(f"tool_enabled:{tool_name}") is not None
-        binding["maxCallsPerConversation"] = max_calls if max_calls > 0 else None
-        binding["requiresConfirmation"] = form.get(f"tool_requires:{tool_name}") is not None
-        bindings_by_tool[tool_name] = binding
-    data["tools"] = list(bindings_by_tool.values())
-    # Guardrails propios del tenant (ADR-0051): DSL seguro en extensions["guardrails"].
-    if form.get("guardrails_text") is not None:
-        from core.orchestrator.guardrails import validate_custom_rules
-
-        extensions = dict(data.get("extensions") or {})
-        extensions["guardrails"] = validate_custom_rules(
-            _parse_custom_guardrails(str(form.get("guardrails_text") or ""))
-        )
-        data["extensions"] = extensions
-    # Tools declarativas del tenant (ADR-0052): JSON en extensions["tools"].
-    if form.get("declarative_tools_json") is not None:
-        import json as _json
-        from urllib.parse import quote
-
-        from core.agents.declarativas import preparar
-        from core.agents.secretos import guardar_secretos_declarativos, secretos_configurados
-        from core.kernel.procedures import catalogo_de_acciones
-        from core.mcp.declarative import rejected_domains
-        from core.plugin_manager import plugin_manager
-
-        extensions = dict(data.get("extensions") or {})
-        raw = str(form.get("declarative_tools_json") or "").strip()
-        parsed: object = []
-        if raw:
-            try:
-                parsed = _json.loads(raw)
-            except _json.JSONDecodeError as exc:
-                return RedirectResponse(
-                    f"/admin/configuracion?tab=habilidades&flash=JSON de tools inválido: {str(exc)[:120]}&flash_type=danger",
-                    status_code=303,
-                )
-        rejected = rejected_domains(parsed)
-        if rejected:
-            # Anti-SSRF (ADR-0052): solo dominios públicos con punto; ni IPs ni
-            # nombres internos (`redis`, `localhost`, `*.internal`).
-            msg = f"allowed_domains no permitidos (usa dominios públicos): {', '.join(rejected)[:160]}"
-            return RedirectResponse(
-                f"/admin/configuracion?tab=habilidades&flash={quote(msg)}&flash_type=danger",
-                status_code=303,
-            )
-        # Mismo validador que `/api/v1` (HU-AOS-12): sin literales en headers sensibles (los
-        # enmascarados se migran a la instalación `core`). Los secretos nuevos se cargan desde
-        # el panel nuevo: el SSR no tiene campo para valores.
-        tenant_id = get_current_tenant_id()
-        if tenant_id is None:
-            return _login_redirect()
-        preparadas = preparar(
-            parsed,
-            extensions.get("tools"),
-            {},
-            await secretos_configurados(tenant_id),
-            set(catalogo_de_acciones(plugin_manager.list_modules())),
-        )
-        if preparadas.errores:
-            ruta, msg = next(iter(preparadas.errores.items()))
-            return RedirectResponse(
-                f"/admin/configuracion?tab=habilidades&flash={quote(f'{ruta}: {msg}'[:200])}&flash_type=danger",
-                status_code=303,
-            )
-        if preparadas.secretos:
-            from core.agents.secretos import SecretoInvalido
-
-            try:
-                await guardar_secretos_declarativos(tenant_id, preparadas.secretos)
-            except SecretoInvalido as exc:
-                return RedirectResponse(
-                    f"/admin/configuracion?tab=habilidades&flash={quote(str(exc)[:200])}&flash_type=danger",
-                    status_code=303,
-                )
-        extensions["tools"] = preparadas.tools
-        data["extensions"] = extensions
-    return await _save_spec_from_form(request, data, "habilidades")
-
-
-def _parse_custom_guardrails(text: str) -> list[dict[str, Any]]:
-    """Parsea guardrails propios, una regla por línea:
-
-    `forbidden_phrase | frase1, frase2 | retry|escalate`
-    `required_tool | frase1, frase2 | tool_name | retry|escalate`
-    `max_length | 500 | retry|escalate`
-    """
-    rules: list[dict[str, Any]] = []
-    for line in (text or "").splitlines():
-        parts = [p.strip() for p in line.split("|")]
-        if len(parts) < 2:
-            continue
-        kind = parts[0]
-        if kind == "max_length":
-            try:
-                value = int(parts[1])
-            except ValueError:
-                continue
-            action = parts[2] if len(parts) > 2 else "retry"
-            rules.append({"kind": kind, "value": value, "action": action})
-        elif kind == "required_tool":
-            if len(parts) < 3:
-                continue
-            phrases = [p.strip() for p in parts[1].split(",") if p.strip()]
-            action = parts[3] if len(parts) > 3 else "retry"
-            rules.append(
-                {"kind": kind, "phrases": phrases, "tool": parts[2], "action": action}
-            )
-        elif kind == "forbidden_phrase":
-            phrases = [p.strip() for p in parts[1].split(",") if p.strip()]
-            action = parts[2] if len(parts) > 2 else "retry"
-            rules.append({"kind": kind, "phrases": phrases, "action": action})
-    return rules
-
-
-def _format_custom_guardrails(rules: list[dict[str, Any]]) -> str:
-    lines = []
-    for r in rules or []:
-        kind = r.get("kind")
-        if kind == "max_length":
-            lines.append(f"max_length | {r.get('value')} | {r.get('action', 'retry')}")
-        elif kind == "required_tool":
-            phrases = ", ".join(r.get("phrases") or [])
-            lines.append(f"required_tool | {phrases} | {r.get('tool')} | {r.get('action', 'retry')}")
-        elif kind == "forbidden_phrase":
-            phrases = ", ".join(r.get("phrases") or [])
-            lines.append(f"forbidden_phrase | {phrases} | {r.get('action', 'retry')}")
-    return "\n".join(lines)
-
-
-async def _save_spec_from_form(request: Request, data: dict, tab: str) -> RedirectResponse:
-    """Valida y guarda una versión nueva del spec; redirige a la tab de origen."""
-    try:
-        new_spec = AgentSpec.model_validate(data)
-    except Exception as exc:
-        return RedirectResponse(
-            f"/admin/configuracion?flash=spec_invalido: {str(exc)[:140]}&flash_type=danger",
-            status_code=303,
-        )
-    version = await _save_spec_version(new_spec)
-    if version is None:
-        return RedirectResponse(
-            "/admin/configuracion?flash=hubo una edición concurrente, reintenta&flash_type=danger",
-            status_code=303,
-        )
-    return RedirectResponse(
-        f"/admin/configuracion?flash={tab} guardado (v{version})&flash_type=success",
-        status_code=303,
-    )
-
-
-async def _save_spec_if_changed(current: AgentSpec, data: dict) -> str | None:
-    """Delegación a `core.agents.spec.save_spec_if_changed` (fuente única)."""
-    return await save_spec_if_changed(current, data)
+    return HTMLResponse(_V2_RETIRADO_SSR, status_code=410)
 
 
 @router.post("/configuracion/asistente")
@@ -2986,10 +2700,10 @@ async def settings_save(
     # con el tiempo (hallazgo de `auditor-multitenant`). No es un riesgo de
     # seguridad (el filtro solo puede restringir, nunca ampliar acceso),
     # pero evita basura persistida.
-    spec = await load_active_spec()
     from core.orchestrator.verificador import TOGGLES, normalizar_desactivados
 
-    valid_names = {g.name for g in mcp_host.get_guardrails() if g.plugin_id in enabled_packs(spec)} | set(TOGGLES)
+    enabled = await packs_del_negocio()
+    valid_names = {g.name for g in mcp_host.get_guardrails() if g.plugin_id in enabled} | set(TOGGLES)
     async with get_session() as session:
         app_settings = (
             await session.execute(
@@ -3033,46 +2747,36 @@ async def settings_save(
             "out_of_hours_message": out_of_hours_message.strip(),
             "auto_escalate_after_turns": rango("auto_escalate_after_turns").recortar(auto_escalate_after_turns),
         }
-    # Personalidad del AgentSpec (ADR-0050): se persiste como versión nueva del
-    # spec (versionable), no en AppSettings.
-    persona_data = spec.model_dump(mode="json")
-    persona_data["persona"].update(
-        {
-            "tone": persona_tone or persona_data["persona"]["tone"],
+        # Personalidad (ADR-0050): valor por defecto de los agentes del negocio en `agent_defaults`
+        # (ADR-0206 §6), en la misma transacción y sin versión del spec. Tono y emojis vacíos no cambian.
+        persona: dict[str, Any] = {
             "warmth": rango("persona_warmth").recortar(persona_warmth),
-            "emojis": persona_emojis or persona_data["persona"]["emojis"],
             "maxLength": max(0, persona_max_length),
             "forbiddenPhrases": [p.strip() for p in persona_forbidden.split(",") if p.strip()],
         }
-    )
-    await _save_spec_if_changed(spec, persona_data)
+        if persona_tone:
+            persona["tone"] = persona_tone
+        if persona_emojis:
+            persona["emojis"] = persona_emojis
+        try:
+            defaults_negocio.escribir(app_settings, {"persona": persona})
+        except ValueError as exc:
+            invalido = _campos_invalidos(exc)
+        else:
+            invalido = ""
+    if invalido:
+        return RedirectResponse(
+            f"/admin/configuracion?flash=personalidad inválida: {invalido}&flash_type=danger", status_code=303
+        )
     return RedirectResponse("/admin/configuracion?flash=Configuración guardada", status_code=303)
 
 
 @router.post("/configuracion/spec/activar")
-async def spec_activate(request: Request, record_id: str = Form(...)):
-    """Activa una versión concreta del AgentSpec (rollback, ADR-0051)."""
-    me = await current_admin(request)
-    if me is None:
+async def spec_activate(request: Request):
+    """Retirado con el AgentSpec v2 (ADR-0206, HU-AOS-91): el turno ya no lo lee."""
+    if await current_admin(request) is None:
         return _login_redirect()
-    tid = get_current_tenant_id()
-    if tid is None:
-        return RedirectResponse(
-            "/admin/configuracion?tab=avanzado&flash=sin tenant activo&flash_type=danger",
-            status_code=303,
-        )
-    try:
-        version = await activate_spec_version(tid, record_id=uuid.UUID(record_id))
-    except ValueError as exc:
-        return RedirectResponse(
-            f"/admin/configuracion?tab=avanzado&flash=No se pudo activar: {str(exc)[:120]}&flash_type=danger",
-            status_code=303,
-        )
-    _audit("spec_activate", me.email, str(tid), version=version)
-    return RedirectResponse(
-        f"/admin/configuracion?tab=avanzado&flash=versión {version} activada&flash_type=success",
-        status_code=303,
-    )
+    return HTMLResponse(_V2_RETIRADO_SSR, status_code=410)
 
 
 @router.post("/configuracion/toggle-bot")

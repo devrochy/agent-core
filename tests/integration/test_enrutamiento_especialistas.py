@@ -76,9 +76,9 @@ async def _proceso() -> None:
 async def _negocio() -> tuple[uuid.UUID, uuid.UUID]:
     """Negocio v3 con commerce y calendar, una conexión conversacional y su release 1 (especialista
     «atencion» por defecto, ADR-0192). (tid, conexión)."""
+    from _habilidades import onboard_tenant
     from release_de_prueba import release_inicial
 
-    from core.alta_negocio import onboard_tenant
     from core.plugin_manager import plugin_manager
     from core.shared.tenant import tenant_scope
 
@@ -430,9 +430,9 @@ async def _negocio_con_preset_suscripciones() -> tuple[uuid.UUID, uuid.UUID, Any
     """Negocio v3 con commerce, calendar y subscriptions, una conexión y `presets-v2 --aplicar`
     (su función) del preset `suscripciones`. Devuelve (tid, conexión, reporte, id y manifiesto de
     la release candidata, sin promover)."""
+    from _habilidades import onboard_tenant
     from release_de_prueba import release_inicial
 
-    from core.alta_negocio import onboard_tenant
     from core.plugin_manager import plugin_manager
     from core.presets.agentes import backfill_presets_v2
     from core.shared.tenant import tenant_scope
@@ -664,7 +664,8 @@ async def test_agenda_captura_el_lead_del_prospecto_y_agenda_la_demo(_ruteo: Non
         ("crear_lead", {"name": "Ana", "interest": "demo para la tienda Flores Ana"}),
         ("crear_pedido", {}),  # fuera de lo que declara Agenda: el runtime la rechaza
         ("iniciar_procedimiento", {"procedure_id": CITA}),
-        ("actualizar_tarea", {"slots": {"horario": f"{dia}T10:00:00"}}),
+        ("list_appointment_types", {}),  # HU-CAL-09: la etapa de tipo sale tras consultar la lista (sin tipos, sola)
+        ("actualizar_tarea", {"slots": {"start_datetime": f"{dia}T10:00:00"}}),
         "Perfecto, Ana. ¿A qué correo te envío la confirmación?",
     ], PRESENTACION)
     d = await _decision(tid, conv)
@@ -680,7 +681,7 @@ async def test_agenda_captura_el_lead_del_prospecto_y_agenda_la_demo(_ruteo: Non
 
     args = {"title": "Demo con Ana", "start_datetime": f"{dia}T10:00:00", "attendee_email": "ana@example.com"}
     _, resultado = await _turno_con_resultado(tid, conv, monkeypatch, [
-        ("actualizar_tarea", {"slots": {"correo": "ana@example.com"}}),
+        ("actualizar_tarea", {"slots": {"attendee_email": "ana@example.com"}}),
         ("create_calendar_event", args),
         "Te agendo la demo a las 10, ¿confirmas?",
     ], "mi correo es ana@example.com")

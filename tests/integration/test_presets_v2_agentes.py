@@ -70,9 +70,8 @@ def _ruteo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def _negocio(*, otra_conexion: bool = False) -> tuple[uuid.UUID, uuid.UUID]:
     """Negocio con su conexión (y otra, si se pide) y release 1. Devuelve (negocio, primera conexión)."""
+    from _habilidades import onboard_tenant
     from release_de_prueba import release_inicial
-
-    from core.alta_negocio import onboard_tenant
 
     slug = f"aos46-{uuid.uuid4().hex[:8]}"
     tid, _ = await onboard_tenant(name=f"AOS46 {slug}", slug=slug, packs=PACKS, sembrar_ejemplos=False, plan="premium")
@@ -166,6 +165,17 @@ async def test_instala_agentes_reglas_y_release_candidata_sin_activarla() -> Non
     assert ventas["declarativeTools"] == []
     tools_agenda = {b["tool"] for b in agenda["tools"]}
     assert "check_availability" in tools_agenda and "crear_pedido" not in tools_agenda
+    # El borrador queda igual a la v1 (antes quedaba el inicial, sin tools ni procedimientos, y
+    # Personalizar › Datos del cliente decía que el agente no pide datos).
+    for key in ("ventas", "agenda", "suscripciones"):
+        borrador = await _sql(
+            tid,
+            "select d.content from agent_drafts d join agents a on a.id = d.agent_id "
+            "where a.tenant_id = :t and a.key = :k and d.deleted_at is null",
+            t=tid,
+            k=key,
+        )
+        assert borrador[0][0] == await _contenido(tid, key), key
 
     # Reglas del Coordinador: agregadas, con `defaultAgent` intacto (el del contrato, inerte: manda `is_default`, ADR-0192).
     kernel = await _contenido(tid, "coordinador")
@@ -295,12 +305,17 @@ async def test_dry_run_no_escribe_y_reporta() -> None:
     assert await _foto(tid) == antes
 
 
-async def test_habilidad_sin_habilitar_omite_la_plantilla() -> None:
-    """`cobranza` exige pack_cobranza, que el negocio no tiene: no se crea nada."""
+async def test_habilidad_del_preset_se_instala_en_el_agente_que_crea() -> None:
+    """`cobranza` exige pack_cobranza, que el negocio no tiene: como el preset la trae, el agente se crea y la
+    habilidad queda instalada en él, y desde ahí es del negocio (HU-AOS-91)."""
+    from core.agents.instalaciones_agente import packs_del_negocio
+    from core.shared.tenant import tenant_scope
+
     tid, _cid = await _negocio()
     reporte = await _aplicar(tid, "cobranza")
-    assert [(a.key, a.estado) for a in reporte.agentes] == [("cobranza", "sin_habilidades")]
-    assert reporte.reglas_nuevas == [] and reporte.releases == {}
+    assert [(a.key, a.estado) for a in reporte.agentes] == [("cobranza", "creado")]
+    async with tenant_scope(tid):
+        assert "pack_cobranza" in await packs_del_negocio(tid)
 
 
 async def test_backfill_cli_y_aislamiento() -> None:
@@ -326,23 +341,18 @@ async def test_backfill_cli_y_aislamiento() -> None:
         await backfill_presets_v2(preset_id="comercio", modules=_modules())
 
 
-async def test_apply_preset_en_negocio_v3_instala_los_agentes() -> None:
-    """El mismo `apply_preset` del alta y del CLI corre el paso de agentes en un negocio v3."""
+async def test_apply_preset_no_crea_agentes() -> None:
+    """ADR-0205 §1 (adenda): el `apply_preset` del alta y del CLI ya no crea especialistas; el dueño crea su
+    primer agente en la bienvenida. Los agentes del preset se aplican solo con `agent-core db presets-v2`."""
     from core.presets.apply import apply_preset
 
-    tid, cid = await _negocio()
+    tid, _cid = await _negocio()
     resultado = await apply_preset(tid, "comercio", sembrar_ejemplos=False)
-    assert resultado.agentes is not None
-    assert [(a["key"], a["estado"]) for a in resultado.agentes["agentes"]] == [("ventas", "creado")]
-    assert any(p.startswith("agente ventas") for p in resultado.pasos)
+    assert resultado.agentes is None
+    assert not any(p.startswith("agente ") for p in resultado.pasos)
+    assert await _sql(tid, "select count(*) from agents where key = 'ventas'") == [(0,)]
     preset = await _sql(tid, "select settings -> 'preset' from tenants where id = :t", t=tid)
-    assert preset[0][0]["id"] == "comercio" and preset[0][0]["agentes"]["creados"] == ["ventas"]
-    # Reaplicar conserva el registro de agentes y no crea nada.
-    otra = await apply_preset(tid, "comercio", sembrar_ejemplos=False)
-    assert [(a["key"], a["estado"]) for a in otra.agentes["agentes"]] == [("ventas", "ya_estaba")]
-    preset = await _sql(tid, "select settings -> 'preset' -> 'agentes' from tenants where id = :t", t=tid)
-    assert preset[0][0] is not None
-    assert str(cid) in resultado.agentes["releases"]
+    assert preset[0][0]["id"] == "comercio"
 
 
 async def test_agente_borrado_o_key_ajena_no_se_toca() -> None:
@@ -433,7 +443,7 @@ async def test_backfill_de_varios_negocios_no_mezcla_y_un_lock_por_negocio() -> 
     reportes = await backfill_presets_v2(tenant_ids=[tid_a, tid_b], aplicar=True, modules=_modules())
     por_negocio = {r.tenant_id: r for r in reportes}
     assert por_negocio[tid_b].preset == "cobranza"
-    assert [(a.key, a.estado) for a in por_negocio[tid_b].agentes] == [("cobranza", "sin_habilidades")]
+    assert [(a.key, a.estado) for a in por_negocio[tid_b].agentes] == [("cobranza", "creado")]
     assert (await _foto(tid_b))["versiones"].get("ventas") is None
 
 

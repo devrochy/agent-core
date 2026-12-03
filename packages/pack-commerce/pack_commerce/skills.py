@@ -180,6 +180,7 @@ async def classify_customer(customer_id) -> str:  # type: ignore[no-untyped-def]
                     Order.customer_id == customer_id,
                     Order.status != "expirado",
                     Order.tenant_id == get_current_tenant_id(),
+                    Order.deleted_at.is_(None),
                 )
                 .order_by(Order.created_at)
             )
@@ -216,6 +217,7 @@ async def _active_customer_order(customer_id) -> Order | None:  # type: ignore[n
                 Order.customer_id == customer_id,
                 Order.status.in_(ORDER_STATUS_ACTIVE),
                 Order.tenant_id == get_current_tenant_id(),
+                Order.deleted_at.is_(None),
             )
             .order_by(Order.created_at.desc())
             .limit(1)
@@ -238,6 +240,7 @@ async def _quote_del_cliente(session, quote_id, customer_id) -> Quote | None:  #
                 Quote.id == quote_id,
                 Quote.customer_id == customer_id,
                 Quote.tenant_id == get_current_tenant_id(),
+                Quote.deleted_at.is_(None),
             )
         )
     ).scalar_one_or_none()
@@ -257,6 +260,7 @@ async def _cotizacion_vigente(session, conversation_id, customer_id) -> Quote | 
                 Quote.customer_id == customer_id,
                 Quote.conversation_id == conversation_id,
                 Quote.status.in_(QUOTE_STATUS_VIGENTE),
+                Quote.deleted_at.is_(None),
             )
             .order_by(Quote.created_at.desc())
             .limit(1)
@@ -320,6 +324,7 @@ async def referencias_vigentes(conversation_id: uuid.UUID, customer_id: uuid.UUI
                     Order.tenant_id == tenant_id,
                     Order.customer_id == customer_id,
                     Order.conversation_id == conversation_id,
+                    Order.deleted_at.is_(None),
                 )
                 .order_by(Order.created_at.desc())
                 .limit(1)
@@ -354,7 +359,7 @@ async def referencias_vigentes(conversation_id: uuid.UUID, customer_id: uuid.UUI
                 ),
             )
         )
-    return referencias + await _referencia_de_formas()
+    return referencias + await _referencia_de_formas() + await _referencia_de_entrega()
 
 
 async def _referencia_de_formas() -> list[Referencia]:
@@ -373,6 +378,28 @@ async def _referencia_de_formas() -> list[Referencia]:
         return []
     activos = set(configurados)
     return [Referencia(tipo="formas_de_pago", datos=tuple((m, "si" if m in activos else "no") for m in METODOS))]
+
+
+async def _referencia_de_entrega() -> list[Referencia]:
+    """Los métodos de entrega que el agente en foco puede ofrecer (HU-CRM-28): solo ids y `si`/`no`.
+    Solo cuando el dueño apagó alguno: con los dos (el valor por defecto) el prompt queda como antes
+    y las grabaciones de los journeys valen. Sin la línea, el agente prometía «recoger en tienda»
+    apagado hasta que `crear_pedido` lo rechazaba. Sin agente en foco, nada."""
+    from core.datos_cliente.ajustes import cargar_data_policy, metodos_entrega_de
+    from core.shared import release_vigente
+
+    agente = release_vigente.agente_del_turno()
+    if agente is None:
+        return []
+    habilitados = metodos_entrega_de(await cargar_data_policy(agente.agent_id))
+    if set(habilitados) >= set(DELIVERY_METHODS):
+        return []
+    return [
+        Referencia(
+            tipo="metodos_entrega",
+            datos=tuple((m, "si" if m in habilitados else "no") for m in DELIVERY_METHODS),
+        )
+    ]
 
 
 async def _referencias_del_sandbox(conversation_id: uuid.UUID) -> list[Referencia]:
@@ -411,7 +438,7 @@ async def _referencias_del_sandbox(conversation_id: uuid.UUID) -> list[Referenci
                 ),
             )
         )
-    return referencias + await _referencia_de_formas()
+    return referencias + await _referencia_de_formas() + await _referencia_de_entrega()
 
 
 async def _order_del_cliente(session, order_id, customer_id) -> Order | None:  # type: ignore[no-untyped-def]
@@ -422,6 +449,7 @@ async def _order_del_cliente(session, order_id, customer_id) -> Order | None:  #
                 Order.id == order_id,
                 Order.customer_id == customer_id,
                 Order.tenant_id == get_current_tenant_id(),
+                Order.deleted_at.is_(None),
             )
         )
     ).scalar_one_or_none()
@@ -702,6 +730,7 @@ class CatalogSkill(BaseSkill):
                 },
                 handler=self.consultar_inventario,
                 solo_lectura=True,
+                side_effect="read",
             ),
             MCPTool(
                 name="recomendar_producto",
@@ -719,6 +748,7 @@ class CatalogSkill(BaseSkill):
                 },
                 handler=self.recomendar_producto,
                 solo_lectura=True,
+                side_effect="read",
             ),
         ]
 
@@ -929,6 +959,7 @@ class OrderSkill(BaseSkill):
                 handler=self.generar_cotizacion,
                 side_effects=True,
                 simular=sandbox_prueba.simular_generar_cotizacion,
+                side_effect="write",
             ),
             MCPTool(
                 name="aplicar_promocion",
@@ -947,6 +978,7 @@ class OrderSkill(BaseSkill):
                 handler=self.aplicar_promocion,
                 side_effects=True,
                 simular=sandbox_prueba.simular_aplicar_promocion,
+                side_effect="write",
             ),
             MCPTool(
                 name="confirmar_cotizacion",
@@ -968,6 +1000,7 @@ class OrderSkill(BaseSkill):
                 side_effects=True,
                 simular=sandbox_prueba.simular_confirmar_cotizacion,
                 sensible=True,
+                side_effect="irreversible",
             ),
             MCPTool(
                 name="crear_pedido",
@@ -1030,6 +1063,7 @@ class OrderSkill(BaseSkill):
                     label_key="public_order_number",
                     es_nuevo=lambda r: r.get("status") == "confirmed",
                 ),
+                side_effect="write",
             ),
             MCPTool(
                 name="agregar_item_pedido",
@@ -1063,6 +1097,7 @@ class OrderSkill(BaseSkill):
                 handler=self.agregar_item_pedido,
                 side_effects=True,
                 simular=sandbox_prueba.simular_agregar_item_pedido,
+                side_effect="write",
             ),
             MCPTool(
                 name="consultar_estado_pedido",
@@ -1080,6 +1115,7 @@ class OrderSkill(BaseSkill):
                 handler=self.consultar_estado_pedido,
                 solo_lectura=True,
                 simular=sandbox_prueba.simular_consultar_estado_pedido,
+                side_effect="read",
             ),
             MCPTool(
                 name="confirmar_pago_pedido",
@@ -1103,6 +1139,7 @@ class OrderSkill(BaseSkill):
                 handler=self.confirmar_pago_pedido,
                 side_effects=True,
                 simular=sandbox_prueba.simular_confirmar_pago_pedido,
+                side_effect="write",
             ),
             # Solo la ofrece el motor de procedimientos, en la etapa `esperar_pago` de
             # `tomar_pedido` (HU-AOS-07, cierre por pago): ninguna sección de
@@ -1125,6 +1162,7 @@ class OrderSkill(BaseSkill):
                 solo_lectura=True,
                 simular=sandbox_prueba.simular_verificar_pago_pedido,
                 connection_predicate=solo_con_motor_activo(),
+                side_effect="read",
             ),
             # SPEC-48, HU-COM-24: solo la ofrece el motor, en `pack_commerce.comprobar_transferencia`.
             MCPTool(
@@ -1146,6 +1184,7 @@ class OrderSkill(BaseSkill):
                 side_effects=True,
                 simular=sandbox_prueba.simular_comprobar_comprobante,
                 connection_predicate=solo_con_motor_activo(),
+                side_effect="write",
             ),
         ]
 
@@ -1483,6 +1522,8 @@ class OrderSkill(BaseSkill):
                 return await _cotizacion_no_encontrada(
                     context, _sin_cotizacion_vigente(), session
                 )
+            # Sin filtrar `deleted_at` a propósito (HU-AOS-71): protege la idempotencia; una cotización oculta
+            # ya no llega hasta aquí (`_quote_del_cliente` la filtra).
             existing_order = (
                 await session.execute(
                     select(Order).where(
@@ -1923,11 +1964,10 @@ class OrderSkill(BaseSkill):
 
     async def _payment_capability(self):  # type: ignore[no-untyped-def]
         """Capacidad de pago de un pack habilitado, vía el registro del core."""
-        from core.agents.spec import enabled_packs, load_active_spec
+        from core.agents.instalaciones_agente import packs_del_negocio
         from core.payments import payment_registry
 
-        spec = await load_active_spec(get_current_tenant_id())
-        return payment_registry.capability_for(enabled_packs(spec))
+        return payment_registry.capability_for(await packs_del_negocio())
 
     async def consultar_estado_pedido(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
         raw = str(arguments.get("public_order_number", "")).strip()
@@ -1949,6 +1989,7 @@ class OrderSkill(BaseSkill):
                         Order.customer_id == context.customer_id,
                         Order.public_order_number == public_number,
                         Order.tenant_id == tenant_id,
+                        Order.deleted_at.is_(None),
                     )
                 )
             ).scalar_one_or_none()

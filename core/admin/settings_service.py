@@ -1,8 +1,8 @@
-"""Configuración avanzada del agente (memoria, herramientas y horario).
+"""Configuración avanzada del agente (memoria y horario).
 
-Fuente única del panel SSR y la API (ADR-0076/0077). Todo se persiste como una
-versión nueva del `AgentSpec` (versionable, ADR-0050/0051/0052) reusando
-`core.agents.spec.save_spec_if_changed`.
+Fuente única del panel SSR y la API (ADR-0076/0077). La memoria es un valor por defecto de los agentes del negocio y
+vive en `app_settings.agent_defaults` (ADR-0206 §6, `core.agents.defaults_negocio`). Las herramientas del negocio
+se retiraron con el AgentSpec v2 (ADR-0206, HU-AOS-91).
 """
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ import re
 import uuid
 from typing import Any
 
-from core.agents.spec import enabled_packs, load_active_spec, save_spec_if_changed
-from core.mcp.host import mcp_host
+from core.agents import defaults_negocio
+from core.agents.defaults_negocio import DefaultsDelNegocio
 
 # ------------------------------------------------------------------ horario
 _RANGE_RE = re.compile(r"^([0-6])\s+(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})$")
@@ -55,14 +55,13 @@ def validate_business_ranges(ranges: list[dict[str, Any]]) -> list[dict[str, Any
 
 
 # ------------------------------------------------------------------ memoria
-def read_memory(spec) -> dict[str, Any]:  # type: ignore[no-untyped-def]
-    data = spec.model_dump(mode="json")
-    memory = data.get("memory") or {}
-    rag = memory.get("rag") or {}
+def read_memory(defaults: DefaultsDelNegocio) -> dict[str, Any]:
+    """Memoria de los valores por defecto del negocio. Sin RAG: top-k 0 y la similitud por defecto."""
+    rag = defaults.memory.rag
     return {
-        "short_term_turns": int(memory.get("shortTermTurns", 30) or 30),
-        "rag_top_k": int(rag.get("topK", 0) or 0),
-        "rag_min_score": float(rag.get("minScore", 0.6) or 0.0),
+        "short_term_turns": defaults.memory.shortTermTurns,
+        "rag_top_k": rag.topK if rag is not None else 0,
+        "rag_min_score": float(rag.minScore) if rag is not None else 0.6,
     }
 
 
@@ -72,71 +71,18 @@ async def save_memory(
     short_term_turns: int,
     rag_top_k: int,
     rag_min_score: float,
-) -> str | None:
-    spec = await load_active_spec()
-    data = spec.model_dump(mode="json")
-    data["memory"]["shortTermTurns"] = max(1, min(200, short_term_turns))
-    if rag_top_k and rag_top_k > 0:
-        data["memory"]["rag"] = {
-            "topK": max(1, min(20, rag_top_k)),
-            "minScore": max(0.0, min(1.0, rag_min_score)),
-        }
-    else:
-        data["memory"]["rag"] = None
-    await save_spec_if_changed(spec, data, tenant_id)
-    return None
+) -> DefaultsDelNegocio | None:
+    """Guarda la memoria en `agent_defaults` (merge: el resto de los valores no cambia). Sin negocio no hace nada."""
+    if tenant_id is None:
+        return None
+    rag = (
+        {"topK": max(1, min(20, rag_top_k)), "minScore": max(0.0, min(1.0, rag_min_score))}
+        if rag_top_k and rag_top_k > 0
+        else None
+    )
+    return await defaults_negocio.guardar(
+        tenant_id, {"memory": {"shortTermTurns": max(1, min(200, short_term_turns)), "rag": rag}}
+    )
 
 
 # ------------------------------------------------------------------ habilidades (tools)
-def read_skills(spec) -> list[dict[str, Any]]:  # type: ignore[no-untyped-def]
-    """Herramientas editables (de packs habilitados) con su binding actual."""
-    data = spec.model_dump(mode="json")
-    bindings = {b.get("tool"): b for b in (data.get("tools") or [])}
-    enabled = enabled_packs(spec)
-    items: list[dict[str, Any]] = []
-    for tool in mcp_host.get_tools():
-        if tool.plugin_id not in enabled:
-            continue
-        binding = bindings.get(tool.name) or {}
-        items.append(
-            {
-                "name": tool.name,
-                "plugin_id": tool.plugin_id,
-                "description": tool.description,
-                "enabled": bool(binding.get("enabled", True)),
-                "max_calls_per_conversation": binding.get("maxCallsPerConversation"),
-                "requires_confirmation": bool(binding.get("requiresConfirmation", False)),
-            }
-        )
-    items.sort(key=lambda t: (t["plugin_id"], t["name"]))
-    return items
-
-
-async def save_skills(
-    tenant_id: uuid.UUID | None,
-    *,
-    tools: list[dict[str, Any]],
-) -> str | None:
-    """Aplica on/off y límites SOLO a las tools de packs habilitados."""
-    spec = await load_active_spec()
-    data = spec.model_dump(mode="json")
-    enabled = enabled_packs(spec)
-    editable = {t.name for t in mcp_host.get_tools() if t.plugin_id in enabled}
-
-    bindings_by_tool = {b["tool"]: dict(b) for b in data.get("tools", [])}
-    for item in tools:
-        name = str(item.get("name") or "")
-        if name not in editable:
-            continue
-        try:
-            max_calls = int(item.get("max_calls_per_conversation") or 0)
-        except (TypeError, ValueError):
-            max_calls = 0
-        binding = bindings_by_tool.get(name, {"tool": name, "scopes": []})
-        binding["enabled"] = bool(item.get("enabled", True))
-        binding["maxCallsPerConversation"] = max_calls if max_calls > 0 else None
-        binding["requiresConfirmation"] = bool(item.get("requires_confirmation", False))
-        bindings_by_tool[name] = binding
-    data["tools"] = list(bindings_by_tool.values())
-    await save_spec_if_changed(spec, data, tenant_id)
-    return None

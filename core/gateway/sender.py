@@ -895,12 +895,13 @@ async def send_interactive_to_conversation(
     """Encola un mensaje con botones de respuesta, con lista (HU-AOS-09, HU-INMO-03) o con el botón que pide el
     teléfono (`contacto`, ADR-0199 §10; solo donde la capacidad `pedir_contacto` lo permite).
 
-    La capacidad del canal se decide aquí, no por excepción en el adaptador: solo WhatsApp
-    Cloud (`meta`) con la ventana de 24 h abierta envía interactivos. En cualquier otro caso (web,
-    waweb, Messenger, ventana cerrada, payload fuera de topes) sale `fallback_text` por el camino
+    La capacidad del canal se decide aquí, no por excepción en el adaptador: WhatsApp
+    Cloud (`meta`) con la ventana de 24 h abierta, el chat web (C3) y el playground envían interactivos. En cualquier
+    otro caso (waweb, Messenger, ventana cerrada, payload fuera de topes) sale `fallback_text` por el camino
     de texto de siempre, que registra el fallo si la ventana está cerrada. `content` guarda el
     cuerpo para el panel; `interactive`, el payload. Devuelve True si quedó encolado.
-    El playground (canal `test`) también cuenta como canal con botones: el mensaje queda guardado como entregado.
+    El playground (canal `test`) y el chat web (canal `web`) también cuentan como canales con botones: el mensaje
+    queda guardado y lo pinta el navegador (en la web, el toque vuelve por `POST …/web-chat/{key}/tap`).
     `sin_degradar`: si no se puede mandar el interactivo, no manda `fallback_text` y devuelve False (quien
     pide un botón para CONFIRMAR algo no puede conformarse con un texto que no confirma nada).
     `client_message_id`: id estable del mensaje (índice único por negocio) para que un envío repetido no

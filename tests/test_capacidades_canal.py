@@ -22,6 +22,8 @@ from core.gateway.connection_types import (
 
 META = CapacidadesCanal(botones=True, lista=True, plantilla_aprobada=True, ventana_24h=True)
 PLAYGROUND = CapacidadesCanal(botones=True, lista=True)
+# Chat web (ADR-0172, C3): el navegador pinta botones y listas; sin ventana ni plantilla.
+WEB = CapacidadesCanal(botones=True, lista=True)
 
 
 def test_todo_tipo_de_conexion_con_canal_declara_sus_capacidades() -> None:
@@ -41,7 +43,7 @@ def test_todo_tipo_de_conexion_con_canal_declara_sus_capacidades() -> None:
         ("whatsapp", "waweb", CapacidadesCanal(respuesta_numerica=True, voz=True)),
         ("whatsapp", "twilio", META),  # botones y lista por Content de Twilio (ADR-0186, PR-7i)
         ("whatsapp", "plivo", SOLO_TEXTO),
-        ("web", "web", TEXTO_CON_MENU),
+        ("web", "web", WEB),
         ("instagram", "meta", TEXTO_CON_MENU),
         ("messenger", "meta", TEXTO_CON_MENU),
         ("email", "smtp", SOLO_TEXTO),
@@ -58,7 +60,7 @@ def test_capacidades_de_cada_canal_y_proveedor(canal: str, proveedor: str, esper
     ("canal", "esperado"),
     [
         # Sin proveedor (lo que pasa `opciones_envio` fuera de WhatsApp): vale lo que comparten los tipos del canal.
-        ("web", TEXTO_CON_MENU),
+        ("web", WEB),
         ("instagram", TEXTO_CON_MENU),
         ("messenger", TEXTO_CON_MENU),
         ("email", SOLO_TEXTO),
@@ -87,17 +89,19 @@ def test_capacidades_del_canal_es_lo_maximo_de_sus_proveedores() -> None:
         botones=True, lista=True, plantilla_aprobada=True, ventana_24h=True, respuesta_numerica=True, voz=True
     )
     assert capacidades_del_canal("test") == PLAYGROUND
-    for canal in ("web", "instagram", "messenger"):
+    assert capacidades_del_canal("web") == WEB
+    for canal in ("instagram", "messenger"):
         assert capacidades_del_canal(canal) == TEXTO_CON_MENU
     for canal in ("email", "sms", ""):
         assert capacidades_del_canal(canal) == SOLO_TEXTO
 
 
 def test_la_respuesta_numerica_solo_la_tienen_los_canales_de_texto_donde_el_cliente_contesta_corto() -> None:
-    """C2: el QR, el chat web, Messenger e Instagram interpretan «1» o el título. Meta (tiene botones), el playground, el
-    correo (el cuerpo trae citado y firma) y los proveedores que no existen aún, no."""
+    """C2: el QR, Messenger e Instagram interpretan «1» o el título. Meta (tiene botones), el playground, el chat web
+    (C3: ya pinta botones, así que no se contesta por número), el correo (el cuerpo trae citado y firma) y los
+    proveedores que no existen aún, no."""
     con_menu = {tipo for tipo, c in CAPACIDADES_POR_TIPO.items() if c.respuesta_numerica}
-    assert con_menu == {"whatsapp_waweb", "webchat", "messenger_meta", "instagram_meta"}
+    assert con_menu == {"whatsapp_waweb", "messenger_meta", "instagram_meta"}
     # Quien tiene botones nunca interpreta además el texto: el cliente toca el botón.
     assert not any(c.respuesta_numerica and c.botones for c in CAPACIDADES_POR_TIPO.values())
 
@@ -112,7 +116,7 @@ def test_admite_distingue_botones_y_lista() -> None:
 def test_canales_con_solo_lista_canales_de_clientes() -> None:
     # El playground (`test`) tiene botones pero no es un canal de clientes. Telegram los tiene como teclado inline
     # (ADR-0199).
-    assert canales_con("botones") == ["whatsapp", "telegram"]
+    assert canales_con("botones") == ["whatsapp", "telegram", "web"]
     assert canales_con("voz") == ["whatsapp", "telegram"]
     assert canales_con("pedir_contacto") == ["telegram"]
     # Atado a `core/events/core_handlers.py` (`_whatsapp_conversation_for`, los avisos por evento solo buscan
@@ -120,7 +124,7 @@ def test_canales_con_solo_lista_canales_de_clientes() -> None:
     # a revisar los avisos por evento (D2) antes de que el catálogo diga que salen por ahí.
     assert canales_con("plantilla_aprobada") == ["whatsapp"]
     assert canales_con("ventana_24h") == ["whatsapp"]
-    assert canales_con("respuesta_numerica") == ["whatsapp", "instagram", "messenger", "web"]
+    assert canales_con("respuesta_numerica") == ["whatsapp", "instagram", "messenger"]
     with pytest.raises(ValueError):
         canales_con("inventada")
 
@@ -142,7 +146,7 @@ def test_el_modulo_no_deja_capacidades_sin_campo() -> None:
 # ---------------------------------------------------------------- la cascada de envío sigue la tabla
 @pytest.mark.parametrize(
     ("canal", "proveedor"),
-    [("whatsapp", "waweb"), ("whatsapp", ""), ("web", ""), ("instagram", ""), ("messenger", ""), ("email", "")],
+    [("whatsapp", "waweb"), ("whatsapp", ""), ("instagram", ""), ("messenger", ""), ("email", "")],
 )
 @pytest.mark.parametrize("ventana", [True, False])
 def test_decidir_via_canales_de_texto_sale_texto_numerado(canal: str, proveedor: str, ventana: bool) -> None:
@@ -160,6 +164,18 @@ def test_decidir_via_playground_ignora_ventana_y_plantilla() -> None:
     for ventana in (True, False):
         for plantilla in (True, False):
             kw = dict(canal="test", proveedor="", ventana_abierta=ventana, plantilla_utilizable=plantilla)
+            assert envio.decidir_via(interactivo_valido=True, **kw) == envio.Decision(envio.INTERACTIVO)
+            assert envio.decidir_via(interactivo_valido=False, **kw) == envio.Decision(envio.TEXTO, envio.FUERA_DE_TOPES)
+
+
+def test_decidir_via_chat_web_pinta_botones_sin_ventana_ni_plantilla() -> None:
+    """C3: el chat web se comporta como el playground. Si el interactivo no cabe en los topes de Meta, cae al texto
+    de respaldo (que ya no se contesta con «1»: web dejó de declarar `respuesta_numerica`)."""
+    from core.kernel.opciones import envio
+
+    for ventana in (True, False):
+        for plantilla in (True, False):
+            kw = dict(canal="web", proveedor="", ventana_abierta=ventana, plantilla_utilizable=plantilla)
             assert envio.decidir_via(interactivo_valido=True, **kw) == envio.Decision(envio.INTERACTIVO)
             assert envio.decidir_via(interactivo_valido=False, **kw) == envio.Decision(envio.TEXTO, envio.FUERA_DE_TOPES)
 

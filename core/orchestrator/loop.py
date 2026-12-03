@@ -28,8 +28,7 @@ from core.agents.compiler import aviso_no_disponible
 from core.agents.flow import confirmed_actions_v2, render_flow, resolve_flow
 from core.agents.horario_agente import con_horario_del_agente
 from core.agents.responses import load_response
-from core.agents.spec import enabled_packs, load_active_spec
-from core.agents.spec_de_release import spec_del_turno
+from core.agents.turno import del_turno, enabled_packs
 from core.config import get_settings
 from core.config_limites import leer_entero
 from core.datos_cliente.ajustes import herramientas_activas as datos_del_cliente_activos
@@ -62,13 +61,14 @@ from core.llm.difficulty_router import (
     TURNOS_SIN_RESOLVER_THRESHOLD,
     route_model,
 )
+from core.llm.niveles import recortar, techo_del_negocio
 from core.llm.prompt_builder import (
     DEFAULT_TIMEZONE,
     PromptContext,
     bloque_dinamico,
     build_system_blocks,
 )
-from core.llm.types import LLMMessage, LLMToolCall
+from core.llm.types import BloqueDelTurno, LLMMessage, LLMToolCall
 from core.mcp.host import ejecutar_tool, mcp_host, new_tool_context
 from core.mcp.translator import skills_summary, to_llm_schemas
 from core.mcp.types import GuardrailResult, ScopedHttp
@@ -169,13 +169,14 @@ class _TurnUsage:
     # Llave del turno para el crédito (ADR-0144): `byok` solo cobra el fee. Default seguro.
     key_mode: str = "platform"
     llamadas: int = 0  # llamadas al LLM del turno: sin ninguna no hay fee de turno de IA
+    ledger_escrito: bool = False  # la fila del turno se escribe una sola vez (ruta normal o de excepción)
 
     def add(self, provider, response) -> None:  # type: ignore[no-untyped-def]
         uso = response.usage
         leidos = getattr(uso, "cache_read_tokens", 0)
         escritos = getattr(uso, "cache_write_tokens", 0)
-        # El costo sale de `uso.input_tokens` tal cual (`_response_cost`); aquí solo el total que
-        # guarda el ledger: Anthropic no incluye lo cacheado en `input_tokens` (ADR-0117, HU-AOS-35).
+        # El costo lo calcula el proveedor con su caché (`_response_cost`, ADR-0208 §13); aquí solo el
+        # total que guarda el ledger: Anthropic no incluye lo cacheado en `input_tokens` (HU-AOS-35).
         incluido = getattr(uso, "input_includes_cache", True)
         self.input_tokens += uso.input_tokens + (0 if incluido else leidos + escritos)
         self.output_tokens += uso.output_tokens
@@ -218,23 +219,11 @@ def _creditos_del_turno(usage: _TurnUsage) -> dict[str, Any]:
     0 créditos. Si el cálculo falla, las columnas quedan en NULL y la fila se escribe igual: la
     fila (con su `cost_usd`) es la fuente de la facturación y nunca se pierde por esto."""
     try:
-        from decimal import Decimal
+        from core.billing.tarifario import creditos_congelados
 
-        from core.billing.tarifario import TARIFARIO_VIGENTE, creditos_por_evento, trm_vigente
-
-        trm = trm_vigente()
-        key_mode = "byok" if usage.key_mode == "byok" else "platform"
-        creditos = (
-            creditos_por_evento(round(usage.cost_usd, 6), "llm_turn", key_mode, trm)
-            if usage.llamadas > 0
-            else Decimal("0.0")
+        return creditos_congelados(
+            round(usage.cost_usd, 6), "llm_turn", usage.key_mode, hubo_gasto=usage.llamadas > 0  # type: ignore[arg-type]
         )
-        return {
-            "credits": creditos,
-            "key_mode": key_mode,
-            "tarifario_version": TARIFARIO_VIGENTE.version,
-            "trm_cop": trm,
-        }
     except Exception:
         log.warning("usage_ledger_credits_failed")
         return {}
@@ -246,7 +235,13 @@ async def _write_usage_ledger(
     usage: _TurnUsage,
     span=None,  # type: ignore[no-untyped-def]
 ) -> None:
-    """Una fila append-only por turno. Best-effort: nunca interrumpe la respuesta."""
+    """Una fila append-only por turno. Best-effort: nunca interrumpe la respuesta.
+
+    Idempotente por turno (`usage.ledger_escrito`): la ruta de excepción de `process_conversation` la
+    vuelve a invocar sin duplicar la fila."""
+    if usage.ledger_escrito:
+        return
+    usage.ledger_escrito = True
     try:
         anotar_uso(usage.input_tokens, usage.output_tokens, usage.cost_usd)  # turn_outcomes (HU-AOS-10)
         # Release y agente del turno (HU-AOS-15): NULL si el turno corrió sin release.
@@ -304,9 +299,36 @@ async def _write_usage_ledger(
             span.end()
 
 
+@dataclass
+class _CostoDelTurno:
+    """Lo que hace falta para escribir el ledger si el turno revienta: lo registra el turno en cuanto
+    tiene `usage` y el span."""
+
+    conversation_id: uuid.UUID | None = None
+    spec: Any = None
+    usage: _TurnUsage | None = None
+    span: Any = None
+
+    async def asegurar_ledger(self) -> None:
+        """Escribe el costo ya gastado si el turno aún no lo escribió. Sin llamadas al LLM no hay costo."""
+        if self.usage is None or self.usage.ledger_escrito or self.usage.llamadas == 0:
+            return
+        await _write_usage_ledger(self.conversation_id, self.spec, self.usage, self.span)  # type: ignore[arg-type]
+
+
 @con_release  # ranura de la release del turno (HU-AOS-14)
 @en_turno(anota_resultado=True)  # decisión y resultado del turno (HU-AOS-10)
 async def process_conversation(conversation_id: uuid.UUID, latest_message: str) -> TurnResult | None:
+    """Un turno. Si revienta entre llamadas al LLM, el costo ya gastado igual llega al usage_ledger."""
+    costo = _CostoDelTurno()
+    try:
+        return await _procesar_turno(conversation_id, latest_message, costo)
+    except BaseException:  # incluye CancelledError: el gasto ya ocurrió
+        await costo.asegurar_ledger()
+        raise
+
+
+async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo: _CostoDelTurno) -> TurnResult | None:
     reset_simulado()
     settings = get_settings()
 
@@ -327,11 +349,14 @@ async def process_conversation(conversation_id: uuid.UUID, latest_message: str) 
     if customer is None or await conversacion_bloqueada(conversation, customer):
         return None
 
-    # ---------------- 0. AgentSpec del tenant (Sprint 2, ADR-0014)
-    spec = await load_active_spec()
-    # Release del turno, sticky por episodio (ADR-0117 §4). El turno (HU-AOS-15) ejecuta la versión congelada del especialista en foco y el
-    # KernelSpec de la release, en la forma v2 que lee este loop; sin release, el mismo v2.
+    # ---------------- 0. Release del turno, sticky por episodio (ADR-0117 §4). El turno ejecuta la versión congelada
+    # del agente en foco y el KernelSpec de la release sobre `AgentSpecV3` (ADR-0206 §1, HU-AOS-90).
     asignacion = await fijar_release_del_turno(conversation, texto=latest_message)  # texto: router de HU-AOS-17
+    # Lead base (ADR-0205 §7): en toda conversación real, antes de los cortes por pausa, cuota o presupuesto, y
+    # sin depender de que el foco tenga Captar leads. El aviso al dueño sí depende del foco (§9).
+    from core.leads.asegurar import asegurar_en_el_turno
+
+    await asegurar_en_el_turno(release_vigente.agente_del_turno(), customer, conversation)
     if asignacion is not None and asignacion.bloqueo is not None:
         # HU-ARCH-38: el especialista y el de por defecto están en pausa: sin LLM y sin respuesta.
         await bloquear(conversation, asignacion.bloqueo, status="silent")
@@ -341,19 +366,26 @@ async def process_conversation(conversation_id: uuid.UUID, latest_message: str) 
         # `release_missing`; la release 1 llega al alta de la conexión.
         log.warning("turno_sin_release", conversation_id=str(conversation.id))
         return None
-    # Lo compilado del agente en foco, una vez por versión (HU-AOS-35, adenda de ADR-0117): la
-    # vista v2, el flujo de la release y los bloques fijos del prompt. None sin release o
-    # si no se pudo compilar de forma determinista: el turno se arma como siempre.
+    # Lo compilado del agente en foco, una vez por versión (HU-AOS-35, adenda de ADR-0117): el
+    # agente del turno, el flujo de la release y los bloques fijos del prompt. None si no se pudo
+    # compilar de forma determinista: el turno se arma como siempre.
     compilado = await _compilado_del_turno()
-    spec = compilado.spec() if compilado is not None else spec_del_turno(spec)
+    spec = compilado.spec() if compilado is not None else del_turno()
+    if spec is None:
+        # La ranura no tiene agente en foco (otro negocio o sin release): falla cerrado, sin respuesta.
+        log.warning("turno_sin_agente_en_foco", conversation_id=str(conversation.id))
+        return None
 
-    # Cuota del período (ADR-0045) y presupuesto agotado (ADR-0015): políticas del kernel.
+    # Saldo de créditos con el colchón de las conversaciones abiertas (ADR-0208) y presupuesto agotado
+    # (ADR-0015): políticas del kernel. Van después de fijar la release: el episodio ya está abierto.
     bloqueo = await politicas_del_turno(conversation, spec)
     if bloqueo is not None:
-        return TurnResult(text=bloqueo.texto) if bloqueo.texto is not None else None
+        if bloqueo.texto is None:
+            return None
+        return TurnResult(text=bloqueo.texto, escalated=bloqueo.escalado)
 
     # ---------------- 1. Memoria y contexto
-    history = await _load_history(conversation_id)
+    history = await _load_history(conversation_id, short_term_turns=spec.memory.shortTermTurns)
     recent_context = " ".join(m.content for m in history[-6:] if m.content)
     history_tool_results = await _historical_tool_results(conversation_id)
 
@@ -440,10 +472,6 @@ async def process_conversation(conversation_id: uuid.UUID, latest_message: str) 
     # Ficha de lo que cada módulo habilitado ya sabe del cliente (HU-CRM-14): acotada y tolerante a fallos.
     # Apagada por defecto: solo la trae el agente que encendió sus herramientas de datos del cliente.
     agente_del_turno = release_vigente.agente_del_turno()
-    # Captar leads (ADR-0193 §2): el lead del cliente existe antes de que el agente lo enriquezca.
-    from core.leads.asegurar import asegurar_en_el_turno
-
-    await asegurar_en_el_turno(agente_del_turno, customer, conversation)
     packs_del_agente = (
         set(agente_del_turno.packs)
         if agente_del_turno is not None and agente_del_turno.packs is not None
@@ -538,13 +566,16 @@ async def process_conversation(conversation_id: uuid.UUID, latest_message: str) 
     )
 
     turnos_sin_resolver = int(conversation.state.get("turnos_sin_resolver", 0))
+    # Techo del nivel de IA según el plan (ADR-0210 §4): ningún modelo del turno sube por encima del nivel que el
+    # plan incluye. None con llave propia o sin plan. No toca el spec (cacheado por versión) ni su hash.
+    techo_ia = await _techo_del_turno(app_settings)
     routing = route_model(
         message=latest_message,
         turnos_sin_resolver=turnos_sin_resolver,
-        default_model=_resolved_model(app_settings, spec, settings.llm_model),
+        default_model=_resolved_model(app_settings, spec, settings.llm_model, techo=techo_ia),
         # v2.0.0 (ADR-0050): el modelo de razonamiento es por tenant
         # (`spec.model.router`); cae al global del .env si no está seteado.
-        reasoning_model=spec.model.router or settings.llm_model_reasoning,
+        reasoning_model=recortar(spec.model.router or settings.llm_model_reasoning, techo_ia, "router"),
         routing_enabled=settings.difficulty_routing,
         requires_tools=bool(active_tools),
         long_message_threshold=difficulty_long_message_threshold,
@@ -555,7 +586,7 @@ async def process_conversation(conversation_id: uuid.UUID, latest_message: str) 
         app_settings, routing.model, thinking=routing.reason == "complex_signals"
     )
     # Política de modelo por riesgo (HU-AOS-09): None salvo con el motor activo.
-    politica = _politica_del_turno(motor, app_settings, spec, routing)
+    politica = _politica_del_turno(motor, app_settings, spec, routing, techo=techo_ia)
     if politica is not None:
         provider = politica.envolver(provider)
     tool_schemas = to_llm_schemas(active_tools) if routing.allow_tools else None
@@ -590,6 +621,11 @@ async def process_conversation(conversation_id: uuid.UUID, latest_message: str) 
     # primero de la conversación.
     if not messages or messages[-1].role != "user" or messages[-1].content != latest_message:
         messages.append(LLMMessage(role="user", content=latest_message))
+    # El bloque dinámico viaja justo antes del mensaje del cliente de este turno, detrás del
+    # historial (adenda 2026-11-27 de ADR-0117): el historial anterior entra al prefijo cacheado.
+    # El ancla no se mueve en el turno: las vueltas con tools y los reintentos se agregan al final.
+    ancla_del_turno = len(messages) - 1
+    system_blocks = [*system_blocks[:-1], BloqueDelTurno(system_blocks[-1], ancla_del_turno)]
     all_tool_results: list[dict[str, Any]] = []
     # Un comando del hilo aplicado (HU-AOS-06) resuelve el turno aunque no sea una acción.
     hubo_comando_ok = False
@@ -622,6 +658,7 @@ async def process_conversation(conversation_id: uuid.UUID, latest_message: str) 
     # Span del turno (OTel): atributos para el panel/trazas.
     tracer = get_tracer()
     turn_span = tracer.start_span("turn")
+    costo.conversation_id, costo.spec, costo.usage, costo.span = conversation_id, spec, usage, turn_span
     span_attributes(
         turn_span,
         tenant_id=str(get_current_tenant_id()),
@@ -667,7 +704,7 @@ async def process_conversation(conversation_id: uuid.UUID, latest_message: str) 
             # falla y el tenant definió `spec.model.fallback` (distinto), se
             # intenta UNA vez con ese modelo antes de escalar.
             metricas_negocio.llm_fallo(routing.model)
-            fallback_model = spec.model.fallback
+            fallback_model = recortar(spec.model.fallback, techo_ia) if spec.model.fallback else spec.model.fallback
             recovered = None
             if fallback_model and fallback_model != routing.model:
                 try:
@@ -767,7 +804,7 @@ async def process_conversation(conversation_id: uuid.UUID, latest_message: str) 
                 prompt_ctx = dataclasses.replace(
                     prompt_ctx, state_card=motor.tarjeta, active_skills_summary=skills_summary(active_tools)
                 )
-                system_blocks = [*system_blocks[:-1], bloque_dinamico(prompt_ctx)]
+                system_blocks = [*system_blocks[:-1], BloqueDelTurno(bloque_dinamico(prompt_ctx), ancla_del_turno)]
             if motor is not None and tope < techo and all(
                 motor.es_comando(tc.name) for tc in response.tool_calls
             ):
@@ -833,8 +870,8 @@ async def process_conversation(conversation_id: uuid.UUID, latest_message: str) 
                     retry_instruction=await instruccion_correctiva(spec, veredicto),
                 )
             else:
-                # Reglas declarativas del tenant (ADR-0051): `spec.extensions["guardrails"]`.
-                custom_rules = (spec.extensions or {}).get("guardrails") if spec.extensions else None
+                # Reglas del agente (ADR-0051), tipadas en `AgentSpecV3.guardrails` (ADR-0206 §1).
+                custom_rules = spec.guardrails or None
                 verdict = await run_guardrails(
                     borrador,
                     [*history_tool_results, *all_tool_results],
@@ -854,7 +891,7 @@ async def process_conversation(conversation_id: uuid.UUID, latest_message: str) 
             borrador, veredicto = largo_guardado
             entrega_guardada = True
         elif not verdict.passed:
-            if guardrail_retries < guardrail_max_retries:
+            if guardrail_retries < guardrail_max_retries and not _regla_que_escala(verdict, spec):
                 guardrail_retries += 1
                 if politica is not None and persona_verdict is None and veredicto is not None and not veredicto.passed:
                     politica.reintento_del_verificador()  # el reintento usa el respaldo (HU-AOS-09)
@@ -1065,6 +1102,18 @@ async def _registrar_largo_excedido(
     )
 
 
+def _regla_que_escala(verdict: GuardrailResult, spec: Any) -> bool:
+    """ADR-0051: una regla del agente con `action: escalate` no gasta reintentos correctivos; va directo a la acción
+    de falla del negocio (escalar o neutral). `run_guardrails` la reporta como `regla:<nombre>`."""
+    if not verdict.reason.startswith("regla:"):
+        return False
+    nombre = verdict.reason.removeprefix("regla:")
+    return any(
+        isinstance(g, dict) and g.get("name") == nombre and g.get("action") == "escalate"
+        for g in (getattr(spec, "guardrails", None) or [])
+    )
+
+
 def _http_for_tool(tool_name: str, declarative: dict[str, Any]) -> ScopedHttp:
     """`context.http` de la tool que se ejecuta (ADR-0052): única salida a red.
 
@@ -1101,18 +1150,14 @@ def _ejecutor_de_consulta(conversation: Conversation, customer: Customer):  # ty
     """Consultas entre agentes (HU-AOS-19, adenda de ADR-0116 §5): la acción corre con el spec, el
     binding y la identidad del agente que responde, sin escribir memoria, con auditoría y una
     clave idempotente. Una acción que pide confirmación en su binding no se ejecuta."""
-    from core.agents.spec_de_release import spec_v2_desde_release
+    from core.agents.turno import agente_del_turno
 
     async def ejecutar(destino: AgenteCongelado, nombre: str, args: dict[str, Any], clave: str) -> dict[str, Any]:
         actual = release_vigente.vigente()
         if actual is None:
             return {"error": "consulta_sin_release"}
-        spec = spec_v2_desde_release(
-            destino,
-            release_vigente.kernel_del_turno(),
-            tenant_id=actual.tenant_id,
-            skills=actual.skills,
-            tenant_plugins=actual.tenant_plugins,
+        spec = agente_del_turno(
+            destino, release_vigente.kernel_del_turno(), skills=actual.skills, tenant_plugins=actual.tenant_plugins
         )
         if _requiere_confirmacion(spec, nombre):
             return {"error": "consulta_requiere_confirmacion"}
@@ -1320,6 +1365,16 @@ async def _execute_tool_safely(
             output_data=result,
         )
         return result
+
+    if tool_call.name == "update_customer_profile":
+        # ADR-0205 §5: desde la recepción del Coordinador solo se guardan los datos de contacto. Lo hace cumplir el
+        # host con la lista de la vista, no una rama dentro de la tool compartida.
+        from core.agents.recepcion import atributos_de_recepcion, es_vista_de_recepcion
+
+        if es_vista_de_recepcion(agente):
+            argumentos, descartados = atributos_de_recepcion(dict(argumentos))
+            if descartados:
+                log.info("recepcion_atributos_descartados", claves=descartados)
 
     try:
         # Prioridad al host: una tool declarativa NO puede shadowear una tool
@@ -1613,8 +1668,15 @@ async def _historical_tool_results(conversation_id: uuid.UUID) -> list[dict[str,
         ]
 
 
-async def _load_history(conversation_id: uuid.UUID) -> list[LLMMessage]:
-    """Working memory (Redis) con fallback a Postgres."""
+HISTORIAL_RESPALDO_MAX = 40
+
+
+async def _load_history(conversation_id: uuid.UUID, short_term_turns: int | None = None) -> list[LLMMessage]:
+    """Working memory (Redis) con fallback a Postgres.
+
+    El respaldo trae los mensajes MÁS RECIENTES (no los más antiguos), en orden cronológico, y
+    respeta `shortTermTurns` del spec igual que la memoria de trabajo; el tope de siempre
+    (`HISTORIAL_RESPALDO_MAX`) sigue siendo el máximo, para no subir el costo del prompt."""
     turns = await working_memory.get_recent_turns(conversation_id)
     if turns:
         return [
@@ -1623,6 +1685,9 @@ async def _load_history(conversation_id: uuid.UUID) -> list[LLMMessage]:
             if t["role"] in ("user", "assistant") and t.get("content")
         ]
 
+    limite = HISTORIAL_RESPALDO_MAX
+    if short_term_turns and short_term_turns > 0:
+        limite = min(limite, short_term_turns)
     async with get_session() as session:
         result = await session.execute(
             select(Message)
@@ -1631,10 +1696,10 @@ async def _load_history(conversation_id: uuid.UUID) -> list[LLMMessage]:
                 # tenant_id explícito -- defensa en profundidad además de RLS.
                 Message.tenant_id == get_current_tenant_id(),
             )
-            .order_by(Message.created_at)
-            .limit(40)
+            .order_by(Message.created_at.desc(), Message.id.desc())
+            .limit(limite)
         )
-        rows = result.scalars().all()
+        rows = list(reversed(result.scalars().all()))
     history: list[LLMMessage] = []
     for row in rows:
         role = "user" if row.direction == "inbound" else "assistant"
@@ -1781,7 +1846,9 @@ def _response_cost(provider, response) -> float:  # type: ignore[no-untyped-def]
     matcheaba ese dict y el costo quedaba en $0.00 — silenciosamente mal en
     usage_ledger, la fuente de facturación (ADR-0008).
     """
-    return provider.estimate_cost_usd(response.usage.input_tokens, response.usage.output_tokens)
+    from core.llm.base import costo_de_respuesta
+
+    return costo_de_respuesta(provider, response.usage)
 
 
 async def _mark_budget_exhausted(conversation_id: uuid.UUID) -> None:
@@ -1794,13 +1861,28 @@ async def _mark_budget_exhausted(conversation_id: uuid.UUID) -> None:
             conversation.state = state
 
 
-def _resolved_model(app_settings: AppSettings | None, spec, env_model: str) -> str:  # type: ignore[no-untyped-def]
-    """Prioridad: BYOK del panel > spec.model.primary > env."""
+def _resolved_model(  # type: ignore[no-untyped-def]
+    app_settings: AppSettings | None, spec, env_model: str, *, techo: str | None = None
+) -> str:
+    """Prioridad: BYOK del panel > nivel efectivo según el plan > spec.model.primary > env (ADR-0210 §4).
+
+    El nivel efectivo es el techo del plan (`techo`): el modelo que sale no sube por encima de él. Con llave
+    propia `techo` es None y no recorta nada."""
     if app_settings and app_settings.llm_model:
-        return app_settings.llm_model
-    if spec is not None and spec.model.primary:
-        return spec.model.primary
-    return env_model
+        modelo = app_settings.llm_model
+    elif spec is not None and spec.model.primary:
+        modelo = spec.model.primary
+    else:
+        modelo = env_model
+    return recortar(modelo, techo)  # type: ignore[arg-type]
+
+
+async def _techo_del_turno(app_settings: AppSettings | None) -> str | None:
+    """Nivel de IA más alto que incluye el plan del negocio (ADR-0210 §4). None con llave propia: ahí manda el
+    modelo del negocio y solo se cobra el fee (§7)."""
+    if _usa_llave_propia(app_settings):
+        return None
+    return await techo_del_negocio(get_current_tenant_id())
 
 
 def _resolved_provider(  # type: ignore[no-untyped-def]
@@ -1826,7 +1908,9 @@ def _usa_llave_propia(app_settings: AppSettings | None) -> bool:
     return bool(app_settings and app_settings.llm_provider and app_settings.llm_api_key_encrypted)
 
 
-def _politica_del_turno(motor: ContextoMotor | None, app_settings: AppSettings | None, spec, routing):  # type: ignore[no-untyped-def]
+def _politica_del_turno(  # type: ignore[no-untyped-def]
+    motor: ContextoMotor | None, app_settings: AppSettings | None, spec, routing, *, techo: str | None = None
+):
     """Política de modelo por riesgo del turno (HU-AOS-09, ADR-0132), o None.
 
     Solo con motor (todo turno con negocio). Riesgo alto: la etapa en foco al empezar
@@ -1845,12 +1929,12 @@ def _politica_del_turno(motor: ContextoMotor | None, app_settings: AppSettings |
 
     alto = eleccion = None
     if routing.reason == "default":
-        eleccion = decidir(motor.riesgo_alto, politica_por_defecto(), routing.model)
+        eleccion = decidir(motor.riesgo_alto, politica_por_defecto(), routing.model, techo=techo)
         if eleccion is not None:
             alto = _resolved_provider(app_settings, eleccion.model, thinking=eleccion.thinking)
             if isinstance(alto, OpenAICompatibleProvider):
                 alto.reintentar_4xx = False  # un 400 degrada ya, sin 4,5 s de reintentos
-    fallback = spec.model.fallback
+    fallback = recortar(spec.model.fallback, techo) if spec.model.fallback else spec.model.fallback
     declarado = bool(fallback) and fallback != routing.model
     respaldo = (
         _resolved_provider_fallback(app_settings, fallback)
