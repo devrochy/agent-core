@@ -45,6 +45,24 @@ def _texto_pdf(contenido: bytes) -> str:
     return "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(contenido)).pages)
 
 
+# ── Claves de prueba del simulado (HU-QA-23) ────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("clave", "codigo"), [("rechazo", b.RECHAZO_DIAN), ("CAIDO", b.PROVEEDOR_NO_DISPONIBLE)])
+async def test_las_claves_de_prueba_fuerzan_el_resultado_al_emitir(clave: str, codigo: str) -> None:
+    proveedor = ProveedorSimulado({"api_key": clave})
+    assert (await proveedor.validar_credenciales()).ok is True  # son credenciales válidas: el fallo es al emitir
+    with pytest.raises(b.ErrorProveedor) as exc:
+        await proveedor.emitir(_doc(d.SIMULADO))  # falla antes de numerar: no necesita sesión ni consume consecutivo
+    assert exc.value.codigo == codigo
+
+
+def test_solo_el_rechazo_es_definitivo_y_el_proveedor_caido_se_reintenta() -> None:
+    assert b.RECHAZO_DIAN in b.RECHAZOS_DEFINITIVOS
+    assert b.PROVEEDOR_NO_DISPONIBLE not in b.RECHAZOS_DEFINITIVOS
+
+
 # ── Interfaz ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 

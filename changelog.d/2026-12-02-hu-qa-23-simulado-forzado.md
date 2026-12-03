@@ -1,0 +1,3 @@
+## HU-QA-23: el proveedor simulado se puede forzar a rechazar o a caerse (2026-12-02)
+
+- El adaptador simulado acepta dos claves de prueba nuevas: `rechazo` (cada emisión se rechaza como la DIAN, de forma definitiva: la factura queda `rechazada`) y `caido` (el proveedor «no responde» al emitir: se reintenta con espera creciente hasta `requiere_revision`). Antes solo existía `invalida`, que no aceptaba las credenciales. El ciclo manual de facturación necesita ver ambos casos sin esperar a que ocurran de verdad. Solo existen donde el simulado está permitido (test). `pack_invoicing` pasa a 0.6.1.
