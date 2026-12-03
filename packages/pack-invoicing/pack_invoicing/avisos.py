@@ -17,6 +17,7 @@ TITULOS = {
     "esperando_datos_vencidos": ("warning", "Faltan los datos del cliente", "Venció el plazo y la factura sigue sin los datos del cliente."),
     "rechazada": ("warning", "El proveedor rechazó un documento", "Revisa los datos del documento y reintenta o descártalo."),
     "reintentos_agotados": ("warning", "No se pudo emitir un documento", "Se agotaron los reintentos: consulta y reintenta, o descártalo."),
+    "entrega_fallida": ("warning", "No se pudo entregar un documento", "El cliente no recibió su factura por el chat: descárgala desde el panel y envíasela por otro medio."),
     "requiere_revision": ("warning", "Un documento necesita tu revisión", "Los datos del pedido no permiten facturarlo."),
 }
 

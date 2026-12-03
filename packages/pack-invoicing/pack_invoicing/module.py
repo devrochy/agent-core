@@ -28,7 +28,7 @@ class InvoicingModule(BaseModule):
     tipo = "transversal"
     id = PLUGIN_ID
     name = "Facturación"
-    version = "0.3.0"
+    version = "0.4.0"
     description = "Facturas y comprobantes de los pedidos pagados, con proveedor intercambiable"
     display_name = "Facturación"
     category = "Cobros"

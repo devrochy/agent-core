@@ -120,6 +120,8 @@ class Factura(TenantMixin, Base):
     delivery_attempts: Mapped[int] = mapped_column(Integer, default=0)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     delivery_error: Mapped[str | None] = mapped_column(Text, default=None)
+    delivery_next_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    delivery_locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     resends: Mapped[int] = mapped_column(Integer, default=0)
     last_resend_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
