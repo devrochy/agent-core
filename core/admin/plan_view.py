@@ -114,8 +114,10 @@ async def credito_del_mes(
 async def billing_payments(tenant_id: uuid.UUID, limit: int = 20) -> list[dict[str, Any]]:
     """Historial de pagos de la plataforma, más recientes primero: los del plan y las recargas de créditos
     (`concepto`, con sus `creditos`; ADR-0209 §5), para que una recarga no se lea como pago del plan."""
+    from core.billing.comprobacion import enlace_vigente
     from core.db.models import SubscriptionPayment
 
+    ahora = datetime.now(UTC)
     try:
         async with tenant_scope(tenant_id):
             async with get_session() as session:
@@ -141,7 +143,8 @@ async def billing_payments(tenant_id: uuid.UUID, limit: int = 20) -> list[dict[s
             "provider": p.provider,
             "created_at": p.created_at,
             "paid_at": p.paid_at,
-            "checkout_url": p.checkout_url,
+            # Solo un enlace que todavía sirve: uno caducado o de un cobro ya cerrado no se muestra.
+            "checkout_url": p.checkout_url if enlace_vigente(p, ahora) else None,
             "periodo": p.periodo,
             "concepto": p.concepto or "plan",
             "creditos": float(p.creditos) if p.creditos is not None else None,
