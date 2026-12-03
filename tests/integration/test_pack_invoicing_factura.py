@@ -335,6 +335,12 @@ async def test_el_modulo_se_suscribe_solo_a_los_dos_eventos_de_pedido() -> None:
         def subscribe(self, tema: str, _handler: Any) -> None:
             self.temas.append(tema)
 
+        def register_skill(self, _skill: Any) -> None: ...
+
+        def register_procedures(self, _procedimientos: Any) -> None: ...
+
+        def register_afirmaciones(self, _fuente: Any) -> None: ...
+
     host = _Host()
     modulo = InvoicingModule()
     assert modulo.requires_config is False  # sin eso el worker no registra el handler (queda `detected`)
