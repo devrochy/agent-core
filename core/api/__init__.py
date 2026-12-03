@@ -80,6 +80,7 @@ from core.api.routers import (
     sync,
     telegram_connections,
     tenants,
+    tipos_de_pago,
     turnos,
     twilio_connections,
     web_chat,
@@ -137,6 +138,7 @@ api_router.include_router(meta_instagram.router)
 api_router.include_router(meta_promocion.router)
 api_router.include_router(meta_mensaje_prueba.router)
 api_router.include_router(plantillas_opciones.router)
+api_router.include_router(tipos_de_pago.router)
 api_router.include_router(mensajes.router)
 api_router.include_router(mensajes_guardados.router)
 api_router.include_router(collaborators.router)

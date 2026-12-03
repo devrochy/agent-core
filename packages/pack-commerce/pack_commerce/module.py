@@ -1084,7 +1084,7 @@ class CRMModule(BaseModule):
     config_agente = config_de_agente(CRMConfig, ("scoring_mode", "monto_alto_threshold", "order_status_visible", "order_confirmed_message", "order_confirmed_transfer_message", "completion_claims_disabled", "completion_claims_custom", "payment_forms", "transfer_accounts", "transfer_proof_required", "transfer_ocr_enabled",), "ConfigDeAgenteDeVentas")
     id = PLUGIN_ID
     name = "CRM"
-    version = "4.8.0"  # 4.8: `order.paid` con la foto del pedido (`order/1`), evento `order.delivered`, descripción congelada en los renglones y `agregar_item_pedido` rechaza en pedido pagado (ADR-0221, HU-FAC-06). 4.7: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 4.6: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92). 4.5: ventas.md remite a las reglas de Captar leads ante un dato que contradice (HU-AOS-70). 4.4: el intake público de leads pasa al core (ADR-0193 §5). 4.3: pago_en_linea no atiende la mensualidad de una suscripción. SPEC-48: segundo comprobante (4.1 instrucciones, 4.2 la acción en «resultado»). ADR-0193: los leads pasan al core (LeadSkill, crons y provider de leads salen del pack)
+    version = "4.9.0"  # 4.9: formas de pago y cuentas de transferencia salen de los tipos del negocio; Pagos ya no es opcional del tipo (ADR-0220). 4.8: `order.paid` con la foto del pedido (`order/1`), evento `order.delivered`, descripción congelada en los renglones y `agregar_item_pedido` rechaza en pedido pagado (ADR-0221, HU-FAC-06). 4.7: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 4.6: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92). 4.5: ventas.md remite a las reglas de Captar leads ante un dato que contradice (HU-AOS-70). 4.4: el intake público de leads pasa al core (ADR-0193 §5). 4.3: pago_en_linea no atiende la mensualidad de una suscripción. SPEC-48: segundo comprobante (4.1 instrucciones, 4.2 la acción en «resultado»). ADR-0193: los leads pasan al core (LeadSkill, crons y provider de leads salen del pack)
     description = "Catálogo (menú), promociones, cotizaciones y pedidos para el negocio"
     display_name = "Comercio"
     category = "Ventas"
@@ -1230,13 +1230,6 @@ class CRMModule(BaseModule):
         # La cotización en curso y el último pedido de la conversación, para el prompt
         # (ADR-0130): sin esto el modelo no ve el `quote_id` en el turno siguiente.
         host.register_referencias(referencias_vigentes)
-        # Cuentas de transferencia del negocio para los avisos de cobro de suscripciones
-        # (HU-SUB-24, adenda de ADR-0067): una sola fuente, sin que suscripciones importe este pack.
-        from core.payments.transferencia import transfer_registry
-        from pack_commerce.transferencia import CuentasDeTransferenciaDelNegocio
-
-        transfer_registry.register(PLUGIN_ID, CuentasDeTransferenciaDelNegocio())
-
         # Vistas por descriptor (Fase D, Sprint 4): la del panel se sirve con HTML
         # genérico — cero plantillas/rutas propias del pack.
         self._register_views()

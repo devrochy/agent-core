@@ -478,7 +478,8 @@ async def test_superpoderes_por_enfoque(app_client) -> None:
 
 
 async def test_requisitos_de_configuracion_por_enfoque(app_client) -> None:
-    """Ventas avisa lo que le falta al negocio (cobro en línea y catálogo vacío), por plantilla y por agente."""
+    """Ventas avisa lo que le falta al negocio (catálogo vacío), por plantilla y por agente. Pagos ya no es habilidad:
+    no aparece como requisito (ADR-0220)."""
     tid, _ = await _negocio()
     h = await _dueno(app_client, tid)
 
@@ -486,10 +487,8 @@ async def test_requisitos_de_configuracion_por_enfoque(app_client) -> None:
     assert r.status_code == 200, r.text
     ventas = {p["key"]: p for p in r.json()["types"]}["ventas"]
     pedidos = {(q["skill"], q["kind"]): q for q in ventas["requirements"]}
-    assert ("pack_payments", "habilidad_sin_configurar") in pedidos
     assert ("pack_commerce", "sin_contenido") in pedidos
-    cobro = pedidos[("pack_payments", "habilidad_sin_configurar")]
-    assert cobro["title"] and cobro["section"] == "plugins"
+    assert not [k for k in pedidos if k[0] == "pack_payments"]
     assert pedidos[("pack_commerce", "sin_contenido")]["content"] == "catalogo"
 
     # Por agente: lo mismo, y sin secretos ni datos de clientes en la respuesta.

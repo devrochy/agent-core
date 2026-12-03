@@ -1422,20 +1422,28 @@ class FormasDePagoIn(BaseModel):
 
 
 async def _formas_out(agent_id: uuid.UUID) -> FormasDePagoOut:
-    from .formas_de_pago import config_del_agente, estados, pago_en_linea_disponible
+    """DEPRECADO (ADR-0220, HU-PAG-08): derivado de los tipos de pago del negocio y la selección del agente."""
+    from core.payments.tipos import tipos_del_agente
 
-    config = await config_del_agente(agent_id)
-    online = await pago_en_linea_disponible()
-    guardadas = getattr(config, "payment_forms", None)
-    cuentas = list(getattr(config, "transfer_accounts", None) or [])
+    from .formas_de_pago import (
+        cuentas_desde_tipos,
+        estados_desde_tipos,
+        leer_comprobante_desde_tipos,
+        metodos_desde_tipos,
+        tipos_del_negocio,
+    )
+
+    tipos, seleccion = await tipos_del_negocio(agent_id)
+    ofrecidos = tipos_del_agente(tipos, seleccion)
+    cuentas = cuentas_desde_tipos(tipos, seleccion)
     return FormasDePagoOut(
         agent_id=agent_id,
-        configurada=guardadas is not None,
-        forms=[FormaDePagoOut(**e.__dict__) for e in estados(guardadas, cuentas, online)],
+        configurada=metodos_desde_tipos(tipos, seleccion) is not None,
+        forms=[FormaDePagoOut(**e.__dict__) for e in estados_desde_tipos(tipos, seleccion)],
         transfer_accounts=[CuentaDeTransferencia.model_validate(c) for c in cuentas],
-        transfer_proof_required=bool(getattr(config, "transfer_proof_required", True)),
-        transfer_ocr_enabled=bool(getattr(config, "transfer_ocr_enabled", True)),
-        pago_en_linea_disponible=online,
+        transfer_proof_required=any(t.config.get("proof_required", True) for t in ofrecidos if t.kind == "transferencia") or not cuentas,
+        transfer_ocr_enabled=leer_comprobante_desde_tipos(ofrecidos),
+        pago_en_linea_disponible=any(t.enabled and t.kind == "pago_en_linea" for t in tipos),
     )
 
 
@@ -1451,50 +1459,64 @@ async def _agente_de_ventas(tenant_id: uuid.UUID, agent_id: uuid.UUID) -> None:
 async def formas_de_pago_del_agente(
     agent_id: uuid.UUID,
     principal: Annotated[Principal, Depends(require("pack_commerce"))],
+    _ajustes: Annotated[Principal, Depends(require("settings"))],
 ) -> FormasDePagoOut:
     """Formas de pago del agente con su estado, sus cuentas de transferencia y el proveedor en línea."""
     await _agente_de_ventas(principal.tenant_id, agent_id)
     return await _formas_out(agent_id)
 
 
-@router.put("/agents/{agent_id}/payment-forms", response_model=FormasDePagoOut)
+@router.put(
+    "/agents/{agent_id}/payment-forms",
+    response_model=FormasDePagoOut,
+    deprecated=True,
+    responses={409: {"description": "`payment_accounts_moved`: las cuentas ya no se editan aquí, sino en la sección Pagos de Configuración."}},
+)
 async def guardar_formas_de_pago(
     agent_id: uuid.UUID,
     payload: FormasDePagoIn,
     principal: Annotated[Principal, Depends(require("pack_commerce", write=True))],
+    _ajustes: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> FormasDePagoOut:
-    """Guarda las formas y las cuentas del agente. Transferencia encendida sin cuenta se guarda y queda
-    «Falta configurar» (el agente no la ofrece); tiene que quedar al menos una forma encendida."""
-    from core.agents.instalaciones_agente import config_del_agente as propia_del_agente
-    from core.agents.instalaciones_agente import guardar_config_del_agente
-    from core.plugin_manager import plugin_manager
+    """DEPRECADO (ADR-0220, HU-PAG-08): traduce SOLO los interruptores a la selección de tipos del agente.
+    Editar cuentas, comprobante, OCR o instrucciones ya no se hace aquí: 409 `payment_accounts_moved` si lo intenta
+    (una app vieja que reenvía lo que leyó no cambia nada y pasa)."""
+    from core.payments import tipos_servicio
+    from core.payments.tipos import (
+        METODO_DE_KIND,
+        tipo_en_linea_del_agente,
+        tipo_en_linea_predeterminado,
+    )
 
-    from .formas_de_pago import normalizar_cuentas, normalizar_formas
+    from .formas_de_pago import cuentas_desde_tipos, normalizar_cuentas, normalizar_formas
 
     await _agente_de_ventas(principal.tenant_id, agent_id)
     try:
-        formas = normalizar_formas([f.model_dump() for f in payload.forms])
-        cuentas = normalizar_cuentas([c.model_dump() for c in payload.transfer_accounts])
+        formas = normalizar_formas([f.model_dump() for f in payload.forms]) or []
+        enviadas = normalizar_cuentas([c.model_dump() for c in payload.transfer_accounts])
     except ValueError as exc:
         raise ApiError.bad_request(str(exc), "invalid_payment_forms") from None
-    if payload.transfer_ocr_enabled and not payload.transfer_proof_required:
-        raise ApiError.bad_request("Leer el comprobante exige pedirlo: activa «Pedir comprobante».", "invalid_payment_forms")
-    modulo = plugin_manager.get("pack_commerce")
-    esquema = getattr(modulo, "config_agente", None)
-    if esquema is None:  # pragma: no cover - el pack siempre declara su config de agente
-        raise ApiError.not_found("Agente no encontrado.")
-    actual = await propia_del_agente(principal.tenant_id, agent_id, "pack_commerce") or {}
-    valores = esquema.model_validate(
-        {
-            **actual,
-            "payment_forms": formas,
-            "transfer_accounts": cuentas,
-            "transfer_proof_required": payload.transfer_proof_required,
-            "transfer_ocr_enabled": payload.transfer_ocr_enabled,
-        }
-    ).model_dump(mode="json", exclude_unset=True)
-    await guardar_config_del_agente(principal.tenant_id, agent_id, "pack_commerce", valores)
+    tipos = await tipos_servicio.listar()
+    seleccion_actual = await tipos_servicio.seleccion_de(agent_id)
+    vigentes = cuentas_desde_tipos(tipos, seleccion_actual)
+    if _claves_de_cuentas(enviadas) != _claves_de_cuentas(vigentes):
+        raise ApiError(409, "payment_accounts_moved", "Las cuentas de pago se administran en la sección Pagos de Configuración.")
+    encendidas = {f["method"] for f in formas if f["enabled"]}
+    en_linea = tipo_en_linea_del_agente(tipos, seleccion_actual) or tipo_en_linea_predeterminado(tipos)
+    elegidos = [
+        t.id
+        for t in tipos
+        if t.enabled and METODO_DE_KIND[t.kind] in encendidas and (t.kind != "pago_en_linea" or t is en_linea)
+    ]
+    try:
+        await tipos_servicio.guardar_seleccion(agent_id, elegidos)
+    except ValueError as exc:
+        raise ApiError.bad_request(str(exc), "invalid_payment_forms") from None
     return await _formas_out(agent_id)
+
+
+def _claves_de_cuentas(cuentas: list[dict[str, str]]) -> set[tuple[str, str]]:
+    return {(c["entity"].strip().lower(), c["accountNumber"].strip()) for c in cuentas}
 
 
 # ------------------------------------------------------------------ comprobantes (SPEC-48, HU-COM-22)

@@ -213,8 +213,9 @@ def test_ventas_sigue_tomando_su_opcional_completa() -> None:
         "link_de_pago": SimpleNamespace(owner="pack_payments"),
         "estado_pago": SimpleNamespace(owner="pack_payments"),
     }
+    ventas_con_pagos = load_plantilla("ventas").model_copy(update={"opcionales": ["pack_payments"]})  # ya no la declara
     contenido, _ = derivar_contenido(
-        load_plantilla("ventas"),
+        ventas_con_pagos,
         general,
         catalogo=catalogo,
         habilitados={"pack_commerce", "pack_payments"},
