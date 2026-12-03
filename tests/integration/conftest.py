@@ -244,8 +244,17 @@ async def _reset_test_tenants_state():
     test_ids = (TEST_ALPHA_ID, TEST_BETA_ID)
 
     async def _reset() -> None:
+        from core.db.models import Tenant
+        from core.payments.tipos_servicio import asegurar_contra_entrega
+
         for tid in test_ids:
             async with tenant_scope(tid):
+                # Como el alta de un negocio real (ADR-0220): contra entrega viene por defecto. Idempotente. Los tenants
+                # de prueba se crean por ORM, sin el alta, y una migración que baja y sube la 0168 la borra.
+                async with get_session() as session:
+                    existe = await session.get(Tenant, tid) is not None
+                if existe:
+                    await asegurar_contra_entrega()
                 async with get_session() as session:
                     # Conexiones primarias duplicadas: `resolve_credentials`
                     # (`sender.py`) usa `scalar_one_or_none` y revienta con
