@@ -59,3 +59,19 @@ async def vaciar_tipos_de_pago_como_dueno() -> None:
             await conn.execute(text("DELETE FROM payment_types WHERE kind <> 'contra_entrega'"))
     finally:
         await engine.dispose()
+
+
+async def crear_agente(tenant_id: uuid.UUID, key: str = "ventas") -> uuid.UUID:
+    """Un agente real del negocio: la selección de tipos lo referencia por FK compuesta `(tenant_id, agent_id)`."""
+    from sqlalchemy import text
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            r = await session.execute(
+                text("insert into agents (tenant_id, key, kind, name) values (:t, :k, 'specialist', 'Ventas') returning id"),
+                {"t": tenant_id, "k": key},
+            )
+            return r.scalar_one()

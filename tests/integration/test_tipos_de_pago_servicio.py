@@ -212,8 +212,10 @@ async def test_el_predeterminado_no_se_pierde_en_silencio() -> None:
 
 
 async def test_seleccion_del_agente() -> None:
+    from _tipos_de_pago import crear_agente
+
     tid = await _negocio()
-    agente = uuid.uuid4()
+    agente = await crear_agente(tid)
     async with _scope(tid):
         assert await _servicio().seleccion_de(agente) is None
         a = await _servicio().crear("pago_en_linea", "A", {"cuenta_id": str(CUENTA_A)})

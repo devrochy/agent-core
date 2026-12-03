@@ -152,8 +152,10 @@ async def test_el_runtime_no_borra_fisicamente() -> None:
 
 
 async def test_seleccion_una_fila_por_agente_con_baja_logica() -> None:
+    from _tipos_de_pago import crear_agente
+
     tid = await _negocio()
-    agente = uuid.uuid4()
+    agente = await crear_agente(tid)
     async with _scope(tid) as session:
         await session.execute(
             text("insert into agent_payment_selection (tenant_id, agent_id, type_ids) values (:t, :a, '[]'::jsonb)"),
