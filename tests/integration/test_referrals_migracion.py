@@ -780,6 +780,9 @@ async def _vaciar_formulario() -> None:
 
 
 async def test_la_migracion_0167_se_niega_a_bajar_con_datos_del_formulario_y_baja_sin_ellos() -> None:
+    from _tipos_de_pago import vaciar_tipos_de_pago_como_dueno
+
+    await vaciar_tipos_de_pago_como_dueno()  # 0168 no baja con tipos guardados
     await _vaciar_formulario()
     try:
         async with _owner() as conn:
@@ -808,6 +811,9 @@ async def test_la_migracion_0167_se_niega_a_bajar_con_datos_del_formulario_y_baj
 
 
 async def test_la_migracion_0164_sube_y_baja() -> None:
+    from _tipos_de_pago import vaciar_tipos_de_pago_como_dueno
+
+    await vaciar_tipos_de_pago_como_dueno()  # 0168 no baja con tipos guardados
     await _vaciar_formulario()
     assert await _existe_todo() == (3, 10)
     await _referido(uuid.uuid4(), estado="otorgado")
@@ -845,6 +851,9 @@ async def _columna_y_funciones_0165() -> tuple[int, int]:
 async def test_la_migracion_0165_sube_y_baja_y_deja_la_funcion_del_cron_funcionando() -> None:
     """HU-REF-09: la columna `revertido_en` y `referral_tenant_de` suben y bajan, y `referral_trabajo_pendiente` sigue
     existiendo con la misma firma en los dos sentidos (antes de la columna, sin mirarla)."""
+    from _tipos_de_pago import vaciar_tipos_de_pago_como_dueno
+
+    await vaciar_tipos_de_pago_como_dueno()  # 0168 no baja con tipos guardados
     assert await _columna_y_funciones_0165() == (1, 1)
     try:
         bajada = _alembic("downgrade", "0164")

@@ -255,6 +255,9 @@ def _alembic(*args: str) -> None:
 
 
 async def test_la_migracion_0096_sube_y_baja() -> None:
+    from _tipos_de_pago import vaciar_tipos_de_pago_como_dueno
+
+    await vaciar_tipos_de_pago_como_dueno()  # 0168 no baja con tipos guardados
     columnas = {"credits", "key_mode", "tarifario_version", "trm_cop"}
     assert await _columnas_de_credito() == columnas
     # El downgrade recrea `ck_usage_kind` con la lista de `kind` de entonces: una fila posterior (p. ej.

@@ -67,7 +67,7 @@ def test_el_registro_de_archivos_y_el_de_modulos_coinciden(modulos) -> None:
 def test_load_plantilla_conserva_la_forma_de_antes() -> None:
     """Los lectores de `PlantillaAgente` no cambian: el tipo de `ventas` se traduce 1:1."""
     ventas = load_plantilla("ventas")
-    assert ventas.habilidades == ["pack_commerce"] and ventas.opcionales == ["pack_payments"]
+    assert ventas.habilidades == ["pack_commerce"] and ventas.opcionales == []
     assert ventas.procedimientos[0] == "pack_commerce.tomar_pedido" and ventas.captar_leads
 
 
@@ -217,7 +217,7 @@ def test_los_procedimientos_publicados_siguen_validos_sin_subir_version(modulos)
     puede dejar una irreversible sin confirmar en un procedimiento de pack."""
     catalogo = catalogo_de_acciones(modulos)
     publicados = [p for m in modulos for p in cargar(m.id)]
-    assert len(publicados) == 7
+    assert len(publicados) == 8  # + pack_invoicing.facturacion (HU-FAC-04)
     for proc in publicados:
         assert lint(proc, catalogo) == [], proc.id
 

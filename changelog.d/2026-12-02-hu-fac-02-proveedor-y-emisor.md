@@ -1,0 +1,8 @@
+## Pack `pack_invoicing` 0.2.0: proveedor intercambiable, emisor interno y simulado (ADR-0221, HU-FAC-02)
+
+- `FacturacionProvider` (`validar_credenciales`, `emitir`, `consultar`, `descargar_pdf`, `descargar_xml`) con errores estables (`credenciales_invalidas`, `resolucion_vencida`, `datos_cliente_invalidos`, `rechazo_dian`, `proveedor_no_disponible`, `tiempo_agotado`, `proveedor_inconsistente`). Ningún error, log ni campo guardado lleva el cuerpo del proveedor; una respuesta desconocida, un número vacío o un documento de otro emisor nunca produce `emitida`.
+- Emisor interno (no es un adaptador): numera con `pack_invoicing_next_seq` en la transacción que marca `emitida`, así 50 emisiones simultáneas salen consecutivas y sin huecos y un reintento sin confirmar no gasta número. PDF con la leyenda «Documento no válido como factura electrónica», escrito a mano: sin dependencias nuevas.
+- Adaptador simulado con marca «PRUEBA – SIN VALOR», prefijo y contador propios `SIM`. Solo se ofrece y se construye donde `simulado_permitido()` es verdadero.
+- `POST /api/v1/pack/invoicing/settings/test-connection` («Probar conexión»): valida sin guardar, sin consumir número y con límite por negocio (5/min, 50/día; falla cerrado sin Redis).
+- Core: bandera `FACTURACION_SIMULADA_PERMITIDA` (apagada por defecto; se lee solo en `core/shared/facturacion_simulada.py` y debe encenderse únicamente en API, worker y beat de test); perfil de archivo `factura` (PDF y XML sin DTD ni entidades, nombre aleatorio, `retencion_dias=None`) y adenda a ADR-0085: enlaces firmados de hasta 24 h.
+- No incluye el adaptador del proveedor real, el modo de bytes de `ScopedHttp` ni el XML firmado: llegan con el primer adaptador real (F0).

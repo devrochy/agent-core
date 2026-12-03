@@ -1020,6 +1020,10 @@ async def put_agent_skill(
         raise plan_limit_error(exc) from None
     except HabilitacionError as exc:
         raise ApiError(409, exc.code, str(exc)) from None
+    except hda.PagosEsDelNegocio:
+        raise ApiError(
+            409, "pagos_es_del_negocio", "Los pagos se configuran en la sección Pagos de la configuración del negocio, no por agente."
+        ) from None
     except hda.HabilidadNoDisponible:
         raise ApiError.not_found("Habilidad no disponible para agentes.") from None
     except InstalacionNoEncontrada:

@@ -73,7 +73,7 @@ def test_el_manifiesto_congela_los_procedimientos_que_se_registran() -> None:
 
     modulos = {m.id: m for m in plugin_manager.scan()}
     comercio = manifiesto_de_pack(modulos["pack_commerce"])
-    assert comercio.version == "4.8.0"  # 4.8: foto del pedido en order.paid y order.delivered (HU-FAC-06); 4.7: transversales declaradas en el tipo (HU-AOS-94); 4.6: tipo de agente y efecto de cada acción (HU-AOS-92); 4.5: ventas.md remite a Captar leads (HU-AOS-70); 4.4: intake al core (ADR-0193 §5); 4.3: pago_en_linea sin mensualidad; 4.1–4.2: segundo comprobante (SPEC-48); 4.0.0: leads al core (ADR-0193)
+    assert comercio.version == "4.10.0"  # 4.10: el tipo declara `pack_invoicing` como transversal (HU-FAC-01); 4.9: formas de pago y cuentas desde los tipos del negocio (ADR-0220); 4.8: foto del pedido en order.paid y order.delivered (HU-FAC-06); 4.7: transversales declaradas en el tipo (HU-AOS-94); 4.6: tipo de agente y efecto de cada acción (HU-AOS-92); 4.5: ventas.md remite a Captar leads (HU-AOS-70); 4.4: intake al core (ADR-0193 §5); 4.3: pago_en_linea sin mensualidad; 4.1–4.2: segundo comprobante (SPEC-48); 4.0.0: leads al core (ADR-0193)
     assert comercio.manifest["provides"]["procedures"] == de_pack.crudos("pack_commerce")
     assert manifiesto_de_pack(modulos["pack_payments"]).manifest["provides"]["procedures"] == []
 

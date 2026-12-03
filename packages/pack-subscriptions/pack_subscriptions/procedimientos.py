@@ -146,10 +146,9 @@ async def codigo_de_promocion(valor: Any, ctx: ToolContext, datos: dict[str, Any
 
 
 async def _pago_en_linea_disponible() -> bool:
-    from core.agents.instalaciones_agente import packs_del_negocio
-    from core.payments import payment_registry
+    from core.payments import capacidad_de_pagos
 
-    return payment_registry.capability_for(await packs_del_negocio()) is not None
+    return await capacidad_de_pagos() is not None
 
 
 async def metodo_de_pago(valor: Any, ctx: ToolContext, datos: dict[str, Any]) -> ResolverResult:

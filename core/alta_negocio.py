@@ -273,6 +273,13 @@ async def onboard_tenant(
                 steps.append(f"plan {plan} asignado")
             await session.commit()
 
+    # Contra entrega va por defecto en todo negocio y no cuenta para el tope (ADR-0220). Idempotente.
+    from core.payments.tipos_servicio import asegurar_contra_entrega
+
+    async with tenant_scope(tenant_id):
+        await asegurar_contra_entrega()
+    steps.append("contra entrega por defecto")
+
     # El Coordinador antes del preset (ADR-0192 §1): los agentes del preset lo necesitan.
     if agentes_base:
         steps.extend(await _agentes_base_al_alta(tenant_id, nuevo=negocio_nuevo))

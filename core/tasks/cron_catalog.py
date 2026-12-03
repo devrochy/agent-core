@@ -209,6 +209,12 @@ CATALOGO: dict[str, CronMeta] = dict(
            ambito="negocio", configurable=True, pack="pack_cobranza", hora_local=True,
            hora_local_por_defecto=7),
         # ---- Comercio y CRM (pack)
+        _m("pack_invoicing.emitir", "Comercio y CRM", "Emisión de facturas",
+           "Emite las facturas y comprobantes listos, reintenta los fallidos y vence el plazo de los datos del cliente.",
+           "*/3 * * * *", ambito="plataforma", configurable=False, reprogramable=False, record_success=False),
+        _m("pack_invoicing.entregar", "Comercio y CRM", "Entrega de facturas",
+           "Envía al cliente, por el mismo chat, el enlace de su factura o comprobante ya emitido.", "*/5 * * * *",
+           sensitive=True, writes_to_customers=True, ambito="negocio", configurable=True, pack="pack_invoicing"),
         _m("pack_commerce.follow_up_quotes", "Comercio y CRM", "Seguimiento de cotizaciones",
            "Escribe a los clientes con cotizaciones sin cerrar.", "30 9,15,20 * * *", sensitive=True,
            writes_to_customers=True, ambito="negocio", configurable=True, pack="pack_commerce",

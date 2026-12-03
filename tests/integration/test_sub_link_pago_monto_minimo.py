@@ -50,8 +50,11 @@ async def test_sub_link_pago_monto_bajo_minimo(monkeypatch):
     async def _packs(*_a, **_k):
         return {"pack_payments_fake"}
 
+    async def _capacidad():
+        return _CapRechaza()
+
     monkeypatch.setattr(inst_mod, "packs_del_negocio", _packs)
-    monkeypatch.setattr(payments_mod.payment_registry, "_caps", {"pack_payments_fake": _CapRechaza()})
+    monkeypatch.setattr(payments_mod, "capacidad_de_pagos", _capacidad)
 
     async with tenant_scope(TENANT):
         async with get_session() as session:

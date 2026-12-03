@@ -43,7 +43,6 @@ from core.gateway.webhook_verify import constant_time_equal
 from core.memory.working import get_redis
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
-from core.shared.wompi_firma import firma_cubre_lo_obligatorio
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -917,16 +916,21 @@ async def webhook_events_existentes(
 
 
 # ---------------------------------------------------------------- webhook de billing (ADR-0046)
-def _monto_firmado(payload: dict, centavos: object) -> int | None:
-    """`amount_in_cents` solo si la firma lo cubre (ADR-0123, como `pack_payments`): un monto
-    sin firmar no se usa para comparar."""
-    propiedades = (payload.get("signature") or {}).get("properties") or []
-    if "transaction.amount_in_cents" not in propiedades or isinstance(centavos, bool):
-        return None
+async def _evento_de_plataforma(request: Request, *, ruta: str, reenviar: bool) -> Response:
+    """Cuerpo común de `/billing/wompi` y de los alias (ADR-0224): lee el JSON y aplica la lógica de
+    `core.billing.evento_plataforma`. Un cuerpo que no es JSON se ignora con 200 (Wompi no lo reintenta)."""
+    from core.billing.evento_plataforma import procesar_evento_de_plataforma
+
     try:
-        return int(str(centavos))
-    except (TypeError, ValueError):
-        return None
+        payload = json.loads(await request.body())
+    except json.JSONDecodeError:
+        return Response(status_code=200, content=json.dumps({"status": "ignored"}), media_type="application/json")
+    resultado = await procesar_evento_de_plataforma(payload, ruta=ruta, reenviar=reenviar)
+    if resultado.cuerpo is None:
+        return Response(status_code=resultado.codigo)
+    return Response(
+        status_code=resultado.codigo, content=json.dumps(resultado.cuerpo), media_type="application/json"
+    )
 
 
 @router.post("/billing/wompi")
@@ -938,81 +942,19 @@ async def receive_billing_wompi(request: Request) -> Response:
     `subscription_payments`. Verifica la firma con el `events_secret` de la
     plataforma (`.env`), nunca con credenciales de un tenant.
     """
-    from core.billing.providers import get_billing_provider
+    from core.billing.evento_plataforma import RUTA_CORRECTA
 
-    provider = get_billing_provider()
-    if provider is None:
-        log.warning("billing_webhook_no_provider")
-        return Response(status_code=200, content=json.dumps({"status": "ignored"}), media_type="application/json")
+    return await _evento_de_plataforma(request, ruta=RUTA_CORRECTA, reenviar=True)
 
-    raw_body = await request.body()
-    try:
-        payload = json.loads(raw_body)
-    except json.JSONDecodeError:
-        return Response(status_code=200, content=json.dumps({"status": "ignored"}), media_type="application/json")
 
-    if not provider.verify_webhook_signature(payload):
-        log.warning("billing_webhook_signature_invalid")
-        if isinstance(payload, dict) and payload.get("signature") and not firma_cubre_lo_obligatorio(payload):
-            # Si Wompi dejara de firmar el id, el estado o el monto, ningún pago entraría: que se vea.
-            from core.shared.alerts import send_alert_once
+@router.post("/billing/wompi/{resto:path}")
+async def receive_billing_wompi_con_sufijo(request: Request, resto: str) -> Response:
+    """Alias tolerante (ADR-0224 §2): la URL de eventos quedó con un sufijo de más. Misma lógica; avisa."""
+    return await _evento_de_plataforma(request, ruta="billing/wompi/*", reenviar=False)
 
-            await send_alert_once(
-                "billing_webhook_firma_incompleta",
-                "Evento de Wompi con firma incompleta",
-                "Llegó un evento cuya firma no cubre transaction.id, transaction.status y "
-                "transaction.amount_in_cents. Se rechazó (401): revisar si Wompi cambió las propiedades firmadas.",
-                severity="critical",
-            )
-        return Response(status_code=401)
 
-    event = provider.parse_webhook_event(payload)
-    if not event.provider_reference:
-        log.warning("billing_webhook_sin_referencia")
-        return Response(status_code=200, content=json.dumps({"status": "ignored"}), media_type="application/json")
-
-    from core.billing.checkout import TransaccionYaAplicada, apply_payment, tenant_del_pago
-
-    try:
-        tenant_id = await tenant_del_pago(event.provider_reference)
-        if tenant_id is None:
-            # R-05 (ADR-0123): con la cuenta de Wompi compartida, el evento puede ser de un
-            # pago del negocio que vende los planes (su pack de pagos).
-            from core.billing.enrutador import reenviar_al_negocio
-
-            destino = await reenviar_al_negocio(payload)
-            return Response(
-                status_code=200,
-                content=json.dumps({"status": "reenviado" if destino != "ignored" else "ignored"}),
-                media_type="application/json",
-            )
-        updated = await apply_payment(
-            provider_reference=event.provider_reference,
-            status=event.status,
-            tenant_id=tenant_id,
-            amount_in_cents=_monto_firmado(payload, event.amount_in_cents),
-            transaction_id=event.transaction_id,
-        )
-    except TransaccionYaAplicada as exc:
-        # Un evento aprobado de una transacción que ya aprobó otro pago, reenviado con otro link: no se aplica
-        # y no se reintenta (200). Se alerta: o es un reenvío malicioso o el proveedor cambió algo.
-        from core.shared.alerts import send_alert
-
-        log.error("billing_webhook_transaccion_repetida", tenant_id=str(exc.tenant_id))
-        await send_alert(
-            "Pago de plataforma con una transacción ya usada",
-            f"Negocio {exc.tenant_id}, link {event.provider_reference}: llegó aprobada la transacción "
-            f"{exc.transaction_id}, que ya había aprobado otro pago. No se aplicó: revisarlo.",
-            severity="critical",
-        )
-        return Response(status_code=200, content=json.dumps({"status": "ignored"}), media_type="application/json")
-    except Exception:
-        log.exception("billing_webhook_apply_failed")
-        # 500 a propósito: Wompi reintenta el evento.
-        return Response(status_code=500)
-
-    return Response(
-        status_code=200,
-        content=json.dumps({"status": "ok", "updated": updated, "payment": event.status}),
-        media_type="application/json",
-    )
+@router.post("/payments/wompi")
+async def receive_payments_wompi_sin_slug(request: Request) -> Response:
+    """Alias sin slug (ADR-0224 §2): es la URL a la que Wompi llamó el 2026-12-02 y respondía 404. Solo aplica
+    pagos de la plataforma; no hay negocio al que reenviar lo demás."""
+    return await _evento_de_plataforma(request, ruta="payments/wompi", reenviar=False)
