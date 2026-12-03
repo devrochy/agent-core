@@ -317,7 +317,7 @@ async def preparar_negocio(
             await plugin_manager.save_config(pack_id, config)
         if "pack_payments" in (definicion.get("config") or {}):
             await _registrar_pago_en_linea(definicion["config"]["pack_payments"])
-        await _registrar_transferencias((definicion.get("config") or {}).get("pack_commerce") or {})
+        await _registrar_transferencias(definicion.get("pagos_del_negocio") or {})
         await _habilidades_de_la_corrida(tenant_id, definicion)
     if replica:
         from core.onboarding import sembrar_artefactos
@@ -358,21 +358,21 @@ async def _registrar_pago_en_linea(config: dict[str, Any]) -> None:
     await tipos_servicio.crear("pago_en_linea", "Pago en línea", {"cuenta_id": str(cuenta.id)})
 
 
-async def _registrar_transferencias(comercio: dict[str, Any]) -> None:
-    """Las cuentas de transferencia de la definición del negocio, como tipos de pago (ADR-0220): cada una es un tipo."""
+async def _registrar_transferencias(pagos: dict[str, Any]) -> None:
+    """Las cuentas de transferencia de `pagos_del_negocio`, como tipos de pago (ADR-0220): cada una es un tipo."""
     from core.payments import tipos_servicio
 
-    for cuenta in comercio.get("transfer_accounts") or []:
+    for cuenta in pagos.get("cuentas_de_transferencia") or []:
         config = {
             **cuenta,
-            "proof_required": bool(comercio.get("transfer_proof_required", True)),
-            "ocr_enabled": bool(comercio.get("transfer_ocr_enabled", False)),
+            "proof_required": bool(pagos.get("pedir_comprobante", True)),
+            "ocr_enabled": bool(pagos.get("leer_comprobante", False)),
         }
         await tipos_servicio.crear("transferencia", cuenta["entity"], config)
 
 
 async def seleccionar_formas_de_pago(tenant_id: uuid.UUID, definicion: dict[str, Any]) -> None:
-    """El agente de atención guarda las formas de pago que la definición del negocio dejó encendidas (`payment_forms`):
+    """El agente de atención guarda las formas de pago que la definición del negocio dejó encendidas (`pagos_del_negocio.formas`):
     con una selección propia el prompt lleva la referencia `formas_de_pago` (ADR-0220), como cuando el agente las guardaba."""
     from sqlalchemy import select
 
@@ -381,7 +381,7 @@ async def seleccionar_formas_de_pago(tenant_id: uuid.UUID, definicion: dict[str,
     from core.payments import tipos_servicio
     from core.shared.tenant import tenant_scope
 
-    formas = ((definicion.get("config") or {}).get("pack_commerce") or {}).get("payment_forms")
+    formas = (definicion.get("pagos_del_negocio") or {}).get("formas")
     if not formas:
         return
     kind_de = {"efectivo_contraentrega": "contra_entrega", "transferencia": "transferencia", "pago_en_linea": "pago_en_linea"}

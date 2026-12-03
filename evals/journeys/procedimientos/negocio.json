@@ -30,35 +30,7 @@
           "full_name",
           "phone"
         ]
-      },
-      "payment_forms": [
-        {
-          "method": "efectivo_contraentrega",
-          "enabled": true,
-          "instructions": ""
-        },
-        {
-          "method": "transferencia",
-          "enabled": true,
-          "instructions": ""
-        },
-        {
-          "method": "pago_en_linea",
-          "enabled": true,
-          "instructions": ""
-        }
-      ],
-      "transfer_accounts": [
-        {
-          "entity": "Banco de Prueba",
-          "accountType": "Ahorros",
-          "accountNumber": "000011112222",
-          "holderName": "Cafetería Journeys",
-          "holderDocument": "900000000"
-        }
-      ],
-      "transfer_proof_required": true,
-      "transfer_ocr_enabled": true
+      }
     },
     "pack_calendar": {
       "source": "interno",
@@ -68,6 +40,36 @@
       "buffer_minutes": 0,
       "event_duration_minutes": 60
     }
+  },
+  "pagos_del_negocio": {
+    "formas": [
+      {
+        "method": "efectivo_contraentrega",
+        "enabled": true,
+        "instructions": ""
+      },
+      {
+        "method": "transferencia",
+        "enabled": true,
+        "instructions": ""
+      },
+      {
+        "method": "pago_en_linea",
+        "enabled": true,
+        "instructions": ""
+      }
+    ],
+    "cuentas_de_transferencia": [
+      {
+        "entity": "Banco de Prueba",
+        "accountType": "Ahorros",
+        "accountNumber": "000011112222",
+        "holderName": "Cafetería Journeys",
+        "holderDocument": "900000000"
+      }
+    ],
+    "pedir_comprobante": true,
+    "leer_comprobante": true
   },
   "catalogo": {
     "pack": "pack_commerce",
