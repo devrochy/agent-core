@@ -148,7 +148,9 @@ class IdentityUpdate(BaseModel):
         default=1, ge=rango("guardrail_max_retries").minimo, le=rango("guardrail_max_retries").maximo
     )
     guardrail_fail_action: GuardrailFailAction | None = None
-    disabled_guardrails: list[str] = []
+    # `None` = no cambiar (HU-CFG-14): las validaciones de cada módulo se apagan desde `PUT .../guardrails`, así que
+    # una pantalla con la lista vieja no las pisa al guardar la identidad. Una lista (aun vacía) las fija.
+    disabled_guardrails: list[str] | None = None
     difficulty_long_message_threshold: int = Field(
         default=LONG_MESSAGE_THRESHOLD,
         ge=rango("difficulty_long_message_threshold").minimo,
@@ -524,7 +526,6 @@ async def save_identity(
             split_style=payload.split_style,
             # Los rangos ya los validó `IdentityUpdate` (422); se recorta igual con la misma fuente.
             guardrail_max_retries=rango("guardrail_max_retries").recortar(payload.guardrail_max_retries),
-            disabled_guardrails=sorted(set(available) & set(normalizar_desactivados(payload.disabled_guardrails))),
             difficulty_long_message_threshold=rango("difficulty_long_message_threshold").recortar(
                 payload.difficulty_long_message_threshold
             ),
@@ -535,6 +536,8 @@ async def save_identity(
                 payload.difficulty_score_threshold
             ),
         )
+        if payload.disabled_guardrails is not None:
+            behavior["disabled_guardrails"] = sorted(set(available) & set(normalizar_desactivados(payload.disabled_guardrails)))
         if payload.guardrail_fail_action is not None:
             behavior["guardrail_fail_action"] = payload.guardrail_fail_action
         app_settings.behavior_config = behavior

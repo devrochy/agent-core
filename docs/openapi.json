@@ -69301,12 +69301,18 @@
             "title": "Guardrail Fail Action"
           },
           "disabled_guardrails": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Disabled Guardrails",
-            "default": []
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled Guardrails"
           },
           "difficulty_long_message_threshold": {
             "type": "integer",

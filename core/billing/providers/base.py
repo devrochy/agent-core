@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 
@@ -39,6 +40,15 @@ class MontoBajoElMinimo(BillingRequestRejected):
 class PaymentLink:
     provider_reference: str
     url: str
+
+
+@dataclass(frozen=True)
+class TransaccionDeLink:
+    """Una transacción del proveedor hecha sobre un link de pago (consulta activa, sin webhook)."""
+
+    id: str
+    status: str  # normalizado: pendiente | aprobado | rechazado
+    amount_in_cents: int | None
 
 
 @dataclass
@@ -74,3 +84,12 @@ class BaseBillingProvider(ABC):
     @abstractmethod
     def parse_webhook_event(self, payload: dict[str, Any]) -> BillingWebhookEvent:
         """Interpreta un webhook ya verificado como legítimo."""
+
+    async def transacciones_de_links(
+        self, links: set[str], *, desde: datetime, hasta: datetime
+    ) -> dict[str, list[TransaccionDeLink]] | None:
+        """Transacciones hechas sobre esos links entre `desde` y `hasta`, por id de link.
+
+        Es la consulta activa que cubre un webhook perdido o mal dirigido. `None` = este proveedor
+        no puede consultarlo (no se concluye nada: ni se aplica ni se anula)."""
+        return None
