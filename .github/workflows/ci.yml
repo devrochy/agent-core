@@ -17,12 +17,14 @@ name: CI
 #     docs/openapi.json. El gate de evals y journeys con el LLM REAL corre SOLO en la
 #     PR → main (una vez por release). En el push a develop corre en REPLAY, sin costo
 #     (decisión del dueño 2026-10-10: develop no gasta LLM; adenda de ADR-0120).
+# PRs en borrador: no gastan runner. El CI corre al pasar la PR a «Ready for review», o en
+# un borrador al que se le ponga la etiqueta `ejecutar-ci` (CI a pedido).
 on:
   push:
     # `develop` recibe lotes por push directo además de PRs: se gatean completos.
     branches: [main, develop]
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
 
 # Mínimo privilegio: los jobs ejecutan código de la PR en un runner self-hosted.
 permissions:
@@ -54,7 +56,7 @@ jobs:
     # Sin `needs`: lint y unitarios arrancan en t=0 y el feedback rápido nunca queda detrás de nada.
     runs-on: [self-hosted, linux, x64]
     # Seguridad: no ejecutar workflows de PRs de forks en el runner self-hosted.
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ejecutar-ci'))) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -204,7 +206,7 @@ jobs:
 
   integracion:
     # Seguridad: no ejecutar workflows de PRs de forks en el runner self-hosted.
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ejecutar-ci'))) }}
     runs-on: [self-hosted, linux, x64]
     permissions:
       contents: read
@@ -280,10 +282,22 @@ jobs:
             fi
           else
             echo "nivel=completo" >> "$GITHUB_OUTPUT"
-            echo "relevante=true" >> "$GITHUB_OUTPUT"
             if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/develop" ]; then
+              # Post-merge en develop: la integración completa solo corre si el lote toca rutas que
+              # la cubren (docs, marketing, etc. no gastan runner). Sin `before` válido (push
+              # inicial, force-push, historia ausente) no se adivina: corre todo. El replay corre siempre.
+              ANTES="${{ github.event.before }}"
+              if [ -n "$ANTES" ] && ! [[ "$ANTES" =~ ^0+$ ]] && git cat-file -e "${ANTES}^{commit}" 2>/dev/null \
+                 && CAMBIOS="$(git diff --no-renames --name-only "$ANTES" "${{ github.sha }}")" \
+                 && ! grep -Eq "$RUTAS_INTEGRACION" <<< "$CAMBIOS"; then
+                echo "relevante=false" >> "$GITHUB_OUTPUT"
+                echo "::notice title=Integración completa omitida::El push a develop no toca rutas que cubre la integración."
+              else
+                echo "relevante=true" >> "$GITHUB_OUTPUT"
+              fi
               echo "replay=true" >> "$GITHUB_OUTPUT"
             else
+              echo "relevante=true" >> "$GITHUB_OUTPUT"
               echo "replay=false" >> "$GITHUB_OUTPUT"
             fi
           fi
