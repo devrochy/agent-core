@@ -112,8 +112,17 @@ ON_NEGOCIO_COMPLETADO = "provisioning.negocio_completado"
 # HU-AOS-07 (cierre por pago, decisión del dueño 2026-10-11): pack-commerce lo escribe en el
 # outbox en la misma transacción en que un pedido pasa a `pagado` (ya validado el monto contra
 # el total). Cierra las tareas de `tomar_pedido` que esperan el pago, por el
-# `order_id` que fijó `crear_pedido`. payload: order_id, public_order_number.
+# `order_id` que fijó `crear_pedido`. payload: la foto `order/1` (ver ON_ORDER_DELIVERED).
 ON_ORDER_PAID = "order.paid"
+# ADR-0221 (HU-FAC-06): el pedido pasó a `entregado` (SSR del panel o API de pedidos). Una fila por pedido
+# (`dedupe_key=order.delivered:{order_id}`), en la misma transacción que el cambio de estado y solo en la
+# transición hacia `entregado`: entregado → abierto → entregado no emite dos veces. Mismo payload `order/1`
+# que `order.paid` (ver `pack_commerce/foto_pedido.py`): snapshot, order_id, public_order_number, customer_id,
+# conversation_id, channel, payment_method, currency, subtotal, discount, total (montos en texto decimal) y
+# lines[] (variant_id, description, quantity, unit_price, line_total). Sin datos personales del cliente.
+# `order.paid` lleva ahora el mismo payload ampliado; quien lo consume hoy (`cerrar_por_evento`) solo usa
+# `order_id`. No cierra tareas (no está en `CLAVES_DE_CORRELACION`).
+ON_ORDER_DELIVERED = "order.delivered"
 # Centro de notificaciones (ADR-0167): se escribe en el outbox junto con la fila de
 # `notifications` y el handler del core envía el push (idempotente por `push_sent_at`).
 ON_NOTIFICATION_CREATED = "notification.created"  # payload: notification_id

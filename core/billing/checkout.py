@@ -166,6 +166,11 @@ async def start_subscription(plan_id: str) -> str | None:
 
     vinculo = await vinculo_asistente(tenant_id)
     now = datetime.now(UTC)
+    # Antes de dar un enlace: si el pago ya está aprobado en la pasarela se aplica (y el período queda pagado),
+    # y los enlaces caducados se anulan, así nunca se reutiliza uno que no sirve.
+    from core.billing.comprobacion import comprobar_cobros_pendientes
+
+    await comprobar_cobros_pendientes(tenant_id, now=now, proveedor=provider)
     async with tenant_scope(tenant_id):
         async with get_session() as session:
             sub = await _suscripcion(session, tenant_id)
