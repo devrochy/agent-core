@@ -833,6 +833,7 @@ AGENT_OS: list[Opcion] = [
 
 # ------------------------------------------------ cerebro, memoria, chat web y multimedia (HU-CFG-09)
 # Solo texto para personas: cada una se guarda con su propio `PUT` (`/brain`, `/memory`, `/web-chat`, `/media`).
+# Cerebro ya no ofrece modelos (ADR-0223 §2): el negocio elige el nivel de IA y el core lo traduce al modelo.
 # El proveedor, el modelo y la llave de audio y visión quedan fuera: su catálogo cambia por proveedor y la
 # llave es un secreto que el registro no describe.
 _MODELO_POR_DEFECTO = POR_DEFECTO.model.model_dump(mode="json")
@@ -847,40 +848,21 @@ SIMILITUD_RAG_POR_DEFECTO = 0.6
 
 CEREBRO = [
     Opcion(
-        clave="model_primary",
+        clave="default_nivel_ia",
         grupo="cerebro",
-        tipo="texto",
-        etiqueta="Modelo principal",
+        tipo="elegir_una",
+        etiqueta="Nivel de IA de los agentes nuevos",
         explicacion=(
-            "El modelo de IA que responde a tus clientes. Cambiarlo afecta el costo y la calidad de todas "
-            "las respuestas."
+            "Con qué nivel de inteligencia nace cada agente nuevo. Estándar responde bien la mayoría de las "
+            "conversaciones; Avanzado razona mejor los casos difíciles y gasta más crédito, y solo está en los "
+            "planes que lo incluyen. No cambia los agentes que ya tienes: cada uno se ajusta en su ficha."
         ),
-        por_defecto=_MODELO_POR_DEFECTO["primary"],
-        almacen="agent_defaults:model.primary",
-        # El gestor elige el nivel de IA del agente, no el modelo (ADR-0210 §5).
-        editable_por="master",
-    ),
-    Opcion(
-        clave="model_router",
-        grupo="cerebro",
-        tipo="texto",
-        etiqueta="Modelo para turnos complejos",
-        explicacion="Modelo que se usa en los turnos difíciles que no necesitan herramientas. Vacío, usa el principal.",
-        por_defecto="",
-        almacen="agent_defaults:model.router",
-        # El gestor elige el nivel de IA del agente, no el modelo (ADR-0210 §5).
-        editable_por="master",
-    ),
-    Opcion(
-        clave="model_fallback",
-        grupo="cerebro",
-        tipo="texto",
-        etiqueta="Modelo de respaldo",
-        explicacion="Se usa si el modelo principal falla. Vacío, no hay respaldo y el cliente recibe un aviso.",
-        por_defecto="",
-        almacen="agent_defaults:model.fallback",
-        # El gestor elige el nivel de IA del agente, no el modelo (ADR-0210 §5).
-        editable_por="master",
+        valores=[
+            ValorPosible(valor="estandar", etiqueta="Estándar", nota="Responde bien la mayoría de las conversaciones"),
+            ValorPosible(valor="avanzado", etiqueta="Avanzado", nota="Razona mejor los casos difíciles y gasta más crédito"),
+        ],
+        por_defecto=POR_DEFECTO.nivel_ia,
+        almacen="agent_defaults:nivel_ia",
     ),
     Opcion(
         clave="model_temperature",

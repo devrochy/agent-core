@@ -368,7 +368,10 @@ async def test_con_llave_propia_publicar_conserva_el_modelo_del_negocio(negocios
 
 
 # ---------------------------------------------------------------- el gestor no ve el modelo
-async def test_el_gestor_no_ve_modelos_y_el_master_si(negocios, app_client) -> None:  # type: ignore[no-untyped-def]
+async def test_nadie_ve_ni_cambia_los_modelos_en_configuracion(negocios, app_client) -> None:  # type: ignore[no-untyped-def]
+    from core.agents import defaults_negocio
+    from core.shared.tenant import tenant_scope
+
     tid = negocios["premium"]
     aid = await _atencion(tid)
     gestor, master = await _dueno(app_client, tid), await api_headers(app_client, tid)
@@ -382,26 +385,116 @@ async def test_el_gestor_no_ve_modelos_y_el_master_si(negocios, app_client) -> N
     r = await app_client.get(f"/api/v1/admin/agent-models?agent_id={aid}", headers=master)
     assert r.json()["items"] and r.json()["business_model"] and r.json()["effective_model"]
 
-    r = await app_client.get("/api/v1/admin/settings", headers=gestor)
-    assert r.status_code == 200, r.text
-    cerebro = r.json()["brain"]
-    assert (cerebro["model_primary"], cerebro["model_fallback"], cerebro["model_router"]) == ("", None, None)
-    assert (await app_client.get("/api/v1/admin/settings", headers=master)).json()["brain"]["model_primary"]
+    # Configuración › Cerebro no ofrece modelos a nadie (ADR-0223 §2), ni al master.
+    for quien in (gestor, master):
+        r = await app_client.get("/api/v1/admin/settings", headers=quien)
+        assert r.status_code == 200, r.text
+        cerebro = r.json()["brain"]
+        assert (cerebro["model_primary"], cerebro["model_fallback"], cerebro["model_router"]) == ("", None, None)
+        assert cerebro["nivel_ia"] in ("estandar", "avanzado")
 
-    # El gestor no cambia los modelos por defecto: se ignoran, el resto se guarda.
-    antes = (await app_client.get("/api/v1/admin/settings", headers=master)).json()["brain"]
-    r = await app_client.put(
-        "/api/v1/admin/settings/brain", headers=gestor,
-        json={"model_primary": "deepseek-v4-pro", "model_router": "deepseek-v4-pro", "model_temperature": 0.4},
+    # Los modelos que se envíen se ignoran, para quien sea; el resto se guarda.
+    for quien in (gestor, master):
+        r = await app_client.put(
+            "/api/v1/admin/settings/brain", headers=quien,
+            json={"model_primary": "deepseek-v4-pro", "model_router": "deepseek-v4-pro", "model_temperature": 0.4},
+        )
+        assert r.status_code == 200, r.text
+        assert (r.json()["model_primary"], r.json()["model_router"]) == ("", None)
+        assert r.json()["model_temperature"] == pytest.approx(0.4)
+    async with tenant_scope(tid):
+        guardado = await defaults_negocio.leer(tid)
+    assert (guardado.model.primary, guardado.model.router, guardado.model.fallback) == ("deepseek-flash", None, None)
+
+    # El catálogo de opciones tampoco ofrece los modelos, y sí el nivel por defecto.
+    for quien in (gestor, master):
+        claves = {o["clave"] for o in (await app_client.get("/api/v1/admin/settings/catalog", headers=quien)).json()["opciones"]}
+        assert not claves & {"model_primary", "model_router", "model_fallback"}
+        assert "default_nivel_ia" in claves
+
+
+# ---------------------------------------------------------------- nivel por defecto del negocio (HU-CFG-15, ADR-0223)
+async def _crear_especialista(app_client, h: dict[str, str]) -> uuid.UUID:  # type: ignore[no-untyped-def]
+    r = await app_client.post(
+        "/api/v1/admin/agents", headers=h,
+        json={"key": f"nuevo_{uuid.uuid4().hex[:8]}", "kind": "specialist", "name": "Agente nuevo"},
     )
-    assert r.status_code == 200, r.text
-    assert r.json()["model_primary"] == "" and r.json()["model_temperature"] == pytest.approx(0.4)
-    despues = (await app_client.get("/api/v1/admin/settings", headers=master)).json()["brain"]
-    assert (despues["model_primary"], despues["model_router"]) == (antes["model_primary"], antes["model_router"])
+    assert r.status_code == 201, r.text
+    return uuid.UUID(r.json()["id"])
 
-    # El catálogo de opciones tampoco le ofrece los modelos.
-    claves = {o["clave"] for o in (await app_client.get("/api/v1/admin/settings/catalog", headers=gestor)).json()["opciones"]}
-    assert not claves & {"model_primary", "model_router", "model_fallback"}
+
+async def _nivel_de(tid: uuid.UUID, aid: uuid.UUID) -> str:
+    [(nivel,)] = await _sql(tid, "select nivel_ia from agents where id = :a", a=aid)
+    return str(nivel)
+
+
+async def test_el_agente_nuevo_nace_con_el_nivel_por_defecto_y_los_existentes_no_cambian(negocios, app_client) -> None:  # type: ignore[no-untyped-def]
+    tid = negocios["premium"]
+    h = await _dueno(app_client, tid)
+    existente = await _atencion(tid)
+    antes = await _nivel_de(tid, existente)
+    try:
+        r = await app_client.put("/api/v1/admin/settings/brain", headers=h, json={"model_primary": "", "nivel_ia": "avanzado"})
+        assert r.status_code == 200, r.text
+        assert r.json()["nivel_ia"] == "avanzado" and "deepseek" not in r.text.lower()
+        assert (await app_client.get("/api/v1/admin/settings", headers=h)).json()["brain"]["nivel_ia"] == "avanzado"
+
+        nuevo = await _crear_especialista(app_client, h)
+        assert await _nivel_de(tid, nuevo) == "avanzado"
+        # Los agentes que ya existían no cambian: ni el nivel ni sus versiones.
+        assert await _nivel_de(tid, existente) == antes
+    finally:
+        r = await app_client.put("/api/v1/admin/settings/brain", headers=h, json={"model_primary": "", "nivel_ia": "estandar"})
+        assert r.status_code == 200, r.text
+    # Estándar por defecto: el siguiente agente nace en Estándar.
+    assert await _nivel_de(tid, await _crear_especialista(app_client, h)) == "estandar"
+
+
+async def test_basic_no_deja_avanzado_por_defecto_y_no_escribe_nada(negocios, app_client) -> None:  # type: ignore[no-untyped-def]
+    tid = negocios["basic"]
+    h = await _dueno(app_client, tid)
+    r = await app_client.put(
+        "/api/v1/admin/settings/brain", headers=h,
+        json={"model_primary": "", "nivel_ia": "avanzado", "model_temperature": 0.9},
+    )
+    assert r.status_code == 409, r.text
+    error = r.json()["error"]
+    assert error["code"] == "plan_nivel_ia_not_included"
+    assert error["details"] == {"nivel_ia": "avanzado", "plan": "basic"}
+    # Tampoco guardó la temperatura que venía en el mismo PUT.
+    brain = (await app_client.get("/api/v1/admin/settings", headers=h)).json()["brain"]
+    assert brain["nivel_ia"] == "estandar" and brain["model_temperature"] != 0.9
+    # Estándar siempre se puede guardar.
+    r = await app_client.put("/api/v1/admin/settings/brain", headers=h, json={"model_primary": "", "nivel_ia": "estandar"})
+    assert r.status_code == 200, r.text
+
+
+async def test_con_un_plan_que_ya_no_lo_incluye_el_agente_nuevo_nace_en_estandar(negocios, app_client) -> None:  # type: ignore[no-untyped-def]
+    from core.agents import defaults_negocio
+    from core.shared.tenant import tenant_scope
+
+    tid = negocios["basic"]
+    h = await _dueno(app_client, tid)
+    # Un valor viejo guardado antes de bajar de plan (el PUT ya no lo deja entrar).
+    async with tenant_scope(tid):
+        await defaults_negocio.guardar(tid, {"nivel_ia": "avanzado"})
+    try:
+        nuevo = await _crear_especialista(app_client, h)  # sin error
+        assert await _nivel_de(tid, nuevo) == "estandar"
+    finally:
+        async with tenant_scope(tid):
+            await defaults_negocio.guardar(tid, {"nivel_ia": "estandar"})
+
+
+async def test_el_nivel_por_defecto_de_un_negocio_no_toca_a_otro(negocios, app_client) -> None:  # type: ignore[no-untyped-def]
+    premium, basic = negocios["premium"], negocios["basic"]
+    hp, hb = await _dueno(app_client, premium), await _dueno(app_client, basic)
+    try:
+        assert (await app_client.put("/api/v1/admin/settings/brain", headers=hp, json={"model_primary": "", "nivel_ia": "avanzado"})).status_code == 200
+        assert (await app_client.get("/api/v1/admin/settings", headers=hb)).json()["brain"]["nivel_ia"] == "estandar"
+        assert await _nivel_de(basic, await _crear_especialista(app_client, hb)) == "estandar"
+    finally:
+        await app_client.put("/api/v1/admin/settings/brain", headers=hp, json={"model_primary": "", "nivel_ia": "estandar"})
 
 
 # ---------------------------------------------------------------- aislamiento

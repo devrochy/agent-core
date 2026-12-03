@@ -1099,8 +1099,6 @@ async def _save_defaults_from_spec_form(form: Any) -> RedirectResponse:
     if "persona_forbidden" in form:
         persona["forbiddenPhrases"] = [p.strip() for p in str(form["persona_forbidden"]).split(",") if p.strip()]
     model: dict[str, Any] = {}
-    if str(form.get("model_primary") or "").strip():
-        model["primary"] = str(form["model_primary"]).strip()
     if (temperatura := _num("model_temperature", float)) is not None:
         model["temperature"] = max(0.0, min(2.0, temperatura))
     policies: dict[str, Any] = {}
@@ -2617,24 +2615,15 @@ async def settings_page(request: Request):
 @router.post("/configuracion/cerebro")
 async def settings_brain_save(
     request: Request,
-    model_primary: str = Form(default=""),
-    model_fallback: str = Form(default=""),
-    model_router: str = Form(default=""),
     model_temperature: float = Form(default=0.3),
     policy_max_tool_calls: int = Form(default=10),
     policy_budget: float = Form(default=0.5),
 ):
-    """Modelo de los agentes (ADR-0050): primario, fallback, razonamiento y temperatura. Valor por defecto del
-    negocio en `agent_defaults` (ADR-0206 §6), sin versión del spec."""
+    """Temperatura y políticas de los agentes nuevos (ADR-0050). Valor por defecto del negocio en `agent_defaults`
+    (ADR-0206 §6), sin versión del spec. Los modelos no se ofrecen (ADR-0223 §2): los fija el nivel de IA."""
     if await current_admin(request) is None:
         return _login_redirect()
-    model: dict[str, Any] = {
-        "fallback": model_fallback.strip() or None,
-        "router": model_router.strip() or None,
-        "temperature": max(0.0, min(2.0, model_temperature)),
-    }
-    if model_primary.strip():
-        model["primary"] = model_primary.strip()
+    model: dict[str, Any] = {"temperature": max(0.0, min(2.0, model_temperature))}
     policies = {
         "maxToolCallsPerTurn": max(1, min(50, policy_max_tool_calls)),
         "budgetUsdPerConversation": max(0.0, policy_budget),
