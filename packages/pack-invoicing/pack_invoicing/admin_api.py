@@ -28,7 +28,8 @@ from core.api.errors import ApiError
 from core.shared.audit import record_audit
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
-from pack_invoicing import emisor
+from pack_invoicing import emisor, probar
+from pack_invoicing.providers import proveedores_disponibles
 
 log = get_logger(__name__)
 
@@ -86,6 +87,19 @@ class InvoicingSettingsIn(BaseModel):
     allow_final_consumer: bool | None = None
     data_deadline_hours: int | None = Field(default=None, ge=1, le=720)
     delivery_message: str | None = Field(default=None, max_length=500)
+
+
+class InvoicingConnectionTestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(max_length=40)
+    # Ausente = prueba las credenciales ya guardadas. Nada de esto se guarda.
+    credentials: dict[str, SecretStr] | None = None
+
+
+class InvoicingConnectionTestOut(BaseModel):
+    ok: bool
+    code: str | None = None
 
 
 def _tenant(principal: Principal) -> uuid.UUID:
@@ -147,6 +161,8 @@ async def put_settings(
         raise ApiError.forbidden("Por ahora solo un admin de plataforma enciende o apaga la facturación.")
     if payload.credentials is not None and payload.remove_provider:
         raise ApiError(422, "conflicting_fields", "No se pueden enviar credenciales y quitar el proveedor a la vez.")
+    if cambios.get("provider") is not None and cambios["provider"] not in proveedores_disponibles():
+        raise ApiError(422, "invalid_settings", "Revisa los datos de facturación.", details={"fields": {"provider": "no_disponible"}})
     async with tenant_scope(tid):
         try:
             vista, cambiados = await emisor.guardar(
@@ -173,6 +189,25 @@ async def put_settings(
             )
             await _avisar_al_propietario(tid, cambiados)
         return _salida(vista)
+
+
+@router.post("/settings/test-connection", response_model=InvoicingConnectionTestOut)
+async def post_probar_conexion(
+    payload: InvoicingConnectionTestIn, response: Response, principal: Annotated[Principal, Depends(require(SECCION_CONFIG, write=True))]
+) -> InvoicingConnectionTestOut:
+    """«Probar conexión»: valida credenciales sin guardar nada, sin consumir número ni crear documentos."""
+    response.headers["Cache-Control"] = "no-store"
+    tid = _tenant(principal)
+    _solo_propietario(principal)
+    async with tenant_scope(tid):
+        prueba = await probar.probar(
+            tid,
+            payload.provider,
+            {k: v.get_secret_value() for k, v in payload.credentials.items()} if payload.credentials is not None else None,
+        )
+    if prueba.codigo == probar.CODIGO_LIMITE:
+        raise ApiError(429, "rate_limited", "Demasiadas pruebas de conexión; espera un momento.")
+    return InvoicingConnectionTestOut(ok=prueba.ok, code=prueba.codigo)
 
 
 async def _avisar_al_propietario(tenant_id: uuid.UUID, campos: list[str]) -> None:

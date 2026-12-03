@@ -50,6 +50,8 @@ _EXTRA_DENYLIST = [
     # Pack de facturación (ADR-0221): las credenciales del proveedor viajan en `credentials`/`credenciales`
     # (cuerpo del PUT y locales del emisor) antes de sellarse.
     "credentials", "credenciales", "payload", "cambios",
+    # Facturas (HU-FAC-03): los datos fiscales del cliente (documento, nombre, correo) y el documento armado.
+    "datos", "previos", "customer_data", "doc", "cliente",
 ]
 _configured = False
 

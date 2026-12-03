@@ -369,6 +369,9 @@ async def _admin(tid: uuid.UUID, rol_en_negocio: str, *, secciones: tuple[str, .
 
 
 async def test_api_el_propietario_lee_y_guarda_sin_ver_nunca_el_secreto(app_client, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from pack_invoicing import providers
+
+    monkeypatch.setitem(providers._CONSTRUCTORES, "proveedor_x", lambda *_a, **_k: None)
     avisos = capturar_avisos(monkeypatch)
     tid = await _negocio()
     h = await api_headers(app_client, tid, email=await _admin(tid, "owner"), password=CLAVE)
@@ -596,6 +599,9 @@ async def test_la_pista_de_un_secreto_corto_no_muestra_ningun_caracter() -> None
 
 
 async def test_reenviar_las_mismas_credenciales_no_cuenta_como_cambio(app_client, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from pack_invoicing import providers
+
+    monkeypatch.setitem(providers._CONSTRUCTORES, "proveedor_a", lambda *_a, **_k: None)
     avisos = capturar_avisos(monkeypatch)
     tid = await _negocio()
     h = await api_headers(app_client, tid, email=await _admin(tid, "owner"), password=CLAVE)

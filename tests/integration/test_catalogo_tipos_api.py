@@ -92,7 +92,7 @@ async def test_tipos_traen_la_plantilla_y_el_manifiesto(app_client) -> None:
     ventas = por_clave["ventas"]
     assert {"section", "tools", "questions", "superpowers", "requirements", "will_enable"} <= set(ventas)
     assert "pack_commerce" in ventas["mandatory_skills"]
-    assert set(ventas["transversal_skills"]) == {"pack_knowledge", "pack_payments", "pack_voice"}
+    assert set(ventas["transversal_skills"]) == {"pack_invoicing", "pack_knowledge", "pack_payments", "pack_voice"}
 
 
 async def test_las_rutas_agent_templates_ya_no_existen(app_client) -> None:
@@ -119,7 +119,7 @@ async def test_posibles_del_agente_y_estados(app_client) -> None:
     cuerpo = r.json()
     assert cuerpo["type_key"] == "ventas" and cuerpo["specialty"]["id"] == "pack_commerce"
     estados = {t["pack_id"]: t["status"] for t in cuerpo["transversal"]}
-    assert {"pack_knowledge", "pack_payments"} <= set(estados) <= {"pack_knowledge", "pack_payments", "pack_voice"}
+    assert {"pack_knowledge", "pack_payments"} <= set(estados) <= {"pack_invoicing", "pack_knowledge", "pack_payments", "pack_voice"}
     assert set(estados.values()) == {"sin_agregar"}
     assert "config" not in r.text
 
