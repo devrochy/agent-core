@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import func, select
 
 from core.db.session import get_owned, get_session
-from core.payments import PaymentCapabilityError, payment_registry, qr_png_data_uri
+from core.payments import PaymentCapabilityError, qr_png_data_uri
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id, tenant_scope
 from pack_cobranza.config import CobranzaConfig
@@ -28,17 +28,13 @@ PLUGIN_ID = "pack_cobranza"
 
 
 async def capability_del_tenant():
-    """Capacidad de pagos de un pack habilitado para el tenant (o `None`)."""
-    from core.agents.instalaciones_agente import packs_del_negocio
+    """Capacidad de pagos del negocio (hay pasarela y un tipo de pago en línea activo, ADR-0220), o `None`."""
+    from core.payments import capacidad_de_pagos
     from core.plugin_manager import plugin_manager
 
     if not plugin_manager.is_active(PLUGIN_ID):
         return None
-    try:
-        enabled = await packs_del_negocio()
-    except Exception:
-        enabled = None
-    return payment_registry.capability_for(enabled)
+    return await capacidad_de_pagos()
 
 
 async def config_del_tenant() -> CobranzaConfig | None:
@@ -48,17 +44,36 @@ async def config_del_tenant() -> CobranzaConfig | None:
     return config if isinstance(config, CobranzaConfig) else None
 
 
-def datos_informativos(cfg: CobranzaConfig, monto: float) -> dict[str, Any]:
-    """Cuenta informativa (sin pasarela): datos + QR del alias o de la imagen."""
+async def cuenta_informativa() -> dict[str, Any] | None:
+    """La cuenta de transferencia con la que cobra cobranza sin pasarela: el primer tipo de transferencia activo del
+    negocio (ADR-0220, la cuenta informativa se absorbió como tipo). `None` si no hay: se usa la config vieja."""
+    from core.payments import tipos_servicio
+    from core.payments.tipos import cuenta_de
+
+    activos = [t for t in await tipos_servicio.listar() if t.enabled and t.kind == "transferencia"]
+    return cuenta_de(activos[0]) if activos else None
+
+
+def datos_informativos(cfg: CobranzaConfig, monto: float, cuenta: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Cuenta informativa (sin pasarela): datos + QR del alias o de la imagen. Con `cuenta` (el tipo de transferencia
+    del negocio) manda sobre los `pago_*` de la config, que quedan de respaldo hasta retirarlos (HU-PAG-05)."""
     alias = (cfg.pago_alias or "").strip()
+    if cuenta is None:
+        titular, banco, tipo, numero = cfg.pago_titular, cfg.pago_banco, cfg.pago_tipo_cuenta, cfg.pago_numero_cuenta
+    elif cuenta.get("entity") == "Llave":  # una llave de billetera (Nequi, Daviplata) no es una cuenta bancaria
+        titular, banco, tipo, numero = cuenta.get("holderName", ""), "", "", ""
+        alias = alias or str(cuenta.get("accountNumber") or "")
+    else:
+        titular, banco = cuenta.get("holderName", ""), cuenta.get("entity", "")
+        tipo, numero = cuenta.get("accountType", ""), cuenta.get("accountNumber", "")
     qr = (cfg.pago_qr_imagen_url or "").strip() or qr_png_data_uri(alias)
     return {
         "modo": "informativo",
         "monto": monto,
-        "titular": cfg.pago_titular,
-        "banco": cfg.pago_banco,
-        "tipoCuenta": cfg.pago_tipo_cuenta,
-        "numeroCuenta": cfg.pago_numero_cuenta,
+        "titular": titular,
+        "banco": banco,
+        "tipoCuenta": tipo,
+        "numeroCuenta": numero,
         "alias": alias,
         "qrPng": qr,
         "nota": "Transfiere y registra el pago al confirmarlo.",
@@ -172,7 +187,7 @@ async def crear_link_para_cuota(
     monto = float(saldo)
     cap = await capability_del_tenant()
     if cap is None:
-        return datos_informativos(cfg, monto)
+        return datos_informativos(cfg, monto, await cuenta_informativa())
 
     reference = f"cob-{cuota.id}"
     try:

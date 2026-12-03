@@ -174,9 +174,10 @@ class WompiPaymentCapability:
         """Operación opcional (HU-SH-04, ADR-0123, riesgo R-05): un evento de Wompi que llegó
         por la URL de la plataforma porque la cuenta es compartida. Se verifica con el
         secreto de eventos de ESTE negocio y se aplica igual que en el webhook propio."""
-        from pack_payments.module import procesar_evento_de_wompi
+        from pack_payments.module import cuenta_de_la_transaccion, procesar_evento_de_wompi
 
-        return await procesar_evento_de_wompi(payload)
+        # La URL de la plataforma no dice qué cuenta del negocio cobró: sale de la transacción del link.
+        return await procesar_evento_de_wompi(payload, cuenta_id=await cuenta_de_la_transaccion(payload))
 
 
 def link_vencido(
