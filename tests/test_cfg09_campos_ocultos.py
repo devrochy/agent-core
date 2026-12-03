@@ -69,7 +69,7 @@ def test_las_cuatro_secciones_traen_sus_opciones_con_ayuda() -> None:
     from core.config_registro import POR_CLAVE
 
     esperadas = {
-        "cerebro": {"model_primary", "model_router", "model_fallback", "model_temperature", "policy_max_tool_calls", "policy_budget"},
+        "cerebro": {"default_nivel_ia", "model_temperature", "policy_max_tool_calls", "policy_budget"},
         "memoria": {"short_term_turns", "rag_top_k", "rag_min_score"},
         "chat_web": {"web_chat_enabled", "web_chat_allowed_origins"},
         "multimedia": {"audio_enabled", "vision_enabled", "vision_mode"},
@@ -99,7 +99,7 @@ def test_los_defectos_salen_de_los_valores_por_defecto_del_negocio() -> None:
     from core.agents.defaults_negocio import POR_DEFECTO
     from core.config_registro import POR_CLAVE
 
-    assert POR_CLAVE["model_primary"].por_defecto == POR_DEFECTO.model.primary
+    assert POR_CLAVE["default_nivel_ia"].por_defecto == POR_DEFECTO.nivel_ia
     assert POR_CLAVE["policy_budget"].por_defecto == POR_DEFECTO.policies.budgetUsdPerConversation
     assert POR_CLAVE["short_term_turns"].por_defecto == POR_DEFECTO.memory.shortTermTurns
 

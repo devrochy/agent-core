@@ -39333,7 +39333,7 @@
           "admin · configuración"
         ],
         "summary": "Save Brain",
-        "description": "Modelo y políticas de los valores por defecto de los agentes (`agent_defaults`, ADR-0206 §6): sin versión\ndel spec. Solo cambia lo que vino; un modelo principal vacío no cambia. Los modelos solo los cambia el master\n(ADR-0210 §5): del gestor se ignoran y la respuesta no los trae.",
+        "description": "Valores por defecto de los agentes nuevos (`agent_defaults`, ADR-0206 §6 y ADR-0223): nivel de IA, temperatura y\npolíticas. No cambian los agentes que ya existen. Los modelos no se guardan desde aquí para nadie: se ignoran y la\nrespuesta los trae vacíos. 409 `plan_nivel_ia_not_included` si el plan no incluye el nivel (ADR-0210 §4).",
         "operationId": "save_brain_api_v1_admin_settings_brain_put",
         "parameters": [
           {
@@ -39389,6 +39389,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "`plan_nivel_ia_not_included`: el plan no incluye el nivel de IA pedido. No se guardó nada."
           },
           "422": {
             "description": "Validation Error",
@@ -59217,6 +59220,15 @@
             "type": "number",
             "title": "Policy Budget",
             "default": 0.5
+          },
+          "nivel_ia": {
+            "type": "string",
+            "enum": [
+              "estandar",
+              "avanzado"
+            ],
+            "title": "Nivel Ia",
+            "default": "estandar"
           }
         },
         "type": "object",
@@ -59273,6 +59285,15 @@
             "minimum": 0.0,
             "title": "Policy Budget",
             "default": 0.5
+          },
+          "nivel_ia": {
+            "type": "string",
+            "enum": [
+              "estandar",
+              "avanzado"
+            ],
+            "title": "Nivel Ia",
+            "default": "estandar"
           }
         },
         "type": "object",

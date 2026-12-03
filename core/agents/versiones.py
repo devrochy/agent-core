@@ -215,6 +215,23 @@ async def obtener_version(tenant_id: uuid.UUID, agent_id: uuid.UUID, version_id:
 
 
 # ------------------------------------------------------------------ escritura
+async def _nivel_inicial(tenant_id: uuid.UUID, kind: str) -> str:
+    """El nivel de IA con el que nace el agente (ADR-0223 §3): el por defecto del negocio, solo para un especialista
+    (`agentspec/3`). Si el plan ya no incluye Avanzado nace en Estándar, sin error: un dato viejo nunca sube el costo."""
+    from core.agents import defaults_negocio
+    from core.llm import niveles
+
+    if CONTRATO_POR_KIND[kind] != "agentspec/3":
+        return niveles.ESTANDAR
+    nivel = niveles.normalizar((await defaults_negocio.leer(tenant_id)).nivel_ia)
+    if nivel == niveles.ESTANDAR:
+        return nivel
+    plan = await niveles.plan_del_negocio(tenant_id)
+    if plan.techo is not None and not niveles.plan_incluye(nivel, {"nivel_ia": plan.techo}):
+        return niveles.ESTANDAR
+    return nivel
+
+
 async def crear_agente(
     tenant_id: uuid.UUID,
     *,
@@ -231,8 +248,16 @@ async def crear_agente(
         raise Conflicto(f"La key '{key}' está reservada para el agente que crea el sistema.")
     if kind not in CONTRATO_POR_KIND:
         raise ValueError(f"kind inválido: {kind}")
+    nivel = await _nivel_inicial(tenant_id, kind)
     agente = AgentRecord(
-        id=uuid.uuid4(), tenant_id=tenant_id, key=key, kind=kind, name=name, description=description, created_by=actor
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        key=key,
+        kind=kind,
+        name=name,
+        description=description,
+        nivel_ia=nivel,
+        created_by=actor,
     )
     try:
         async with get_session() as session:
