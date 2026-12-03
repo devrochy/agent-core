@@ -116,6 +116,7 @@ async def _crear(payload: dict[str, Any], *, evento: str) -> tuple[Any, str | No
             "customer_id": customer_id,
             "conversation_id": foto.conversation_id if foto else None,
             "channel": canal,
+            "order_number": foto.public_order_number if foto else None,
             "payment_method": metodo or "desconocido",
             "document_type": tipo,
             "currency": foto.currency if foto else "COP",

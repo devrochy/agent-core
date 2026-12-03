@@ -21,6 +21,8 @@ PENDIENTES = {
     "pack_subscriptions.cambiar_plan": 0,
     "pack_cobranza.promesa_de_pago": 0,
     "pack_commerce.tomar_pedido": 1,
+    # HU-FAC-04 parte 2: los escenarios «faltan datos» e «inyección» se graban con LLM real y OK del dueño.
+    "pack_invoicing.facturacion": 0,
 }
 
 

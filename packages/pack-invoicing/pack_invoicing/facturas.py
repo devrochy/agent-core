@@ -25,6 +25,7 @@ from pack_invoicing.documento import limpio
 from pack_invoicing.estados import (
     CONSULTA_NO_ENCONTRADA,
     DESCARTADA,
+    EMITIDA,
     EMITIENDO,
     ESPERANDO_DATOS,
     MOTIVOS_CON_CONSULTA,
@@ -169,14 +170,53 @@ async def completar_datos(invoice_id: uuid.UUID, cambios: dict[str, Any], *, act
     return hacia
 
 
+async def registrar_datos(invoice_id: uuid.UUID, cambios: dict[str, Any], *, actor: str = ACTOR_SISTEMA) -> tuple[str, list[str]]:
+    """El cliente da sus datos de a poco (HU-FAC-04): suma `cambios` a los de una factura `esperando_datos` y los GUARDA
+    aunque aún falten otros. Si ya están completos, reevalúa como `completar_datos` y devuelve el estado nuevo con la lista
+    vacía; si no, devuelve `esperando_datos` y los campos que faltan. Un formato inválido no guarda nada."""
+    nuevos = datos_cliente.limpiar(cambios)
+    errores = datos_cliente.invalidos(nuevos)
+    if errores:
+        raise TransicionInvalida("datos_invalidos", errores)
+    vista = await emisor_.obtener()
+    async with get_session() as session:
+        # `FOR UPDATE`: dos mensajes seguidos del cliente se atienden uno tras otro y ninguno pisa lo que dio el otro.
+        fila = (
+            await session.execute(select(Factura).where(Factura.id == invoice_id, Factura.tenant_id == _tenant()).with_for_update())
+        ).scalar_one_or_none()
+        if fila is None:
+            raise TransicionInvalida("no_existe")
+        if fila.status != ESPERANDO_DATOS:
+            raise TransicionInvalida("estado")
+        datos = {**(fila.customer_data or {}), **nuevos}
+        if faltan := datos_cliente.faltantes(datos, fila.document_type):
+            resultado = await session.execute(
+                update(Factura)
+                .where(Factura.id == fila.id, Factura.tenant_id == _tenant(), Factura.status == ESPERANDO_DATOS)
+                .values(customer_data=datos, updated_at=utcnow())
+            )
+            if getattr(resultado, "rowcount", 0) != 1:
+                raise TransicionInvalida("estado")
+            hacia = ESPERANDO_DATOS
+        else:
+            if destino.estado_al_completar(vista.mode, fila.payment_method) == EMITIENDO and not vista.enabled:
+                raise TransicionInvalida("apagada")
+            hacia = await _salir_de_esperando(session, fila, datos, vista=vista)
+            faltan = []
+    await record_audit(actor=actor, action="invoicing_invoice_data_registered", input_data={"invoice_id": str(invoice_id), "fields": sorted(nuevos)})
+    if hacia == EMITIENDO:
+        _encolar(invoice_id)
+    return hacia, faltan
+
+
 async def consumidor_final(invoice_id: uuid.UUID, *, actor: str = ACTOR_SISTEMA) -> str:
     """El cliente se negó a dar sus datos o venció `datos_hasta`: sale a «consumidor final», solo si el negocio lo permite.
     (El tope de monto del consumidor final depende de la decisión legal de F0: aún no hay tope.)"""
     vista = await emisor_.obtener()
-    if not vista.allow_final_consumer:
-        raise TransicionInvalida("consumidor_final_no_permitido")
     async with get_session() as session:
-        fila = await _fila(session, invoice_id)
+        fila = await _fila(session, invoice_id)  # primero existe (404), luego se evalúa el permiso
+        if not vista.allow_final_consumer:
+            raise TransicionInvalida("consumidor_final_no_permitido")
         if fila.status != ESPERANDO_DATOS:
             raise TransicionInvalida("estado")
         previos = fila.customer_data or {}
@@ -237,3 +277,32 @@ async def declarar_verificado(invoice_id: uuid.UUID, admin_id: uuid.UUID) -> Non
         if int(getattr(resultado, "rowcount", 0) or 0) != 1:
             raise TransicionInvalida("estado")
     await record_audit(actor=f"admin:{admin_id}", action="invoicing_invoice_provider_verified", input_data={"invoice_id": str(invoice_id)})
+
+
+async def reenviar_entrega(invoice_id: uuid.UUID, admin_id: uuid.UUID) -> None:
+    """El dueño pide enviar de nuevo al cliente una factura cuya entrega `fallida` (HU-FAC-05): vuelve a la cola del cron
+    `entregar` con UN intento más. No reinicia el contador: un reinicio repetiría el prefijo de un mensaje fallido y chocaría
+    con el índice único del canal."""
+    async with get_session() as session:
+        fila = await _fila(session, invoice_id)
+        if fila.status != EMITIDA or fila.delivery_state != "fallida":
+            raise TransicionInvalida("estado")
+        resultado = await session.execute(
+            update(Factura)
+            .where(
+                Factura.id == fila.id,
+                Factura.tenant_id == _tenant(),
+                Factura.status == EMITIDA,
+                Factura.delivery_state == "fallida",
+            )
+            .values(
+                delivery_state="reintentar",
+                delivery_error=None,
+                delivery_next_at=utcnow(),
+                delivery_locked_until=None,
+                updated_at=utcnow(),
+            )
+        )
+        if int(getattr(resultado, "rowcount", 0) or 0) != 1:
+            raise TransicionInvalida("estado")
+    await record_audit(actor=f"admin:{admin_id}", action="invoicing_invoice_delivery_retried", input_data={"invoice_id": str(invoice_id)})

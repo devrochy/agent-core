@@ -5,7 +5,9 @@
 - `emitir_factura`: acelera una emisión puntual (la encola quien deja una factura en `emitiendo`). Recibe solo ids; el
   negocio sale de su argumento y toda consulta va filtrada por él (una factura de otro negocio no se encuentra).
 
-Ninguno de los dos consulta `is_disabled_for_tenant`: lo que ya está `emitiendo` se termina aunque se apague la facturación.
+- `pack_invoicing.entregar`: cada 5 minutos entrega por el canal lo ya emitido (ver `entrega.py`).
+
+Ninguno consulta `is_disabled_for_tenant`: lo que ya está `emitiendo` se termina aunque se apague la facturación.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ import uuid
 from core.shared.logger import get_logger
 from core.tasks.decorators import register_cron, register_task
 from core.tasks.queue import task_queue
-from pack_invoicing import emision
+from pack_invoicing import emision, entrega
 
 PACK_ID = "pack_invoicing"
 log = get_logger(__name__)
@@ -26,6 +28,15 @@ async def emitir() -> None:
     total = await emision.procesar_todos()
     if total:
         log.info("invoicing_emitir_completado", intentadas=total)
+
+
+@register_cron(PACK_ID, "*/5 * * * *")
+async def entregar() -> None:
+    """Manda al cliente, por el mismo chat, el enlace de las facturas ya emitidas. Escribe a clientes: queda detrás del
+    interruptor global de envíos y de la pausa de cada negocio."""
+    total = await entrega.procesar_todos()
+    if total:
+        log.info("invoicing_entregar_completado", intentadas=total)
 
 
 @register_task(PACK_ID)
