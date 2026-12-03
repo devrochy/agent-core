@@ -15,6 +15,7 @@ persona (le llega aunque no tenga acceso a Escalaciones).
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
@@ -66,19 +67,26 @@ async def _inicio_de_espera(session, esc: Escalation) -> datetime | None:
 
 
 async def avisar_clientes_esperando(
-    ahora: datetime | None = None, umbral_minutos: int = UMBRAL_MINUTOS
+    ahora: datetime | None = None,
+    umbral_minutos: int = UMBRAL_MINUTOS,
+    tenant_ids: list[uuid.UUID] | None = None,
 ) -> dict[str, int]:
-    """Emite un aviso por cada episodio de espera vencido. Devuelve conteos."""
+    """Emite un aviso por cada episodio de espera vencido. Devuelve conteos.
+
+    `tenant_ids` acota la pasada a esos negocios (los tests de integración, cuya base acumula cientos);
+    sin él revisa todos, que es lo que hace el beat.
+    """
     ahora = ahora or datetime.now(UTC)
     limite = ahora - timedelta(minutes=umbral_minutos)
     piso = ahora - timedelta(hours=VENTANA_MAXIMA_HORAS)
     async with get_session() as session:
-        tenant_ids = (
-            await session.execute(select(Tenant.id).where(Tenant.deleted_at.is_(None)))
-        ).scalars().all()
+        consulta = select(Tenant.id).where(Tenant.deleted_at.is_(None))
+        if tenant_ids is not None:
+            consulta = consulta.where(Tenant.id.in_(tenant_ids))
+        negocios = (await session.execute(consulta)).scalars().all()
 
     avisos = 0
-    for tenant_id in tenant_ids:
+    for tenant_id in negocios:
         avisos_negocio = 0
         try:
             async with tenant_scope(tenant_id):
