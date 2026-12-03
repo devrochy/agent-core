@@ -45,9 +45,11 @@ IA por defecto y dice con claridad que no cambia los agentes que ya existen.**
      cambio es aditivo para quien los lea.
    - **Dónde se cambia un modelo:** el master, en el JSON del agente (como ya pasa) o agregándolo al mapa de niveles
      (ADR-0210 §5). `agent_defaults.model.primary/router` ya guardados quedan sin uso; no hace falta migrarlos.
-   - **Qué siembra un agente nuevo:** `contenido_base` toma `primary` y `router` del mapa del nivel por defecto
-     (`niveles.modelos_de(defaults.nivel_ia)`), no del texto guardado. Con llave propia (BYOK) el modelo lo sigue fijando el
-     flujo de ADR-0210 §3, sin cambios.
+   - **Qué siembra un agente nuevo:** `contenido_base` ya no lee el modelo guardado: siembra el modelo de la plataforma
+     (`POR_DEFECTO.model.primary`), sin `router` ni `fallback` propios (valen los del despliegue), y deja que
+     `versiones.publicar` fije el modelo del nivel (ADR-0210 §3). No siembra el mapa del nivel porque con llave propia
+     (BYOK) `publicar` conserva el `router` del contenido, y uno de Avanzado saldría hacia el proveedor del negocio. Con
+     llave propia el modelo lo sigue fijando el flujo de ADR-0210 §3, sin cambios.
 3. **Nivel de IA por defecto del negocio.**
    - **Dónde se guarda:** `agent_defaults.nivel_ia` (`estandar` | `avanzado`, `estandar` por defecto). Es JSONB: sin
      migración (ADR-0206 §6).
@@ -104,8 +106,9 @@ IA por defecto y dice con claridad que no cambia los agentes que ya existen.**
 ## Impacto en el código
 
 - **`core/agents/defaults_negocio.py`:** `DefaultsDelNegocio.nivel_ia`.
-- **`core/agents/base.py`:** `contenido_base` siembra `model.primary/router` desde el nivel por defecto y fija
-  `agents.nivel_ia` inicial; la creación de agentes degrada a Estándar si el plan ya no incluye Avanzado.
+- **`core/agents/base.py`:** `contenido_base` siembra el modelo de la plataforma y no el guardado.
+- **`core/agents/versiones.py`:** `crear_agente` fija `agents.nivel_ia` inicial desde el nivel por defecto y degrada a
+  Estándar si el plan ya no incluye Avanzado.
 - **`core/config_registro/opciones.py`** (grupo `CEREBRO`): opción `default_nivel_ia`; `model_primary`, `model_router` y
   `model_fallback` salen de las ofrecidas (vigilado por `tests/test_cfg09_campos_ocultos.py`).
 - **`core/api/routers/settings.py`:** `BrainSettings`/`BrainUpdate` con `nivel_ia`; los modelos salen vacíos para todos y
