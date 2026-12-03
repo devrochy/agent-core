@@ -215,13 +215,9 @@
 <div class="row g-3">
   <div class="col-lg-7">
     <div class="card">
-      <div class="card-header fw-semibold">Modelo del agente</div>
+      <div class="card-header fw-semibold">Valores de los agentes nuevos</div>
       <div class="card-body">
         <form method="post" action="/admin/configuracion/cerebro" class="row g-3">
-          <div class="col-md-6">
-            <label class="form-label">Modelo primario</label>
-            <input class="form-control" name="model_primary" value="{{ defaults['model']['primary'] }}">
-          </div>
           <div class="col-md-3">
             <label class="form-label">Temperatura (0-2)</label>
             <input class="form-control" type="number" step="0.1" min="0" max="2"
@@ -231,16 +227,6 @@
             <label class="form-label">Máx. tools por turno</label>
             <input class="form-control" type="number" min="1" max="50"
                    name="policy_max_tool_calls" value="{{ defaults['policies']['maxToolCallsPerTurn'] }}">
-          </div>
-          <div class="col-md-6">
-            <label class="form-label">Modelo de fallback (opcional)</label>
-            <input class="form-control" name="model_fallback" value="{{ defaults['model']['fallback'] or '' }}"
-                   placeholder="se usa si el primario falla">
-          </div>
-          <div class="col-md-6">
-            <label class="form-label">Modelo de razonamiento (opcional)</label>
-            <input class="form-control" name="model_router" value="{{ defaults['model']['router'] or '' }}"
-                   placeholder="para turnos difíciles (difficulty router)">
           </div>
           <div class="col-md-6">
             <label class="form-label">Presupuesto USD/conversación</label>

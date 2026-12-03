@@ -182,7 +182,7 @@ async def test_tabs_cerebro_memoria_habilidades_renderizan(app_client) -> None:
     session = await _login(app_client)
     for tab, marker in (
         ("identidad", "Asistente"),
-        ("cerebro", "Modelo del agente"),
+        ("cerebro", "Valores de los agentes nuevos"),
         ("memoria", "Memoria del agente"),
         # Las tools y las versiones del AgentSpec v2 del negocio se retiraron (HU-AOS-91): quedan el flujo y los evals.
         ("habilidades", "Flujo de atención"),
@@ -224,9 +224,7 @@ async def test_guardar_cerebro_y_memoria_persiste_en_spec(app_client) -> None:
         "/admin/configuracion/cerebro",
         headers=headers,
         data={
-            "model_primary": "deepseek-chat",
-            "model_fallback": "deepseek-reasoner",
-            "model_router": "deepseek-reasoner",
+            "model_primary": "deepseek-chat",  # ya no se ofrece (ADR-0223 §2): se ignora
             "model_temperature": "0.7",
             "policy_max_tool_calls": "8",
             "policy_budget": "0.25",
@@ -246,7 +244,6 @@ async def test_guardar_cerebro_y_memoria_persiste_en_spec(app_client) -> None:
     async with tenant_scope(tid):
         spec = await defaults_negocio.leer(tid)  # ADR-0206 §6: viven en `agent_defaults`
     assert spec.model.temperature == 0.7
-    assert spec.model.fallback == "deepseek-reasoner"
-    assert spec.model.router == "deepseek-reasoner"
+    assert (spec.model.primary, spec.model.fallback, spec.model.router) == ("deepseek-flash", None, None)
     assert spec.memory.shortTermTurns == 12
     assert spec.memory.rag is not None and spec.memory.rag.topK == 5

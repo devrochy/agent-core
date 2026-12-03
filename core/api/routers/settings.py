@@ -223,14 +223,16 @@ class BotPausedState(BaseModel):
 
 
 class BrainSettings(BaseModel):
-    # Los modelos solo los ve y los cambia el master (ADR-0210 §5): para el gestor `model_primary` viene vacío
-    # (sigue siendo texto obligatorio: la APK instalada lo lee así) y `fallback`/`router` en null.
+    # Los modelos no se muestran ni se cambian desde Configuración, ni al master (ADR-0223 §2): salen vacíos y se
+    # ignoran al guardar. Siguen en el contrato porque la APK instalada lee `model_primary` como texto obligatorio.
     model_primary: str
     model_fallback: str | None = None
     model_router: str | None = None
     model_temperature: float = 0.3
     policy_max_tool_calls: int = 10
     policy_budget: float = 0.5
+    # Nivel de IA con el que nace un agente nuevo (ADR-0223 §3). No cambia los agentes que ya existen.
+    nivel_ia: Literal["estandar", "avanzado"] = "estandar"
 
 
 class BrainUpdate(BrainSettings):
@@ -441,16 +443,17 @@ def _identity_out(app_settings: AppSettings | None, available: list[str]) -> Ide
     )
 
 
-def _brain_out(defaults: DefaultsDelNegocio, *, master: bool) -> BrainSettings:
-    """`master=False` (gestor): sin los modelos, el negocio elige el nivel de IA del agente (ADR-0210 §5)."""
+def _brain_out(defaults: DefaultsDelNegocio) -> BrainSettings:
+    """Sin modelos para nadie (ADR-0223 §2): el negocio elige el nivel de IA, no el modelo (ADR-0210 §5)."""
     model, policies = defaults.model, defaults.policies
     return BrainSettings(
-        model_primary=model.primary if master else "",
-        model_fallback=model.fallback if master else None,
-        model_router=model.router if master else None,
+        model_primary="",
+        model_fallback=None,
+        model_router=None,
         model_temperature=float(model.temperature),
         policy_max_tool_calls=policies.maxToolCallsPerTurn,
         policy_budget=float(policies.budgetUsdPerConversation or 0.0),
+        nivel_ia=defaults.nivel_ia,
     )
 
 
@@ -468,7 +471,7 @@ async def get_settings_api(
     defaults = _defaults_de(app_settings)
     return SettingsResponse(
         identity=_identity_out(app_settings, _available_guardrails(await packs_del_negocio())),
-        brain=_brain_out(defaults, master=actua_como_master(principal.admin)),
+        brain=_brain_out(defaults),
         memory=MemorySettings(**read_memory(defaults)),
         # Las tools del negocio eran del AgentSpec v2 (ADR-0206, HU-AOS-91): vacío, para no romper la APK instalada.
         skills=[],
@@ -1076,40 +1079,62 @@ async def save_validaciones(
     return _estado_validaciones(enabled, behavior)
 
 
-@router.put("/brain", response_model=BrainSettings)
+@router.put(
+    "/brain",
+    response_model=BrainSettings,
+    responses={
+        409: {"description": "`plan_nivel_ia_not_included`: el plan no incluye el nivel de IA pedido. No se guardó nada."}
+    },
+)
 async def save_brain(
     payload: BrainUpdate,
     principal: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> BrainSettings:
-    """Modelo y políticas de los valores por defecto de los agentes (`agent_defaults`, ADR-0206 §6): sin versión
-    del spec. Solo cambia lo que vino; un modelo principal vacío no cambia. Los modelos solo los cambia el master
-    (ADR-0210 §5): del gestor se ignoran y la respuesta no los trae."""
+    """Valores por defecto de los agentes nuevos (`agent_defaults`, ADR-0206 §6 y ADR-0223): nivel de IA, temperatura y
+    políticas. No cambian los agentes que ya existen. Los modelos no se guardan desde aquí para nadie: se ignoran y la
+    respuesta los trae vacíos. 409 `plan_nivel_ia_not_included` si el plan no incluye el nivel (ADR-0210 §4)."""
     _exigir_negocio(principal)
-    master = actua_como_master(principal.admin)
+    await _exigir_nivel_del_plan(principal, payload)
     try:
-        defaults = await defaults_negocio.guardar(principal.tenant_id, _cerebro_del_payload(payload, master=master))
+        defaults = await defaults_negocio.guardar(principal.tenant_id, _cerebro_del_payload(payload))
     except ValueError as exc:
         raise _defaults_invalidos(exc) from None
-    return _brain_out(defaults, master=master)
+    return _brain_out(defaults)
 
 
-def _cerebro_del_payload(payload: BrainUpdate, *, master: bool = True) -> dict[str, Any]:
+async def _exigir_nivel_del_plan(principal: Principal, payload: BrainUpdate) -> None:
+    """Gate del nivel por defecto (ADR-0223 §3): solo cuenta si cambia a un nivel que no es Estándar. Bajar a Estándar
+    siempre se puede, y sin suscripción no hay techo (`niveles.plan_del_negocio`). Va antes de guardar: no escribe nada."""
+    from core.llm import niveles
+
+    if "nivel_ia" not in payload.model_fields_set or payload.nivel_ia == niveles.ESTANDAR:
+        return
+    if payload.nivel_ia == (await defaults_negocio.leer(principal.tenant_id)).nivel_ia:
+        return
+    plan = await niveles.plan_del_negocio(principal.tenant_id)
+    if plan.techo is not None and not niveles.plan_incluye(payload.nivel_ia, {"nivel_ia": plan.techo}):
+        raise ApiError(
+            409,
+            niveles.NivelNoIncluido.code,
+            str(niveles.NivelNoIncluido(payload.nivel_ia, plan.plan_id, plan.plan_name)),
+            details={"nivel_ia": payload.nivel_ia, "plan": plan.plan_id},
+        )
+
+
+def _cerebro_del_payload(payload: BrainUpdate) -> dict[str, Any]:
     venidos = payload.model_fields_set
     model: dict[str, Any] = {}
     policies: dict[str, Any] = {}
-    if master and (payload.model_primary or "").strip():
-        model["primary"] = (payload.model_primary or "").strip()
-    if master and "model_fallback" in venidos:
-        model["fallback"] = (payload.model_fallback or "").strip() or None
-    if master and "model_router" in venidos:
-        model["router"] = (payload.model_router or "").strip() or None
     if "model_temperature" in venidos:
         model["temperature"] = max(0.0, min(2.0, payload.model_temperature))
     if "policy_max_tool_calls" in venidos:
         policies["maxToolCallsPerTurn"] = max(1, min(50, payload.policy_max_tool_calls))
     if "policy_budget" in venidos:
         policies["budgetUsdPerConversation"] = max(0.0, payload.policy_budget)
-    return {"model": model, "policies": policies}
+    cambios: dict[str, Any] = {"model": model, "policies": policies}
+    if "nivel_ia" in venidos:
+        cambios["nivel_ia"] = payload.nivel_ia
+    return cambios
 
 
 @router.get("/web-chat", response_model=WebChatSettings)
