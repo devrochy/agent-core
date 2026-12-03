@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pack-invoicing"
-version = "0.1.0"
+version = "0.2.0"
 description = "Pack de facturación por negocio para agent-core, ADR-0221"
 requires-python = ">=3.12"
 dependencies = []
