@@ -39,16 +39,6 @@ def test_valida_con_el_linter_y_es_del_dominio_formas_de_pago() -> None:
     assert CRMModule.grupos_de_procedimientos[PAGO] == "formas_de_pago"
 
 
-def test_sin_proveedor_la_forma_queda_falta_configurar() -> None:
-    from pack_commerce.formas_de_pago import estados
-
-    pago = {e.method: e for e in estados(None, [], False)}["pago_en_linea"]
-    assert pago.superpoder == PAGO and pago.estado == "apagada"
-    guardadas = [{"method": "efectivo_contraentrega", "enabled": True}, {"method": "pago_en_linea", "enabled": True}]
-    pago = {e.method: e for e in estados(guardadas, [], False)}["pago_en_linea"]
-    assert pago.estado == "falta_configurar"
-
-
 def test_afirmaciones_respaldadas_por_el_servidor() -> None:
     claims = {c.kind: c for c in _proc(PAGO).claims}
     assert claims["link"].mustMatch == ["slot:link"]

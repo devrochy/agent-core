@@ -1,9 +1,7 @@
-"""SPEC-48, HU-COM-21 · formas de pago del agente de Ventas (reglas puras, resolver y referencia).
+"""SPEC-48, HU-COM-21 · formas de pago del agente de Ventas (resolver y referencia).
 
-- Sin configuración se reproduce lo de antes: contra entrega, transferencia si hay cuentas y pago en
-  línea si el negocio cobra en línea.
-- Encendida sin lo que necesita = «Falta configurar» y no se ofrece.
-- Al menos una forma encendida; sin repetidos ni formas inventadas.
+Lo que el agente ofrece sale de los tipos de pago del negocio (ADR-0220, `test_formas_de_pago_desde_tipos.py`).
+- Una config de Comercio guardada con los campos viejos de formas y cuentas sigue cargando (se ignoran).
 - La referencia del turno lleva solo ids y si/no: nunca cuentas ni instrucciones.
 """
 
@@ -15,85 +13,34 @@ from types import SimpleNamespace
 import pytest
 from pack_commerce import formas_de_pago as fp
 from pack_commerce.config import CRMConfig
-from pydantic import ValidationError
 
-CUENTA = {"entity": "Bancolombia", "accountType": "Ahorros", "accountNumber": "123-456789-01", "holderName": "Tienda", "holderDocument": "900"}
-
-
-def _formas(**encendidas: bool) -> list[dict]:
-    return [{"method": m, "enabled": encendidas.get(m, False), "instructions": ""} for m in fp.METODOS]
+CUENTA_VIEJA = {"entity": "Bancolombia", "accountNumber": "123-456789-01"}
 
 
-def test_sin_configurar_se_deduce_como_antes() -> None:
-    assert fp.metodos_activos(None, [], False) == ["efectivo_contraentrega"]
-    assert fp.metodos_activos(None, [CUENTA], True) == ["efectivo_contraentrega", "transferencia", "pago_en_linea"]
-
-
-def test_transferencia_sin_cuenta_falta_configurar_y_no_se_ofrece() -> None:
-    formas = _formas(efectivo_contraentrega=True, transferencia=True)
-    estado = {e.method: e for e in fp.estados(formas, [], False)}
-    assert estado["transferencia"].estado == "falta_configurar"
-    assert "cuenta" in estado["transferencia"].falta
-    assert fp.metodos_activos(formas, [], False) == ["efectivo_contraentrega"]
-    assert fp.metodos_activos(formas, [CUENTA], False) == ["efectivo_contraentrega", "transferencia"]
-
-
-def test_pago_en_linea_sin_proveedor_falta_configurar() -> None:
-    estado = {e.method: e for e in fp.estados(_formas(pago_en_linea=True), [], False)}
-    assert estado["pago_en_linea"].estado == "falta_configurar"
-    assert estado["efectivo_contraentrega"].estado == "apagada"
-
-
-def test_contra_entrega_no_tiene_superpoder_y_las_demas_si() -> None:
-    estado = {e.method: e for e in fp.estados(None, [CUENTA], True)}
-    assert estado["efectivo_contraentrega"].superpoder is None
-    assert estado["transferencia"].superpoder == "pack_commerce.comprobar_transferencia"
-    assert estado["pago_en_linea"].superpoder == "pack_commerce.pago_en_linea"
-
-
-def test_normalizar_formas_orden_fijo_y_completa() -> None:
-    salida = fp.normalizar_formas([{"method": "transferencia", "enabled": True}])
-    assert [f["method"] for f in salida] == list(fp.METODOS)
-    assert [f["enabled"] for f in salida] == [False, True, False]
-
-
-@pytest.mark.parametrize(
-    "crudo",
-    [
-        [{"method": "cripto", "enabled": True}],
-        [{"method": "transferencia", "enabled": True}, {"method": "transferencia", "enabled": False}],
-        [{"method": "efectivo_contraentrega", "enabled": False}],
-        [{"method": "transferencia", "enabled": True, "instructions": "x" * 501}],
-        "no es lista",
-    ],
-)
-def test_normalizar_formas_rechaza(crudo) -> None:  # type: ignore[no-untyped-def]
-    with pytest.raises(ValueError):
-        fp.normalizar_formas(crudo)
-
-
-def test_cuentas_estrictas_en_el_guardado_y_tolerantes_al_cargar() -> None:
-    with pytest.raises(ValueError):
-        fp.normalizar_cuentas([{"entity": "Nequi"}])
-    # Una config ya guardada con una cuenta a medias sigue cargando.
-    config = CRMConfig(transfer_accounts=[{"entity": "Nequi"}, "basura"])
-    assert config.transfer_accounts == [{"entity": "Nequi", "accountType": "", "accountNumber": "", "holderName": "", "holderDocument": ""}]
+def test_ultimos_4_solo_deja_digitos() -> None:
     assert fp.ultimos_4("123-456789-01") == "8901"
 
 
-def test_config_rechaza_formas_invalidas_y_lectura_sin_comprobante() -> None:
-    assert CRMConfig().payment_forms is None
-    with pytest.raises(ValidationError):
-        CRMConfig(payment_forms=[{"method": "efectivo_contraentrega", "enabled": False}])
-    with pytest.raises(ValidationError):
-        CRMConfig(transfer_proof_required=False, transfer_ocr_enabled=True)
+def test_una_config_vieja_con_los_campos_retirados_sigue_cargando() -> None:
+    """HU-PAG-08: las formas y las cuentas viven en los tipos del negocio; lo que una config guardada aún trae
+    de antes se ignora al leer (no falla ni queda en el modelo)."""
+    vieja = {
+        "order_prefix": "AB",
+        "payment_forms": [{"method": "efectivo_contraentrega", "enabled": False}],
+        "transfer_accounts": [CUENTA_VIEJA, "basura"],
+        "transfer_proof_required": False,
+        "transfer_ocr_enabled": True,
+    }
+    config = CRMConfig.model_validate(vieja)
+    assert config.order_prefix == "AB"
+    assert not {"payment_forms", "transfer_accounts", "transfer_proof_required", "transfer_ocr_enabled"} & set(CRMConfig.model_fields)
 
 
-def test_las_formas_y_cuentas_son_del_agente() -> None:
+def test_las_formas_y_cuentas_ya_no_son_config_del_agente() -> None:
     from pack_commerce.module import CRMModule
 
     campos = set(CRMModule.config_agente.model_fields)
-    assert {"payment_forms", "transfer_accounts", "transfer_proof_required", "transfer_ocr_enabled"} <= campos
+    assert not {"payment_forms", "transfer_accounts", "transfer_proof_required", "transfer_ocr_enabled"} & campos
 
 
 # ------------------------------------------------------------------ resolver y referencia

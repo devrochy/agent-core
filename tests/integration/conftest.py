@@ -255,7 +255,7 @@ async def _reset_test_tenants_state():
                     existe = await session.get(Tenant, tid) is not None
                 if existe:
                     await asegurar_contra_entrega()
-                    # Un test anterior del mismo worker pudo apagarla (PUT payment-forms, PATCH del tipo): `on conflict do
+                    # Un test anterior del mismo worker pudo apagarla (PATCH del tipo): `on conflict do
                     # nothing` la deja apagada y el siguiente test de Comercio ve «forma de pago no habilitada».
                     async with get_session() as session:
                         await session.execute(

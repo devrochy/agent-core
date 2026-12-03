@@ -539,7 +539,7 @@ async def _transfer_safe_append(agent_id: Any = None) -> str:
     from core.payments.transferencia import formatear_cuentas
     from pack_commerce.formas_de_pago import cuentas_del_agente
 
-    # El mismo camino que `metodos_del_agente`: las cuentas de los tipos de transferencia que el agente ofrece.
+    # Las cuentas de los tipos de transferencia que el agente ofrece.
     return formatear_cuentas(await cuentas_del_agente(agent_id))
 
 
