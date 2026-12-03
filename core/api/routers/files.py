@@ -26,8 +26,13 @@ async def serve_file(token: str) -> FileResponse:
     if ruta is None:
         raise ApiError.not_found("El archivo no existe.")
     media = mimetypes.guess_type(ruta.name)[0] or "application/octet-stream"
-    return FileResponse(
-        ruta,
-        media_type=media,
-        headers={"Cache-Control": "private, max-age=300"},
-    )
+    headers = {"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"}
+    if "/facturas/" in f"/{key}":
+        # Llevan NIT, dirección y correo del cliente (ADR-0221 §15): descarga, nunca se renderiza en el origen de la API.
+        headers = {
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "attachment",
+            "Referrer-Policy": "no-referrer",
+        }
+    return FileResponse(ruta, media_type=media, headers=headers)

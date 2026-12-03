@@ -117,6 +117,8 @@ def test_las_puertas_de_los_procedimientos_publicados() -> None:
         "pack_commerce.pago_en_linea": frozenset(),
         # El servidor decide con la regla D4: el cliente no confirma nada antes de comprobar.
         "pack_commerce.comprobar_transferencia": frozenset(),
+        # HU-FAC-04: consulta, guarda los datos que el cliente da y reenvía el enlace: ninguna es una puerta.
+        "pack_invoicing.facturacion": frozenset(),
     }
 
 

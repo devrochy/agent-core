@@ -149,7 +149,7 @@ Dos secciones de pack, según ADR-0063: **`pack_invoicing`** (bandeja: ver, apro
 
 ### 18. Datos personales, retención y borrado
 
-Una factura emitida es un documento legal con retención obligatoria: **no se borra ni lleva borrado lógico**; esa es una excepción declarada a la invariante 8 (borrado lógico), y la tabla de facturas no lleva `deleted_at`. La supresión de datos de un cliente (ADR-0164, hoy diferido y sin código) deberá excluir las facturas, porque cada una guarda su propia copia de los datos. `purge_tenant` cubre las tablas nuevas por ser genérico por `tenant_id`; **los archivos no los borra ese SQL** y queda por definir quién los purga cuando se borre un negocio. El PDF se puede regenerar desde la fila. Los logs, `last_error`, `delivery_error` y `rejection_code` solo llevan códigos, ids y `tenant_id`, nunca documento, correo, dirección ni nombre; los payloads de eventos llevan solo ids y montos. Una exportación de la bandeja exige permiso y se audita.
+Una factura emitida es un documento legal con retención obligatoria: **no se borra ni lleva borrado lógico**; esa es una excepción declarada a la invariante 8 (borrado lógico), y la tabla de facturas no lleva `deleted_at`. La supresión de datos de un cliente (ADR-0164, hoy diferido y sin código) deberá excluir las facturas, porque cada una guarda su propia copia de los datos. `purge_tenant` cubre las tablas nuevas por ser genérico por `tenant_id` y **borra también las facturas**: es la excepción de ciclo de vida de la invariante 8, solo con el negocio suspendido y confirmado por frase; quien deba conservarlas por ley las exporta antes de purgar (HU-FAC-05); **los archivos no los borra ese SQL** y queda por definir quién los purga cuando se borre un negocio. El PDF se puede regenerar desde la fila. Los logs, `last_error`, `delivery_error` y `rejection_code` solo llevan códigos, ids y `tenant_id`, nunca documento, correo, dirección ni nombre; los payloads de eventos llevan solo ids y montos. Una exportación de la bandeja exige permiso y se audita.
 
 ### 19. RLS, tablas e índices
 
@@ -219,3 +219,5 @@ Mismo pedido en dos negocios: dos facturas independientes. Un negocio pide por l
 - ⏳ **Cobranza y suscripciones** (incluido el cobro de solvershub a sus negocios): decisión propia posterior.
 - ⏳ **Contraentrega sin nadie que marque la entrega:** definir si un pedido contraentrega abierto mucho tiempo avisa al dueño.
 - ⏳ **Mensaje proactivo** para pedir los datos y plantilla fuera de las 24 horas de WhatsApp: decisión propia posterior.
+
+> Nota para HU-FAC-03/04: `order_id` y `customer_id` de las facturas no llevan FK; el handler y las tools deben validar que el pedido y el cliente pertenecen al negocio antes de insertar.

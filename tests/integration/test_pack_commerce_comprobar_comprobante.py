@@ -62,7 +62,7 @@ def vision(monkeypatch):  # type: ignore[no-untyped-def]
 async def _negocio_con_agente() -> tuple[uuid.UUID, uuid.UUID]:
     from _habilidades import onboard_tenant
 
-    from core.agents.instalaciones_agente import guardar_config_del_agente, instalar_en_agente
+    from core.agents.instalaciones_agente import instalar_en_agente
     from core.db.session import get_session
     from core.shared.tenant import tenant_scope
 
@@ -76,10 +76,10 @@ async def _negocio_con_agente() -> tuple[uuid.UUID, uuid.UUID]:
                 {"a": aid, "t": tid, "k": f"ventas_{uuid.uuid4().hex[:8]}"},
             )
         await instalar_en_agente(tid, aid, "pack_commerce")
-        await guardar_config_del_agente(
-            tid, aid, "pack_commerce",
-            {"payment_forms": [{"method": "transferencia", "enabled": True, "instructions": ""}], "transfer_accounts": [CUENTA]},
-        )
+        # La cuenta es un tipo de transferencia del negocio (ADR-0220), no config del agente.
+        from core.payments import tipos_servicio
+
+        await tipos_servicio.crear("transferencia", CUENTA["entity"], CUENTA)
     return tid, aid
 
 

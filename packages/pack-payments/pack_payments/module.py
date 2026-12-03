@@ -40,6 +40,21 @@ PLUGIN_ID = "pack_payments"
 admin_router = APIRouter(prefix="/webhooks/payments/wompi", tags=[PLUGIN_ID])
 
 
+async def _como_pago_de_la_plataforma(payload: Any, ruta: str) -> bool:
+    """Fallback `pack → billing` (ADR-0224 §3): un evento que no es de un pedido de este negocio puede ser un
+    pago del PLAN que Wompi entregó a esta URL porque la del dashboard quedó mal puesta (una sola por cuenta).
+    La firma de la plataforma se verifica siempre; no reenvía de vuelta a este pack (sin bucle). True si lo
+    aplicó. Si la aplicación falla se responde 500 para que Wompi reintente."""
+    from fastapi import HTTPException
+
+    from core.billing.evento_plataforma import APLICADO, FALLO, procesar_evento_de_plataforma
+
+    resultado = await procesar_evento_de_plataforma(payload, ruta=ruta, reenviar=False)
+    if resultado.estado == FALLO:
+        raise HTTPException(status_code=500)
+    return resultado.estado == APLICADO
+
+
 @admin_router.post("/{slug}")
 async def wompi_webhook(request: Request, slug: str) -> dict[str, Any]:
     """Confirmación asíncrona de pago. Público (cae en el allowlist de
@@ -48,18 +63,19 @@ async def wompi_webhook(request: Request, slug: str) -> dict[str, Any]:
     """
     from core.tenants import is_tenant_active, resolve_tenant_by_slug
 
+    payload = await request.json()
     tenant_id = await resolve_tenant_by_slug(slug)
     if tenant_id is None:
         log.warning("wompi_webhook_tenant_not_found", slug=slug)
-        return {"status": "ignored"}
+        return {"status": "ok" if await _como_pago_de_la_plataforma(payload, "payments/wompi/{slug}") else "ignored"}
     if not await is_tenant_active(tenant_id):
         log.warning("wompi_webhook_tenant_not_active", tenant_id=str(tenant_id))
-        return {"status": "ignored"}
-
-    payload = await request.json()
+        return {"status": "ok" if await _como_pago_de_la_plataforma(payload, "payments/wompi/{slug}") else "ignored"}
 
     async with tenant_scope(tenant_id):
         resultado = await procesar_evento_de_wompi(payload)
+    if resultado != "aplicado" and await _como_pago_de_la_plataforma(payload, "payments/wompi/{slug}"):
+        return {"status": "ok"}
     return {"status": "ignored" if resultado in (SIN_CONFIG, FIRMA_INVALIDA) else "ok"}
 
 
@@ -69,14 +85,37 @@ async def wompi_webhook_de_cuenta(request: Request, slug: str, cuenta_id: uuid.U
     firma se valida con el secreto de ESA cuenta y solo se aplican transacciones creadas con ella."""
     from core.tenants import is_tenant_active, resolve_tenant_by_slug
 
+    payload = await request.json()
+    ruta = "payments/wompi/{slug}/{cuenta}"
     tenant_id = await resolve_tenant_by_slug(slug)
     if tenant_id is None or not await is_tenant_active(tenant_id):
         log.warning("wompi_webhook_cuenta_tenant_invalido", slug=slug)
-        return {"status": "ignored"}
-    payload = await request.json()
+        return {"status": "ok" if await _como_pago_de_la_plataforma(payload, ruta) else "ignored"}
     async with tenant_scope(tenant_id):
         resultado = await procesar_evento_de_wompi(payload, cuenta_id=cuenta_id)
+    if resultado != "aplicado" and await _como_pago_de_la_plataforma(payload, ruta):
+        return {"status": "ok"}
     return {"status": "ignored" if resultado in (SIN_CONFIG, FIRMA_INVALIDA) else "ok"}
+
+
+async def cuenta_de_la_transaccion(payload: dict[str, Any]) -> uuid.UUID | None:
+    """La cuenta con la que se creó el link al que apunta el evento (`None` si no hay transacción o es del negocio).
+
+    El reenvío de la cuenta compartida llega sin `cuenta_id` en la URL (ADR-0220). Solo se lee para elegir con qué
+    secreto verificar: la firma la sigue validando `procesar_evento_de_wompi` con el secreto de ESA cuenta, y una
+    transacción de otro negocio no aparece (RLS)."""
+    link = str(((payload.get("data") or {}).get("transaction") or {}).get("payment_link_id") or "")
+    if not link:
+        return None
+    async with get_session() as session:
+        return (
+            await session.execute(
+                select(PaymentTransaction.cuenta_id).where(
+                    PaymentTransaction.tenant_id == get_current_tenant_id(),
+                    PaymentTransaction.provider_reference == link,
+                )
+            )
+        ).scalar_one_or_none()
 
 
 SIN_CONFIG = "sin_config"
@@ -261,7 +300,9 @@ async def _alertar_monto_distinto(alerta: dict[str, Any]) -> None:
 
 
 class PaymentsModule(BaseModule):
-    tipo = "transversal"  # ADR-0190 §1
+    # Ya no es una habilidad de agente (ADR-0220): Pagos es una sección de Configuración del negocio (tipos de pago).
+    # El módulo sigue existiendo: registra la capacidad de pagos, el webhook y las cuentas Wompi.
+    tipo = ""
     id = PLUGIN_ID
     name = "Pagos (Wompi)"
     version = "0.1.0"

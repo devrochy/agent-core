@@ -138,7 +138,7 @@ async def enforce_metric(tenant_id: uuid.UUID, key: str, *, session=None) -> Non
 # Métricas estructurales de D-35 (ADR-0142): se cuentan en vivo y solo bloquean CRECER. Un
 # negocio que ya está por encima del tope (plan bajado, catálogo nuevo) sigue operando igual;
 # lo único que se rechaza es la siguiente unidad.
-GROWTH_METRICS = ("agentes", "colaboradores", "conexiones", "correos")
+GROWTH_METRICS = ("agentes", "colaboradores", "conexiones", "correos", "tipos_de_pago")
 
 
 async def lock_growth(tenant_id: uuid.UUID, key: str, *, session) -> None:

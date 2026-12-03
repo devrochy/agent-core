@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     # Modo Sandbox de WhatsApp vía Twilio (HU-CONN-20, adenda del ADR-0186): solo en test, apagado por defecto. Se lee
     # únicamente en `core/gateway/twilio/sandbox.py`.
     twilio_sandbox_permitido: bool = Field(default=False, alias="TWILIO_SANDBOX_PERMITIDO")
+    # Facturación simulada (HU-FAC-02, ADR-0221 §7): solo en test, apagada por defecto. Se lee únicamente en
+    # `core/shared/facturacion_simulada.py`; ni siquiera `APP_ENV` sirve de gate (test corre como `production`).
+    facturacion_simulada_permitida: bool = Field(default=False, alias="FACTURACION_SIMULADA_PERMITIDA")
     # Número compartido del sandbox (el `From` de cada mensaje). Configurable por si Twilio lo cambia.
     twilio_sandbox_e164: str = Field(default="+14155238886", alias="TWILIO_SANDBOX_E164")
     # Kill-switch del canal Telegram (ADR-0199, D-74): encendido por defecto, para todos los negocios. Apagado cierra

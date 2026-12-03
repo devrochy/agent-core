@@ -315,6 +315,9 @@ async def preparar_negocio(
     async with tenant_scope(tenant_id):
         for pack_id, config in (definicion.get("config") or {}).items():
             await plugin_manager.save_config(pack_id, config)
+        if "pack_payments" in (definicion.get("config") or {}):
+            await _registrar_pago_en_linea(definicion["config"]["pack_payments"])
+        await _registrar_transferencias((definicion.get("config") or {}).get("pack_commerce") or {})
         await _habilidades_de_la_corrida(tenant_id, definicion)
     if replica:
         from core.onboarding import sembrar_artefactos
@@ -337,6 +340,62 @@ async def preparar_negocio(
     await publicar_documentos_legales(tenant_id, definicion.get("documentos_legales") or [])
     pagos.instalar()
     return tenant_id
+
+
+async def _registrar_pago_en_linea(config: dict[str, Any]) -> None:
+    """Como el dueño en Configuración › Pagos (ADR-0220): una cuenta de la pasarela y su tipo de pago en línea."""
+    from pack_payments.cuentas import crear_cuenta
+
+    from core.payments import tipos_servicio
+
+    cuenta = await crear_cuenta(
+        nombre="Cuenta de la corrida",
+        public_key=config["public_key"],
+        private_key=config["private_key"],
+        events_secret=config["events_secret"],
+        sandbox=bool(config.get("sandbox", True)),
+    )
+    await tipos_servicio.crear("pago_en_linea", "Pago en línea", {"cuenta_id": str(cuenta.id)})
+
+
+async def _registrar_transferencias(comercio: dict[str, Any]) -> None:
+    """Las cuentas de transferencia de la definición del negocio, como tipos de pago (ADR-0220): cada una es un tipo."""
+    from core.payments import tipos_servicio
+
+    for cuenta in comercio.get("transfer_accounts") or []:
+        config = {
+            **cuenta,
+            "proof_required": bool(comercio.get("transfer_proof_required", True)),
+            "ocr_enabled": bool(comercio.get("transfer_ocr_enabled", False)),
+        }
+        await tipos_servicio.crear("transferencia", cuenta["entity"], config)
+
+
+async def seleccionar_formas_de_pago(tenant_id: uuid.UUID, definicion: dict[str, Any]) -> None:
+    """El agente de atención guarda las formas de pago que la definición del negocio dejó encendidas (`payment_forms`):
+    con una selección propia el prompt lleva la referencia `formas_de_pago` (ADR-0220), como cuando el agente las guardaba."""
+    from sqlalchemy import select
+
+    from core.db.models import AgentRecord
+    from core.db.session import get_session
+    from core.payments import tipos_servicio
+    from core.shared.tenant import tenant_scope
+
+    formas = ((definicion.get("config") or {}).get("pack_commerce") or {}).get("payment_forms")
+    if not formas:
+        return
+    kind_de = {"efectivo_contraentrega": "contra_entrega", "transferencia": "transferencia", "pago_en_linea": "pago_en_linea"}
+    activos = {kind_de[f["method"]] for f in formas if f.get("enabled")}
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            agente = (
+                await session.execute(
+                    select(AgentRecord.id).where(
+                        AgentRecord.tenant_id == tenant_id, AgentRecord.key == KEY_ATENCION, AgentRecord.deleted_at.is_(None)
+                    )
+                )
+            ).scalar_one()
+        await tipos_servicio.guardar_seleccion(agente, [t.id for t in await tipos_servicio.listar() if t.kind in activos and t.enabled])
 
 
 def _exigir_base_local(*urls: str | None, que: str) -> None:
@@ -1197,6 +1256,7 @@ async def main(argv: list[str] | None = None) -> int:
         CORREOS.instalar()
         tenant_id = await preparar_negocio(negocio, pagos, slug=slug, replica=carpeta is not None)
         await encender_runtime_v3(tenant_id)
+        await seleccionar_formas_de_pago(tenant_id, negocio)
         return await _correr_set(args, set_id, rutas, k, tenant_id, pagos)
     except cassette.ErrorGrabacion as exc:
         print(f"\n{exc}")

@@ -108,6 +108,16 @@ METRICS: tuple[Metric, ...] = (
         description="Conexiones vivas y activas de correo (`channel = email`).",
     ),
     Metric(
+        key="tipos_de_pago",
+        label="Tipos de pago",
+        unit="tipos de pago",
+        scope="lifetime",
+        description=(
+            "Tipos de pago vivos del negocio: transferencias (una por cuenta) y pagos en línea (una por cuenta "
+            "de la pasarela). Contra entrega va por defecto y no cuenta (ADR-0220)."
+        ),
+    ),
+    Metric(
         key="creditos",
         label="Crédito mensual",
         unit="créditos",
@@ -193,7 +203,29 @@ async def _count_metric_in_session(session, tenant_id: uuid.UUID, key: str, peri
         return await _count_connections(session, tenant_id, CANALES_CONVERSACIONALES)
     if key == "correos":
         return await _count_connections(session, tenant_id, (CANAL_CORREO,))
+    if key == "tipos_de_pago":
+        return await _count_payment_types(session, tenant_id)
     return 0
+
+
+async def _count_payment_types(session, tenant_id: uuid.UUID) -> int:
+    """Tipos de pago vivos que cuentan para el tope (ADR-0220): contra entrega no cuenta; un tipo apagado sí."""
+    from sqlalchemy import text
+
+    from core.payments.tipos import KINDS_CONTADOS
+
+    return int(
+        (
+            await session.execute(
+                text(
+                    "select count(*) from payment_types "
+                    "where tenant_id = :t and deleted_at is null and kind = any(:kinds)"
+                ),
+                {"t": tenant_id, "kinds": list(KINDS_CONTADOS)},
+            )
+        ).scalar()
+        or 0
+    )
 
 
 async def _count_connections(session, tenant_id: uuid.UUID, canales) -> int:

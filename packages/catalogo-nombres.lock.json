@@ -24,6 +24,7 @@
     "confirmar_cotizacion",
     "confirmar_pago_pedido",
     "consultar_estado_pedido",
+    "consultar_factura",
     "consultar_inventario",
     "crear_lead",
     "crear_pedido",
@@ -40,7 +41,9 @@
     "load_playbook",
     "pedir_telefono",
     "recomendar_producto",
+    "reenviar_factura",
     "registrar_codigo_de_referido",
+    "registrar_datos_fiscales_cliente",
     "remember_fact",
     "search_memories",
     "send_email",
@@ -67,6 +70,7 @@
     "pack_commerce.comprobar_transferencia",
     "pack_commerce.pago_en_linea",
     "pack_commerce.tomar_pedido",
+    "pack_invoicing.facturacion",
     "pack_subscriptions.cambiar_plan",
     "pack_subscriptions.contratar_plan"
   ]
