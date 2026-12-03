@@ -18,6 +18,7 @@ import pack_invoicing.datos
 import pack_invoicing.jobs  # noqa: F401  (registra el cron `emitir` y la tarea `emitir_factura`)
 from core.mcp.types import BaseModule
 from pack_invoicing.admin_api import router as admin_api_router
+from pack_invoicing.bandeja_api import router as bandeja_router
 from pack_invoicing.skills import FacturacionSkill
 
 if TYPE_CHECKING:
@@ -30,7 +31,7 @@ class InvoicingModule(BaseModule):
     tipo = "transversal"
     id = PLUGIN_ID
     name = "Facturación"
-    version = "0.5.0"
+    version = "0.6.0"
     description = "Facturas y comprobantes de los pedidos pagados, con proveedor intercambiable"
     display_name = "Facturación"
     category = "Cobros"
@@ -69,4 +70,4 @@ class InvoicingModule(BaseModule):
 
     def admin_api_routes(self) -> list[APIRouter]:
         """API de configuración de facturación para el panel (ADR-0221 §17)."""
-        return [admin_api_router]
+        return [admin_api_router, bandeja_router]
