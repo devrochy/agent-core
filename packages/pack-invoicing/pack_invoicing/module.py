@@ -5,7 +5,7 @@ negocio (configuración, handler de eventos, crons, bandeja) existe por DATO, no
 eso `requires_config = False`, sin esa fila el pack quedaría `detected` y el worker no registraría sus handlers.
 
 HU-FAC-01 trae el pack, sus tres tablas, la configuración del emisor y las credenciales selladas. El handler de
-`order.paid` / `order.delivered` llega con HU-FAC-03 y las tools con HU-FAC-04.
+`order.paid` / `order.delivered` y la emisión llegan con HU-FAC-03 y las tools con HU-FAC-04.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from fastapi import APIRouter
 
+import pack_invoicing.jobs  # noqa: F401  (registra el cron `emitir` y la tarea `emitir_factura`)
 from core.mcp.types import BaseModule
 from pack_invoicing.admin_api import router as admin_api_router
 
@@ -27,7 +28,7 @@ class InvoicingModule(BaseModule):
     tipo = "transversal"
     id = PLUGIN_ID
     name = "Facturación"
-    version = "0.2.0"
+    version = "0.3.0"
     description = "Facturas y comprobantes de los pedidos pagados, con proveedor intercambiable"
     display_name = "Facturación"
     category = "Cobros"
@@ -41,9 +42,14 @@ class InvoicingModule(BaseModule):
     section_keys: ClassVar[list[str]] = ["pack_invoicing:config"]
 
     def on_activate(self, host: MCPHost) -> None:
-        # HU-FAC-01 no registra nada: el handler de `order.paid` / `order.delivered` llega con HU-FAC-03 y las tools
-        # (`registrar_datos_fiscales_cliente`, `consultar_factura`, `reenviar_factura`) con HU-FAC-04.
-        return None
+        # Un solo handler por evento: `order.paid` (pago en línea o transferencia confirmada) y `order.delivered` (contra
+        # entrega). NO se escucha `payment.confirmed`: facturaría dos veces el mismo pedido (ADR-0221 §3). Las tools
+        # (`registrar_datos_fiscales_cliente`, `consultar_factura`, `reenviar_factura`) llegan con HU-FAC-04.
+        from core.shared.events import ON_ORDER_DELIVERED, ON_ORDER_PAID
+        from pack_invoicing.handler import al_pedido_entregado, al_pedido_pagado
+
+        host.subscribe(ON_ORDER_PAID, al_pedido_pagado)
+        host.subscribe(ON_ORDER_DELIVERED, al_pedido_entregado)
 
     def admin_api_routes(self) -> list[APIRouter]:
         """API de configuración de facturación para el panel (ADR-0221 §17)."""

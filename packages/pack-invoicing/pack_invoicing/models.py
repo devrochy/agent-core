@@ -87,11 +87,16 @@ class Factura(TenantMixin, Base):
     document_type: Mapped[str | None] = mapped_column(Text, default=None)
     prefix: Mapped[str | None] = mapped_column(Text, default=None)
     number: Mapped[int | None] = mapped_column(Integer, default=None)
+    provider_number: Mapped[str | None] = mapped_column(Text, default=None)  # número completo del proveedor
+    issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)  # fecha del documento
     currency: Mapped[str] = mapped_column(Text, default="COP")
     lines: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     subtotal: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"))
     discount: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"))
     total: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"))
+    # IVA incluido en el total y la tarifa aplicada: se congelan con el documento (ADR-0221 §10).
+    tax: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"))
+    vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), default=None)
     issuer: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     customer_data: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     status: Mapped[str] = mapped_column(Text, default="esperando_datos")
