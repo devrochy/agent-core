@@ -20,6 +20,8 @@ from pack_invoicing.interno import emitir_simulado_numerado
 from pack_invoicing.pdf import generar_pdf
 from pack_invoicing.providers.base import (
     CREDENCIALES_INVALIDAS,
+    PROVEEDOR_NO_DISPONIBLE,
+    RECHAZO_DIAN,
     CredencialesOcultas,
     ErrorProveedor,
     ResultadoConsulta,
@@ -29,10 +31,16 @@ from pack_invoicing.providers.base import (
 from pack_invoicing.xml import generar_xml
 
 NOMBRE = "simulado"
+# Claves de prueba que fuerzan un resultado al emitir (HU-QA-23): el ciclo manual necesita ver un rechazo y un proveedor
+# que no responde sin esperar a que ocurran de verdad. Para el resto de las pruebas, cualquier otra clave sirve.
+CLAVE_RECHAZO = "rechazo"
+CLAVE_CAIDO = "caido"
 
 
 class ProveedorSimulado:
-    """Implementa `FacturacionProvider`. Las credenciales de prueba: cualquier `api_key`, salvo la palabra `invalida`."""
+    """Implementa `FacturacionProvider`. Las credenciales de prueba: cualquier `api_key`, salvo `invalida` (no las acepta),
+    `rechazo` (las acepta, pero cada emisión se rechaza como la DIAN: definitivo) y `caido` (las acepta, pero el proveedor
+    «no responde» al emitir: se reintenta hasta `requiere_revision`)."""
 
     def __init__(self, credenciales: dict[str, str] | None = None, *, session=None) -> None:  # type: ignore[no-untyped-def]
         self._credenciales = CredencialesOcultas(credenciales or {})
@@ -53,6 +61,11 @@ class ProveedorSimulado:
             raise ErrorProveedor("proveedor_inconsistente")
         if not self._validas():
             raise ErrorProveedor(CREDENCIALES_INVALIDAS)
+        clave = self._credenciales.get("api_key", "").strip().lower()
+        if clave == CLAVE_RECHAZO:
+            raise ErrorProveedor(RECHAZO_DIAN)
+        if clave == CLAVE_CAIDO:
+            raise ErrorProveedor(PROVEEDOR_NO_DISPONIBLE)
         emitido = await emitir_simulado_numerado(documento, session=self._session)
         return ResultadoEmision(
             provider_document_id="sim-" + hashlib.sha256(documento.llave.encode()).hexdigest()[:24],
