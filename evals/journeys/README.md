@@ -33,6 +33,8 @@ el runner guarda en `messages` cada mensaje del cliente y cada respuesta. La cor
   - `preset` y `plan` del negocio (o `packs` sueltos);
   - `catalogo` de commerce, que reemplaza los ejemplos del preset;
   - `config` por pack (sin secretos reales);
+  - `pagos_del_negocio`: los tipos de pago del negocio (ADR-0220): `formas` (las que el agente de atención deja
+    encendidas), `cuentas_de_transferencia` (cada una es un tipo), `pedir_comprobante` y `leer_comprobante`;
   - `pagos_simulados.monto_minimo`, el mínimo de la pasarela real;
   - `documentos_legales`: versiones de prueba de `terminos`, `privacidad` y `dpa`
     (`[{"tipo", "version", "url"}]`), publicadas como desde Plataforma (`legal.publicar`). En un

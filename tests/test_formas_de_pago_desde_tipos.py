@@ -1,7 +1,7 @@
 """Formas de pago de comercio calculadas desde los tipos del negocio (ADR-0220, HU-PAG-03).
 
-Reglas puras: lo que ve el agente y el shim `payment-forms` sale de `Tipo` + la selección del agente, no de
-`CRMConfig`. Un tipo solo existe completo, así que ya no hay «Falta configurar»: o se ofrece o no.
+Reglas puras: lo que ve el agente sale de `Tipo` + la selección del agente. Un tipo solo existe completo, así que no
+hay «Falta configurar»: o se ofrece o no.
 """
 
 from __future__ import annotations
@@ -45,13 +45,6 @@ def test_la_seleccion_restringe_lo_que_ofrece() -> None:
 def test_un_tipo_apagado_no_se_ofrece() -> None:
     tipos = [_t("contra_entrega"), _banco(enabled=False), _linea()]
     assert fp.metodos_ofrecidos_desde_tipos(tipos, None) == ["efectivo_contraentrega", "pago_en_linea"]
-
-
-def test_estados_para_el_shim_activa_o_apagada() -> None:
-    tipos = [_t("contra_entrega"), _banco()]
-    por_metodo = {e.method: e for e in fp.estados_desde_tipos(tipos, None)}
-    assert [por_metodo[m].estado for m in fp.METODOS] == ["activa", "activa", "apagada"]
-    assert por_metodo["pago_en_linea"].falta == "Registra una cuenta de pago en línea en la sección Pagos de Configuración."
 
 
 def test_cuentas_de_transferencia_en_la_forma_de_siempre_y_solo_las_ofrecidas() -> None:
