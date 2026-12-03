@@ -1,7 +1,7 @@
 # ADR-0223 — Cerebro: valores por defecto de los agentes nuevos, sin modelos y con nivel de IA
 
-- **Estado:** propuesto (2026-12-02). Espera la decisión del dueño sobre los dos puntos marcados «pregunta abierta»; el resto
-  sale de la revisión de Configuración › Cerebro hecha con el dueño el mismo día.
+- **Estado:** propuesto (2026-12-02). El dueño resolvió el modelo de respaldo y el presupuesto el mismo día (puntos 5 y 6);
+  falta su aceptación del documento.
 - **Fecha:** 2026-12-02
 - **Contexto:** HU-CFG-15 (`solvershub-docs`, SPEC-37).
   **Usa:** ADR-0206 §6 (`app_settings.agent_defaults`), ADR-0191 §4 (Configuración siembra, no edita), ADR-0210 (nivel de
@@ -60,18 +60,24 @@ IA por defecto y dice con claridad que no cambia los agentes que ya existen.**
      plan puede usar Avanzado sigue abierta como seguimiento de HU-BILL-24 y no se cierra aquí.
 4. **Temperatura y herramientas por turno** siguen sembrando agentes nuevos, con el mismo rango y la misma validación
    (`policy_max_tool_calls` 1–50, temperatura 0–2). Cambia el texto: dicen que valen para agentes nuevos.
-5. **Modelo de respaldo — pregunta abierta.** Recomendación: sale de Configuración como los otros dos y queda con el valor de
-   plataforma (`LLM_MODEL_FALLBACK`) o en el JSON del agente para el master. La alternativa es un `fallback` por nivel en
-   `niveles.MAPA`, que cambia ADR-0210 §2 («el `fallback` no está en el mapa») y exige regrabar el replay.
-6. **Presupuesto por conversación — pregunta abierta, diferida a medición.** Recomendación: el presupuesto deja de ofrecerse
-   en dólares y pasa a créditos, y su cambio llega al Coordinador igual que la voz (`sembrar_…` publica una versión nueva
-   cuando cambia). Antes de decidir la mecánica se mide en test si hoy cambiarlo afecta a un negocio ya creado. Mientras no
-   se decida, la tarjeta conserva el campo con el aviso del punto 1 y esta decisión no lo toca.
+5. **Modelo de respaldo: sale de Configuración** (decisión del dueño, 2026-12-02). Queda con el valor de plataforma
+   (`LLM_MODEL_FALLBACK`) y, para el master, en el JSON del agente. No entra al mapa de niveles: ADR-0210 §2 («el
+   `fallback` no está en el mapa») no cambia y no hace falta regrabar el replay.
+6. **Presupuesto por conversación: en créditos y con efecto real** (decisión del dueño, 2026-12-02).
+   - **Unidad:** deja de ofrecerse en dólares y pasa a créditos, como los planes v3 (ADR-0208). El dueño nunca ve el costo en
+     dólares.
+   - **Efecto:** su cambio llega al Coordinador igual que la voz: `sembrar_…` publica una versión nueva del Coordinador cuando
+     el presupuesto cambia, y la release siguiente lo congela.
+   - **Antes de escribir código** se mide en test si hoy cambiarlo afecta a un negocio ya creado, y cuántos negocios tienen un
+     valor guardado en dólares que hay que convertir. La conversión de los valores existentes y la mecánica exacta se cierran
+     en una HU aparte (HU-CFG-16), con migración de datos si hace falta; esta decisión no la toca.
+   - **Mientras tanto:** la tarjeta conserva el campo en dólares con el aviso del punto 1.
 
 ## Alternativas consideradas
 
 | Opción | Por qué no |
 |---|---|
+| Un `fallback` por nivel en el mapa | Cambia ADR-0210 §2 y exige regrabar el replay con LLM real para un valor que casi nunca se usa |
 | Dejar los modelos solo para el master | Dos de los tres no tienen efecto con la llave de plataforma: el master configuraría algo que se descarta al publicar |
 | Quitar la tarjeta Cerebro entera | La temperatura, las herramientas por turno y el nivel por defecto siguen siendo útiles al crear agentes |
 | Hacer que Cerebro mande sobre los agentes existentes | Contradice ADR-0191 §4 y cada publicación pasa por el gate pass^k y el canary (ADR-0117); un cambio de Configuración los saltaría |
@@ -107,4 +113,4 @@ IA por defecto y dice con claridad que no cambia los agentes que ya existen.**
 - **`core/admin/templates/settings.html` y `core/admin/views.py`:** la pestaña Cerebro sin los campos de modelo.
 - **`docs/openapi.json`:** campo nuevo; `oasdiff breaking` sin cambios incompatibles.
 - **Panel y APK:** `BrainForm` sin modelos y con el selector de nivel (HU-CFG-15); la APK solo si tiene pantalla equivalente.
-- **Sin migración de datos** en este ADR. El punto 6 puede traer una si el presupuesto pasa a créditos.
+- **Sin migración de datos** en este ADR. El presupuesto en créditos (punto 6) puede traer una y va en HU-CFG-16.
