@@ -24,13 +24,16 @@ from sqlalchemy import text
 from core.billing.enforcement import enforce_growth, lock_growth
 from core.db.session import get_session
 from core.payments.tipos import (
+    CLAVE_QR,
     CONTRA_ENTREGA,
     KINDS_CONTADOS,
     PAGO_EN_LINEA,
+    TRANSFERENCIA,
     Tipo,
     normalizar_config,
     normalizar_instrucciones,
     normalizar_nombre,
+    qr_key_valida,
     validar_negocio,
     validar_seleccion,
 )
@@ -199,6 +202,9 @@ async def actualizar(
         nuevo_nombre = normalizar_nombre(nombre) if nombre is not None else actual.nombre
         nuevas_instrucciones = normalizar_instrucciones(instructions) if instructions is not None else actual.instructions
         nueva_config = normalizar_config(actual.kind, config) if config is not None else actual.config
+        if config is not None and actual.kind == TRANSFERENCIA and actual.config.get(CLAVE_QR):
+            # Editar la cuenta no toca el QR: lo cambian solo `fijar_qr` y el borrado del tipo.
+            nueva_config = {**nueva_config, CLAVE_QR: actual.config[CLAVE_QR]}
         encendido = actual.enabled if enabled is None else enabled
         if actual.is_default and not encendido and _otro_en_linea(vivos, actual):
             raise ValueError("Elige otra cuenta predeterminada antes de apagar esta: sin ella el pago en línea dejaría de ofrecerse.")
@@ -217,8 +223,9 @@ async def actualizar(
         return _tipo(fila)
 
 
-async def borrar(tipo_id: uuid.UUID) -> None:
-    """Baja lógica. Contra entrega no se borra; tampoco el pago en línea predeterminado habiendo otro, ni el último activo."""
+async def borrar(tipo_id: uuid.UUID) -> str | None:
+    """Baja lógica. Contra entrega no se borra; tampoco el pago en línea predeterminado habiendo otro, ni el último activo.
+    Devuelve la key del QR que tenía (y le quita la referencia) para que quien llama borre el archivo; `None` si no tenía."""
     tid = _tenant()
     async with get_session() as session:
         await lock_growth(tid, METRICA, session=session)
@@ -231,11 +238,38 @@ async def borrar(tipo_id: uuid.UUID) -> None:
         validar_negocio([t for t in vivos if t.id != tipo_id])
         await session.execute(
             text(
-                "update payment_types set deleted_at = now(), is_default = false, updated_at = now() "
+                "update payment_types set deleted_at = now(), is_default = false, config = config - 'qr_key', updated_at = now() "
                 "where tenant_id = :t and id = :id and deleted_at is null"
             ),
             {"t": tid, "id": tipo_id},
         )
+        return actual.config.get(CLAVE_QR) if isinstance(actual.config.get(CLAVE_QR), str) else None
+
+
+async def fijar_qr(tipo_id: uuid.UUID, key: str | None, *, slug: str) -> str | None:
+    """Guarda (o quita, con `None`) la key del QR de una transferencia viva del negocio. Es la ÚNICA puerta del QR a la
+    `config`: nada del cliente la escribe. Devuelve la key anterior (para borrar su archivo) o `None`.
+    `ValueError` si el tipo no es una transferencia o la key no es de este negocio; `LookupError` si el tipo no existe."""
+    if key is not None and not qr_key_valida(key, slug):
+        raise ValueError("El QR no es de este negocio.")
+    tid = _tenant()
+    async with get_session() as session:
+        await lock_growth(tid, METRICA, session=session)
+        actual = _de(await _vivos(session), tipo_id)
+        if actual.kind != TRANSFERENCIA:
+            raise ValueError("Solo una cuenta de transferencia lleva código QR.")
+        anterior = actual.config.get(CLAVE_QR)
+        nueva = {k: v for k, v in actual.config.items() if k != CLAVE_QR}
+        if key is not None:
+            nueva[CLAVE_QR] = key
+        await session.execute(
+            text(
+                "update payment_types set config = cast(:c as jsonb), updated_at = now() "
+                "where tenant_id = :t and id = :id and deleted_at is null"
+            ),
+            {"t": tid, "id": tipo_id, "c": json.dumps(nueva)},
+        )
+        return anterior if isinstance(anterior, str) else None
 
 
 async def predeterminar(tipo_id: uuid.UUID) -> None:

@@ -14,6 +14,7 @@ Qué ofrece un agente:
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -112,6 +113,11 @@ def contar_para_el_tope(tipos: Iterable[Tipo]) -> int:
 # El core valida lo que cada `kind` necesita para existir completo y guarda el resto sin interpretarlo:
 # `proof_required` y `ocr_enabled` los lee quien comprueba el comprobante (pack de comercio), no el core.
 _CAMPOS_DE_CUENTA = ("entity", "accountType", "accountNumber", "holderName", "holderDocument")
+# Opcional: se guarda solo si el dueño lo escribió, así una cuenta vieja queda con la misma forma de antes.
+CAMPO_TIPO_DOCUMENTO = "documentType"
+# El QR de la cuenta (SPEC-59) vive en la `config` bajo esta clave, pero NUNCA lo fija el cliente por la `config` del tipo:
+# lo escriben solo los endpoints de QR (`tipos_servicio.fijar_qr`) y `actualizar` lo conserva.
+CLAVE_QR = "qr_key"
 MAX_CAMPO = 80
 MAX_NOMBRE = 80
 
@@ -149,10 +155,14 @@ def _config_de_transferencia(config: dict[str, Any]) -> dict[str, Any]:
     cuenta = {c: _sin_control(str(config.get(c) or "").strip()[:MAX_CAMPO], "Los datos de la cuenta") for c in _CAMPOS_DE_CUENTA}
     if not cuenta["entity"] or not cuenta["accountNumber"]:
         raise ValueError("La cuenta necesita la entidad y el número.")
+    tipo_documento = _sin_control(str(config.get(CAMPO_TIPO_DOCUMENTO) or "").strip()[:MAX_CAMPO], "El tipo de documento")
+    if tipo_documento:
+        cuenta[CAMPO_TIPO_DOCUMENTO] = tipo_documento
     pedir = _booleano(config.get("proof_required"), True, "«Pedir comprobante»")
     leer = _booleano(config.get("ocr_enabled"), True, "«Leer el comprobante»")
     if leer and not pedir:
         raise ValueError("Leer el comprobante exige pedirlo: activa «Pedir comprobante».")
+    # `qr_key` que venga en `config` se descarta: el QR solo entra por sus endpoints.
     return {**cuenta, "proof_required": pedir, "ocr_enabled": leer}
 
 
@@ -177,9 +187,34 @@ def normalizar_config(kind: str, config: Any) -> dict[str, Any]:
     return _config_en_linea(datos)
 
 
-_CAMPOS_DE_CUENTA = ("entity", "accountType", "accountNumber", "holderName", "holderDocument")
-
 
 def cuenta_de(tipo: Tipo) -> dict[str, str]:
     """La cuenta de un tipo de transferencia en la forma de siempre (`entity`, `accountNumber`…): lo que se imprime."""
-    return {c: str(tipo.config.get(c) or "") for c in _CAMPOS_DE_CUENTA}
+    cuenta = {c: str(tipo.config.get(c) or "") for c in _CAMPOS_DE_CUENTA}
+    if tipo.config.get(CAMPO_TIPO_DOCUMENTO):
+        cuenta[CAMPO_TIPO_DOCUMENTO] = str(tipo.config[CAMPO_TIPO_DOCUMENTO])
+    return cuenta
+
+
+_ARCHIVO_QR = re.compile(r"[A-Za-z0-9_-]{1,64}\.(png|jpg|webp)")
+
+
+def qr_key_valida(key: Any, slug: str | None = None) -> bool:
+    """`True` si `key` es el QR de un negocio bien formado: `<slug>/<carpeta del perfil>/<archivo>`, sin `..` ni rutas
+    absolutas. Con `slug` además exige que sea de ESE negocio. No mira el disco."""
+    from core.almacenamiento import PERFILES, key_limpia
+
+    if not isinstance(key, str) or not key_limpia(key):
+        return False
+    partes = key.split("/")
+    if len(partes) != 3 or partes[1] != PERFILES["qr_pago"].carpeta or not _ARCHIVO_QR.fullmatch(partes[2]):
+        return False
+    return slug is None or partes[0] == slug
+
+
+def qr_key_de(tipo: Tipo) -> str | None:
+    """La key del QR de un tipo de transferencia, o `None` si no tiene. Solo para uso interno (nunca va al modelo)."""
+    if tipo.kind != TRANSFERENCIA:
+        return None
+    key = tipo.config.get(CLAVE_QR)
+    return key if qr_key_valida(key) else None
