@@ -26691,6 +26691,72 @@
         }
       }
     },
+    "/api/v1/pack/payments/types/catalogo": {
+      "get": {
+        "tags": [
+          "api",
+          "tipos de pago"
+        ],
+        "summary": "Sugerencias para registrar una cuenta: bancos, billeteras, tipos de cuenta y de documento",
+        "operationId": "catalogo_de_entidades_api_v1_pack_payments_types_catalogo_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogoEntidadesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pack/payments/types": {
       "get": {
         "tags": [
@@ -27058,6 +27124,245 @@
           },
           "404": {
             "description": "El tipo no existe en este negocio."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/payments/types/{tipo_id}/qr": {
+      "put": {
+        "tags": [
+          "api",
+          "tipos de pago"
+        ],
+        "summary": "Subir o reemplazar el código QR de una cuenta de transferencia (PNG, JPEG o WEBP, hasta 2 MB)",
+        "operationId": "subir_qr_api_v1_pack_payments_types__tipo_id__qr_put",
+        "parameters": [
+          {
+            "name": "tipo_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tipo Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_subir_qr_api_v1_pack_payments_types__tipo_id__qr_put"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TipoDePagoOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "El tipo no existe en este negocio."
+          },
+          "400": {
+            "description": "Imagen no válida."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "api",
+          "tipos de pago"
+        ],
+        "summary": "Quitar el código QR de una cuenta de transferencia (borra el archivo)",
+        "operationId": "quitar_qr_api_v1_pack_payments_types__tipo_id__qr_delete",
+        "parameters": [
+          {
+            "name": "tipo_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tipo Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "El tipo no existe en este negocio."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "api",
+          "tipos de pago"
+        ],
+        "summary": "URL firmada de corta vida para mostrar el QR de la cuenta",
+        "operationId": "ver_qr_api_v1_pack_payments_types__tipo_id__qr_get",
+        "parameters": [
+          {
+            "name": "tipo_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tipo Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QrOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "El tipo no existe en este negocio o no tiene QR."
           },
           "422": {
             "description": "Validation Error",
@@ -58895,6 +59200,20 @@
         ],
         "title": "Body_subir_documento_api_v1_pack_pack_knowledge_agents__agent_id__documents_post"
       },
+      "Body_subir_qr_api_v1_pack_payments_types__tipo_id__qr_put": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_subir_qr_api_v1_pack_payments_types__tipo_id__qr_put"
+      },
       "Body_upload_attachment_api_v1_admin_qa_runs_me_attachments_post": {
         "properties": {
           "item_slug": {
@@ -60762,6 +61081,46 @@
           "truncado"
         ],
         "title": "CatalogoDeMensajesOut"
+      },
+      "CatalogoEntidadesOut": {
+        "properties": {
+          "bancos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Bancos"
+          },
+          "billeteras": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Billeteras"
+          },
+          "tipos_de_cuenta": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tipos De Cuenta"
+          },
+          "tipos_de_documento": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tipos De Documento"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bancos",
+          "billeteras",
+          "tipos_de_cuenta",
+          "tipos_de_documento"
+        ],
+        "title": "CatalogoEntidadesOut"
       },
       "CategoryOut": {
         "properties": {
@@ -88059,6 +88418,26 @@
         ],
         "title": "QaVersionEvo"
       },
+      "QrOut": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "URL firmada del QR, para mostrarlo ya (no guardarla)."
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In",
+            "description": "Segundos de vida de la URL."
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "expires_in"
+        ],
+        "title": "QrOut"
+      },
       "Question": {
         "properties": {
           "id": {
@@ -93769,7 +94148,12 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Config",
-            "description": "Por `kind`: transferencia {entity, accountNumber, …}; pago en línea {cuenta_id}."
+            "description": "Por `kind`: transferencia {entity, accountNumber, documentType?, …}; pago en línea {cuenta_id}."
+          },
+          "tiene_qr": {
+            "type": "boolean",
+            "title": "Tiene Qr",
+            "description": "Solo transferencia: la cuenta tiene un código QR subido. Se ve con `GET …/{id}/qr`."
           }
         },
         "type": "object",
@@ -93781,7 +94165,8 @@
           "is_default",
           "position",
           "instructions",
-          "config"
+          "config",
+          "tiene_qr"
         ],
         "title": "TipoDePagoOut"
       },

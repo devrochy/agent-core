@@ -19,17 +19,20 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, File, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
+from core import almacenamiento
 from core.api.deps import Principal, require, require_owner_or_master
 from core.api.errors import ApiError
 from core.api.plan_limits import plan_limit_error, plan_limit_responses
 from core.billing.enforcement import QuotaExceeded, quota_decision
 from core.db.session import get_session
+from core.payments import entidades
 from core.payments import tipos_servicio as svc
 from core.payments.tipos import (
+    CLAVE_QR,
     CONTRA_ENTREGA,
     KINDS_CONTADOS,
     PAGO_EN_LINEA,
@@ -38,8 +41,11 @@ from core.payments.tipos import (
     normalizar_config,
     normalizar_instrucciones,
     normalizar_nombre,
+    qr_key_de,
+    qr_key_valida,
     tipos_del_agente,
 )
+from core.shared.tenant import current_tenant_slug
 
 router = APIRouter(tags=["tipos de pago"])
 
@@ -60,7 +66,20 @@ class TipoDePagoOut(BaseModel):
     is_default: bool = Field(description="Solo un pago en línea: con el que cobra un agente sin selección y un cobro sin agente.")
     position: int
     instructions: str
-    config: dict[str, Any] = Field(description="Por `kind`: transferencia {entity, accountNumber, …}; pago en línea {cuenta_id}.")
+    config: dict[str, Any] = Field(description="Por `kind`: transferencia {entity, accountNumber, documentType?, …}; pago en línea {cuenta_id}.")
+    tiene_qr: bool = Field(description="Solo transferencia: la cuenta tiene un código QR subido. Se ve con `GET …/{id}/qr`.")
+
+
+class QrOut(BaseModel):
+    url: str = Field(description="URL firmada del QR, para mostrarlo ya (no guardarla).")
+    expires_in: int = Field(description="Segundos de vida de la URL.")
+
+
+class CatalogoEntidadesOut(BaseModel):
+    bancos: list[str]
+    billeteras: list[str]
+    tipos_de_cuenta: list[str]
+    tipos_de_documento: list[str]
 
 
 class KindOut(BaseModel):
@@ -112,7 +131,9 @@ class SeleccionOut(BaseModel):
 def _out(t: Tipo) -> TipoDePagoOut:
     return TipoDePagoOut(
         id=t.id, kind=t.kind, nombre=t.nombre, enabled=t.enabled, is_default=t.is_default,  # type: ignore[arg-type]
-        position=t.position, instructions=t.instructions, config=t.config,
+        position=t.position, instructions=t.instructions,
+        config={k: v for k, v in t.config.items() if k != CLAVE_QR},  # la key del archivo no sale de la API
+        tiene_qr=qr_key_de(t) is not None,
     )
 
 
@@ -151,6 +172,15 @@ async def _catalogo(tenant_id: uuid.UUID, items: list[Tipo]) -> TiposDePagoOut:
 
 
 # ------------------------------------------------------------------ tipos del negocio
+@router.get(
+    "/pack/payments/types/catalogo",
+    response_model=CatalogoEntidadesOut,
+    summary="Sugerencias para registrar una cuenta: bancos, billeteras, tipos de cuenta y de documento",
+)
+async def catalogo_de_entidades(_: Annotated[Principal, Depends(require("settings"))]) -> CatalogoEntidadesOut:
+    return CatalogoEntidadesOut(**entidades.catalogo())
+
+
 @router.get("/pack/payments/types", response_model=TiposDePagoOut, summary="Tipos de pago del negocio, catálogo y uso del plan")
 async def listar_tipos(principal: Annotated[Principal, Depends(require("settings"))]) -> TiposDePagoOut:
     return await _catalogo(_negocio(principal), await svc.listar())
@@ -254,12 +284,115 @@ async def borrar_tipo(
         raise _no_existe(LookupError())
     _solo_dueno_si_mueve_dinero(actual.kind, principal)
     try:
-        await svc.borrar(tipo_id)
+        qr = await svc.borrar(tipo_id)
     except LookupError as exc:
         raise _no_existe(exc) from exc
     except ValueError as exc:
         raise _regla(exc) from exc
+    await _borrar_archivo_qr(qr)  # tras la baja lógica: un archivo huérfano es menos malo que una key colgando
     return Response(status_code=204)
+
+
+# ------------------------------------------------------------------ QR de la cuenta (SPEC-59)
+async def _carpeta_qr() -> tuple[str, str]:
+    """`(slug, carpeta)` del negocio de la sesión: el archivo solo se lee y se borra dentro de SU carpeta."""
+    slug = await current_tenant_slug()
+    if not slug:
+        raise ApiError.bad_request("Selecciona un negocio.", code="no_tenant")
+    return slug, almacenamiento.carpeta_de("qr_pago", slug)
+
+
+async def _borrar_archivo_qr(key: str | None) -> None:
+    if not key:
+        return
+    slug, carpeta = await _carpeta_qr()
+    if qr_key_valida(key, slug):
+        almacenamiento.borrar(key, dentro_de=carpeta)
+
+
+async def _transferencia_del_negocio(tipo_id: uuid.UUID) -> Tipo:
+    actual = next((t for t in await svc.listar() if t.id == tipo_id), None)  # `listar` es del negocio de la sesión (RLS)
+    if actual is None:
+        raise _no_existe(LookupError())
+    if actual.kind != TRANSFERENCIA:
+        raise _regla(ValueError("Solo una cuenta de transferencia lleva código QR."))
+    return actual
+
+
+@router.put(
+    "/pack/payments/types/{tipo_id}/qr",
+    response_model=TipoDePagoOut,
+    summary="Subir o reemplazar el código QR de una cuenta de transferencia (PNG, JPEG o WEBP, hasta 2 MB)",
+    responses={404: {"description": "El tipo no existe en este negocio."}, 400: {"description": "Imagen no válida."}},
+)
+async def subir_qr(
+    tipo_id: uuid.UUID,
+    file: Annotated[UploadFile, File()],
+    principal: Annotated[Principal, Depends(require("settings", write=True))],
+) -> TipoDePagoOut:
+    _negocio(principal)
+    require_owner_or_master(principal)  # el QR dice a dónde paga el cliente
+    await _transferencia_del_negocio(tipo_id)
+    slug, _ = await _carpeta_qr()
+    maximo = almacenamiento.PERFILES["qr_pago"].max_bytes
+    contenido = await file.read(maximo + 1)
+    try:
+        ref = almacenamiento.guardar(
+            "qr_pago", contenido, mimetype=file.content_type, tenant_slug=slug, nombre_base=str(tipo_id)
+        )
+    except almacenamiento.StorageInvalido as exc:
+        raise ApiError.bad_request(str(exc), exc.codigo) from exc
+    try:
+        anterior = await svc.fijar_qr(tipo_id, ref.key, slug=slug)
+    except LookupError as exc:
+        almacenamiento.borrar(ref.key, dentro_de=almacenamiento.carpeta_de("qr_pago", slug))
+        raise _no_existe(exc) from exc
+    except ValueError as exc:
+        almacenamiento.borrar(ref.key, dentro_de=almacenamiento.carpeta_de("qr_pago", slug))
+        raise _regla(exc) from exc
+    except Exception:
+        almacenamiento.borrar(ref.key, dentro_de=almacenamiento.carpeta_de("qr_pago", slug))
+        raise
+    if anterior and anterior != ref.key:  # otra extensión es otro archivo; con la misma ya se pisó
+        await _borrar_archivo_qr(anterior)
+    return _out(next(t for t in await svc.listar() if t.id == tipo_id))
+
+
+@router.delete(
+    "/pack/payments/types/{tipo_id}/qr",
+    status_code=204,
+    summary="Quitar el código QR de una cuenta de transferencia (borra el archivo)",
+    responses={404: {"description": "El tipo no existe en este negocio."}},
+)
+async def quitar_qr(
+    tipo_id: uuid.UUID, principal: Annotated[Principal, Depends(require("settings", write=True))]
+) -> Response:
+    _negocio(principal)
+    require_owner_or_master(principal)
+    await _transferencia_del_negocio(tipo_id)
+    slug, _ = await _carpeta_qr()
+    try:
+        anterior = await svc.fijar_qr(tipo_id, None, slug=slug)
+    except LookupError as exc:
+        raise _no_existe(exc) from exc
+    await _borrar_archivo_qr(anterior)
+    return Response(status_code=204)
+
+
+@router.get(
+    "/pack/payments/types/{tipo_id}/qr",
+    response_model=QrOut,
+    summary="URL firmada de corta vida para mostrar el QR de la cuenta",
+    responses={404: {"description": "El tipo no existe en este negocio o no tiene QR."}},
+)
+async def ver_qr(tipo_id: uuid.UUID, principal: Annotated[Principal, Depends(require("settings"))]) -> QrOut:
+    _negocio(principal)
+    actual = await _transferencia_del_negocio(tipo_id)
+    key = qr_key_de(actual)
+    slug, carpeta = await _carpeta_qr()
+    if key is None or not qr_key_valida(key, slug) or almacenamiento.abrir(key, dentro_de=carpeta) is None:
+        raise ApiError.not_found("Esta cuenta no tiene código QR.")
+    return QrOut(url=almacenamiento.url(key, almacenamiento.URL_TTL_UI), expires_in=almacenamiento.URL_TTL_UI)
 
 
 # ------------------------------------------------------------------ selección del agente
