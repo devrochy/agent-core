@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from core.payments.tipos import Tipo, cuenta_de, metodos_de, tipos_del_agente
+from core.payments.tipos import Tipo, cuenta_de, metodos_de, qr_key_de, tipos_del_agente
 
 CONTRA_ENTREGA = "efectivo_contraentrega"
 TRANSFERENCIA = "transferencia"
@@ -57,6 +57,12 @@ def cuentas_desde_tipos(tipos: Sequence[Tipo], seleccion: Sequence[uuid.UUID] | 
     return [cuenta_de(t) for t in _ofrecidos(tipos, seleccion) if t.kind == "transferencia"]
 
 
+def qr_desde_tipos(tipos: Sequence[Tipo], seleccion: Sequence[uuid.UUID] | None) -> str | None:
+    """La key del QR de la primera cuenta de transferencia (por `position`) de las que ofrece el agente y que tiene uno.
+    Solo para armar el envío (`_image_url`): NUNCA va al modelo ni a los textos, por eso no entra en `cuentas_desde_tipos`."""
+    return next((k for t in _ofrecidos(tipos, seleccion) if (k := qr_key_de(t)) is not None), None)
+
+
 def leer_comprobante_desde_tipos(tipos: Sequence[Tipo]) -> bool:
     """¿Se lee el comprobante con visión? Sí si alguna cuenta de transferencia lo pide; sin cuentas, el valor histórico."""
     cuentas = [t for t in tipos if t.kind == "transferencia"]
@@ -91,6 +97,11 @@ async def metodos_ofrecidos(agent_id: Any) -> list[str]:
 async def cuentas_del_agente(agent_id: Any = None) -> list[dict[str, str]]:
     """Cuentas de transferencia que ofrece el agente (sin agente: todas las activas del negocio)."""
     return cuentas_desde_tipos(*await tipos_del_negocio(agent_id))
+
+
+async def qr_del_agente(agent_id: Any = None) -> str | None:
+    """Key del QR de la cuenta de transferencia que ofrece el agente, si alguna lo tiene (ver `qr_desde_tipos`)."""
+    return qr_desde_tipos(*await tipos_del_negocio(agent_id))
 
 
 async def leer_comprobante_del_agente(agent_id: Any) -> bool:
