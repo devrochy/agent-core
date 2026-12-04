@@ -288,8 +288,9 @@ async def test_free_el_recordatorio_no_sale_queda_con_motivo_y_no_se_reenvia_al_
 
 
 async def test_basic_el_seguimiento_de_leads_no_envia_y_premium_si(monkeypatch) -> None:
-    """Gherkin «Seguimiento de leads»: en Basic no envía, el lead no cambia y la tarjeta queda `skipped` con el
-    motivo; en Premium sí. Corren juntos: el plan de uno no decide por el otro."""
+    """Gherkin «Seguimiento de leads»: en Basic no envía, el lead no cambia y no queda una tarjeta con «Sin enviar»
+    (HU-CFG-17: la política lo oculta y el dueño no lo ve); en Premium sí. Corren juntos: el plan de uno no decide
+    por el otro. Pasa por la política real, con el reloj a las 09:00 locales (la hora por defecto del seguimiento)."""
     from test_leads_reenganche_ventana import _lead_inactivo
 
     from core.db.models import Lead
@@ -317,12 +318,14 @@ async def test_basic_el_seguimiento_de_leads_no_envia_y_premium_si(monkeypatch) 
     async def _solo_estos():
         return [basic, premium]
 
-    async def _si(*_a, **_k):
-        return True
+    por_la_politica_real = jobs.debe_correr
+
+    async def _a_las_9(tid, cron, **k):
+        return await por_la_politica_real(tid, cron, ahora=datetime(2026, 12, 3, 14, 0, tzinfo=UTC), **k)
 
     monkeypatch.setattr(sender, "send_to_conversation", _enviar)
     monkeypatch.setattr(jobs, "_negocios_con_captar_leads", _solo_estos)
-    monkeypatch.setattr(jobs, "debe_correr", _si)
+    monkeypatch.setattr(jobs, "debe_correr", _a_las_9)
     await jobs.follow_up_leads()
 
     assert enviados == [convs[premium]]
@@ -335,5 +338,5 @@ async def test_basic_el_seguimiento_de_leads_no_envia_y_premium_si(monkeypatch) 
     assert await _estado(basic) == "calificado"
     assert await _estado(premium) == "contactado"
     tarjeta = await _tarjeta(basic, jobs.CRON_LEADS)
-    assert tarjeta is not None and tarjeta.last_status == "skipped" and "plan" in (tarjeta.last_resumen or "")
+    assert tarjeta is None or tarjeta.last_status != "skipped"  # nada que el dueño no ve
     assert (await _tarjeta(premium, jobs.CRON_LEADS)).last_status == "success"

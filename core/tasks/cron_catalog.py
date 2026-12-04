@@ -41,6 +41,15 @@ _CAMPO = re.compile(r"^[0-9*/,\-]+$")
 
 AMBITOS: tuple[str, ...] = ("plataforma", "negocio")
 
+# Niveles de `features.campanas` del plan, de menor a mayor. Copia de `core.billing.campanas_del_plan.NIVELES`
+# (este módulo no importa `core.billing`); `tests/test_cron_catalogo.py` cierra que no se desincronicen.
+NIVELES_CAMPANAS: tuple[str, ...] = ("recordatorios", "completas")
+# Configuraciones del negocio que un cron puede exigir para mostrarse y correr (HU-CFG-17).
+REQUISITOS_CONFIG: tuple[str, ...] = ("captar_leads",)
+# Grupo con el que el negocio ve los crons de core que no son de un módulo suyo (memoria, avisos). El master sigue
+# viendo `module` en Plataforma › Crons.
+MODULO_GENERAL = "Plataforma"
+
 
 @dataclass(frozen=True)
 class CronMeta:
@@ -84,6 +93,15 @@ class CronMeta:
     parametros: tuple[str, ...] = ()
     # Pack del que cuelga el cron (para el enlace a su configuración y el default de habilitado).
     pack: str | None = None
+    # ------------------------------------------------------------------ visibilidad por negocio (HU-CFG-17)
+    # Un cron que el negocio no puede usar no se muestra ni corre (ni se deja ver su historial). Una sola regla
+    # para la lista, la política y los endpoints: `disponible_para` del servicio de crons por negocio.
+    # Nivel mínimo de `features.campanas` del plan (`recordatorios` < `completas`).
+    requiere_campanas: str | None = None
+    # Configuración del negocio sin la cual el cron no aplica (`captar_leads`: hay `lead_settings`).
+    requiere_config: str | None = None
+    # Grupo con el que lo ve el negocio, si no es el de `module` (p. ej. memoria y avisos → «Plataforma»).
+    modulo_negocio: str | None = None
 
     def __post_init__(self) -> None:
         if (self.default is None) == (self.interval_s is None):
@@ -102,6 +120,12 @@ class CronMeta:
             raise ValueError(f"{self.name}: los parámetros son de un pack; define `pack`")
         if self.pack is not None and self.ambito != "negocio":
             raise ValueError(f"{self.name}: un cron de pack es de ámbito `negocio`")
+        if self.requiere_campanas is not None and self.requiere_campanas not in NIVELES_CAMPANAS:
+            raise ValueError(f"{self.name}: nivel de campañas desconocido «{self.requiere_campanas}»")
+        if self.requiere_config is not None and self.requiere_config not in REQUISITOS_CONFIG:
+            raise ValueError(f"{self.name}: requisito de configuración desconocido «{self.requiere_config}»")
+        if (self.requiere_campanas or self.requiere_config or self.modulo_negocio) and self.ambito != "negocio":
+            raise ValueError(f"{self.name}: la visibilidad por negocio es de un cron de ámbito `negocio`")
         if self.hora_local and self.hora_local_por_defecto is None:
             raise ValueError(f"{self.name}: `hora_local` exige `hora_local_por_defecto`")
         if self.hora_local_por_defecto is not None:
@@ -218,16 +242,17 @@ CATALOGO: dict[str, CronMeta] = dict(
         _m("pack_commerce.follow_up_quotes", "Comercio y CRM", "Seguimiento de cotizaciones",
            "Escribe a los clientes con cotizaciones sin cerrar.", "30 9,15,20 * * *", sensitive=True,
            writes_to_customers=True, ambito="negocio", configurable=True, pack="pack_commerce",
-           ventana=True),
+           ventana=True, requiere_campanas="completas"),
         # ---- Captar leads (core, ADR-0193): solo en negocios con config de Captar leads. Sus parámetros
         # (horas de espera, recordatorios) se editan en la config de Captar leads (parte 3), no en un pack.
         _m("core.leads_follow_up", "Comercio y CRM", "Seguimiento de leads",
            "Escribe a los leads que quedaron sin respuesta.", "0 * * * *", sensitive=True,
            writes_to_customers=True, ambito="negocio", configurable=True,
-           hora_local=True, hora_local_por_defecto=9),
+           hora_local=True, hora_local_por_defecto=9, requiere_campanas="completas",
+           requiere_config="captar_leads"),
         _m("core.leads_recordar_seguimientos", "Comercio y CRM", "Recordatorios de seguimiento",
            "Avisa al equipo de los seguimientos de leads que vencen.", "*/5 * * * *",
-           ambito="negocio", configurable=True, ventana=True),
+           ambito="negocio", configurable=True, ventana=True, requiere_config="captar_leads"),
         # ---- Calendario (pack)
         _m("pack_calendar.recordatorios_de_citas", "Calendario", "Recordatorios de citas",
            "Envía el recordatorio de las citas próximas.", "*/15 * * * *", sensitive=True,
@@ -236,7 +261,8 @@ CATALOGO: dict[str, CronMeta] = dict(
         # ---- Memoria e IA
         _m("core.memory_consolidation", "Memoria e IA", "Consolidación de la memoria",
            "Convierte los datos de las tareas cerradas en hechos de memoria.", "30 * * * *",
-           ambito="negocio", configurable=True, hora_local=True, hora_local_por_defecto=3),
+           ambito="negocio", configurable=True, hora_local=True, hora_local_por_defecto=3,
+           modulo_negocio=MODULO_GENERAL),
         _m("core.memory_retention", "Memoria e IA", "Retención de la memoria",
            "Purga la memoria semántica vencida (no hace nada si la retención está en 0).", "45 3 * * *"),
         _m("core.playground_cleanup", "Memoria e IA", "Purga de pruebas del panel",
@@ -255,7 +281,7 @@ CATALOGO: dict[str, CronMeta] = dict(
         # ---- Notificaciones
         _m("core.cliente_esperando", "Notificaciones", "Cliente esperando respuesta",
            "Avisa de los clientes con una escalación abierta sin respuesta humana.", "*/5 * * * *",
-           sensitive=True, ambito="negocio", configurable=True, ventana=True),
+           sensitive=True, ambito="negocio", configurable=True, ventana=True, modulo_negocio=MODULO_GENERAL),
         _m("core.notifications_retention", "Notificaciones", "Retención de notificaciones",
            "Da de baja las notificaciones de más de 180 días.", "0 4 * * *"),
         # ---- Acceso y altas

@@ -192,3 +192,28 @@ async def test_el_master_ve_la_configuracion_por_negocio(app_client, h):
     assert fila is not None
     assert fila["habilitada"] is False
     assert fila["fallos_24h"] == 1
+
+
+async def test_un_cron_que_el_negocio_no_tiene_no_se_lista_ni_se_toca(app_client, h):
+    """HU-CFG-17: sin Captar leads, el seguimiento de leads y sus recordatorios no existen para el negocio: ni en la
+    lista, ni en el detalle, ni se pueden escribir, ni se ve su historial."""
+    r = await app_client.get(BASE, headers=h)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    nombres = {i["name"] for i in body["items"]}
+    for cron in ("core.leads_follow_up", "core.leads_recordar_seguimientos"):
+        assert cron not in nombres
+        assert (await app_client.get(f"{BASE}/{cron}", headers=h)).status_code == 404
+        assert (await app_client.put(f"{BASE}/{cron}", headers=h, json={"habilitada": False})).status_code == 404
+        assert (await app_client.get(f"{BASE}/{cron}/runs", headers=h)).status_code == 404
+    # El resumen cuenta solo lo que se ve.
+    assert body["resumen"]["total"] == len(body["items"])
+    # Y la escritura no dejó ninguna fila de configuración.
+    assert await svc.cargar(T1, "core.leads_follow_up") is None
+
+
+async def test_memoria_y_avisos_se_agrupan_como_plataforma(app_client, h):
+    r = await app_client.get(BASE, headers=h)
+    items = {i["name"]: i for i in r.json()["items"]}
+    assert items["core.memory_consolidation"]["module"] == "Plataforma"
+    assert items["core.cliente_esperando"]["module"] == "Plataforma"

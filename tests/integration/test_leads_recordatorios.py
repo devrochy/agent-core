@@ -326,7 +326,13 @@ async def test_un_negocio_que_falla_no_corta_a_los_demas(monkeypatch: pytest.Mon
     async def config(tenant_id):  # type: ignore[no-untyped-def]
         return CONFIG
 
+    async def debe_correr(*_a, **_k):  # type: ignore[no-untyped-def]
+        # Aquí se prueba el aislamiento de errores, no la política (HU-CFG-17 exige Captar leads real, que estos
+        # negocios simulados no tienen).
+        return True
+
     monkeypatch.setattr(jobs, "_negocios_con_captar_leads", tenants)
+    monkeypatch.setattr(jobs, "debe_correr", debe_correr)
     monkeypatch.setattr(jobs, "_recordar_del_negocio", recordar)
     monkeypatch.setattr(jobs.config_leads, "cargar_del_negocio", config)
     await jobs.recordar_seguimientos()

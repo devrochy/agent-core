@@ -152,3 +152,116 @@ async def test_el_job_le_pasa_su_reloj_a_la_politica(monkeypatch, modulo, job):
     momento = _local(2026, 11, 16, 3)
     await getattr(jobs, job)(momento)
     assert recibido == [momento]
+
+
+# ------------------------------------------------------------------ visibilidad por plan y configuración (HU-CFG-17)
+TID = "00000000-0000-0000-0000-0000000000aa"
+
+
+def _plan(monkeypatch, *, frena: dict[str, str | None]):
+    """`frena[tipo]` = plan_id que frena ese nivel, o None si el plan lo incluye."""
+    from core.billing import campanas_del_plan
+
+    async def _frena(_tid, tipo, **_k):
+        return frena.get(tipo)
+
+    monkeypatch.setattr(campanas_del_plan, "plan_que_frena", _frena)
+
+
+def _captar_leads(monkeypatch, tiene: bool):
+    async def _tiene(_tid):
+        return tiene
+
+    monkeypatch.setattr(svc, "_tiene_captar_leads", _tiene)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cron", "frena", "tiene_leads", "esperado"),
+    [
+        # Seguimiento de leads: necesita campañas completas Y Captar leads.
+        ("core.leads_follow_up", {}, True, True),
+        ("core.leads_follow_up", {"completas": "basic"}, True, False),
+        ("core.leads_follow_up", {}, False, False),
+        # Recordatorios de seguimiento: solo Captar leads (no depende del plan).
+        ("core.leads_recordar_seguimientos", {"completas": "basic"}, True, True),
+        ("core.leads_recordar_seguimientos", {}, False, False),
+        # Cotizaciones: campañas completas.
+        ("pack_commerce.follow_up_quotes", {}, False, True),
+        ("pack_commerce.follow_up_quotes", {"completas": "basic"}, False, False),
+        # Recordatorios de citas: no se ocultan por plan (en Free dejan el recordatorio `failed` con su motivo).
+        ("pack_calendar.recordatorios_de_citas", {"completas": "basic", "recordatorios": "free"}, False, True),
+        # Sin requisito: siempre.
+        ("core.memory_consolidation", {"completas": "basic", "recordatorios": "free"}, False, True),
+    ],
+)
+async def test_disponible_para_sigue_el_plan_y_la_configuracion(monkeypatch, cron, frena, tiene_leads, esperado):
+    _plan(monkeypatch, frena=frena)
+    _captar_leads(monkeypatch, tiene_leads)
+    assert await svc.disponible_para(TID, svc.CATALOGO[cron]) is esperado
+
+
+@pytest.mark.asyncio
+async def test_politica_no_corre_un_cron_no_disponible_y_no_toca_la_config(monkeypatch):
+    _plan(monkeypatch, frena={"completas": "basic"})
+    _captar_leads(monkeypatch, True)
+
+    async def _explota(*_a, **_k):
+        raise AssertionError("no debe leer la configuración de un cron que el negocio no tiene")
+
+    monkeypatch.setattr(svc, "cargar", _explota)
+    politica = await svc.politica(TID, "pack_commerce.follow_up_quotes")
+    assert politica.debe_correr is False
+    assert politica.motivo == svc.OMITIDA_NO_DISPONIBLE
+
+
+@pytest.mark.asyncio
+async def test_politica_falla_cerrada_si_no_puede_leer_el_plan(monkeypatch):
+    from core.billing import campanas_del_plan
+
+    async def _roto(*_a, **_k):
+        raise RuntimeError("base caída")
+
+    monkeypatch.setattr(campanas_del_plan, "plan_que_frena", _roto)
+    politica = await svc.politica(TID, "pack_commerce.follow_up_quotes")
+    assert politica.debe_correr is False
+    assert politica.motivo == svc.OMITIDA_NO_DISPONIBLE
+
+
+@pytest.mark.asyncio
+async def test_la_lista_falla_abierta_si_no_puede_leer_el_plan(monkeypatch):
+    """Una falla transitoria no esconde lo que el negocio sí tiene (la escritura y el historial igual)."""
+    from core.billing import campanas_del_plan
+
+    async def _roto(*_a, **_k):
+        raise RuntimeError("base caída")
+
+    monkeypatch.setattr(campanas_del_plan, "plan_que_frena", _roto)
+    assert await svc._disponible_tolerante(TID, svc.CATALOGO["pack_commerce.follow_up_quotes"]) is True
+
+
+@pytest.mark.asyncio
+async def test_fijar_un_cron_oculto_no_escribe_nada(monkeypatch):
+    _plan(monkeypatch, frena={"completas": "basic"})
+
+    def _sesion_prohibida(*_a, **_k):
+        raise AssertionError("no debe abrir sesión: el cron no es de este negocio")
+
+    monkeypatch.setattr(svc, "get_session", _sesion_prohibida)
+    with pytest.raises(svc.CronNegocioNoEncontrado):
+        await svc.fijar(TID, "pack_commerce.follow_up_quotes", habilitada=False)
+
+
+@pytest.mark.asyncio
+async def test_el_historial_de_un_cron_oculto_no_existe(monkeypatch):
+    _plan(monkeypatch, frena={"completas": "basic"})
+    with pytest.raises(svc.CronNegocioNoEncontrado):
+        await svc.historial(TID, "pack_commerce.follow_up_quotes")
+
+
+def test_los_crons_del_core_visibles_se_agrupan_como_plataforma():
+    assert svc._modulo_visible(svc.CATALOGO["core.memory_consolidation"]) == "Plataforma"
+    assert svc._modulo_visible(svc.CATALOGO["core.cliente_esperando"]) == "Plataforma"
+    assert svc._modulo_visible(svc.CATALOGO["core.leads_follow_up"]) == "Comercio y CRM"
+    # El orden de los grupos sigue a MODULOS: «Plataforma» va al final.
+    assert svc._orden_del_modulo("Plataforma") > svc._orden_del_modulo("Comercio y CRM")

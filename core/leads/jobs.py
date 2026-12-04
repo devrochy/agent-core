@@ -21,8 +21,6 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
-from core.billing.campanas_del_plan import COMPLETAS, plan_que_frena
-from core.billing.campanas_del_plan import MOTIVO as MOTIVO_PLAN
 from core.db.models import Lead, LeadSettings
 from core.db.session import get_owned, get_session
 from core.gateway import pausa_automatica
@@ -77,14 +75,6 @@ async def follow_up_leads() -> None:
                     continue
                 config = await config_leads.cargar_del_negocio(tenant_id)
                 if config is None:
-                    continue
-                # Campañas completas (HU-BILL-26). Sin suscripción o con un plan desconocido, None: sale.
-                if plan := await plan_que_frena(tenant_id, COMPLETAS):
-                    log.info("follow_up_frenado_por_plan", kind="lead", tenant_id=str(tenant_id), motivo=MOTIVO_PLAN, plan=plan)
-                    await registrar(
-                        tenant_id, CRON_LEADS, acciones=0, status="skipped",
-                        resumen="Sin enviar: tu plan no incluye el seguimiento automático de leads",
-                    )
                     continue
                 candidates, sent = await _follow_up_leads_del_negocio(tenant_id, config)
                 await registrar(
