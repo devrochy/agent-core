@@ -1,7 +1,8 @@
 # ADR-0225 — Nivel de IA del negocio: un solo nivel que manda sobre todos los agentes, con excepciones del master
 
-- **Estado:** propuesto (2026-12-04). Pasa a aceptado cuando el dueño lo confirme; hasta entonces no se abre ningún PR de
-  código (constitución §1.6). El código va en HU-CFG-18 (`solvershub-docs`, SPEC-37, docs#388).
+- **Estado:** aceptado (2026-12-04, por decisión del dueño, con la regla de migración del punto 5 tal como está escrita;
+  propuesto en agent-core#1039). Pendiente antes del primer PR de código: la medición del costo de aplicar un cambio (ver
+  «Antes de escribir código»). El código va en HU-CFG-18 (`solvershub-docs`, SPEC-37, docs#388).
 - **Fecha:** 2026-12-04
 - **Contexto:** HU-CFG-18, que nace de revisar con el dueño las tarjetas «Cuenta y proveedor» y «Cerebro y modelos» de
   Configuración. Decisiones del dueño (2026-12-04): el nivel es **por negocio**, el plan limita Avanzado, hay **dos niveles** y
@@ -143,7 +144,8 @@ por agente.**
 **Antes de escribir código:**
 - Medir en test cuánto cuesta aplicar un cambio de nivel a un negocio de seis agentes (créditos del gate y del canary, tiempo)
   y decidir quién lo paga.
-- Confirmar con el dueño la regla de migración del punto 5 y que el Coordinador queda fuera.
+- ~~Confirmar con el dueño la regla de migración del punto 5~~ — confirmada el 2026-12-04. El Coordinador queda fuera, como
+  está escrito en el punto 1.
 
 **Qué haría que revisáramos esto:**
 - Que más del 30 % de los negocios Premium necesite excepciones permanentes: el nivel por negocio no alcanzaría.
