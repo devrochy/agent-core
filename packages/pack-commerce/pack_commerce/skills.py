@@ -543,6 +543,38 @@ async def _transfer_safe_append(agent_id: Any = None) -> str:
     return formatear_cuentas(await cuentas_del_agente(agent_id))
 
 
+# Línea que acompaña a los datos cuando la cuenta tiene QR pero el canal no puede llevar imágenes (chat web, correo).
+_AVISO_QR_SIN_IMAGEN = "También tengo un código QR para pagar; pídelo por WhatsApp."
+
+
+async def _qr_de_transferencia(agent_id: Any, channel: str | None) -> tuple[str | None, bool]:
+    """`(url, hay_qr)` del QR de la cuenta de transferencia que ofrece el agente.
+
+    `url` es una URL firmada con vida de canal (60 min, para que Meta la descargue) y solo viene si hay QR, el archivo
+    existe en la carpeta de ESTE negocio y el canal envía imágenes. `hay_qr` dice que el negocio tiene uno aunque no se
+    pueda adjuntar (para avisarlo en el texto). Nunca rompe el pedido: cualquier fallo se trata como sin QR."""
+    try:
+        from core import almacenamiento
+        from core.gateway.channels.capacidades import soporta_imagenes
+        from core.payments.tipos import qr_key_valida
+        from core.shared.tenant import current_tenant_slug
+        from pack_commerce.formas_de_pago import qr_del_agente
+
+        key = await qr_del_agente(agent_id)
+        slug = await current_tenant_slug()
+        if key is None or not slug or not qr_key_valida(key, slug):
+            return None, False
+        carpeta = almacenamiento.carpeta_de("qr_pago", slug)
+        if almacenamiento.abrir(key, dentro_de=carpeta) is None:
+            return None, False
+        if not soporta_imagenes(channel):
+            return None, True
+        return almacenamiento.url(key, almacenamiento.URL_TTL_CANAL), True
+    except Exception:
+        log.warning("qr_transferencia_fallo", exc_info=True)
+        return None, False
+
+
 async def _get_variant_with_stock(variant_id_or_sku) -> dict[str, Any] | None:  # type: ignore[no-untyped-def]
     """Busca una variante por `id` real o, si no es un UUID, por `sku` exacto.
 
@@ -1741,6 +1773,14 @@ class OrderSkill(BaseSkill):
                     f"Tu pedido {public_order_number} quedó confirmado por transferencia. "
                     "Te enviaremos los datos para pagar en breve."
                 )
+            # El QR acompaña a los datos, no los reemplaza. `crear_pedido` cierra el turno de compra: su imagen es la última
+            # del turno y `extract_safe_extras` se queda con la última, así que prevalece sobre una foto de producto.
+            if transfer_block:
+                qr_url, hay_qr = await _qr_de_transferencia(context.agent_id, context.channel)
+                if qr_url:
+                    result["_image_url"] = qr_url
+                elif hay_qr:
+                    message = f"{message}\n\n{_AVISO_QR_SIN_IMAGEN}"
             result["_safe_append"] = message
         elif payment_method == "pago_en_linea" and await _motor_activo_seguro():
             # Con el motor (adenda 2026-10-13 de ADR-0113): el link de `confirmar_pago_pedido`

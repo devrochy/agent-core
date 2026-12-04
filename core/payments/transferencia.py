@@ -27,7 +27,8 @@ def formatear_cuentas(cuentas: list[dict[str, Any]] | None) -> str:
         if cuenta.get("holderName"):
             linea += f" a nombre de {cuenta['holderName']}"
         if cuenta.get("holderDocument"):
-            linea += f" CC {cuenta['holderDocument']}"
+            # Sin tipo de documento sigue siendo «CC», como siempre (así no cambia el texto de las cuentas viejas).
+            linea += f" {cuenta.get('documentType') or 'CC'} {cuenta['holderDocument']}"
         lineas.append(linea)
     return "\n".join(lineas)
 
