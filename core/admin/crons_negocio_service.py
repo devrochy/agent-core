@@ -130,7 +130,9 @@ async def _tiene_captar_leads(tenant_id: uuid.UUID) -> bool:
     """¿El negocio tiene config de Captar leads viva? `lead_settings` tiene RLS forzada: solo dentro del
     `tenant_scope` del negocio (la lista y los jobs ya corren dentro de uno)."""
     from core.db.models import LeadSettings
+    from core.shared.tenant import exigir_tenant_scope
 
+    exigir_tenant_scope(tenant_id, "Captar leads del cron")
     async with get_session() as session:
         fila = (
             await session.execute(
