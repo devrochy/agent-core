@@ -256,10 +256,33 @@ def test_los_motivos_de_freno_son_los_del_plan() -> None:
 # ---------------------------------------------------------------- seguimiento de leads
 
 
+def _politica_real_a_las_9(monkeypatch, svc) -> None:
+    """Deja la política real (plan y Captar leads incluidos) sin base: sin fila de configuración, con la zona de
+    Bogotá y el reloj a las 09:00 locales (la hora por defecto del seguimiento de leads)."""
+    from datetime import UTC, datetime
+
+    from core.shared.tiempo_negocio import zona
+
+    async def _sin_config(*_a, **_k):
+        return None
+
+    async def _bogota(*_a, **_k):
+        return zona("America/Bogota")
+
+    async def _con_leads(_tid):
+        return True
+
+    monkeypatch.setattr(svc, "cargar", _sin_config)
+    monkeypatch.setattr(svc, "zona_del_negocio", _bogota)
+    monkeypatch.setattr(svc, "_tiene_captar_leads", _con_leads)
+    monkeypatch.setattr(svc, "utcnow", lambda: datetime(2026, 12, 3, 14, 0, tzinfo=UTC))
+
+
 @pytest.mark.parametrize(("plan_id", "sale"), [("free", False), ("basic", False), ("premium", True), ("empresarial", True), (None, True)])
 async def test_seguimiento_de_leads_solo_con_campanas_completas(monkeypatch, plan_id, sale: bool) -> None:
-    """Gherkin «Seguimiento de leads»: en Basic (y Free) no se envía y la tarjeta queda `skipped` con el motivo; en
-    Premium sí. Sin suscripción no se bloquea."""
+    """Gherkin «Seguimiento de leads»: en Basic (y Free) no se envía y no deja un «Sin enviar» que el dueño no ve
+    (HU-CFG-17: la política lo oculta); en Premium sí. Sin suscripción no se bloquea. Pasa por la política real."""
+    from core.admin import crons_negocio_service as svc
     from core.leads import jobs
     from core.leads.config import ConfigCaptarLeads
 
@@ -289,8 +312,8 @@ async def test_seguimiento_de_leads_solo_con_campanas_completas(monkeypatch, pla
         raise AssertionError("no falla")
 
     monkeypatch.setattr("core.billing.service.get_active_subscription", _sub(plan_id))
+    _politica_real_a_las_9(monkeypatch, svc)
     monkeypatch.setattr(jobs, "_negocios_con_captar_leads", _negocios)
-    monkeypatch.setattr(jobs, "debe_correr", _si)
     monkeypatch.setattr(jobs.pausa_automatica, "negocio_pausado", _no)
     monkeypatch.setattr(jobs.config_leads, "cargar_del_negocio", _config)
     monkeypatch.setattr(jobs, "_follow_up_leads_del_negocio", _del_negocio)
@@ -298,16 +321,14 @@ async def test_seguimiento_de_leads_solo_con_campanas_completas(monkeypatch, pla
     monkeypatch.setattr(jobs, "registrar_fallo", _registrar_fallo)
     await jobs.follow_up_leads()
 
-    assert len(registros) == 1
     if sale:
+        assert len(registros) == 1
         assert corridos == [TID]
         assert registros[0].get("status", "success") == "success"
         assert registros[0]["acciones"] == 2
     else:
         assert corridos == []
-        assert registros[0]["status"] == "skipped"
-        assert registros[0]["acciones"] == 0
-        assert "plan" in registros[0]["resumen"]
+        assert registros == []  # oculto para el negocio: sin «Sin enviar» en su tarjeta ni en su historial
 
 
 # ---------------------------------------------------------------- seguimiento de cotizaciones
@@ -316,8 +337,11 @@ async def test_seguimiento_de_leads_solo_con_campanas_completas(monkeypatch, pla
 @pytest.mark.parametrize(("plan_id", "sale"), [("free", False), ("basic", False), ("premium", True), ("empresarial", True), (None, True)])
 async def test_seguimiento_de_cotizaciones_solo_con_campanas_completas(monkeypatch, plan_id, sale: bool) -> None:
     """Decisión del dueño (2026-11-22): el reenganche de cotizaciones de pack_commerce es de campañas completas, como
-    el de leads. En Free y Basic no se envía y la tarjeta queda `skipped` con el motivo; sin suscripción no se bloquea."""
+    el de leads. En Free y Basic no se envía y no deja un «Sin enviar» (HU-CFG-17: la política lo oculta); sin
+    suscripción no se bloquea. Pasa por la política real."""
     from pack_commerce import jobs
+
+    from core.admin import crons_negocio_service as svc
 
     corridos: list[uuid.UUID] = []
     registros: list[dict] = []
@@ -342,20 +366,18 @@ async def test_seguimiento_de_cotizaciones_solo_con_campanas_completas(monkeypat
         registros.append({"tenant_id": tenant_id, "cron": cron, **kw})
 
     monkeypatch.setattr("core.billing.service.get_active_subscription", _sub(plan_id))
+    _politica_real_a_las_9(monkeypatch, svc)
     monkeypatch.setattr(jobs, "_tenant_ids", _negocios)
-    monkeypatch.setattr(jobs, "debe_correr", _si)
     monkeypatch.setattr(jobs.pausa_automatica, "negocio_pausado", _no)
     monkeypatch.setattr(jobs, "_config_del_negocio", _config)
     monkeypatch.setattr(jobs, "_follow_up_quotes_del_negocio", _del_negocio)
     monkeypatch.setattr(jobs, "registrar", _registrar)
     await jobs.follow_up_quotes()
 
-    assert len(registros) == 1
     if sale:
+        assert len(registros) == 1
         assert corridos == [TID]
         assert registros[0]["acciones"] == 3
     else:
         assert corridos == []
-        assert registros[0]["status"] == "skipped"
-        assert registros[0]["acciones"] == 0
-        assert "plan" in registros[0]["resumen"]
+        assert registros == []

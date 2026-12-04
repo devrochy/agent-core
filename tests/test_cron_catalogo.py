@@ -159,3 +159,51 @@ def test_la_pantalla_de_automatizaciones_tiene_crons():
         "pack_cobranza.marcar_mora",
         "pack_subscriptions.avisos_de_cobro",
     } <= set(de_negocio)
+
+
+def test_los_niveles_de_campanas_del_catalogo_son_los_del_plan():
+    """HU-CFG-17: el catálogo copia los niveles para no importar `core.billing`; no pueden desincronizarse."""
+    from core.billing.campanas_del_plan import NIVELES
+    from core.tasks.cron_catalog import NIVELES_CAMPANAS
+
+    assert set(NIVELES_CAMPANAS) == set(NIVELES) - {"ninguna"}
+
+
+def test_la_visibilidad_por_negocio_solo_la_tienen_crons_de_negocio():
+    malos = sorted(
+        n
+        for n, m in CATALOGO.items()
+        if (m.requiere_campanas or m.requiere_config or m.modulo_negocio) and m.ambito != "negocio"
+    )
+    assert malos == [], f"Crons de plataforma con visibilidad por negocio: {malos}"
+
+
+@pytest.mark.parametrize(
+    ("nombre", "campanas", "config"),
+    [
+        ("core.leads_follow_up", "completas", "captar_leads"),
+        ("core.leads_recordar_seguimientos", None, "captar_leads"),
+        ("pack_commerce.follow_up_quotes", "completas", None),
+        # Los recordatorios de citas NO se ocultan por plan: en Free el cron deja cada recordatorio como `failed` con el
+        # motivo (HU-BILL-26, `test_campanas_por_plan_db`) y esa traza es parte del diseño.
+        ("pack_calendar.recordatorios_de_citas", None, None),
+    ],
+)
+def test_los_crons_con_requisito_de_plan_o_config_lo_declaran(nombre, campanas, config):
+    meta = CATALOGO[nombre]
+    assert (meta.requiere_campanas, meta.requiere_config) == (campanas, config)
+
+
+def test_memoria_y_avisos_se_ven_como_plataforma_al_negocio():
+    assert CATALOGO["core.memory_consolidation"].modulo_negocio == "Plataforma"
+    assert CATALOGO["core.cliente_esperando"].modulo_negocio == "Plataforma"
+    # El master sigue viéndolos en su módulo de siempre.
+    assert CATALOGO["core.memory_consolidation"].module == "Memoria e IA"
+
+
+@pytest.mark.parametrize("campo", ["requiere_campanas", "requiere_config"])
+def test_un_requisito_desconocido_se_rechaza(campo):
+    from core.tasks.cron_catalog import CronMeta
+
+    with pytest.raises(ValueError, match="desconocido"):
+        CronMeta("x.y", "Comercio y CRM", "X", "x", "0 * * * *", ambito="negocio", configurable=True, **{campo: "nada"})

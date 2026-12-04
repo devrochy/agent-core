@@ -36,6 +36,8 @@ log = get_logger(__name__)
 OMITIDA_DESHABILITADA = "deshabilitado_por_negocio"
 OMITIDA_FUERA_DE_HORA = "fuera_de_hora"
 OMITIDA_FUERA_DE_VENTANA = "fuera_de_ventana"
+# El plan o la configuración del negocio no admiten el cron (HU-CFG-17): ni se muestra ni corre.
+OMITIDA_NO_DISPONIBLE = "no_disponible_para_el_negocio"
 
 # Centinela para distinguir «no cambies este campo» de «ponlo en NULL».
 SIN_CAMBIO: Any = object()
@@ -124,6 +126,46 @@ def _meta_configurable(cron_name: str) -> CronMeta:
     return meta
 
 
+async def _tiene_captar_leads(tenant_id: uuid.UUID) -> bool:
+    """¿El negocio tiene config de Captar leads viva? `lead_settings` tiene RLS forzada: solo dentro del
+    `tenant_scope` del negocio (la lista y los jobs ya corren dentro de uno)."""
+    from core.db.models import LeadSettings
+
+    async with get_session() as session:
+        fila = (
+            await session.execute(
+                select(LeadSettings.tenant_id).where(
+                    LeadSettings.tenant_id == tenant_id, LeadSettings.deleted_at.is_(None)
+                )
+            )
+        ).scalar_one_or_none()
+    return fila is not None
+
+
+async def disponible_para(tenant_id: uuid.UUID, meta: CronMeta) -> bool:
+    """¿Puede este negocio usar el cron? La ÚNICA regla de visibilidad por plan y configuración (HU-CFG-17): la
+    lista, la política de los jobs, la escritura y el historial preguntan aquí. Lanza si no se puede leer; cada
+    llamador decide si falla abierto (mostrar) o cerrado (no correr). La regla por pack sigue en `listar`."""
+    if meta.requiere_campanas is not None:
+        from core.billing.campanas_del_plan import plan_que_frena
+
+        if await plan_que_frena(tenant_id, meta.requiere_campanas) is not None:  # type: ignore[arg-type]
+            return False
+    if meta.requiere_config == "captar_leads" and not await _tiene_captar_leads(tenant_id):
+        return False
+    return True
+
+
+async def _disponible_tolerante(tenant_id: uuid.UUID, meta: CronMeta) -> bool:
+    """Como `disponible_para`, pero si no se puede leer deja pasar (y lo registra): una falla transitoria no
+    esconde lo que sí tiene el negocio. Lo usan la lista, la escritura y el historial."""
+    try:
+        return await disponible_para(tenant_id, meta)
+    except Exception as exc:
+        log.warning("cron_negocio_disponibilidad_no_leida", task=meta.name, error=type(exc).__name__)
+        return True
+
+
 async def cargar(tenant_id: uuid.UUID, cron_name: str) -> ConfigCronNegocio | None:
     """Fila viva del negocio, o None si nunca se configuró (defaults del catálogo)."""
     async with get_session() as session:
@@ -193,6 +235,16 @@ async def politica(
     meta = get_meta(cron_name)
     if meta is None or meta.ambito != "negocio":
         return PoliticaCron(cron_name, True, None, None)
+
+    # Sin plan o sin configuración no corre, y sin dejar «Sin enviar» que el dueño no ve (HU-CFG-17).
+    try:
+        disponible = await disponible_para(tenant_id, meta)
+    except Exception as exc:  # no se pudo leer el plan o la config: no enciendas una automatización por accidente
+        log.error("cron_negocio_disponibilidad_fallida", task=cron_name, error=type(exc).__name__)
+        return PoliticaCron(cron_name, False, None, None, OMITIDA_NO_DISPONIBLE)
+    if not disponible:
+        log.info("cron_negocio_no_disponible", task=cron_name, tenant_id=str(tenant_id))
+        return PoliticaCron(cron_name, False, None, None, OMITIDA_NO_DISPONIBLE)
 
     try:
         config = await cargar(tenant_id, cron_name)
@@ -288,6 +340,15 @@ async def _packs_habilitados() -> set[str] | None:
         return None
 
 
+def _modulo_visible(meta: CronMeta) -> str:
+    """El grupo con el que el negocio ve el cron (el master ve `meta.module`)."""
+    return meta.modulo_negocio or meta.module
+
+
+def _orden_del_modulo(modulo: str) -> int:
+    return MODULOS.index(modulo) if modulo in MODULOS else len(MODULOS)
+
+
 async def listar(tenant_id: uuid.UUID, *, ahora: datetime | None = None) -> list[CronNegocioView]:
     """Crons de negocio visibles para este negocio, en el orden de los módulos."""
     async with get_session() as session:
@@ -319,15 +380,17 @@ async def listar(tenant_id: uuid.UUID, *, ahora: datetime | None = None) -> list
     vistas: list[CronNegocioView] = []
     for meta in sorted(
         (m for m in CATALOGO.values() if m.ambito == "negocio"),
-        key=lambda m: (MODULOS.index(m.module) if m.module in MODULOS else len(MODULOS), m.label),
+        key=lambda m: (_orden_del_modulo(_modulo_visible(m)), m.label),
     ):
         if meta.pack is not None and packs is not None and meta.pack not in packs:
+            continue
+        if not await _disponible_tolerante(tenant_id, meta):
             continue
         config = configs.get(meta.name)
         vistas.append(
             CronNegocioView(
                 name=meta.name,
-                module=meta.module,
+                module=_modulo_visible(meta),
                 label=meta.label,
                 description=meta.description,
                 pack=meta.pack,
@@ -388,6 +451,8 @@ async def fijar(
 ) -> ConfigCronNegocio:
     """Crea o actualiza la política del negocio y la audita. Solo campos que el catálogo admite."""
     meta = _meta_configurable(cron_name)
+    if not await _disponible_tolerante(tenant_id, meta):
+        raise CronNegocioNoEncontrado(cron_name)  # oculto para este negocio: no se escribe nada
     if hora_local is not SIN_CAMBIO and not meta.hora_local:
         raise CronNegocioNoConfigurable(f"«{meta.label}» no admite hora local.")
     if ventana is not SIN_CAMBIO and not meta.ventana:
@@ -570,7 +635,7 @@ async def historial(
 ) -> tuple[list[EjecucionCronNegocio], int]:
     """Ejecuciones con efecto/fallo/manuales del negocio, de la más nueva a la más vieja."""
     meta = get_meta(cron_name)
-    if meta is None or meta.ambito != "negocio":
+    if meta is None or meta.ambito != "negocio" or not await _disponible_tolerante(tenant_id, meta):
         raise CronNegocioNoEncontrado(cron_name)
     condiciones = [TenantCronRun.tenant_id == tenant_id, TenantCronRun.cron_name == cron_name]
     if status is not None:
