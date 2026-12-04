@@ -1,6 +1,7 @@
 # ADR-0210 — Nivel de IA: el negocio elige un nivel y el core lo traduce al modelo
 
 - **Estado:** aceptado (2026-11-22, por decisión del dueño; documento mergeado en agent-core#884, plan en solvershub-docs#291). Sin código todavía; el código va en HU-BILL-24.
+- **Nota de estado:** ADR-0225 (propuesto, 2026-12-04): el nivel pasa a ser del negocio y manda sobre los agentes (excepciones solo del master): enmienda §1, §3 y §5.
 - **Fecha:** 2026-11-22
 - **Contexto:** D-79 y SPEC-51 (`solvershub-docs`, #291), HU-BILL-24.
   **Usa:** invariante 4 de `CLAUDE.md` (contratos congelados), ADR-0050 (`model.primary`/`fallback`/`router`), HU-AOS-79
