@@ -40,6 +40,14 @@ pytestmark = [
 T1 = TEST_ALPHA_ID
 
 
+@pytest.fixture(autouse=True)
+async def _contra_entrega_vigente() -> None:
+    """Precondición: contra entrega encendida justo antes del test (ver `asegurar_contra_entrega_vigente`)."""
+    from _tipos_de_pago import asegurar_contra_entrega_vigente
+
+    await asegurar_contra_entrega_vigente(T1)
+
+
 async def _make_quote(session, *, status: str, customer_id, total: float = 60_000.0):
     from pack_commerce.models import Quote, QuoteItem
 
