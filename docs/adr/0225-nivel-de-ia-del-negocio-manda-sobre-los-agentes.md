@@ -4,6 +4,7 @@
   propuesto en agent-core#1039). Pendiente antes del primer PR de código: la medición del costo de aplicar un cambio (ver
   «Antes de escribir código»). El código va en HU-CFG-18 (`solvershub-docs`, SPEC-37, docs#388).
 - **Nota de estado:** adenda del 2026-12-05 (medición en test de HU-CFG-18, propuesta): corrige §3 en tres puntos (versión que toma el build, gate y canary opcionales, cobertura del gate) y fija un requisito antes de encender `NIVEL_IA_NEGOCIO_ENABLED`.
+- **Nota de estado:** segunda adenda del 2026-12-05 (diagnóstico de por qué Avanzado no pasa el gate): la causa próxima es el relevo, no se guardaba la traza (corregido en agent-core#1042) y el requisito de la bandera se reformula.
 - **Fecha:** 2026-12-04
 - **Contexto:** HU-CFG-18, que nace de revisar con el dueño las tarjetas «Cuenta y proveedor» y «Cerebro y modelos» de
   Configuración. Decisiones del dueño (2026-12-04): el nivel es **por negocio**, el plan limita Avanzado, hay **dos niveles** y
@@ -254,3 +255,53 @@ requiere OK del dueño y cuesta del orden de 0,1 USD.
 de las versiones 3 y 4. La release activa de la conexión web no cambió y nada se promovió. Quedan construidas y sin promover las
 releases candidatas 26 y 27 (esta última, `rejected`). Las versiones 4 y 5 de `agenda` y `suscripciones` en Avanzado siguen
 existiendo, porque las versiones son inmutables.
+
+## Adenda (2026-12-05, diagnóstico del rechazo de Avanzado): qué se sabe, qué no y cómo cambia el requisito
+
+**Estado de esta adenda: propuesta** para lo que cambia el requisito del punto 4; lo demás son hechos medidos. Corrige o precisa
+el punto 2.2 de la adenda anterior («no se investigó la causa»).
+
+### 1. Qué se sabe del rechazo
+
+- **El fallo es un relevo.** `eval_results.detail` de la release 27 sí quedó registrado (no estaba vacío): los escenarios
+  `01-contratar-premium-mensual` y `02-cambia-de-plan-antes-de-confirmar` terminan por «relevo» con `tool=escalate_to_human`,
+  es decir, el propio modelo llamó a `escalate_to_human` en medio de la compra. Fue 1 de 4 intentos en el 01, 4 de 4 en el 02
+  y 0 de 4 en el escenario que solo informa (05).
+- **La candidata difiere del control solo en el modelo.** La release 26 (`suscripciones` en Estándar, mismos packs y mismo core)
+  pasó 3 de 3 con pass^k = 1,00. La 27 cambia únicamente `model.primary` y `model.router` (de Estándar a `deepseek-v4-pro`).
+  Temperatura, tokens máximos y router de dificultad son iguales en ambos niveles.
+- **No es una aserción frágil.** Un relevo en medio de una compra es un fallo legítimo del escenario.
+
+### 2. Qué no se sabe
+
+La traza de los intentos fallidos no se guardaba: el gate corre en una base efímera que se purga y su subproceso no deja salida.
+Por eso **no se sabe por qué** Avanzado escala. Una corrida local posterior (escenarios 01 y 02, Avanzado, k = 2, 4 intentos,
+base efímera, sin escribir en test) **no reprodujo el relevo**: el 01 pasó 2 de 2 y el 02 pasó 1 de 2. El intento fallido del 02
+fue de otro tipo: el asistente dijo «tu inscripción quedó confirmada» sin llamar a `sub_inscribir` ni a `sub_link_pago`, y el
+cliente se quedó con un aviso falso. Con 4 intentos esto es una pista, no una prueba, y el relevo depende del entorno o de la
+suerte. Las dos corridas locales costaron del orden de 0,1 a 0,2 USD en total (una midió 0,1156 USD; la otra no se midió), por
+encima de lo estimado.
+
+### 3. Lo que cambia en el código
+
+- agent-core#1042: el gate guarda la conversación de hasta dos intentos fallidos por escenario en `eval_results.simulator`
+  (`trazas_de_fallos`) y el motivo del relevo incluye el `reason`, el `detalle` y el resumen que el modelo puso en
+  `escalate_to_human`. `evals/journeys.py --modelo-asistente` fija el modelo solo del asistente.
+- agent-core#1044: arreglo de tests de integración de Comercio, ajeno a esta decisión (visto al intentar mergear #1042).
+
+### 4. El requisito antes de encender la bandera se reformula (propuesta)
+
+Antes: «Avanzado ≥ 0,85 en `suscripciones` de `solvershub`». Ahora:
+
+1. **Avanzado debe estar aprobado por el gate en los procedimientos que el negocio usa**, con evidencia de la traza (no solo el
+   veredicto). Un `rejected` es el comportamiento correcto del gate, no un bloqueo de la HU: el negocio sigue en Estándar.
+2. **Un `approved` sin cobertura no cuenta como éxito.** El hallazgo de `agenda` (aprobada sin escenarios de calendario) se
+   cierra aparte, con el resultado `con_cobertura` | `sin_cobertura` del punto 3.3 de la adenda anterior.
+3. **La release 26 es el control de esa medición.** La base de la primera corrida (release 25) se construyó con un core
+   anterior (`pack_subscriptions` 0.13.0) y no es un control limpio.
+
+### 5. Pendiente
+
+Decidir entre ajustar el playbook de `contratar_plan` (toca a los dos niveles y exige HU y ADR; hay un cambio en esa dirección
+en agent-core#1045, sin mergear al escribir esta adenda) y no ofrecer Avanzado en suscripciones. Cualquier corrida real
+adicional requiere OK del dueño, con el número de intentos y el costo dichos antes.
