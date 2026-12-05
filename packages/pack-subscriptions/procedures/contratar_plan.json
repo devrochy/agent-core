@@ -280,8 +280,8 @@
         "quedó registrada tu inscripción",
         "suscripción creada",
         "inscripción registrada",
-        "quedó confirmada",
-        "quedó confirmado"
+        "inscripción quedó confirmada",
+        "suscripción quedó confirmada"
       ],
       "requires": "slot:subscription_id"
     }
