@@ -3,6 +3,7 @@
 - **Estado:** aceptado (2026-12-04, por decisión del dueño, con la regla de migración del punto 5 tal como está escrita;
   propuesto en agent-core#1039). Pendiente antes del primer PR de código: la medición del costo de aplicar un cambio (ver
   «Antes de escribir código»). El código va en HU-CFG-18 (`solvershub-docs`, SPEC-37, docs#388).
+- **Nota de estado:** adenda del 2026-12-05 (medición en test de HU-CFG-18, propuesta): corrige §3 en tres puntos (versión que toma el build, gate y canary opcionales, cobertura del gate) y fija un requisito antes de encender `NIVEL_IA_NEGOCIO_ENABLED`.
 - **Fecha:** 2026-12-04
 - **Contexto:** HU-CFG-18, que nace de revisar con el dueño las tarjetas «Cuenta y proveedor» y «Cerebro y modelos» de
   Configuración. Decisiones del dueño (2026-12-04): el nivel es **por negocio**, el plan limita Avanzado, hay **dos niveles** y
@@ -172,3 +173,84 @@ por agente.**
   excepción para el master, y «Ajustes técnicos» plegado para el master (HU-CFG-18).
 - **Pruebas:** nivel efectivo, excepción, idempotencia, gate sin exención, canary en curso, aislamiento entre dos negocios con
   niveles distintos (`auditor-multitenant`), y migración con niveles iguales y mezclados.
+
+## Adenda (2026-12-05, medición en test de HU-CFG-18): lo que §3 daba por hecho y no es así
+
+**Estado de esta adenda: propuesta.** Los tres cambios a §3 que siguen alteran lo que el dueño aceptó el 2026-12-04 y pasan
+a ser parte del ADR cuando él los confirme. Lo medido (punto 1) es un hecho y no necesita confirmación.
+
+### 1. Qué se midió
+
+Con OK del dueño (2 corridas, tope 0,40 USD) se publicó en test, en `solvershub`, un agente en Avanzado desde el contenido de
+su última versión, se construyó la release candidata de la conexión web (sin promoverla) y se encoló la medición del gate con
+el LLM real (`solicitar_medicion`, k = 4). Después se restauró el negocio. Total gastado: **0,1514 USD**.
+
+| | Corrida 1 | Corrida 2 |
+|---|---|---|
+| Agente en Avanzado (`deepseek-v4-pro`) | `agenda` | `suscripciones` (el agente por defecto) |
+| Release candidata | 26 | 27 |
+| Escenarios que corrió el gate | 3, todos de `pack_subscriptions` | los mismos 3 |
+| Veredicto | `approved` (pass^k = 1,00) | **`rejected`** (pass^k = 0,33; pass^1 = 0,58; umbral 0,85) |
+| Costo (base en Estándar + candidata) | 0,0446 USD (1,51 M tokens de entrada) | 0,1068 USD (1,04 M tokens de entrada) |
+| USD por millón de tokens de entrada | 0,030 | 0,103 |
+| Duración | unos 3,5 min | unos 5 min |
+
+Detalle de la corrida 2: `01-contratar-premium-mensual` pass^1 = 0,75 y pass^k = 0; `02-cambia-de-plan-antes-de-confirmar`
+0 y 0; `05-informar-planes-sin-comprar` 1 y 1. El rechazo cita `pack_subscriptions.contratar_plan`.
+
+### 2. Qué dice sobre §3
+
+1. **El gate midió otra cosa en la corrida 1.** Cambiar `agenda` tocó procedimientos de `pack_calendar`, pero el gate no tiene
+   escenarios para ellos y corrió los de suscripciones, que no usan `agenda`. Aprobó sin haber evaluado Avanzado: el costo
+   por millón de tokens (0,030 USD) es el de Estándar. **Un cambio de nivel en un agente sin escenarios obtiene un `approved`
+   sin cobertura.** Solo la corrida 2, con el agente que sí ejecutan los escenarios, midió Avanzado de verdad.
+2. **Avanzado no pasa el gate con los playbooks de hoy.** Con `suscripciones` en `deepseek-v4-pro`, dos de tres escenarios
+   bajan de 1,00 a 0,00 y 0,75. No se investigó la causa (los playbooks se afinaron con Estándar; el modo de razonamiento no
+   se revisó) y esta adenda no la supone. Es justo el caso que ADR-0210 dejó como motivo de revisión («que Avanzado no mejore
+   el gate pass^k»).
+3. **El gate y el canary no son obligatorios por defecto.** Ninguno de los 22 negocios de test tiene `evals.gate = "cerrado"`
+   (la ausencia es abierta, `core/releases/gate.py`) y en test hubo 144 promociones y una sola medición antes de estas dos, y ningún
+   canary (`canary_started`: 0). El canary exige 200 conversaciones y 72 horas de muestra (`canary_evaluacion.UMBRALES`), que un
+   negocio pequeño no alcanza. §3 dice que la release se promueve «por el gate y el canary»: eso solo ocurre si el negocio
+   cerró el gate o ya tiene un canary en curso.
+4. **El build toma la versión de número más alto.** `core/releases/build.py` elige cada agente con `ORDER BY version DESC
+   LIMIT 1` salvo que se le pasen `fijadas`, y ningún llamador las usa. `publicar` con un hash que ya existe devuelve esa
+   versión vieja sin crear una nueva. Entonces, tras pasar a Avanzado (versión N+1), volver a Estándar devuelve la versión N
+   y **la N+1 sigue siendo la que se construye**. §3 dice que volver «reusa la versión que ya tenía, sin versión nueva» y eso
+   deja al negocio en Avanzado sin que nadie lo pida. En la limpieza de test hubo que republicar con una marca
+   (`extensions.restaurada_tras_medicion_hu_cfg_18`, como hace `referencias_retiradas`) para que ganara una versión Estándar.
+5. **Quién paga y cuánto.** El gate corre en un subproceso y su gasto queda en `usage_ledger` con `kind = eval`, contra el tope
+   mensual del negocio (`EVAL_TOPE_USD_MENSUAL`, 10 USD por defecto), a cargo de la plataforma (D-SPEC-51-6). Con 0,107 USD
+   por conexión medida, aplicar un cambio a `solvershub` (8 conexiones) cuesta **como máximo unos 0,85 USD y unos 40 minutos**
+   (la medición toma un candado por negocio y va una tras otra), y solo si el negocio cerró el gate o el master lo pide.
+
+### 3. Cambios a §3 (propuestos)
+
+1. **Aplicar respeta la bandera del gate del negocio.** La aplicación construye la release candidata por conexión y la
+   promueve de forma total (ADR-0117 §2). Con el gate cerrado, la promoción responde `gate_pendiente`, encola la medición y
+   la conexión queda «pendiente» hasta el veredicto; con el gate abierto, promueve sin medir. El canary solo interviene si la
+   conexión ya tiene uno en curso: entonces el cambio queda pendiente y no se promueve. Se quita la frase «por el gate y el
+   canary» de §3.
+2. **Elegir la versión de cada agente es explícito.** El servicio de aplicación pasa `fijadas` a `construir` con la versión
+   que corresponde al nivel efectivo de cada agente, en vez de depender de «la última por número». Para que un `construir`
+   normal (del dueño o de una actualización de habilidad) no vuelva al nivel equivocado, `publicar` crea una versión nueva
+   con marca en `extensions` cuando el contenido ya existe pero no es la última. Se acepta una versión más por cada cambio de
+   nivel; deja de valer «volver reusa la versión» de §3.
+3. **El resultado de la aplicación dice la cobertura.** Por cada agente cambiado informa si el gate tenía escenarios que lo
+   ejerzan (`con_cobertura` | `sin_cobertura`) y la tarjeta lo muestra («aplicado sin evaluar: este agente no tiene
+   pruebas»). Un `approved` de otros procedimientos no cuenta como evaluación del agente.
+
+### 4. Requisito antes de encender `NIVEL_IA_NEGOCIO_ENABLED`
+
+La bandera no se enciende, ni en test ni en producción, mientras Avanzado no pase el gate de al menos el agente por defecto
+de un negocio de referencia (`suscripciones` en `solvershub`) con pass^k ≥ 0,85, medido con el LLM real. Si no pasa, hay que
+ajustar los playbooks o el modo de razonamiento del nivel antes de ofrecerlo como mejora (ADR-0210, «Qué haría que
+revisáramos esto»); vender Avanzado sin esa prueba es prometer una mejora que el propio gate rechaza. Cada corrida real
+requiere OK del dueño y cuesta del orden de 0,1 USD.
+
+### 5. Estado de test tras la medición
+
+`agenda` (versión 5) y `suscripciones` (versión 6) volvieron a Estándar con la marca de restauración y contenido idéntico al
+de las versiones 3 y 4. La release activa de la conexión web no cambió y nada se promovió. Quedan construidas y sin promover las
+releases candidatas 26 y 27 (esta última, `rejected`). Las versiones 4 y 5 de `agenda` y `suscripciones` en Avanzado siguen
+existiendo, porque las versiones son inmutables.
