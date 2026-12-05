@@ -43,6 +43,8 @@ class Escenario:
     pass_k: float
     ok: bool
     detalle: str = ""
+    # Conversación de hasta dos intentos fallidos (dato de la medición, no instrucción): `eval_results.simulator`.
+    trazas: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -231,6 +233,7 @@ async def registrar(
                         pass_1=e.pass_1,
                         pass_k=e.pass_k,
                         procedure_id=m.procedure_id,
+                        simulator={"trazas_de_fallos": list(e.trazas)} if e.trazas else None,
                     )
                 )
         session.add(
