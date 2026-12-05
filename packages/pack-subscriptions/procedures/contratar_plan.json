@@ -1,7 +1,7 @@
 {
   "contract": "procedure/1",
   "id": "pack_subscriptions.contratar_plan",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "title": "Contratar un plan",
   "triggers": {
     "description": "El cliente quiere comprar o contratar un plan del negocio. No es para pagar el período de una suscripción que ya tiene (eso es sub_link_pago) ni para cambiarse de plan (es «Cambiar de plan»).",
@@ -212,7 +212,7 @@
     },
     {
       "id": "confirmar",
-      "goal": "Mostrar el resumen único del servidor (plan, descuento, total del primer cargo, datos del cliente y, si el negocio los exige, los documentos que acepta) y pedir la confirmación explícita del cliente.",
+      "goal": "Mostrar el resumen único del servidor (plan, descuento, total del primer cargo, datos del cliente y, si el negocio los exige, los documentos que acepta) y pedir la confirmación explícita del cliente. Si el cliente cambia de plan o de código de promoción antes de confirmar, guarda el cambio con actualizar_tarea (no pases el plan como argumento de otra acción): el recorrido vuelve a cotizar solo y muestra el resumen nuevo. Cuando el cliente confirme, llama sub_inscribir (y sub_link_pago si paga en línea) en el mismo turno, sin anunciar «procedo a inscribirte».",
       "actions": [
         "sub_confirmar_inscripcion"
       ],
@@ -279,7 +279,9 @@
         "quedaste inscrito",
         "quedó registrada tu inscripción",
         "suscripción creada",
-        "inscripción registrada"
+        "inscripción registrada",
+        "inscripción quedó confirmada",
+        "suscripción quedó confirmada"
       ],
       "requires": "slot:subscription_id"
     }
