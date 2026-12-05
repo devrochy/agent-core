@@ -26,6 +26,14 @@ pytestmark = [
 
 T1 = TEST_ALPHA_ID
 
+
+@pytest.fixture(autouse=True)
+async def _contra_entrega_vigente() -> None:
+    """Precondición: contra entrega encendida justo antes del test (ver `asegurar_contra_entrega_vigente`)."""
+    from _tipos_de_pago import asegurar_contra_entrega_vigente
+
+    await asegurar_contra_entrega_vigente(T1)
+
 DATOS_CLIENTE = {
     "full_name": "Test", "id_document": "1", "address": "Calle 1",
     "municipality": "Manizales", "city": "Manizales",
