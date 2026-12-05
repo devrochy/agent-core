@@ -75,3 +75,23 @@ async def crear_agente(tenant_id: uuid.UUID, key: str = "ventas") -> uuid.UUID:
                 {"t": tenant_id, "k": key},
             )
             return r.scalar_one()
+
+
+async def asegurar_contra_entrega_vigente(tenant_id: uuid.UUID) -> None:
+    """Precondición de los tests de Comercio que validan la forma de pago: el negocio ofrece contra entrega, encendida.
+
+    El reset autouse de `conftest.py` ya lo hace antes de cada test, pero la base se comparte entre workers de xdist: un
+    test de migración que baja y sube la 0168 en otro worker deja al negocio sin tipos entre el reset y el test
+    («Esa forma de pago no está habilitada», `formas_disponibles: []`). Repetirlo dentro del test cierra esa ventana."""
+    from sqlalchemy import text
+
+    from core.db.session import get_session
+    from core.payments.tipos_servicio import asegurar_contra_entrega
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tenant_id):
+        await asegurar_contra_entrega()
+        async with get_session() as session:
+            await session.execute(
+                text("update payment_types set enabled = true where kind = 'contra_entrega' and deleted_at is null")
+            )
