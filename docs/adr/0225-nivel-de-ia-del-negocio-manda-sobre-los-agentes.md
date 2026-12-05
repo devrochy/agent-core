@@ -4,7 +4,7 @@
   propuesto en agent-core#1039). Pendiente antes del primer PR de código: la medición del costo de aplicar un cambio (ver
   «Antes de escribir código»). El código va en HU-CFG-18 (`solvershub-docs`, SPEC-37, docs#388).
 - **Nota de estado:** adenda del 2026-12-05 (medición en test de HU-CFG-18, propuesta): corrige §3 en tres puntos (versión que toma el build, gate y canary opcionales, cobertura del gate) y fija un requisito antes de encender `NIVEL_IA_NEGOCIO_ENABLED`.
-- **Nota de estado:** segunda adenda del 2026-12-05 (diagnóstico de por qué Avanzado no pasa el gate): la causa próxima es el relevo, no se guardaba la traza (corregido en agent-core#1042) y el requisito de la bandera se reformula.
+- **Nota de estado:** segunda adenda del 2026-12-05 (diagnóstico de por qué Avanzado no pasa el gate): la causa próxima es el relevo, no se guardaba la traza (corregido en agent-core#1042) y el requisito de la bandera se reformula (confirmado por el dueño).
 - **Fecha:** 2026-12-04
 - **Contexto:** HU-CFG-18, que nace de revisar con el dueño las tarjetas «Cuenta y proveedor» y «Cerebro y modelos» de
   Configuración. Decisiones del dueño (2026-12-04): el nivel es **por negocio**, el plan limita Avanzado, hay **dos niveles** y
@@ -258,7 +258,7 @@ existiendo, porque las versiones son inmutables.
 
 ## Adenda (2026-12-05, diagnóstico del rechazo de Avanzado): qué se sabe, qué no y cómo cambia el requisito
 
-**Estado de esta adenda: propuesta** para lo que cambia el requisito del punto 4; lo demás son hechos medidos. Corrige o precisa
+**Estado de esta adenda: el requisito del punto 4 fue confirmado por el dueño el 2026-12-05**; lo demás son hechos medidos. Corrige o precisa
 el punto 2.2 de la adenda anterior («no se investigó la causa»).
 
 ### 1. Qué se sabe del rechazo
@@ -289,7 +289,7 @@ encima de lo estimado.
   `escalate_to_human`. `evals/journeys.py --modelo-asistente` fija el modelo solo del asistente.
 - agent-core#1044: arreglo de tests de integración de Comercio, ajeno a esta decisión (visto al intentar mergear #1042).
 
-### 4. El requisito antes de encender la bandera se reformula (propuesta)
+### 4. El requisito antes de encender la bandera se reformula (confirmado)
 
 Antes: «Avanzado ≥ 0,85 en `suscripciones` de `solvershub`». Ahora:
 
