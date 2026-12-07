@@ -2,6 +2,7 @@
 
 - **Estado:** propuesto el 2026-12-05 (pendiente del OK del dueño). HU: HU-AOS-106 (SPEC-26).
 - **Fecha:** 2026-12-05
+- **Nota de estado (2026-12-07):** el cambio de texto ya está en `develop` (agent-core#1045, commit 3e219092), mergeado antes de que este ADR se aceptara y **sin medir**: la medición del punto 4 sigue pendiente y el despliegue en test espera el OK del dueño. Si Estándar baja de 1,00 o Avanzado no llega a 0,85, se revierte ese commit.
 - **Contexto de la decisión:** el gate de pass^k rechazó el nivel Avanzado (`deepseek-v4-pro`) en el agente
   `suscripciones` de solvershub: pass^k 0,33 contra 1,00 de Estándar (`deepseek-flash`), con la misma release, los
   mismos packs y el mismo cliente simulado. Es el requisito que la adenda de ADR-0225 pone para encender
@@ -64,8 +65,8 @@ acciones de `confirmar`** (el punto 5 del contexto).
 
 ### 3. Una frase más en `claims` de estado
 
-En `contratar_plan.claims`, la afirmación de estado (que exige `slot:subscription_id`) incluye «quedó confirmada» y
-«quedó confirmado» además de las frases actuales. Así «tu inscripción quedó confirmada» sin que `sub_inscribir` haya
+En `contratar_plan.claims`, la afirmación de estado (que exige `slot:subscription_id`) incluye «inscripción quedó confirmada» y
+«suscripción quedó confirmada» (las frases que quedaron en agent-core#1045) además de las frases actuales. Así «tu inscripción quedó confirmada» sin que `sub_inscribir` haya
 tenido éxito lo frena el verificador en vez de llegar al cliente.
 
 ### 4. Medición y criterio de aceptación
