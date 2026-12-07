@@ -63,6 +63,10 @@ class CronNegocioOut(BaseModel):
     last_resumen: str | None
     last_acciones: int | None
     acciones: list[AccionAutomatizacion] = Field(description="Acciones válidas para esta automatización.")
+    ajuste: str | None = Field(
+        default=None,
+        description="Ajuste donde se muestra: el pack del que cuelga, `captar_leads` o `plataforma` (lo general).",
+    )
 
 
 class AutomatizacionesResumen(BaseModel):
@@ -125,15 +129,25 @@ def _vista(v: svc.CronNegocioView) -> CronNegocioOut:
         last_resumen=v.last_resumen,
         last_acciones=v.last_acciones,
         acciones=v.acciones,  # type: ignore[arg-type]
+        ajuste=v.ajuste,
     )
 
 
 @router.get("", response_model=AutomatizacionesOut)
 async def listar_automatizaciones(
     principal: Annotated[Principal, Depends(require("automatizaciones"))],
+    modulo: Annotated[
+        str | None,
+        Query(
+            description="Solo las de un ajuste: un pack (`pack_subscriptions`…), `captar_leads` o `plataforma`. "
+            "Sin él, todas las del negocio."
+        ),
+    ] = None,
 ) -> AutomatizacionesOut:
     tenant_id = _tenant(principal)
-    items = [_vista(v) for v in await svc.listar(tenant_id)]
+    if modulo is not None and modulo not in svc.ajustes_validos():
+        raise ApiError.bad_request("Ese ajuste de automatizaciones no existe.", "invalid_module")
+    items = [_vista(v) for v in await svc.listar(tenant_id, ajuste=modulo)]
     return AutomatizacionesOut(
         items=items,
         resumen=AutomatizacionesResumen(

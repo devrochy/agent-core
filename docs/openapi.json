@@ -36313,6 +36313,24 @@
               ],
               "title": "X-Device-Id"
             }
+          },
+          {
+            "name": "modulo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Solo las de un ajuste: un pack (`pack_subscriptions`…), `captar_leads` o `plataforma`. Sin él, todas las del negocio.",
+              "title": "Modulo"
+            },
+            "description": "Solo las de un ajuste: un pack (`pack_subscriptions`…), `captar_leads` o `plataforma`. Sin él, todas las del negocio."
           }
         ],
         "responses": {
@@ -65694,6 +65712,18 @@
             "type": "array",
             "title": "Acciones",
             "description": "Acciones válidas para esta automatización."
+          },
+          "ajuste": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ajuste",
+            "description": "Ajuste donde se muestra: el pack del que cuelga, `captar_leads` o `plataforma` (lo general)."
           }
         },
         "type": "object",

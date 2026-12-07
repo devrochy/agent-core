@@ -49,6 +49,8 @@ REQUISITOS_CONFIG: tuple[str, ...] = ("captar_leads",)
 # Grupo con el que el negocio ve los crons de core que no son de un módulo suyo (memoria, avisos). El master sigue
 # viendo `module` en Plataforma › Crons.
 MODULO_GENERAL = "Plataforma"
+# Ajuste en el que el negocio ve y edita el cron (HU-CFG-19): el pack del que cuelga, `captar_leads` o `plataforma`.
+AJUSTE_GENERAL = "plataforma"
 
 
 @dataclass(frozen=True)
@@ -133,6 +135,18 @@ class CronMeta:
                 raise ValueError(f"{self.name}: `hora_local_por_defecto` exige `hora_local=True`")
             if not 0 <= self.hora_local_por_defecto <= 23:
                 raise ValueError(f"{self.name}: `hora_local_por_defecto` va de 0 a 23")
+
+    @property
+    def ajuste(self) -> str | None:
+        """Ajuste donde el negocio ve y edita el cron (HU-CFG-19): su pack, `captar_leads` (Captar leads) o
+        `plataforma` (lo general). None si no es de ámbito `negocio`. Derivado: no hay otro campo que mantener."""
+        if self.ambito != "negocio":
+            return None
+        if self.pack is not None:
+            return self.pack
+        if self.requiere_config is not None:
+            return self.requiere_config
+        return AJUSTE_GENERAL if self.modulo_negocio == MODULO_GENERAL else None
 
 
 def _m(

@@ -115,6 +115,7 @@ class CronNegocioView:
     last_resumen: str | None
     last_acciones: int | None
     acciones: list[str] = field(default_factory=list)
+    ajuste: str | None = None
 
 
 def _meta_configurable(cron_name: str) -> CronMeta:
@@ -351,8 +352,16 @@ def _orden_del_modulo(modulo: str) -> int:
     return MODULOS.index(modulo) if modulo in MODULOS else len(MODULOS)
 
 
-async def listar(tenant_id: uuid.UUID, *, ahora: datetime | None = None) -> list[CronNegocioView]:
-    """Crons de negocio visibles para este negocio, en el orden de los módulos."""
+def ajustes_validos() -> set[str]:
+    """Los ajustes que existen en el catálogo (para rechazar un filtro mal escrito)."""
+    return {a for m in CATALOGO.values() if (a := m.ajuste) is not None}
+
+
+async def listar(
+    tenant_id: uuid.UUID, *, ahora: datetime | None = None, ajuste: str | None = None
+) -> list[CronNegocioView]:
+    """Crons de negocio visibles para este negocio, en el orden de los módulos. Con `ajuste`, solo los de ese
+    ajuste (su pack, `captar_leads` o `plataforma`, HU-CFG-19)."""
     async with get_session() as session:
         filas = (
             await session.execute(
@@ -384,6 +393,8 @@ async def listar(tenant_id: uuid.UUID, *, ahora: datetime | None = None) -> list
         (m for m in CATALOGO.values() if m.ambito == "negocio"),
         key=lambda m: (_orden_del_modulo(_modulo_visible(m)), m.label),
     ):
+        if ajuste is not None and meta.ajuste != ajuste:
+            continue
         if meta.pack is not None and packs is not None and meta.pack not in packs:
             continue
         if not await _disponible_tolerante(tenant_id, meta):
@@ -416,6 +427,7 @@ async def listar(tenant_id: uuid.UUID, *, ahora: datetime | None = None) -> list
                 last_resumen=config.last_resumen if config else None,
                 last_acciones=config.last_acciones if config else None,
                 acciones=_acciones(meta),
+                ajuste=meta.ajuste,
             )
         )
     return vistas
