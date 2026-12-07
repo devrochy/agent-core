@@ -217,3 +217,31 @@ async def test_memoria_y_avisos_se_agrupan_como_plataforma(app_client, h):
     items = {i["name"]: i for i in r.json()["items"]}
     assert items["core.memory_consolidation"]["module"] == "Plataforma"
     assert items["core.cliente_esperando"]["module"] == "Plataforma"
+
+
+async def test_el_filtro_por_modulo_trae_solo_los_de_ese_ajuste(app_client, h):
+    """HU-CFG-19: `?modulo=` deja solo las automatizaciones de un ajuste; sin él, todas."""
+    todas = (await app_client.get(BASE, headers=h)).json()
+    r = await app_client.get(BASE, headers=h, params={"modulo": "plataforma"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert {i["name"] for i in body["items"]} == {"core.memory_consolidation", "core.cliente_esperando"}
+    assert all(i["ajuste"] == "plataforma" for i in body["items"])
+    assert body["resumen"]["total"] == len(body["items"])
+    # Sin el parámetro la lista sigue completa (este negocio solo tiene lo general: no hay packs en el entorno).
+    assert {i["name"] for i in body["items"]} <= {i["name"] for i in todas["items"]}
+    assert all(i["ajuste"] is not None for i in todas["items"])
+
+
+async def test_el_filtro_por_modulo_respeta_lo_que_el_negocio_no_tiene(app_client, h):
+    """Un ajuste sin automatizaciones visibles devuelve la lista vacía (sin Captar leads no hay leads)."""
+    r = await app_client.get(BASE, headers=h, params={"modulo": "captar_leads"})
+    assert r.status_code == 200, r.text
+    assert r.json()["items"] == []
+    assert r.json()["resumen"]["total"] == 0
+
+
+async def test_un_modulo_que_no_existe_es_400(app_client, h):
+    r = await app_client.get(BASE, headers=h, params={"modulo": "no_existe"})
+    assert r.status_code == 400, r.text
+    assert "invalid_module" in r.text

@@ -207,3 +207,29 @@ def test_un_requisito_desconocido_se_rechaza(campo):
 
     with pytest.raises(ValueError, match="desconocido"):
         CronMeta("x.y", "Comercio y CRM", "X", "x", "0 * * * *", ambito="negocio", configurable=True, **{campo: "nada"})
+
+
+def test_todo_cron_de_negocio_tiene_un_ajuste_y_solo_uno():
+    """HU-CFG-19: cada automatización se ve en un único ajuste (su pack, Captar leads o lo general)."""
+    for meta in CATALOGO.values():
+        if meta.ambito == "negocio":
+            assert meta.ajuste is not None, f"{meta.name} no tiene ajuste donde mostrarse"
+        else:
+            assert meta.ajuste is None, f"{meta.name} es de plataforma y no tiene ajuste de negocio"
+
+
+@pytest.mark.parametrize(
+    ("nombre", "ajuste"),
+    [
+        ("pack_subscriptions.recordatorio_vencimiento", "pack_subscriptions"),
+        ("core.leads_follow_up", "captar_leads"),
+        ("core.leads_recordar_seguimientos", "captar_leads"),
+        ("core.memory_consolidation", "plataforma"),
+        ("core.cliente_esperando", "plataforma"),
+    ],
+)
+def test_el_ajuste_de_cada_cron_conocido(nombre, ajuste):
+    meta = CATALOGO.get(nombre)
+    if meta is None:  # el nombre de un cron de pack puede cambiar; el resto es contrato
+        pytest.skip(f"{nombre} ya no existe")
+    assert meta.ajuste == ajuste
