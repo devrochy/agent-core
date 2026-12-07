@@ -1,6 +1,6 @@
 # ADR-0226 — Cambiar un dato antes de confirmar: el error del motor enseña el camino
 
-- **Estado:** propuesto el 2026-12-05 (pendiente del OK del dueño). HU: HU-AOS-106 (SPEC-26).
+- **Estado:** aceptado el 2026-12-07 por decisión del dueño (propuesto el 2026-12-05 en agent-core#1043). HU: HU-AOS-106 (SPEC-26).
 - **Fecha:** 2026-12-05
 - **Nota de estado (2026-12-07):** el cambio de texto ya está en `develop` (agent-core#1045, commit 3e219092), mergeado antes de que este ADR se aceptara y **sin medir**: la medición del punto 4 sigue pendiente y el despliegue en test espera el OK del dueño. Si Estándar baja de 1,00 o Avanzado no llega a 0,85, se revierte ese commit.
 - **Contexto de la decisión:** el gate de pass^k rechazó el nivel Avanzado (`deepseek-v4-pro`) en el agente
