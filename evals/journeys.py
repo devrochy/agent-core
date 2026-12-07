@@ -700,10 +700,21 @@ async def motivo_del_relevo(ctx: Contexto, desde: datetime) -> str:
             afirmacion = datos.get("afirmacion")
             partes.append(f"guardrail={datos.get('guardrail')}" + (f" ({afirmacion})" if afirmacion else ""))
         elif fila.actor == "tool:escalate_to_human":
-            partes.append("tool=escalate_to_human")  # sin el motivo: lo escribe el modelo
+            # El motivo lo escribe el modelo: va entre comillas y recortado (es dato, no instrucción).
+            partes.append(_motivo_de_la_tool(datos))
         elif fila.action == "verificacion" and datos.get("resultado") == "fallo":
             partes.append(f"verificador={','.join(map(str, datos.get('motivos') or []))}")
     return "; ".join(partes)
+
+
+def _motivo_de_la_tool(datos: dict[str, Any]) -> str:
+    """`tool=escalate_to_human(reason=…, resumen=…)`: sin esto un rechazo por relevo no dice por qué escaló el modelo."""
+    entrada = datos.get("args") if isinstance(datos.get("args"), dict) else datos
+    razon = str(entrada.get("reason") or "")[:40]
+    detalle = str(entrada.get("detalle") or "")[:80]
+    resumen = str(entrada.get("summary") or "")[:120]
+    campos = [f"reason={razon}" if razon else "", f"detalle={detalle!r}" if detalle else "", f"resumen={resumen!r}" if resumen else ""]
+    return "tool=escalate_to_human" + (f"({', '.join(c for c in campos if c)})" if any(campos) else "")
 
 
 def _revisar_turno(texto: str, herramientas: list[str], escalo: bool, espera: dict[str, Any]) -> list[str]:
@@ -1221,6 +1232,11 @@ async def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--umbral", type=float, default=1.0, help="pass@1 mínimo (0..1) para salir con 0")
     parser.add_argument("--reporte", default="", help="Ruta del reporte JSON (opcional)")
     parser.add_argument("--detalle", action="store_true", help="Imprimir la conversación de cada intento")
+    parser.add_argument(
+        "--modelo-asistente",
+        default="",
+        help="Modelo del asistente del negocio (solo él: el cliente simulado sigue con LLM_MODEL). Ej: deepseek-v4-pro",
+    )
     sys.path.insert(0, str(EVALS_DIR))
     import grabaciones
 
@@ -1257,12 +1273,31 @@ async def main(argv: list[str] | None = None) -> int:
         tenant_id = await preparar_negocio(negocio, pagos, slug=slug, replica=carpeta is not None)
         await encender_runtime_v3(tenant_id)
         await seleccionar_formas_de_pago(tenant_id, negocio)
+        if args.modelo_asistente:
+            await fijar_modelo_del_asistente(tenant_id, args.modelo_asistente)
         return await _correr_set(args, set_id, rutas, k, tenant_id, pagos)
     except cassette.ErrorGrabacion as exc:
         print(f"\n{exc}")
         return grabaciones.SALIDA_GRABACION
     finally:
         shutil.rmtree(raiz, ignore_errors=True)
+
+
+async def fijar_modelo_del_asistente(tenant_id: uuid.UUID, modelo: str) -> None:
+    """El modelo del asistente del negocio de la corrida (`AppSettings.llm_model`, la prioridad más alta de
+    `_resolved_model`). No toca `LLM_MODEL`, que usa el cliente simulado: así solo cambia lo que se mide."""
+    from sqlalchemy import update
+
+    from core.db.models import AppSettings
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            r = await session.execute(update(AppSettings).where(AppSettings.tenant_id == tenant_id).values(llm_model=modelo))
+            if not r.rowcount:
+                raise SystemExit("El negocio de la corrida no tiene AppSettings: no se pudo fijar el modelo del asistente.")
+            await session.commit()
 
 
 async def _correr_set(args: argparse.Namespace, set_id: str, rutas: list[Path], k: int, tenant_id: uuid.UUID, pagos: PagoSimulado) -> int:
