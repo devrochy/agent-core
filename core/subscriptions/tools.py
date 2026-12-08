@@ -155,7 +155,7 @@ def _view_como_resultado(view: SubscriptionView | None) -> dict[str, Any]:
     if view is None:
         return {
             "encontrado": False,
-            "mensaje": "No tenés una suscripción activa.",
+            "mensaje": "No tienes una suscripción activa.",
             "hint": SIN_SUSCRIPCION_HINT,
         }
     return _con_estado_para_el_cliente({"encontrado": True, **view})
@@ -486,7 +486,7 @@ class SubscriptionSkill(BaseSkill):
         cap = await _capability(ctx)
         sub = await _suscripcion_del_cliente(ctx)
         if sub is None:
-            return {"encontrado": False, "mensaje": "No tenés una suscripción activa."}
+            return {"encontrado": False, "mensaje": "No tienes una suscripción activa."}
         link = await cap.charge_link(uuid.UUID(sub["subscription_id"]))
         resultado: dict[str, Any] = {"encontrado": True, "plan": sub.get("plan"), **link}
         if link.get("url"):
@@ -497,7 +497,7 @@ class SubscriptionSkill(BaseSkill):
 
             monto = format_amount(link.get("monto"), sub.get("moneda"))
             resultado["_safe_append"] = (
-                f"💳 Podés pagar {sub.get('plan') or 'tu suscripción'} ({link.get('periodo')}, {monto}) aquí: {link['url']}"
+                f"💳 Puedes pagar {sub.get('plan') or 'tu suscripción'} ({link.get('periodo')}, {monto}) aquí: {link['url']}"
             )
         return resultado
 
@@ -505,7 +505,7 @@ class SubscriptionSkill(BaseSkill):
         cap = await _capability(ctx)
         sub = await _suscripcion_del_cliente(ctx)
         if sub is None:
-            return {"encontrado": False, "mensaje": "No tenés una suscripción activa."}
+            return {"encontrado": False, "mensaje": "No tienes una suscripción activa."}
         vista = await cap.pause(uuid.UUID(sub["subscription_id"]), actor="asistente")
         return {"encontrado": True, **vista}
 
@@ -513,7 +513,7 @@ class SubscriptionSkill(BaseSkill):
         cap = await _capability(ctx)
         sub = await _suscripcion_del_cliente(ctx)
         if sub is None:
-            return {"encontrado": False, "mensaje": "No tenés una suscripción activa."}
+            return {"encontrado": False, "mensaje": "No tienes una suscripción activa."}
         vista = await cap.cancel(uuid.UUID(sub["subscription_id"]), actor="asistente")
         return {"encontrado": True, **vista}
 
@@ -527,7 +527,7 @@ class SubscriptionSkill(BaseSkill):
         cap = await _capability(ctx)
         sub = await _suscripcion_del_cliente(ctx)
         if sub is None:
-            return {"encontrado": False, "mensaje": "No tenés una suscripción activa."}
+            return {"encontrado": False, "mensaje": "No tienes una suscripción activa."}
         plan_id, plan = await plan_del_catalogo(cap, str(arguments.get("plan_code") or ""))
         vista = await cap.change_plan(uuid.UUID(sub["subscription_id"]), plan_id=plan_id, plan=plan)
         resultado: dict[str, Any] = {"encontrado": True, **vista}
@@ -536,7 +536,7 @@ class SubscriptionSkill(BaseSkill):
             from core.events.core_handlers import format_amount
 
             resultado["_safe_append"] = (
-                f"💳 Para pasar a {plan.get('nombre')} pagás la diferencia de "
+                f"💳 Para pasar a {plan.get('nombre')} pagas la diferencia de "
                 f"{format_amount(cargo.get('monto'), plan.get('moneda'))} aquí: {cargo['link']}"
             )
         elif vista.get("cambio") == "pendiente_pago":
@@ -661,7 +661,7 @@ class SubscriptionSkill(BaseSkill):
             from core.events.core_handlers import format_amount
 
             resultado["_safe_append"] = (
-                f"💳 Para activar {vista.get('plan') or 'tu plan'} pagás "
+                f"💳 Para activar {vista.get('plan') or 'tu plan'} pagas "
                 f"{format_amount(cargo.get('monto'), vista.get('moneda'))} aquí: {cargo['link']}"
             )
         return resultado
@@ -708,7 +708,7 @@ class SubscriptionSkill(BaseSkill):
             from core.events.core_handlers import format_amount
 
             resultado["_safe_append"] = (
-                f"💳 Para pasar a {plan.get('nombre')} pagás la diferencia de "
+                f"💳 Para pasar a {plan.get('nombre')} pagas la diferencia de "
                 f"{format_amount(cargo.get('monto'), plan.get('moneda'))} aquí: {cargo['link']}"
             )
         elif vista.get("cambio") == "pendiente_pago":

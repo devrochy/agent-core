@@ -11,7 +11,7 @@
 {% if not connections %}
 <div class="alert alert-secondary">
   Este tenant todavía no tiene ninguna conexión de Meta. Si el Embedded Signup no
-  funciona, usá <a href="/admin/conexiones/manual">Configurar manualmente</a>.
+  funciona, usa <a href="/admin/conexiones/manual">Configurar manualmente</a>.
 </div>
 {% endif %}
 
@@ -35,7 +35,7 @@
       {% set exp = token_expiry.get(connection.id) %}
       {% if exp %}
         {% if exp < now %}
-        <span class="badge text-bg-danger" title="El access token venció -- reconectá la app">token vencido</span>
+        <span class="badge text-bg-danger" title="El access token venció -- reconecta la app">token vencido</span>
         {% elif (exp - now).days <= 7 %}
         <span class="badge text-bg-warning" title="El access token vence pronto">token vence en {{ (exp - now).days }}d</span>
         {% else %}

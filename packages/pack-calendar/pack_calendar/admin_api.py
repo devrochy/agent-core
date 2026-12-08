@@ -1020,7 +1020,7 @@ async def create_appointment(
             google_event_id = evento.get("id")
         except Exception as exc:
             raise ApiError.bad_request(
-                "Google Calendar rechazó la creación (revisá la conexión).", "google_rejected"
+                "Google Calendar rechazó la creación (revisa la conexión).", "google_rejected"
             ) from exc
 
     from core.db.models import Customer
