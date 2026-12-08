@@ -614,7 +614,7 @@ async def verify_meta_credentials(
         if expired:
             return (
                 False,
-                "El access token está vencido o es inválido. Generá uno nuevo y usá "
+                "El access token está vencido o es inválido. Genera uno nuevo y usa "
                 "\"Extender a 60 días\" (o un token permanente de System User).",
                 {},
             )

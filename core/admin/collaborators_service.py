@@ -208,7 +208,7 @@ async def create_collaborator(
     if role not in VALID_ROLES:
         return "rol inválido"
     if role == "master" and not is_master:
-        return "no podés crear un master de plataforma"
+        return "no puedes crear un master de plataforma"
     if role == "owner" and not is_master and not es_tester(actor):
         # ADR-0048 §3 y ADR-0136: un propietario crea colaboradores; otro propietario lo
         # vincula el master.
@@ -300,7 +300,7 @@ async def reset_password(*, actor: Admin, admin_id: uuid.UUID, password: str) ->
     if actor.role != "master" and not await target_allowed_for_owner(
         admin_id, get_current_tenant_id(), actor=actor
     ):
-        return "no podés cambiar esa contraseña"
+        return "no puedes cambiar esa contraseña"
     async with get_session() as session:
         admin = await session.get(Admin, admin_id)
         if admin is None:
@@ -348,9 +348,9 @@ async def grant_permission(
             return "tenant no encontrado"
     else:
         if section in OWNER_GRANTABLE_SECTIONS:
-            return "no podés otorgar esa sección"
+            return "no puedes otorgar esa sección"
         if not await target_allowed_for_owner(admin_id, get_current_tenant_id(), actor=actor):
-            return "no podés otorgar permisos a esa cuenta"
+            return "no puedes otorgar permisos a esa cuenta"
         tenant_id = get_current_tenant_id()
     if access == ACCESS_NONE and (tenant_id is None or section in OWNER_ONLY_SECTIONS):
         # Una denegación es por negocio (ADR-0136); Colaboradores no se deniega por fila.
@@ -440,7 +440,7 @@ async def revoke_permission(
             return "tenant no encontrado"
     else:
         if not await target_allowed_for_owner(admin_id, get_current_tenant_id(), actor=actor):
-            return "no podés revocar permisos de esa cuenta"
+            return "no puedes revocar permisos de esa cuenta"
         tenant_id = get_current_tenant_id()
     alcance = (
         AdminPermission.tenant_id.is_(None)
@@ -549,10 +549,10 @@ async def set_permissions(
             return "tenant no encontrado"
     else:
         if not await target_allowed_for_owner(admin_id, get_current_tenant_id(), actor=actor):
-            return "no podés cambiar los permisos de esa cuenta"
+            return "no puedes cambiar los permisos de esa cuenta"
         for section in permissions:
             if section in OWNER_GRANTABLE_SECTIONS:
-                return f"no podés otorgar {section}"
+                return f"no puedes otorgar {section}"
         tenant_id = get_current_tenant_id()
 
     alcance = (
@@ -630,12 +630,12 @@ async def unlink_tenant(*, actor: Admin, admin_id: uuid.UUID, tenant_slug: str) 
     la app de campo deja de aceptarlo en el siguiente pedido."""
     is_master = actor.role == "master"
     if actor.id == admin_id:
-        return "no podés desvincularte a vos mismo"
+        return "no puedes desvincularte a ti mismo"
     tenant_id = await resolve_tenant_id(tenant_slug) if tenant_slug else None
     if tenant_id is None:
         return "tenant no encontrado"
     if not is_master and tenant_id != get_current_tenant_id():
-        return "solo podés desvincular cuentas de tu negocio activo"
+        return "solo puedes desvincular cuentas de tu negocio activo"
     async with get_session() as session:
         target = await session.get(Admin, admin_id)
         if target is None:
@@ -651,7 +651,7 @@ async def unlink_tenant(*, actor: Admin, admin_id: uuid.UUID, tenant_slug: str) 
             return "la cuenta no está vinculada a ese negocio"
         if not is_master:
             if target.role in ROLES_DE_PLATAFORMA or link.role != "colaborador":
-                return "no podés desvincular esa cuenta"
+                return "no puedes desvincular esa cuenta"
             permisos_globales = (
                 await session.execute(
                     select(func.count())
@@ -673,7 +673,7 @@ async def unlink_tenant(*, actor: Admin, admin_id: uuid.UUID, tenant_slug: str) 
                 )
             ).scalars().all()
             if not [o for o in owners if o != admin_id]:
-                return "el negocio quedaría sin propietario: vinculá otro antes"
+                return "el negocio quedaría sin propietario: vincula otro antes"
         await session.delete(link)
         await session.execute(
             update(TenantInvitation)
@@ -710,11 +710,11 @@ async def delete_collaborator(
     """
     is_master = actor.role == "master"
     if actor.id == admin_id:
-        return "no podés eliminar tu propia cuenta"
+        return "no puedes eliminar tu propia cuenta"
     if not is_master and not await target_allowed_for_owner(
         admin_id, current_tenant_id, actor=actor
     ):
-        return "no podés eliminar esa cuenta"
+        return "no puedes eliminar esa cuenta"
 
     async with get_session() as session:
         target = await session.get(Admin, admin_id, with_for_update=True)
@@ -756,7 +756,7 @@ async def delete_collaborator(
                 .all()
             )
             if not otros:
-                return "ese negocio quedaría sin propietario: vinculá otro antes"
+                return "ese negocio quedaría sin propietario: vincula otro antes"
 
         tenant_ids = [link.tenant_id for link in links]
         email_original = target.email
@@ -888,7 +888,7 @@ async def reactivate_collaborator(
         if not is_master and (
             current_tenant_id is None or target.deleted_from_tenant_id != current_tenant_id
         ):
-            return "no podés reactivar esa cuenta"
+            return "no puedes reactivar esa cuenta"
         previos = list(target.deleted_links or [])
         email = target.email
 
@@ -989,11 +989,11 @@ async def toggle_active(
 ) -> str | None:
     is_master = actor.role == "master"
     if actor.id == admin_id:
-        return "no podés desactivar tu propio usuario"
+        return "no puedes desactivar tu propio usuario"
     if not is_master and not await target_allowed_for_owner(
         admin_id, current_tenant_id, actor=actor
     ):
-        return "no podés modificar esa cuenta"
+        return "no puedes modificar esa cuenta"
     async with get_session() as session:
         admin = await session.get(Admin, admin_id)
         if admin is None:
@@ -1119,7 +1119,7 @@ async def revoke_pack_role(
     if current_tenant_id is None:
         return "no hay tenant activo"
     if actor.id == admin_id:
-        return "no podés cambiar tu propio perfil"
+        return "no puedes cambiar tu propio perfil"
     module = _modulo_del_rol(value)
     if module is None:
         return "rol de pack inválido"
@@ -1140,7 +1140,7 @@ async def revoke_pack_role(
     if target is None or target.deleted_at is not None or rol_en_negocio is None:
         return "admin no encontrado"
     if actor.role != "master" and (target.role in ROLES_DE_PLATAFORMA or rol_en_negocio != "colaborador"):
-        return "no podés cambiar esa cuenta"
+        return "no puedes cambiar esa cuenta"
     _, _, role_id = value.partition(":")
     try:
         async with tenant_scope(current_tenant_id):
