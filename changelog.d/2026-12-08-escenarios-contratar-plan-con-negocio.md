@@ -1,0 +1,3 @@
+## Gate: el cliente simulado de contratar_plan conoce el nombre y el tipo de su negocio (HU-AOS-106)
+
+- Los escenarios `procedimientos/01-contratar-premium-mensual` y `02-cambia-de-plan-antes-de-confirmar` ahora llevan `negocio` y `tipo_de_negocio` en los datos del cliente simulado. El gate mide con la configuración real de suscripciones del negocio (en solvershub pide negocio, tipo de negocio y cédula) y el cliente simulado no tenía esos datos: el asistente escalaba a una persona y el resultado cambiaba entre corridas (la misma release dio pass^k 0,33 y 1,00 el 2026-12-08). Solo datos de prueba, sin cambio de código; estos dos escenarios no tienen grabaciones de replay.
