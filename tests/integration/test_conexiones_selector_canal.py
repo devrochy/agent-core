@@ -80,14 +80,16 @@ async def test_modal_agrupado_por_categoria_con_disponibles_y_proximamente(app_c
     assert "Correo" in r.text
     assert "Calendario" in r.text
     # Disponibles con su link de alta.
-    assert 'href="/admin/conexiones/wizard/whatsapp/elegir-entorno"' in r.text
+    # El asistente de WhatsApp ya no existe en el clásico (#694): ni enlace roto ni botón al 404.
+    assert "/admin/conexiones/wizard/whatsapp" not in r.text
+    assert "/admin/asistente/probar" not in r.text
     assert 'href="/admin/conexiones/nuevo?type=email_smtp"' in r.text
     assert 'href="/admin/plugins/pack_calendar/oauth"' in r.text
     # No disponibles (Twilio, Plivo).
     assert r.text.count("Próximamente") == 2
-    # Messenger, Instagram y Telegram (ADR-0199) se conectan solo en el panel nuevo: su tarjeta no lleva a un enlace
+    # WhatsApp (asistente de alta), Messenger, Instagram y Telegram (ADR-0199) se conectan solo en el panel nuevo: su tarjeta no lleva a un enlace
     # vacío.
-    assert r.text.count("Solo en el panel nuevo") == 3
+    assert r.text.count("Solo en el panel nuevo") == 4
     assert r.text.count('aria-disabled="true"') == 5
 
 
