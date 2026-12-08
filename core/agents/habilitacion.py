@@ -81,7 +81,7 @@ async def ensure_pack_activated(pack: str) -> str | None:
                 try:
                     await plugin_manager.save_config(pack, {})
                 except PluginConfigError:
-                    return f'{pack} necesita configuración -- usá el botón "Configurar" (⚙️) primero'
+                    return f'{pack} necesita configuración -- usa el botón "Configurar" (⚙️) primero'
         await plugin_manager.activate(pack)
         return None
     except PluginError as exc:

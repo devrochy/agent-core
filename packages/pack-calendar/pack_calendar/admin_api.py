@@ -432,6 +432,39 @@ async def update_calendar(
     return await _guardar_agenda(principal, calendar_id, datos)
 
 
+async def _citas_que_chocan(session: Any, tenant_id: uuid.UUID, origen: uuid.UUID, destino: uuid.UUID) -> list[str]:
+    """Citas de `origen` que se solapan con una de `destino` (mismas reglas que la restricción de la base:
+    agendadas, sin borrar y sin evento de Google). Devuelve «dd/mm HH:MM» (UTC), una por cita."""
+    from sqlalchemy.orm import aliased
+
+    otra = aliased(Appointment)
+    filas = (
+        await session.execute(
+            select(Appointment.start_at)
+            .join(
+                otra,
+                (otra.tenant_id == Appointment.tenant_id)
+                & (otra.calendar_id == destino)
+                & (otra.start_at < Appointment.end_at)
+                & (otra.end_at > Appointment.start_at),
+            )
+            .where(
+                Appointment.tenant_id == tenant_id,
+                Appointment.calendar_id == origen,
+                Appointment.status == "scheduled",
+                Appointment.deleted_at.is_(None),
+                Appointment.google_event_id.is_(None),
+                otra.status == "scheduled",
+                otra.deleted_at.is_(None),
+                otra.google_event_id.is_(None),
+            )
+            .distinct()
+            .order_by(Appointment.start_at)
+        )
+    ).all()
+    return [f.start_at.strftime("%d/%m %H:%M") for f in filas]
+
+
 class CalendarDelete(BaseModel):
     move_to: uuid.UUID | None = None
 
@@ -448,9 +481,11 @@ async def delete_calendar(
     para moverlas; si no, 409.
     """
     from sqlalchemy import update as sql_update
+    from sqlalchemy.exc import IntegrityError
 
     from core.db.models import utcnow
     from pack_calendar import agendas
+    from pack_calendar.demo import es_solape
     from pack_calendar.models import Calendar, CalendarBlock
 
     _, lista = await _config_y_agendas()
@@ -463,32 +498,51 @@ async def delete_calendar(
     if destino is not None and not any(a.id == destino and a.id != calendar_id for a in lista):
         raise ApiError.bad_request("La agenda de destino no es de este negocio.", "agenda_invalida")
     ahora = utcnow()
-    async with get_session() as session:
-        futuras = (
-            await session.execute(
-                select(Appointment.id).where(
-                    Appointment.tenant_id == principal.tenant_id,
-                    Appointment.calendar_id == calendar_id,
-                    Appointment.deleted_at.is_(None),
-                    Appointment.status == "scheduled",
-                    Appointment.start_at >= ahora,
-                ).limit(1)
-            )
-        ).first()
-        if futuras and destino is None:
-            raise ApiError(
-                409, "agenda_con_citas", "La agenda tiene citas futuras: elige a qué agenda moverlas."
-            )
-        if destino is not None:
-            for modelo in (Appointment, CalendarBlock):
+    try:
+        async with get_session() as session:
+            futuras = (
                 await session.execute(
-                    sql_update(modelo)
-                    .where(modelo.tenant_id == principal.tenant_id, modelo.calendar_id == calendar_id)
-                    .values(calendar_id=destino)
+                    select(Appointment.id).where(
+                        Appointment.tenant_id == principal.tenant_id,
+                        Appointment.calendar_id == calendar_id,
+                        Appointment.deleted_at.is_(None),
+                        Appointment.status == "scheduled",
+                        Appointment.start_at >= ahora,
+                    ).limit(1)
                 )
-        fila = await get_owned(session, Calendar, calendar_id, principal.tenant_id)
-        if fila is not None:
-            fila.deleted_at = ahora
+            ).first()
+            if futuras and destino is None:
+                raise ApiError(
+                    409, "agenda_con_citas", "La agenda tiene citas futuras: elige a qué agenda moverlas."
+                )
+            if destino is not None:
+                choques = await _citas_que_chocan(session, principal.tenant_id, calendar_id, destino)
+                if choques:
+                    raise ApiError(
+                        409,
+                        "citas_en_conflicto",
+                        "No se elimina la agenda: estas citas chocan con otras de la agenda de destino ("
+                        + ", ".join(choques)
+                        + "). Cambia su horario o elige otro destino; no se movió ni se perdió nada.",
+                    )
+                for modelo in (Appointment, CalendarBlock):
+                    await session.execute(
+                        sql_update(modelo)
+                        .where(modelo.tenant_id == principal.tenant_id, modelo.calendar_id == calendar_id)
+                        .values(calendar_id=destino)
+                    )
+            fila = await get_owned(session, Calendar, calendar_id, principal.tenant_id)
+            if fila is not None:
+                fila.deleted_at = ahora
+    except IntegrityError as exc:
+        if not es_solape(exc):
+            raise
+        # Carrera: alguien agendó en el destino entre la revisión y el movimiento. Se revierte todo.
+        raise ApiError(
+            409,
+            "citas_en_conflicto",
+            "No se elimina la agenda: una cita chocó con otra de la agenda de destino. No se movió nada; inténtalo de nuevo.",
+        ) from exc
     agendas.invalidar(principal.tenant_id)
     return Response(status_code=204)
 
@@ -966,7 +1020,7 @@ async def create_appointment(
             google_event_id = evento.get("id")
         except Exception as exc:
             raise ApiError.bad_request(
-                "Google Calendar rechazó la creación (revisá la conexión).", "google_rejected"
+                "Google Calendar rechazó la creación (revisa la conexión).", "google_rejected"
             ) from exc
 
     from core.db.models import Customer

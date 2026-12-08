@@ -14,7 +14,7 @@ from core.mcp.types import ToolContext
 
 _SIN = {
     "encontrado": False,
-    "mensaje": "No tenés una suscripción activa en la prueba.",
+    "mensaje": "No tienes una suscripción activa en la prueba.",
 }
 
 
@@ -45,7 +45,7 @@ async def simular_link_pago(arguments: dict[str, Any], context: ToolContext) -> 
         "link": link,
         "url": link,
         "monto": (suscripcion or {}).get("valor_periodo", 0),
-        "_safe_append": f"💳 Podés pagar tu suscripción aquí: {link} (simulado)",
+        "_safe_append": f"💳 Puedes pagar tu suscripción aquí: {link} (simulado)",
     }
 
 

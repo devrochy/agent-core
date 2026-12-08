@@ -72,7 +72,7 @@ async def _sub(context: ToolContext) -> dict[str, Any] | None:
 async def simular_consultar_suscripcion(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     sub = await _sub(context)
     if sub is None:
-        return {"encontrado": False, "mensaje": "No tenés una suscripción registrada en la prueba."}
+        return {"encontrado": False, "mensaje": "No tienes una suscripción registrada en la prueba."}
     return {"encontrado": True, **sub}
 
 
@@ -102,7 +102,7 @@ async def _cambiar_estado(arguments: dict[str, Any], context: ToolContext, estad
     sandbox = await _sandbox(context)
     sub = await _sub(context)
     if sub is None:
-        return {"encontrado": False, "mensaje": "No tenés una suscripción registrada en la prueba."}
+        return {"encontrado": False, "mensaje": "No tienes una suscripción registrada en la prueba."}
     sub["estado"] = estado
     await sandbox.guardar("subscriptions", sub["suscripcion_id"], sub)
     return {"estado": estado, "suscripcion_id": sub["suscripcion_id"]}
@@ -123,14 +123,14 @@ async def simular_renovar_suscripcion(arguments: dict[str, Any], context: ToolCo
 async def simular_link_suscripcion(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     sub = await _sub(context)
     if sub is None:
-        return {"encontrado": False, "mensaje": "No tenés una suscripción registrada en la prueba."}
+        return {"encontrado": False, "mensaje": "No tienes una suscripción registrada en la prueba."}
     link = f"https://prueba.local/cobranza/{sub['suscripcion_id']}"
     return {
         "encontrado": True,
         "link": link,
         "url": link,
         "valor": sub.get("valorPeriodo", 0),
-        "_safe_append": f"💳 Podés pagar tu cuota aquí: {link} (simulado)",
+        "_safe_append": f"💳 Puedes pagar tu cuota aquí: {link} (simulado)",
     }
 
 

@@ -31,7 +31,7 @@
       {% set exp = token_expiry.get(connection.id) %}
       {% if exp %}
         {% if exp < now %}
-        <span class="badge text-bg-danger" title="El access token venció -- reconectá la app">token vencido</span>
+        <span class="badge text-bg-danger" title="El access token venció -- reconecta la app">token vencido</span>
         {% elif (exp - now).days <= 7 %}
         <span class="badge text-bg-warning" title="El access token vence pronto">token vence en {{ (exp - now).days }}d</span>
         {% else %}

@@ -172,7 +172,7 @@ async def _self_check_callback(callback_url: str, verify_token: str) -> None:
     if response.status_code != 200 or response.text != challenge:
         raise SubscriptionError(
             f"El propio callback_url respondió {response.status_code} en vez de 200 con el challenge "
-            "exacto -- Meta rechazaría esto con un 422 opaco. Revisá que la ruta no esté detrás de "
+            "exacto -- Meta rechazaría esto con un 422 opaco. Revisa que la ruta no esté detrás de "
             "ningún middleware/proxy que intercepte el handshake antes de llegar al handler."
         )
 
@@ -197,15 +197,15 @@ def humanize_subscription_error(exc: GraphError) -> str:
     if "verification failed" in text or "ssl" in text or "curl_errno" in text:
         return (
             "Meta no pudo verificar el webhook: falló la conexión TLS a la URL pública "
-            "(SSL/conexión rechazada). Reintentá el registro; si persiste, revisá el túnel/dominio público."
+            "(SSL/conexión rechazada). Reintenta el registro; si persiste, revisa el túnel/dominio público."
         )
     if "callback" in text and ("uri" in text or "url" in text):
-        return "La URL de callback no es válida: revisá que sea HTTPS y que no tenga un error de tipeo."
+        return "La URL de callback no es válida: revisa que sea HTTPS y que no tenga un error de tipeo."
     if exc.category == "AUTH":
         return "Meta rechazó las credenciales: el App Secret configurado es incorrecto."
     if exc.category == "RATE_LIMIT":
         espera = f"{exc.retry_after_ms // 1000}s" if exc.retry_after_ms else "unos minutos"
-        return f"Meta está limitando las llamadas de esta app. Esperá {espera} antes de reintentar."
+        return f"Meta está limitando las llamadas de esta app. Espera {espera} antes de reintentar."
     return f"Error de Meta: {exc.message}"
 
 
