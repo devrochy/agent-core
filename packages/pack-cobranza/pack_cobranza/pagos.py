@@ -199,7 +199,7 @@ async def crear_link_para_cuota(
         return {
             "modo": "monto_bajo_minimo",
             "monto": monto,
-            "mensaje": "El pago en línea no está disponible para este monto; usá otro medio.",
+            "mensaje": "El pago en línea no está disponible para este monto; usa otro medio.",
         }
     async with get_session() as session:
         existente = (await session.execute(select(LinkPago).where(LinkPago.tenant_id == tid, LinkPago.referencia == link.reference))).scalar_one_or_none()

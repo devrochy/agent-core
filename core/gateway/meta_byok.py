@@ -257,7 +257,7 @@ async def save_byok_connection(
         except IntegrityError as exc:
             raise ByokError(
                 f"El número de WhatsApp {phone_number_id} ya está asociado a otra conexión. "
-                "Desconectalo desde el tenant que lo tiene, o usá otro número."
+                "Desconéctalo desde el tenant que lo tiene, o usa otro número."
             ) from exc
         phone.display_phone_number = info.get("display_phone_number")
         phone.verified_name = info.get("verified_name")
