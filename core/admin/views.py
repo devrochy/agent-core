@@ -1540,7 +1540,6 @@ async def connections_page(request: Request):
     # por categoría, con los no disponibles como "Próximamente".
     from core.gateway.connection_types import (
         SETUP_MANUAL,
-        SETUP_WIZARD,
         get_connection_type,
         setup_url,
         types_by_category,
@@ -1563,9 +1562,10 @@ async def connections_page(request: Request):
                     "description": t.description,
                     "icon": t.icon,
                     "available": t.available,
-                    # Los asistentes de alta (WhatsApp) ya no existen en el clásico: la tarjeta queda como
-                    # «Solo en el panel nuevo» en vez de enlazar a una ruta que da 404.
-                    "url": "" if t.setup_kind == SETUP_WIZARD else setup_url(t),
+                    # El asistente de alta de WhatsApp (`/admin/conexiones/wizard/...`) ya no existe en el clásico: la
+                    # tarjeta queda como «Solo en el panel nuevo» en vez de enlazar a un 404. Los demás flujos propios
+                    # (Calendar OAuth, WhatsApp Web) siguen vivos y conservan su enlace.
+                    "url": "" if setup_url(t).startswith("/admin/conexiones/wizard/") else setup_url(t),
                 }
                 for t in group["items"]
             ],
