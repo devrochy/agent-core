@@ -251,3 +251,24 @@ async def test_crear_suscripcion_manual_admin() -> None:
             assert len(subs) == 1
             assert subs[0].concepto == "Plan Empresarial"
             assert float(subs[0].valor_periodo or 0) == 1800000
+
+
+async def test_codigo_de_plan_unico_sin_distinguir_mayusculas() -> None:
+    """#673: `BASICO-QA` con `basico-qa` ya creado se rechaza con 409 `codigo_duplicado` (antes: 201 y 500 al inscribir)."""
+    from decimal import Decimal
+
+    import pytest
+    from pack_subscriptions import planes
+
+    from core.shared.tenant import tenant_scope
+
+    tenant_id = await _tenant_subs()
+    codigo = uniq("basico").lower()
+    async with tenant_scope(tenant_id):
+        await planes.crear(planes.DatosDePlan(codigo=codigo, nombre="Básico", precio=Decimal(0), periodicidad="mensual"))
+        with pytest.raises(planes.PlanError) as exc:
+            await planes.crear(
+                planes.DatosDePlan(codigo=codigo.upper(), nombre="Básico 2", precio=Decimal(0), periodicidad="mensual")
+            )
+        assert exc.value.code == "codigo_duplicado"
+        assert (await planes.por_codigo(codigo.upper())) is not None  # una sola coincidencia: no hay MultipleResultsFound
