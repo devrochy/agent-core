@@ -42,6 +42,11 @@ from pack_subscriptions.referidos import ReferidosSkill
 
 if TYPE_CHECKING:
     from core.mcp.host import MCPHost
+    from core.qa.contrato_importacion import (
+        ContextoDeImportacion,
+        PlantillaDeImportacion,
+        ResultadoDeImportacion,
+    )
 
 log = get_logger(__name__)
 
@@ -141,6 +146,25 @@ class SubscriptionsModule(BaseModule):
         from pack_subscriptions.datos_de_prueba import sembrar
 
         return await sembrar(tenant_id, modo, datos, contexto)
+
+    def plantillas_de_importacion(self) -> list[PlantillaDeImportacion]:
+        """Importar los planes del dueño desde un CSV (HU-QA-12, ADR-0180)."""
+        from pack_subscriptions.importacion import plantillas
+
+        return plantillas()
+
+    async def importar_filas(
+        self,
+        tenant_id: uuid.UUID,
+        plantilla_id: str,
+        filas: list[Any],
+        contexto: ContextoDeImportacion,
+        *,
+        simular: bool,
+    ) -> ResultadoDeImportacion:
+        from pack_subscriptions.importacion import importar
+
+        return await importar(tenant_id, plantilla_id, filas, contexto, simular=simular)
 
     async def retirar_datos_de_prueba(
         self, tenant_id: uuid.UUID, registros: list[RegistroSembrado]
