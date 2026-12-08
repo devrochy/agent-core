@@ -489,6 +489,35 @@ async def revoke_permission(
     return None
 
 
+def filas_a_escribir(
+    permissions: dict[str, str], role: str | None, tenant_id: uuid.UUID | None, tapan: set[str]
+) -> dict[str, str]:
+    """Filas explícitas que hacen falta para que la grilla quede como se pidió (función pura).
+
+    - Un valor igual al que el rol ya hereda no se guarda: así «Guardar» no convierte lo heredado
+      en explícito.
+    - Un pack en `none` deniega todas sus sub-secciones (la resolución cae a la fila del pack cuando
+      la sub-sección no tiene fila): la grilla manda las sub-secciones con su valor heredado, y ese
+      valor no se escribe. Solo una sub-sección con un valor distinto al heredado queda como
+      excepción explícita.
+    - `none` solo se guarda si hay algo que tapar (`tapan`, ADR-0136) y el pack no lo deniega ya.
+    """
+    filas: dict[str, str] = {}
+    for section, access in sorted(permissions.items(), key=lambda kv: seccion_padre(kv[0]) is not None):
+        padre = seccion_padre(section)
+        fila_padre = filas.get(padre) if padre else None
+        if access == ACCESS_NONE:
+            if section not in tapan or fila_padre == ACCESS_NONE:
+                continue
+        elif section not in OWNER_ONLY_SECTIONS:
+            por_rol = acceso_por_rol(section, role, tenant_id)
+            base = fila_padre if fila_padre not in (None, ACCESS_NONE) else por_rol
+            if access == base:
+                continue
+        filas[section] = access
+    return filas
+
+
 async def set_permissions(
     *,
     actor: Admin,
@@ -546,12 +575,13 @@ async def set_permissions(
             delete(AdminPermission).where(AdminPermission.admin_id == admin_id, alcance)
         )
 
-        for section, access in permissions.items():
-            if access == ACCESS_NONE:
-                hereda = await _hay_acceso_que_tapar(session, admin_id, section, role, tenant_id)
-                if not hereda:
-                    # Sin fila ya queda denegado.
-                    continue
+        tapan = {
+            section
+            for section, access in permissions.items()
+            if access == ACCESS_NONE
+            and await _hay_acceso_que_tapar(session, admin_id, section, role, tenant_id)
+        }
+        for section, access in filas_a_escribir(permissions, role, tenant_id, tapan).items():
             session.add(
                 AdminPermission(
                     admin_id=admin_id, section=section, access=access, tenant_id=tenant_id
