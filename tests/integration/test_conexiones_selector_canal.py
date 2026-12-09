@@ -87,10 +87,10 @@ async def test_modal_agrupado_por_categoria_con_disponibles_y_proximamente(app_c
     assert 'href="/admin/plugins/pack_calendar/oauth"' in r.text
     # No disponibles (Twilio, Plivo).
     assert r.text.count("Próximamente") == 2
-    # WhatsApp (asistente de alta), Messenger, Instagram y Telegram (ADR-0199) se conectan solo en el panel nuevo: su tarjeta no lleva a un enlace
-    # vacío.
+    # WhatsApp (su asistente de alta ya no existe en el clásico), Messenger, Instagram y Telegram (ADR-0199) se
+    # conectan solo en el panel nuevo: su tarjeta no lleva a un enlace vacío ni a un 404. Calendar sí conserva su enlace.
     assert r.text.count("Solo en el panel nuevo") == 4
-    assert r.text.count('aria-disabled="true"') == 5
+    assert r.text.count('aria-disabled="true"') == 6
 
 
 async def test_formulario_generico_guarda_conexion_de_correo(app_client):
