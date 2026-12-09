@@ -719,9 +719,8 @@ class CalendarSkill(BaseSkill):
                     "y pedile que elija por número o 'todas'. Incluye también las citas de las últimas "
                     "24 h que ya pasaron, marcadas con ya_paso=true y sin índice (no se cancelan): si el "
                     "cliente pregunta por una de ellas, decile que esa cita ya pasó (con su fecha y hora) "
-                    "y ofrecé agendar otra. Su campo estado dice si el equipo ya la marcó (asistio, "
-                    "no_asistio) o falta marcarla (por_marcar). NUNCA digas que no tiene cita o que no "
-                    "aparece si la lista trae una con ya_paso=true."
+                    "y ofrecé agendar otra. NUNCA digas que no tiene cita o que no aparece si la lista "
+                    "trae una con ya_paso=true."
                 ),
                 parameters={
                     "type": "object",
