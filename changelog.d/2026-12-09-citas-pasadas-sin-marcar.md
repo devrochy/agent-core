@@ -1,0 +1,8 @@
+## Citas pasadas: aviso al equipo, cierre a los 3 días y listado con las ya marcadas (#412)
+
+- **Job nuevo `pack_calendar.citas_sin_marcar` (cada hora).** Una cita solo salía de `scheduled` si alguien marcaba su asistencia a mano, así que `scheduled` mezclaba pendientes con pasadas. Ahora, `AVISO_HORAS` (6) después del fin de la cita, avisa por el centro de notificaciones (`calendar.cita_sin_marcar`, categoría `agenda`, a la persona asignada y al equipo con acceso a las notificaciones del calendario), una sola vez por cita. A los `CIERRE_DIAS` (3) la deja en `sin_marcar`, un estado neutro: no es `no_asistio`, que ofrece reagendar al cliente. No escribe a clientes; el catálogo de crons lo trae en «Calendario › Citas sin marcar». Sin migración (`status` es texto libre).
+- **El equipo sigue pudiendo marcar tarde:** `POST /appointments/{id}/asistencia` acepta también las `sin_marcar`.
+- **El listado del asistente conserva la cita ya marcada.** `list_client_appointments` incluye en las últimas 24 h las `asistio` y `no_asistio` con un campo `estado` (`asistio`, `no_asistio`, `por_marcar`), sin índice. Cancelar y reagendar siguen mirando solo las `scheduled`.
+- **Guardrail `listado`:** «no tienes citas» o «no me aparece ninguna» solo pasa si la tool devolvió `total == 0`; antes bastaba con haberla llamado. El patrón reconoce también «tienes/no tienes» (tuteo), que `ten\w*` no cubría.
+- **Ficha del cliente:** nombres de estado para `asistio`, `no_asistio` y `sin_marcar`.
+- **Panel:** nada cambia en este PR. Queda por hacer mostrar «Sin marcar» como estado en la agenda y en los reportes de asistencia.

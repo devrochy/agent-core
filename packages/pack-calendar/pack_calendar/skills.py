@@ -54,6 +54,9 @@ _NEXT_AVAILABLE_MAX_DAYS = 14
 _NEXT_AVAILABLE_MAX_RESULTS = 5
 # `list_client_appointments`: cuánto hacia atrás muestra las citas que ya pasaron.
 _RECENT_PAST = timedelta(hours=24)
+# Estados que el listado informativo muestra en las últimas 24 h: una cita ya marcada no desaparece (#412).
+_ESTADOS_DEL_LISTADO = ("scheduled", "asistio", "no_asistio")
+_ESTADO_DE_CITA_PASADA = {"scheduled": "por_marcar", "asistio": "asistio", "no_asistio": "no_asistio"}
 # Varias agendas: tope de espera por agenda al consultar disponibilidad en paralelo.
 _AGENDA_TIMEOUT_SECONDS = 8.0
 # Motivo del rechazo duro → texto para el modelo. Le dice qué hacer, no solo que falló.
@@ -716,8 +719,9 @@ class CalendarSkill(BaseSkill):
                     "y pedile que elija por número o 'todas'. Incluye también las citas de las últimas "
                     "24 h que ya pasaron, marcadas con ya_paso=true y sin índice (no se cancelan): si el "
                     "cliente pregunta por una de ellas, decile que esa cita ya pasó (con su fecha y hora) "
-                    "y ofrecé agendar otra. NUNCA digas que no tiene cita o que no aparece si la lista "
-                    "trae una con ya_paso=true."
+                    "y ofrecé agendar otra. Su campo estado dice si el equipo ya la marcó (asistio, "
+                    "no_asistio) o falta marcarla (por_marcar). NUNCA digas que no tiene cita o que no "
+                    "aparece si la lista trae una con ya_paso=true."
                 ),
                 parameters={
                     "type": "object",
@@ -1164,9 +1168,17 @@ class CalendarSkill(BaseSkill):
             get_logger(__name__).warning("calendar_event_record_failed", exc_info=True)
 
     async def _client_appointments(
-        self, arguments: dict[str, Any], context: ToolContext, *, since: datetime | None = None
+        self,
+        arguments: dict[str, Any],
+        context: ToolContext,
+        *,
+        since: datetime | None = None,
+        estados: tuple[str, ...] = ("scheduled",),
     ) -> list[Any]:
         """Citas `scheduled` del cliente (tenant actual), ordenadas por fecha.
+
+        `estados` amplía el filtro solo para el listado informativo (`list_appointments`): reagendar y
+        cancelar siguen mirando únicamente las `scheduled`.
 
         SIEMPRE acotado al cliente o a la conversación del contexto (auditoría HU-SH-02):
         antes, un título o email del LLM podía traer citas de OTROS clientes del negocio
@@ -1197,7 +1209,7 @@ class CalendarSkill(BaseSkill):
             q = select(Appointment).where(
                 Appointment.tenant_id == tenant_id,
                 Appointment.deleted_at.is_(None),
-                Appointment.status == "scheduled",
+                Appointment.status.in_(estados),
                 or_(*propias),
             )
             if since is not None:
@@ -1236,7 +1248,9 @@ class CalendarSkill(BaseSkill):
         `total: 0` y el asistente negó que la cita existiera.
         """
         now = datetime.now(UTC)
-        rows = await self._client_appointments(arguments, context, since=now - _RECENT_PAST)
+        rows = await self._client_appointments(
+            arguments, context, since=now - _RECENT_PAST, estados=_ESTADOS_DEL_LISTADO
+        )
         tz = ZoneInfo(await self._timezone_name())
         pasadas = [r for r in rows if r.start_at < now]
         futuras = [r for r in rows if r.start_at >= now]
@@ -1264,6 +1278,7 @@ class CalendarSkill(BaseSkill):
                     "title": r.title,
                     **_local_when(r.start_at, tz),
                     "ya_paso": True,
+                    "estado": _ESTADO_DE_CITA_PASADA.get(r.status, "por_marcar"),
                     **_agenda(r),
                 }
                 for r in pasadas

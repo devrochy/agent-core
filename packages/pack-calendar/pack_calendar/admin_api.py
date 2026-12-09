@@ -1915,7 +1915,8 @@ async def marcar_asistencia(
         row = await get_owned(session, Appointment, appointment_id, principal.tenant_id)
         if row is None or row.deleted_at is not None:
             raise ApiError.not_found("Cita no encontrada.")
-        if row.status not in ("scheduled", "asistio", "no_asistio"):
+        # `sin_marcar` es el cierre automático de #412: el equipo puede marcar la asistencia tarde.
+        if row.status not in ("scheduled", "asistio", "no_asistio", "sin_marcar"):
             raise ApiError.bad_request("La cita no está programada.", "cita_no_programada")
         if row.start_at > utcnow():
             raise ApiError.bad_request("La asistencia se marca después de la hora de la cita.", "cita_futura")
