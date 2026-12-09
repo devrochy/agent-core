@@ -272,6 +272,9 @@ CATALOGO: dict[str, CronMeta] = dict(
            "Envía el recordatorio de las citas próximas.", "*/15 * * * *", sensitive=True,
            writes_to_customers=True, ambito="negocio", configurable=True, pack="pack_calendar",
            ventana=True, parametros=("recordatorios_horas",)),
+        _m("pack_calendar.citas_sin_marcar", "Calendario", "Citas sin marcar",
+           "Avisa al equipo de las citas que ya pasaron sin marcar la asistencia y, a los 3 días, las deja como «sin marcar».",
+           "0 * * * *", ambito="negocio", configurable=True, pack="pack_calendar"),
         # ---- Memoria e IA
         _m("core.memory_consolidation", "Memoria e IA", "Consolidación de la memoria",
            "Convierte los datos de las tareas cerradas en hechos de memoria.", "30 * * * *",
