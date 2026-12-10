@@ -949,12 +949,14 @@ async def receive_billing_wompi(request: Request) -> Response:
 
 @router.post("/billing/wompi/{resto:path}")
 async def receive_billing_wompi_con_sufijo(request: Request, resto: str) -> Response:
-    """Alias tolerante (ADR-0224 §2): la URL de eventos quedó con un sufijo de más. Misma lógica; avisa."""
-    return await _evento_de_plataforma(request, ruta="billing/wompi/*", reenviar=False)
+    """Alias tolerante (ADR-0224 §2): la URL de eventos quedó con un sufijo de más. Misma lógica que la ruta
+    correcta, también el reenvío al pack de pagos del negocio (no es una ruta del pack: no hay bucle); avisa."""
+    return await _evento_de_plataforma(request, ruta="billing/wompi/*", reenviar=True)
 
 
 @router.post("/payments/wompi")
 async def receive_payments_wompi_sin_slug(request: Request) -> Response:
-    """Alias sin slug (ADR-0224 §2): es la URL a la que Wompi llamó el 2026-12-02 y respondía 404. Solo aplica
-    pagos de la plataforma; no hay negocio al que reenviar lo demás."""
-    return await _evento_de_plataforma(request, ruta="payments/wompi", reenviar=False)
+    """Alias sin slug (ADR-0224 §2): es la URL a la que Wompi llamó el 2026-12-02 y respondía 404. Responde como
+    `/webhooks/billing/wompi`: aplica los pagos de la plataforma y reenvía el resto al pack de pagos de
+    `BILLING_WOMPI_EVENTOS_TENANT`. Con la cuenta compartida un pago del negocio que llega aquí ya no se pierde."""
+    return await _evento_de_plataforma(request, ruta="payments/wompi", reenviar=True)

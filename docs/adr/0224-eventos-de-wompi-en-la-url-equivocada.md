@@ -104,3 +104,15 @@ recurso para cualquier evento perdido (caída del servicio, reintentos agotados)
 1. **Alias sin slug (`/webhooks/payments/wompi`):** sí.
 2. **Fallback `pack → billing` en producción desde el día 1:** sí.
 3. **Alerta:** solo la de operación (`send_alert_once`, una por día y ruta), sin push a los dueños.
+
+## Enmienda (2026-12-10): el alias sin slug también reenvía al negocio
+
+Probando el pago de una suscripción en test, Wompi entregó el evento a `/webhooks/payments/wompi` (la URL del dashboard
+de sandbox). El alias solo aplicaba pagos de la plataforma (`reenviar=False`): el link era de una transacción del pack
+de pagos de `solvershub` (cuenta compartida), así que se ignoró con 200 y el pago quedó `pendiente` sin ruido.
+
+- Los alias sin slug (`/payments/wompi` y `/billing/wompi/*`) ahora reenvían al pack de pagos de
+  `BILLING_WOMPI_EVENTOS_TENANT`, como la ruta correcta. No hay bucle: llaman a `reenviar_al_negocio` (una función), no
+  a la ruta del pack. Las rutas del pack siguen sin reenviar (ya intentaron el pack).
+- Si el reenvío por una ruta alterna procesa algo, avisa con la misma alerta (una por día y ruta): el pago queda bien,
+  pero la URL de eventos del dashboard debe ser `/webhooks/billing/wompi`.
