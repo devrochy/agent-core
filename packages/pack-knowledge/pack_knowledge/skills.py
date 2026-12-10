@@ -110,6 +110,8 @@ class KnowledgeSkill(BaseSkill):
                 handler=self.buscar_conocimiento,
                 solo_lectura=True,
                 connection_predicate=self._disponible,
+                # Con flujo el loop solo ofrece las tools de sus secciones; ésta no es de ninguna (como las del core).
+                always_available=True,
                 resumen_de_auditoria=resumir,
             )
         ]
