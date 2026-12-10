@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from fastapi import APIRouter, Request
 from sqlalchemy import select
 
+import pack_payments.jobs  # noqa: F401  # registra el @register_cron de la comprobación activa
 from core.db.session import get_session
 from core.mcp.types import BaseModule
 from core.payments import payment_registry

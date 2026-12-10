@@ -49,6 +49,7 @@ from pack_payments.providers.base import (
     MontoBajoMinimo,
     PaymentLinkResult,
     PaymentRequestRejected,
+    TransaccionDeLink,
     WebhookEvent,
 )
 
@@ -64,6 +65,9 @@ PLUGIN_ID = "pack_payments"
 
 # Wompi usa su propio vocabulario de estado de transacción; lo normalizamos
 # al de este pack para que ningún pack downstream tenga que conocerlo.
+# Páginas que se leen de `GET /transactions` en una consulta (como la de la plataforma).
+_TAMANO_PAGINA = 100
+_MAX_PAGINAS = 10
 _STATUS_MAP = {
     "APPROVED": "aprobado",
     "DECLINED": "rechazado",
@@ -147,6 +151,47 @@ class WompiProvider(BasePaymentProvider):
             provider_reference=str(link_id),
             payment_link_url=f"https://checkout.wompi.co/l/{link_id}",
         )
+
+    async def transacciones_de_links(
+        self, links: set[str], *, desde: datetime, hasta: datetime
+    ) -> dict[str, list[TransaccionDeLink]] | None:
+        """`GET /transactions` del rango (Wompi exige from_date, until_date, page y page_size), filtrado aquí por
+        `payment_link_id`. Es la misma consulta de la plataforma (`core.billing.providers.wompi`) con el cliente del
+        pack. Una falla de red o un 4xx/5xx lanza: quien llama no concluye nada (ni aplica ni anula)."""
+        encontradas: dict[str, list[TransaccionDeLink]] = {}
+        for pagina in range(1, _MAX_PAGINAS + 1):
+            result = await self.http.request(
+                "GET",
+                f"{self.base_url}/transactions",
+                params={
+                    "from_date": desde.date().isoformat(),
+                    "until_date": hasta.date().isoformat(),
+                    "page": pagina,
+                    "page_size": _TAMANO_PAGINA,
+                },
+                headers={"Authorization": f"Bearer {self.private_key}"},
+                timeout=TIMEOUT,
+            )
+            if "error" in result:
+                raise PluginError(PLUGIN_ID, f"Wompi: {result['error']}")
+            if int(result["status"]) >= 400:
+                raise PaymentRequestRejected(f"Wompi respondió {result['status']} al consultar transacciones")
+            payload = result["data"]
+            datos = (payload.get("data") if isinstance(payload, dict) else None) or []
+            for t in datos:
+                link = t.get("payment_link_id")
+                if link in links and t.get("id"):
+                    cents = t.get("amount_in_cents")
+                    encontradas.setdefault(link, []).append(
+                        TransaccionDeLink(
+                            id=str(t["id"]),
+                            status=_STATUS_MAP.get(str(t.get("status", "")).upper(), "pendiente"),
+                            amount_in_cents=cents if isinstance(cents, int) and not isinstance(cents, bool) else None,
+                        )
+                    )
+            if len(datos) < _TAMANO_PAGINA:
+                return encontradas
+        raise PaymentRequestRejected("Demasiadas transacciones en el rango: la consulta quedó incompleta")
 
     def verify_webhook_signature(self, payload: dict[str, Any]) -> bool:
         signature = payload.get("signature") or {}

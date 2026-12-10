@@ -91,6 +91,14 @@ class WompiPaymentCapability:
         """
         transacciones = await _transacciones(reference)
         _rechazar_si_no_cobrable(reference, transacciones)
+        if any(t.status == "pendiente" and t.deleted_at is None for t in transacciones):
+            # El link de Wompi es de un solo uso: si el cliente ya pagó y el webhook se perdió, devolver el mismo
+            # link (o crear otro) sería cobrarle dos veces o dejarlo sin su pago. Se le pregunta a Wompi antes.
+            from pack_payments.comprobacion import comprobar_pendientes
+
+            if (await comprobar_pendientes(referencia=reference))["aplicados"]:
+                transacciones = await _transacciones(reference)
+                _rechazar_si_no_cobrable(reference, transacciones)
         from pack_payments.cuentas import config_de_cobro
 
         try:
