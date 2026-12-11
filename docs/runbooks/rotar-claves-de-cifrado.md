@@ -25,12 +25,14 @@ Registro en `core/shared/recifrado.py` (`COLUMNAS`), más los tokens de Meta (`r
 1. `pg_dump -Fc` de la base de producción a un lugar fuera de la máquina.
 2. Dry-run en el contenedor de la API: `docker exec <api> python scripts/recifrar_claves.py`. Informa por columna cuántas filas hay y con qué clave están (`Filas por clave al empezar`). No escribe.
 
+**Procesos que leen la base y necesitan las mismas claves:** API, worker, beat **y el conector del QR** (`entrypoint-connector.sh`; descifra `waweb_sessions.creds_encrypted` con la misma caja de secretos). En Coolify, comprobar antes de P1 cuáles existen en el ambiente (el de test tiene conector; producción puede tenerlo o no). Un proceso que no conozca la clave activa falla al leer lo re-cifrado.
+
 **P1 · Añadir la clave nueva (sin cambiar nada visible)**
 1. Generar: `python -c "import os,base64; print(base64.b64encode(os.urandom(32)).decode())"`. Guardarla en el gestor de contraseñas; no pasarla por chat ni por archivos del repo.
-2. En producción (API, **worker y beat con el mismo valor**): `TOKEN_MASTER_KEYS={"k1":"<la actual>","kprod1":"<la nueva>"}` y `TOKEN_ACTIVE_KEY_ID=k1` todavía. Desplegar. Un restart de Coolify reconstruye desde la rama: revisar antes que `develop` esté sano.
+2. En producción (API, **worker, beat y conector del QR con el mismo valor**): `TOKEN_MASTER_KEYS={"k1":"<la actual>","kprod1":"<la nueva>"}` y `TOKEN_ACTIVE_KEY_ID=k1` todavía. Desplegar. Un restart de Coolify reconstruye desde la rama: revisar antes que `develop` esté sano.
 
 **P2 · Cifrar lo nuevo con la clave nueva**
-- `TOKEN_ACTIVE_KEY_ID=kprod1` y redesplegar API, worker y beat. Si un proceso queda con la activa vieja no se pierde nada: todos conocen ambas.
+- `TOKEN_ACTIVE_KEY_ID=kprod1` y redesplegar todos los procesos (API, worker, beat y conector). Si uno queda con la activa vieja no se pierde nada: todos conocen ambas.
 
 **P3 · Re-cifrar lo existente**
 1. `docker exec <api> python scripts/recifrar_claves.py` (dry-run): `a migrar` debe ser lo esperado y `fallidas` 0.
@@ -42,11 +44,11 @@ Una fila que no se puede descifrar se lista como `FALLO <tabla> <id> (<clase de 
 
 **P4 · Retirar la clave vieja**
 1. Solo si el último dry-run muestra 0 filas con `k1` y 0 en `fernet-legado`, y hay un `pg_dump` reciente.
-2. Quitar `k1` de `TOKEN_MASTER_KEYS` en producción y redesplegar los tres procesos. Test conserva la suya: ya no comparten.
+2. Quitar `k1` de `TOKEN_MASTER_KEYS` en producción y redesplegar todos los procesos. Test conserva la suya: ya no comparten.
 3. Si nunca hubo Fernet, cambiar `MASTER_ENCRYPTION_KEY` de producción por un valor nuevo.
 
 **P5 · `APP_SECRET_KEY` y llaves de IA (independientes)**
-- `APP_SECRET_KEY` de producción nueva (≥ 32 bytes aleatorios) en API, worker y beat a la vez. Caducan los enlaces firmados, las invitaciones pendientes y los tokens del gestor emitidos antes. Hacerlo con poco tráfico.
+- `APP_SECRET_KEY` de producción nueva (≥ 32 bytes aleatorios) en API, worker y beat a la vez (y el conector si lo usa). Caducan los enlaces firmados, las invitaciones pendientes y los tokens del gestor emitidos antes. Hacerlo con poco tráfico.
 - `LLM_API_KEY` / `OPENAI_API_KEY`: una llave por ambiente en el proveedor; revocar la compartida cuando test tenga la suya.
 
 ## Comprobar que producción y test no comparten claves
@@ -56,5 +58,5 @@ Comparar por hash, sin imprimir valores: `docker inspect` de la API de cada ambi
 ## Riesgos
 
 - Quitar la clave vieja antes de terminar P3 deja filas ilegibles: por eso P4 exige conteo en 0 y respaldo.
-- Cambiar `TOKEN_MASTER_KEYS` en solo uno de API, worker o beat no pierde datos mientras todos conozcan las dos claves.
+- Un proceso (API, worker, beat o conector del QR) que no tenga la clave activa no puede leer lo re-cifrado: antes de P3 verificar por hash que todos tienen el mismo `TOKEN_MASTER_KEYS`. Cambiarlo en solo uno no pierde datos mientras todos conozcan las dos claves.
 - El script nunca imprime ni loguea valores; solo tabla, id de fila y clase de la excepción.
