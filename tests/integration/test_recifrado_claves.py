@@ -43,6 +43,24 @@ def dos_claves(monkeypatch):
     return activar
 
 
+def _columnas():
+    """Registro completo: las del core más las de los packs, que añade `scripts/recifrar_claves.py`."""
+    import importlib.util
+    from pathlib import Path
+
+    ruta = Path(__file__).resolve().parents[2] / "scripts" / "recifrar_claves.py"
+    spec = importlib.util.spec_from_file_location("recifrar_claves", ruta)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo.columnas_completas()
+
+
+async def _recifrar(tid: uuid.UUID, *, aplicar: bool):
+    from core.shared.recifrado import recifrar_negocio
+
+    return await recifrar_negocio(tid, aplicar=aplicar, columnas=_columnas())
+
+
 async def _negocio() -> uuid.UUID:
     from _habilidades import onboard_tenant
 
@@ -52,12 +70,12 @@ async def _negocio() -> uuid.UUID:
 
 async def _clave_de_las_filas(tid: uuid.UUID) -> dict[str, set[str]]:
     from core.db.session import get_session
-    from core.shared.recifrado import COLUMNAS, clave_de
+    from core.shared.recifrado import clave_de
     from core.shared.tenant import tenant_scope
 
     claves: dict[str, set[str]] = {}
     async with tenant_scope(tid), get_session() as s:
-        for c in COLUMNAS:
+        for c in _columnas():
             if (await s.execute(text("SELECT to_regclass(:t)"), {"t": c.tabla})).scalar() is None:
                 continue  # el pack no está instalado en este stack
             filas = (
@@ -119,26 +137,24 @@ async def _leer(tid: uuid.UUID, conexion: uuid.UUID) -> None:
 async def test_recifrar_pasa_todo_a_la_clave_activa_y_se_lee_con_los_lectores_reales(
     dos_claves,
 ) -> None:
-    from core.shared.recifrado import recifrar_negocio
-
     tid = await _negocio()
     conexion = await _sembrar(tid)
     antes = await _clave_de_las_filas(tid)
     assert antes and all(claves == {"k1"} for claves in antes.values())
 
     dos_claves("k2")
-    seco = {c.nombre: c for c in await recifrar_negocio(tid, aplicar=False)}
+    seco = {c.nombre: c for c in await _recifrar(tid, aplicar=False)}
     assert seco["tokens_meta"].migradas == 1 and seco["tokens_meta"].total == 1
     assert await _clave_de_las_filas(tid) == antes  # el dry-run no escribe nada
 
-    real = {c.nombre: c for c in await recifrar_negocio(tid, aplicar=True)}
+    real = {c.nombre: c for c in await _recifrar(tid, aplicar=True)}
     assert sum(c.fallidas + c.cambiadas for c in real.values()) == 0
     assert real["tokens_meta"].migradas == 1
     despues = await _clave_de_las_filas(tid)
     assert despues.keys() == antes.keys() and all(claves == {"k2"} for claves in despues.values())
     await _leer(tid, conexion)
 
-    otra = await recifrar_negocio(tid, aplicar=True)  # idempotente
+    otra = await _recifrar(tid, aplicar=True)  # idempotente
     assert sum(c.migradas for c in otra) == 0
     assert sum(c.al_dia for c in otra) == sum(c.total for c in otra) > 0
     await _leer(tid, conexion)
@@ -146,12 +162,11 @@ async def test_recifrar_pasa_todo_a_la_clave_activa_y_se_lee_con_los_lectores_re
 
 async def test_con_la_clave_vieja_retirada_todo_sigue_legible(dos_claves, monkeypatch) -> None:
     from core.config import get_settings
-    from core.shared.recifrado import recifrar_negocio
 
     tid = await _negocio()
     conexion = await _sembrar(tid)
     dos_claves("k2")
-    await recifrar_negocio(tid, aplicar=True)
+    await _recifrar(tid, aplicar=True)
 
     monkeypatch.setattr(get_settings(), "token_master_keys", json.dumps({"k2": _K2}))
     await _leer(tid, conexion)
@@ -159,7 +174,6 @@ async def test_con_la_clave_vieja_retirada_todo_sigue_legible(dos_claves, monkey
 
 async def test_una_fila_ilegible_se_reporta_y_las_demas_se_procesan(dos_claves) -> None:
     from core.db.session import get_session
-    from core.shared.recifrado import recifrar_negocio
     from core.shared.tenant import tenant_scope
 
     tid = await _negocio()
@@ -171,7 +185,7 @@ async def test_una_fila_ilegible_se_reporta_y_las_demas_se_procesan(dos_claves) 
         )
     dos_claves("k2")
 
-    resultado = {c.nombre: c for c in await recifrar_negocio(tid, aplicar=True)}
+    resultado = {c.nombre: c for c in await _recifrar(tid, aplicar=True)}
 
     assert resultado["lead_settings.config_encrypted"].fallidas == 1
     assert "UnknownKeyIdError" in resultado["lead_settings.config_encrypted"].fallos[0]
@@ -181,14 +195,12 @@ async def test_una_fila_ilegible_se_reporta_y_las_demas_se_procesan(dos_claves) 
 
 
 async def test_el_recifrado_de_un_negocio_no_toca_a_otro(dos_claves) -> None:
-    from core.shared.recifrado import recifrar_negocio
-
     a, b = await _negocio(), await _negocio()
     await _sembrar(a)
     await _sembrar(b)
     dos_claves("k2")
 
-    await recifrar_negocio(a, aplicar=True)
+    await _recifrar(a, aplicar=True)
 
     assert all(c == {"k2"} for c in (await _clave_de_las_filas(a)).values())
     assert all(c == {"k1"} for c in (await _clave_de_las_filas(b)).values())
@@ -196,17 +208,17 @@ async def test_el_recifrado_de_un_negocio_no_toca_a_otro(dos_claves) -> None:
 
 async def test_fuera_del_scope_del_negocio_falla_en_vez_de_dar_todo_al_dia(dos_claves) -> None:
     from core.gateway.meta_token_store import recifrar_tokens
-    from core.shared.recifrado import COLUMNAS, recifrar_columna, recifrar_todo
+    from core.shared.recifrado import recifrar_columna, recifrar_todo
     from core.shared.tenant import tenant_scope
 
     a, b = await _negocio(), await _negocio()
     dos_claves("k2")
     with pytest.raises(RuntimeError):
-        await recifrar_columna(COLUMNAS[0], a, aplicar=False)  # sin scope
+        await recifrar_columna(_columnas()[0], a, aplicar=False)  # sin scope
     async with tenant_scope(b):
         with pytest.raises(RuntimeError):
-            await recifrar_columna(COLUMNAS[0], a, aplicar=False)  # scope de otro negocio
+            await recifrar_columna(_columnas()[0], a, aplicar=False)  # scope de otro negocio
         with pytest.raises(RuntimeError):
             await recifrar_tokens(a, aplicar=False)
     with pytest.raises(ValueError):
-        await recifrar_todo(aplicar=False, tenant_id=uuid.uuid4())  # negocio que no existe
+        await recifrar_todo(aplicar=False, tenant_id=uuid.uuid4(), columnas=_columnas())  # negocio que no existe

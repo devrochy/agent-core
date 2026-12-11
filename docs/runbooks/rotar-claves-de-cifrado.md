@@ -12,7 +12,7 @@ HU-ARCH-43 · ADR-0027. Para que producción cifre con claves que no existan en 
 
 ## Columnas que cubre el script
 
-Registro en `core/shared/recifrado.py` (`COLUMNAS`), más los tokens de Meta (`recifrar_tokens` en `core/gateway/meta_token_store.py`):
+Registro en `core/shared/recifrado.py` (`COLUMNAS_CORE`) y `scripts/recifrar_claves.py` (las de los packs: el core no puede importarlos), más los tokens de Meta (`recifrar_tokens` en `core/gateway/meta_token_store.py`):
 
 - AAD vacío: `app_settings.{llm,audio,vision}_api_key_encrypted`, `channel_connections.credentials_encrypted`, `lead_settings.config_encrypted`, `plugin_configs.config_encrypted`, `waweb_sessions.creds_encrypted`.
 - AAD por fila: `pack_installations.config_encrypted`, `pack_invoicing_settings.secretos_cifrados`, `pack_payments_accounts.secretos_cifrados`, y los tokens de Meta (tenant + conexión + tipo).

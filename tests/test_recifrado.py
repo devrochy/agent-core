@@ -9,14 +9,26 @@ from __future__ import annotations
 
 import base64
 import importlib
+import importlib.util
 import json
 import uuid
+from pathlib import Path
 
 import pytest
 from cryptography.fernet import Fernet
 
 from core.config import get_settings
 from core.shared import crypto, recifrado
+
+
+def _script():
+    """`scripts/recifrar_claves.py`: ahí se completa el registro con las columnas de los packs."""
+    ruta = Path(__file__).resolve().parents[1] / "scripts" / "recifrar_claves.py"
+    spec = importlib.util.spec_from_file_location("recifrar_claves", ruta)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
 
 _K1 = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 _K2 = base64.b64encode(b"k2-k2-k2-k2-k2-k2-k2-k2-k2-k2-k2").decode()
@@ -96,7 +108,7 @@ def test_los_aad_del_registro_son_los_de_cada_modulo():
     from core.agents.secretos import aad_instalacion
 
     t, i = uuid.uuid4(), uuid.uuid4()
-    por_tabla = {c.tabla: c for c in recifrado.COLUMNAS}
+    por_tabla = {c.tabla: c for c in _script().columnas_completas()}
     fila = {"tenant_id": t, "id": i}
     assert por_tabla["pack_installations"].aad(fila) == aad_instalacion(t, i)
     assert por_tabla["pack_invoicing_settings"].aad(fila) == aad_fact(t, i)
@@ -130,7 +142,7 @@ def test_el_registro_cubre_toda_columna_cifrada_del_modelo():
         if col.name.endswith(("_encrypted", "_cifrados", "_cifrado"))
         and str(col.type).upper().startswith(("TEXT", "VARCHAR"))
     }
-    registradas = {(c.tabla, c.columna) for c in recifrado.COLUMNAS}
+    registradas = {(c.tabla, c.columna) for c in _script().columnas_completas()}
 
     assert candidatas == registradas, (
         f"columnas cifradas sin registrar: {sorted(candidatas - registradas)}; "
@@ -140,7 +152,7 @@ def test_el_registro_cubre_toda_columna_cifrada_del_modelo():
 
 def test_el_registro_coincide_con_las_claves_primarias_reales():
     tablas = _tablas()
-    for col in recifrado.COLUMNAS:
+    for col in _script().columnas_completas():
         tabla = tablas[col.tabla]
         assert {c.name for c in tabla.primary_key.columns} == set(col.pk), col.tabla
         assert "tenant_id" in tabla.columns, col.tabla

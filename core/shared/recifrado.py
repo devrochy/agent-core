@@ -4,7 +4,7 @@
 `TOKEN_MASTER_KEYS`, pero una fila que nadie vuelve a guardar conserva su clave vieja para siempre. Este
 módulo recorre TODAS las columnas cifradas y las pasa a la clave activa, para poder retirar la vieja.
 
-El registro `COLUMNAS` es explícito y no se descubre por el esquema: el AAD cambia por columna y adivinarlo
+El registro (`COLUMNAS_CORE` más las de los packs, que añade el script) es explícito y no se descubre por el esquema: el AAD cambia por columna y adivinarlo
 dejaría filas ilegibles. `tests/test_recifrado.py` falla si aparece una columna cifrada que no está aquí.
 
 Nunca se escribe ni se loguea un valor: solo tabla, id de fila y clase de la excepción.
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -50,18 +50,6 @@ def _aad_instalacion(fila: dict[str, Any]) -> bytes:
     return aad_instalacion(fila["tenant_id"], fila["id"])
 
 
-def _aad_facturacion(fila: dict[str, Any]) -> bytes:
-    from pack_invoicing.emisor import _aad
-
-    return _aad(fila["tenant_id"], fila["id"])
-
-
-def _aad_cuenta_de_pago(fila: dict[str, Any]) -> bytes:
-    from pack_payments.cuentas import _aad
-
-    return _aad(fila["tenant_id"], fila["id"])
-
-
 @dataclass(frozen=True)
 class ColumnaCifrada:
     tabla: str
@@ -70,8 +58,10 @@ class ColumnaCifrada:
     aad: Callable[[dict[str, Any]], bytes]
 
 
-# `SecretBox` (AAD vacío) en los primeros siete; AAD por fila en los otros tres.
-COLUMNAS: tuple[ColumnaCifrada, ...] = (
+# Columnas del core: `SecretBox` (AAD vacío) y `pack_installations` (AAD por fila). Las de los packs
+# (`pack_invoicing_settings`, `pack_payments_accounts`) las registra `scripts/recifrar_claves.py`: el core
+# no puede importar de un pack (contrato de capas), y el AAD de cada una vive en su pack.
+COLUMNAS_CORE: tuple[ColumnaCifrada, ...] = (
     ColumnaCifrada("app_settings", "llm_api_key_encrypted", ("id",), _aad_vacio),
     ColumnaCifrada("app_settings", "audio_api_key_encrypted", ("id",), _aad_vacio),
     ColumnaCifrada("app_settings", "vision_api_key_encrypted", ("id",), _aad_vacio),
@@ -80,8 +70,6 @@ COLUMNAS: tuple[ColumnaCifrada, ...] = (
     ColumnaCifrada("plugin_configs", "config_encrypted", ("plugin_id", "tenant_id"), _aad_vacio),
     ColumnaCifrada("waweb_sessions", "creds_encrypted", ("id",), _aad_vacio),
     ColumnaCifrada("pack_installations", "config_encrypted", ("id",), _aad_instalacion),
-    ColumnaCifrada("pack_invoicing_settings", "secretos_cifrados", ("id",), _aad_facturacion),
-    ColumnaCifrada("pack_payments_accounts", "secretos_cifrados", ("id",), _aad_cuenta_de_pago),
 )
 
 # Etiqueta de la custodia de tokens de Meta en los informes (su tabla vive en `meta_token_store`).
@@ -187,14 +175,16 @@ async def recifrar_columna(col: ColumnaCifrada, tenant_id: uuid.UUID, *, aplicar
     return conteo
 
 
-async def recifrar_negocio(tenant_id: uuid.UUID, *, aplicar: bool) -> list[Conteo]:
+async def recifrar_negocio(
+    tenant_id: uuid.UUID, *, aplicar: bool, columnas: Sequence[ColumnaCifrada] = COLUMNAS_CORE
+) -> list[Conteo]:
     """Todas las columnas y los tokens de Meta de un negocio."""
     from core.gateway.meta_token_store import recifrar_tokens
     from core.shared.tenant import tenant_scope
 
     resultados: list[Conteo] = []
     async with tenant_scope(tenant_id):
-        for col in COLUMNAS:
+        for col in columnas:
             resultados.append(await recifrar_columna(col, tenant_id, aplicar=aplicar))
         resultados.append(await recifrar_tokens(tenant_id, aplicar=aplicar))
     return resultados
@@ -208,7 +198,9 @@ async def ids_de_negocios() -> list[uuid.UUID]:
         return [fila[0] for fila in (await session.execute(text("SELECT id FROM tenants ORDER BY id"))).all()]
 
 
-async def recifrar_todo(*, aplicar: bool, tenant_id: uuid.UUID | None = None) -> dict[str, Conteo]:
+async def recifrar_todo(
+    *, aplicar: bool, tenant_id: uuid.UUID | None = None, columnas: Sequence[ColumnaCifrada] = COLUMNAS_CORE
+) -> dict[str, Conteo]:
     """Recorre negocio por negocio (una transacción por columna y negocio) y suma por tabla."""
     existentes = await ids_de_negocios()
     if tenant_id is not None and tenant_id not in existentes:
@@ -216,6 +208,6 @@ async def recifrar_todo(*, aplicar: bool, tenant_id: uuid.UUID | None = None) ->
     ids = [tenant_id] if tenant_id is not None else existentes
     total: dict[str, Conteo] = {}
     for tid in ids:
-        for conteo in await recifrar_negocio(tid, aplicar=aplicar):
+        for conteo in await recifrar_negocio(tid, aplicar=aplicar, columnas=columnas):
             total.setdefault(conteo.nombre, Conteo(conteo.nombre)).sumar(conteo)
     return total

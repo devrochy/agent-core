@@ -24,6 +24,29 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 
+def _aad_facturacion(fila: dict) -> bytes:
+    from pack_invoicing.emisor import _aad
+
+    return _aad(fila["tenant_id"], fila["id"])
+
+
+def _aad_cuenta_de_pago(fila: dict) -> bytes:
+    from pack_payments.cuentas import _aad
+
+    return _aad(fila["tenant_id"], fila["id"])
+
+
+def columnas_completas() -> tuple:
+    """Columnas del core más las de los packs (cada pack aporta su AAD; el core no puede importarlos)."""
+    from core.shared.recifrado import COLUMNAS_CORE, ColumnaCifrada
+
+    return (
+        *COLUMNAS_CORE,
+        ColumnaCifrada("pack_invoicing_settings", "secretos_cifrados", ("id",), _aad_facturacion),
+        ColumnaCifrada("pack_payments_accounts", "secretos_cifrados", ("id",), _aad_cuenta_de_pago),
+    )
+
+
 def _informe(resultado: dict, *, aplicar: bool, activa: str) -> int:
     from core.shared.recifrado import Conteo
 
@@ -54,7 +77,7 @@ async def _main(args: argparse.Namespace) -> int:
     from core.shared.recifrado import clave_activa, recifrar_todo
 
     tenant = uuid.UUID(args.tenant) if args.tenant else None
-    resultado = await recifrar_todo(aplicar=args.apply, tenant_id=tenant)
+    resultado = await recifrar_todo(aplicar=args.apply, tenant_id=tenant, columnas=columnas_completas())
     return _informe(resultado, aplicar=args.apply, activa=clave_activa())
 
 
