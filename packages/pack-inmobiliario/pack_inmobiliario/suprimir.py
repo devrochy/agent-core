@@ -54,7 +54,7 @@ async def borrar_claves_redis(tenant_id: uuid.UUID, conversaciones: list[uuid.UU
     for conversacion in conversaciones:
         claves = [c async for c in redis.scan_iter(match=f"inmo:{tenant_id}:{conversacion}:*", count=500)]
         if claves:
-            borradas += await redis.delete(*claves)
+            borradas += await redis.unlink(*claves)  # claves de Redis, no filas de negocio
     return int(borradas)
 
 
