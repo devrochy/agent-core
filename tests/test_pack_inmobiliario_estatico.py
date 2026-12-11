@@ -51,21 +51,24 @@ def test_las_tres_tablas_tienen_pk_compuesta_con_tenant_id_primero() -> None:
     assert "primary_key=True" not in texto
 
 
-def test_las_migraciones_forman_una_sola_cadena_con_una_cabeza() -> None:
-    """0001 es la raíz y cada migración cuelga de la anterior: una sola cabeza, sin ramas (renumerar al rebasar)."""
-    versiones = sorted((RAIZ / "alembic" / "versions").glob("*.py"))
+def _migraciones() -> list[Path]:
+    return sorted((RAIZ / "alembic" / "versions").glob("*.py"))
+
+
+def test_las_migraciones_del_pack_forman_una_sola_cadena_con_una_sola_cabeza() -> None:
+    """Genérico a propósito: cada HU del pack suma su migración y este test no se toca."""
     revisiones: dict[str, str | None] = {}
-    for v in versiones:
-        texto = v.read_text()
-        rev = re.search(r'^revision = "([^"]+)"', texto, re.M)
-        padre = re.search(r'^down_revision = (None|"[^"]+")', texto, re.M)
-        assert rev and padre, v.name
-        revisiones[rev.group(1)] = None if padre.group(1) == "None" else padre.group(1).strip('"')
-    assert 'revision = "pack_inmobiliario_0001"' in MIGRACION.read_text()
-    assert [r for r, p in revisiones.items() if p is None] == ["pack_inmobiliario_0001"]
-    cabezas = set(revisiones) - {p for p in revisiones.values() if p}
-    assert len(cabezas) == 1
-    assert all(p in revisiones for p in revisiones.values() if p)
+    for ruta in _migraciones():
+        texto = ruta.read_text()
+        actual = re.search(r'^revision = "(\w+)"', texto, re.M)
+        previa = re.search(r'^down_revision = (None|"(\w+)")', texto, re.M)
+        assert actual and previa, ruta.name
+        revisiones[actual.group(1)] = previa.group(2)
+    assert "pack_inmobiliario_0001" in revisiones and revisiones["pack_inmobiliario_0001"] is None
+    padres = {p for p in revisiones.values() if p is not None}
+    assert padres <= set(revisiones), "una migración apunta a una revisión que no existe"
+    assert len(padres) == len(revisiones) - 1, "dos migraciones comparten el mismo padre (rama)"
+    assert [r for r in revisiones if r not in padres] and len([r for r in revisiones if r not in padres]) == 1
 
 
 def test_la_migracion_crea_las_extensiones_sin_depender_de_otro_pack() -> None:
@@ -89,8 +92,12 @@ def test_cada_tabla_trae_rls_forzada_policy_con_nullif_y_grants_sin_delete() -> 
     assert not re.search(r"^\s*GRANT[^;\n]*DELETE", texto, re.I | re.M)
 
 
-def test_todo_unique_e_indice_de_la_migracion_empieza_por_tenant_id() -> None:
-    texto = MIGRACION.read_text()
+def test_todo_unique_e_indice_de_toda_migracion_empieza_por_tenant_id() -> None:
+    for ruta in _migraciones():
+        _revisar_tenant_primero(ruta.read_text(), minimo=13 if ruta == MIGRACION else (4 if "op.create_table" in ruta.read_text() else 0))
+
+
+def _revisar_tenant_primero(texto: str, minimo: int) -> None:
     arbol = ast.parse(texto)
     revisados = 0
     for nodo in ast.walk(arbol):
@@ -98,7 +105,7 @@ def test_todo_unique_e_indice_de_la_migracion_empieza_por_tenant_id() -> None:
             continue
         nombre = ast.unparse(nodo.func)
         if nombre == "sa.PrimaryKeyConstraint":
-            assert [ast.literal_eval(a) for a in nodo.args] == ["tenant_id", "id"], ast.unparse(nodo)
+            assert ast.literal_eval(nodo.args[0]) == "tenant_id", ast.unparse(nodo)  # `cercanias`: (tenant, inmueble, cat.)
             revisados += 1
         elif nombre == "sa.UniqueConstraint":
             assert ast.literal_eval(nodo.args[0]) == "tenant_id", ast.unparse(nodo)
@@ -110,7 +117,7 @@ def test_todo_unique_e_indice_de_la_migracion_empieza_por_tenant_id() -> None:
         elif nombre == "sa.ForeignKeyConstraint":
             assert ast.literal_eval(nodo.args[0])[0] == "tenant_id", ast.unparse(nodo)
             revisados += 1
-    assert revisados >= 13
+    assert revisados >= minimo
     # Los índices GIST/GIN van por SQL (btree_gist/btree_gin): también compuestos con `tenant_id` al frente.
     for definicion in re.findall(r"USING (?:gist|gin) \(([^)]*)\)", texto):
         assert definicion.startswith("tenant_id"), definicion
@@ -190,6 +197,107 @@ async def test_seed_data_ignora_los_datos_que_no_son_del_piloto() -> None:
     from pack_inmobiliario.module import InmobiliarioModule
 
     assert await InmobiliarioModule().seed_data(uuid.uuid4(), {}) == []
+
+
+# ------------------------------------------------------------------------------------------------ HU-INMO-13
+MIGRACION_POIS = RAIZ / "alembic" / "versions" / "0005_pois_y_cercanias.py"
+
+
+def test_la_migracion_de_pois_trae_rls_forzada_policy_y_grants_sin_delete() -> None:
+    texto = MIGRACION_POIS.read_text()
+    assert "_rls(POIS)" in texto and "_rls(CERCANIAS)" in texto
+    assert "FORCE ROW LEVEL SECURITY" in texto
+    assert "nullif(current_setting('app.tenant_id', true), '')::uuid" in texto
+    assert "GRANT SELECT, INSERT, UPDATE ON" in texto
+    assert not re.search(r"^\s*GRANT[^;\n]*DELETE", texto, re.I | re.M)
+    # La FK compuesta empieza por tenant_id (una cercanía nunca apunta a un punto de otro negocio).
+    assert texto.count("sa.ForeignKeyConstraint") == 2 and '["tenant_id", "poi_id"]' in texto
+    # El único del refresco es parcial: lo retirado (`deleted_at`) deja reutilizar el `fuente_id`.
+    bloque = re.search(r'"uq_pack_inmobiliario_pois_fuente"[\s\S]*?\)\n', texto)
+    assert bloque and "deleted_at IS NULL" in bloque.group(0)
+
+
+def test_la_unica_salida_a_red_es_overpass_y_coincide_en_codigo_manifest_y_modulo() -> None:
+    import tomllib
+
+    from pack_inmobiliario import cercanias
+    from pack_inmobiliario.module import InmobiliarioModule
+
+    manifiesto = tomllib.loads((RAIZ / "pyproject.toml").read_text())["tool"]["agent_core"]["plugin"]["network"]
+    assert tuple(manifiesto) == cercanias.NETWORK == InmobiliarioModule.network_allowlist == ("overpass-api.de",)
+    assert cercanias.OVERPASS_URL.startswith("https://overpass-api.de/")
+
+
+def test_los_crons_del_pack_estan_en_el_catalogo_con_su_horario() -> None:
+    import pack_inmobiliario.jobs  # noqa: F401
+
+    from core.tasks.celery_app import celery
+    from core.tasks.cron_catalog import CATALOGO
+
+    for nombre, horario in (
+        ("pack_inmobiliario.recalcular_cercanias", "30 7 * * *"),
+        ("pack_inmobiliario.refrescar_pois", "0 8 * * *"),
+    ):
+        assert CATALOGO[nombre].default == horario
+        assert nombre in celery.conf.beat_schedule
+
+
+def _overpass() -> dict:
+    return {
+        "elements": [
+            {"type": "node", "id": 1, "lat": 5.06, "lon": -75.5, "tags": {"amenity": "school", "name": "Colegio Uno"}},
+            {"type": "way", "id": 2, "center": {"lat": 5.07, "lon": -75.51}, "tags": {"leisure": "park"}},
+            {"type": "node", "id": 3, "lat": 5.08, "lon": -75.52, "tags": {"aerialway": "station", "name": "Cable"}},
+            {"type": "node", "id": 4, "lat": 5.08, "lon": -75.52, "tags": {"shop": "bakery"}},  # no es de interés
+            {"type": "node", "id": 5, "lat": 99.0, "lon": -75.52, "tags": {"amenity": "school"}},  # coordenada inválida
+            {"type": "way", "id": 6, "tags": {"amenity": "hospital"}},  # vía sin centro
+            {"type": "node", "id": 1, "lat": 5.06, "lon": -75.5, "tags": {"amenity": "school", "name": "Colegio Uno"}},
+            "basura",
+        ]
+    }
+
+
+def test_el_parser_de_overpass_clasifica_deduplica_y_descarta_lo_invalido() -> None:
+    from pack_inmobiliario import cercanias
+
+    pois = {p.fuente_id: p for p in cercanias.parsear_overpass(_overpass())}
+    assert set(pois) == {"node/1", "way/2", "node/3"}
+    assert pois["node/1"].categoria == "colegio" and pois["node/1"].nombre == "Colegio Uno"
+    assert pois["way/2"].categoria == "parque" and pois["way/2"].nombre is None  # sin nombre: NULL, sin texto en código
+    assert (pois["way/2"].lat, pois["way/2"].lng) == (5.07, -75.51)
+    assert pois["node/3"].categoria == "transporte_masivo"
+
+
+def test_una_respuesta_cortada_o_rara_de_overpass_no_se_usa() -> None:
+    from pack_inmobiliario import cercanias
+
+    for rota in (None, [], {}, {"elements": "x"}, {"elements": [], "remark": "runtime error: Query timed out"}):
+        with pytest.raises(cercanias.ErrorDescarga):
+            cercanias.parsear_overpass(rota)
+    assert cercanias.parsear_overpass({"elements": []}) == []
+
+
+def test_la_consulta_overpass_cubre_las_siete_categorias_y_el_rectangulo() -> None:
+    from pack_inmobiliario import cercanias
+    from pack_inmobiliario.models import CATEGORIAS_POI
+
+    assert set(cercanias.ETIQUETAS_OSM) == set(CATEGORIAS_POI)
+    consulta = cercanias.consulta_overpass(cercanias.Bbox(5.0, -75.6, 5.1, -75.4))
+    assert "(5.000000,-75.600000,5.100000,-75.400000)" in consulta and 'nwr["shop"="supermarket"]' in consulta
+
+
+def test_las_distancias_se_redondean_a_100_m_y_nunca_a_cero() -> None:
+    from pack_inmobiliario.cercanias import redondear_distancia
+
+    assert redondear_distancia(None) is None
+    assert [redondear_distancia(d) for d in (0, 30, 149, 150, 1890, 2000)] == [100, 100, 100, 200, 1900, 2000]
+
+
+def test_el_rectangulo_de_una_ciudad_tiene_tope() -> None:
+    from pack_inmobiliario.cercanias import Bbox
+
+    assert Bbox(5.0, -75.6, 5.1, -75.4).valido
+    assert not Bbox(0.0, -75.6, 5.1, -75.4).valido  # un pin en (0, 0) no estira la ciudad de los demás
 
 
 def test_el_pack_se_suscribe_a_la_escalacion_con_tracking() -> None:

@@ -16,9 +16,10 @@ pack_inmobiliario = "pack_inmobiliario.module:InmobiliarioModule"
 include = ["pack_inmobiliario*"]
 
 [tool.agent_core.plugin]
-# Manifest del pack (ADR-0019). Sin salida a red en HU-INMO-10: la geocodificación llega con HU-INMO-12 y usa el
-# servicio del core (ADR-0156 §3), no un dominio propio.
-network = []
+# Manifest del pack (ADR-0019). Única salida: Overpass (OpenStreetMap) para importar los puntos de interés por ciudad
+# (HU-INMO-13); la geocodificación llega con HU-INMO-12 y usa el servicio del core (ADR-0156 §3). Debe coincidir con
+# `pack_inmobiliario.cercanias.NETWORK`.
+network = ["overpass-api.de"]
 
 # entidades que este pack gestiona (para el wizard de importación)
 [tool.agent_core.plugin.entities]
