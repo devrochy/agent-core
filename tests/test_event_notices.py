@@ -483,3 +483,20 @@ async def test_plantilla_sin_credenciales_propias_no_usa_el_numero_de_la_platafo
         _p, sin_fallback = await sender_mod.resolve_credentials(None, allow_env_fallback=False)
     assert con_fallback["phone_number_id"] == "pn-plataforma"
     assert sin_fallback == {}
+
+
+async def test_confirmacion_del_asistente_no_manda_un_segundo_aviso(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """HU-INMO-05: `appointment.confirmed` con `origen=asistente` no manda aviso de texto."""
+    from core.events import core_handlers
+
+    llamadas: list[str] = []
+
+    async def _avisar(topic: str, payload: dict) -> None:
+        llamadas.append(topic)
+
+    monkeypatch.setattr(core_handlers, "_avisar_suscripcion", _avisar)
+    await core_handlers.on_appointment_confirmed(appointment_id="a1", customer_id="c1", origen="asistente")
+    assert llamadas == []
+    await core_handlers.on_appointment_confirmed(appointment_id="a1", customer_id="c1", origen="panel")
+    await core_handlers.on_appointment_confirmed(appointment_id="a1", customer_id="c1")
+    assert llamadas == ["appointment.confirmed", "appointment.confirmed"]
