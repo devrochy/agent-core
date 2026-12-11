@@ -910,3 +910,63 @@ async def put_canal_bandera(
     """Abre o cierra un canal para el negocio (auditado como `canal_bandera`). Idempotente. Solo el master; es por
     negocio y no toca ningún otro."""
     return await _canal_bandera(tenant_id, canal, payload.habilitado, principal)
+
+
+# ---------------------------------------------------------------- ubicación entrante (ADR-0165 §1, HU-INMO-02)
+class UbicacionEntranteBandera(BaseModel):
+    habilitada: bool = Field(
+        description="Si el pin que el cliente comparte por WhatsApp se guarda y abre turno del asistente. Apagada, "
+        "el pin se descarta sin guardarse (como hasta hoy)."
+    )
+
+
+class UbicacionEntranteBanderaIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    habilitada: StrictBool
+
+
+@router.get(
+    "/tenants/{tenant_id}/ubicacion-entrante",
+    response_model=UbicacionEntranteBandera,
+    responses=_ERRORES_OPCIONES_DIRECTAS,
+)
+async def get_ubicacion_entrante(
+    tenant_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(get_principal)],
+) -> UbicacionEntranteBandera:
+    """Bandera de la ubicación entrante del negocio (apagada por defecto). Solo el master."""
+    _require_master_agent_os(principal)
+    from core.gateway import ubicacion_bandera
+    from core.shared.tenant import tenant_scope
+
+    try:
+        async with tenant_scope(tenant_id):
+            encendida = await ubicacion_bandera.leer(tenant_id)
+    except ubicacion_bandera.NegocioNoEncontrado:
+        raise ApiError.not_found("Negocio no encontrado.") from None
+    return UbicacionEntranteBandera(habilitada=encendida)
+
+
+@router.put(
+    "/tenants/{tenant_id}/ubicacion-entrante",
+    response_model=UbicacionEntranteBandera,
+    responses=_ERRORES_OPCIONES_DIRECTAS,
+)
+async def put_ubicacion_entrante(
+    tenant_id: uuid.UUID,
+    payload: UbicacionEntranteBanderaIn,
+    principal: Annotated[Principal, Depends(get_principal)],
+) -> UbicacionEntranteBandera:
+    """Enciende o apaga la ubicación entrante del negocio (auditado como `ubicacion_entrante_bandera`). Idempotente.
+    Solo el master; es por negocio y no toca ningún otro."""
+    _require_master_agent_os(principal)
+    from core.gateway import ubicacion_bandera
+    from core.shared.tenant import tenant_scope
+
+    try:
+        async with tenant_scope(tenant_id):
+            encendida = await ubicacion_bandera.fijar(tenant_id, payload.habilitada, actor=f"admin:{principal.admin.email}")
+    except ubicacion_bandera.NegocioNoEncontrado:
+        raise ApiError.not_found("Negocio no encontrado.") from None
+    return UbicacionEntranteBandera(habilitada=encendida)

@@ -36,6 +36,8 @@ _EXTRA_DENYLIST = [
     "authorization", "cookie", "x-api-key", "x_api_key", "headers", "extensions", "secretos",
     "valores", "actuales", "nuevos", "secrets", "cuerpo", "secretos_enviados", "valor", "texto",
     "limpios", "entrada", "data", "value", "guardado", "contenido",
+    # Ubicación que comparte el cliente (HU-INMO-02): las coordenadas son PII.
+    "ubicacion", "ubicación", "location", "latitude", "longitude",
     # Acceso del dueño (ADR-0175): el enlace de un solo uso y lo que lo arma o lo lleva.
     "enlace", "inv", "nonce", "token_nonce",
     # Conector de WhatsApp Web (ADR-0188): el evento entrante y el trabajo de salida llevan el texto y
