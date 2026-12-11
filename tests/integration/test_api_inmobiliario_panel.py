@@ -165,15 +165,20 @@ async def test_crear_publicar_y_fotos(app_client) -> None:
     assert falsa.status_code == 400
 
 
-async def test_aprobar_captacion_crea_el_inmueble_en_borrador_con_sus_fotos(app_client, monkeypatch) -> None:
-    from core.shared.events import event_bus
+async def _eventos(tid: uuid.UUID, topic: str) -> list[dict]:
+    from sqlalchemy import select
 
-    emitidos: list[tuple[str, dict]] = []
+    from core.db.models import DomainEvent
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
 
-    async def _emit(topic, **payload):
-        emitidos.append((topic, payload))
+    async with tenant_scope(tid):
+        async with get_session() as session:
+            filas = await session.execute(select(DomainEvent.payload).where(DomainEvent.topic == topic))
+            return [f[0] for f in filas]
 
-    monkeypatch.setattr(event_bus, "emit", _emit)
+
+async def test_aprobar_captacion_crea_el_inmueble_en_borrador_con_sus_fotos(app_client) -> None:
     tid, _ = await _negocio()
     h = await api_headers(app_client, tid)
     r = await app_client.post(
@@ -194,12 +199,12 @@ async def test_aprobar_captacion_crea_el_inmueble_en_borrador_con_sus_fotos(app_
     assert inmueble["estado_comercial"] == "borrador" and inmueble["captacion_id"] == cid
     assert len(inmueble["fotos"]) == 1 and inmueble["fotos"][0]["es_portada"] is True
     assert inmueble["codigo"].startswith("CAP-")
-    assert [t for t, _ in emitidos] == ["inmobiliario.captacion_aprobada"]
-    assert emitidos[0][1]["inmueble_id"] == inmueble["id"]
+    emitidos = await _eventos(tid, "inmobiliario.captacion_aprobada")
+    assert [e["inmueble_id"] for e in emitidos] == [inmueble["id"]] and emitidos[0]["tenant_id"] == str(tid)
 
     # Idempotente: aprobar otra vez devuelve el mismo inmueble y no crea otro ni vuelve a emitir.
     otra = await app_client.post(f"{BASE}/captaciones/{cid}/aprobar", headers=h)
-    assert otra.json()["inmueble_id"] == ap.json()["inmueble_id"] and len(emitidos) == 1
+    assert otra.json()["inmueble_id"] == ap.json()["inmueble_id"] and len(await _eventos(tid, "inmobiliario.captacion_aprobada")) == 1
     # Ya resuelta: no se rechaza.
     no = await app_client.post(f"{BASE}/captaciones/{cid}/rechazar", headers=h, json={"motivo": "x"})
     assert no.status_code == 409

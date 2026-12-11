@@ -16,6 +16,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
@@ -25,10 +26,12 @@ from core.api.errors import ApiError
 from core.api.pagination import Page, PageParams, build_page, page_params
 from core.db.models import Admin
 from core.db.session import get_session
+from core.qa.contrato_importacion import TOPE_BYTES
 from core.shared.audit import record_audit
 from pack_inmobiliario import captaciones, importacion, inventario
 from pack_inmobiliario.config import InmobiliarioConfig
 from pack_inmobiliario.inventario import InventarioError
+from pack_inmobiliario.inventario import _tenant as _tenant_id
 from pack_inmobiliario.models import (
     ESTADOS_COMERCIALES,
     OPERACIONES,
@@ -291,13 +294,18 @@ async def _detalle(inmueble_id: uuid.UUID) -> InmuebleOut:
     )
 
 
+def _es_de_la_captacion(key: str, captacion_id: uuid.UUID) -> bool:
+    return almacenamiento.key_limpia(key) and f"/captaciones/{captacion_id}/" in f"/{key}"
+
+
 def _captacion(c: Captacion) -> dict[str, Any]:
     return {
         "id": c.id,
         "canal": c.canal,
         "estado": c.estado,
         "datos": c.datos,
-        "fotos": [almacenamiento.url(k) for k in c.fotos],
+        # Solo se firman claves de la carpeta de ESTA captación: firmar es la única frontera del servidor de archivos.
+        "fotos": [almacenamiento.url(k) for k in c.fotos if _es_de_la_captacion(k, c.id)],
         "inmueble_id": c.inmueble_id,
         "asesor_admin_id": c.asesor_admin_id,
         "motivo_rechazo": c.motivo_rechazo,
@@ -339,9 +347,9 @@ async def listar_inmuebles(
 ) -> Page[InmuebleResumen]:
     _tenant(principal)
     if operacion and operacion not in OPERACIONES:
-        raise ApiError(422, "operacion_invalida", "Operación inválida.")
+        raise ApiError(422, "filtro_invalido", "Operación inválida.")
     if estado and estado not in ESTADOS_COMERCIALES:
-        raise ApiError(422, "estado_invalido", "Estado inválido.")
+        raise ApiError(422, "filtro_invalido", "Estado inválido.")
     filas, total = await inventario.buscar_inmuebles(
         operacion=operacion,
         estado=estado,
@@ -365,7 +373,7 @@ async def _portadas(ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
         medios = (
             await session.execute(
                 select(Medio)
-                .where(Medio.inmueble_id.in_(ids), Medio.tipo == "foto", Medio.deleted_at.is_(None))
+                .where(Medio.tenant_id == _tenant_id(), Medio.inmueble_id.in_(ids), Medio.tipo == "foto", Medio.deleted_at.is_(None))
                 .order_by(Medio.es_portada.desc(), Medio.orden)
             )
         ).scalars()
@@ -512,9 +520,7 @@ async def foto_de_portada(
         raise _error(exc) from exc
 
 
-# `DELETE` HTTP, pero el servicio hace borrado LÓGICO (`deleted_at`): por eso va con `api_route` y no con el decorador de
-# borrado, que el test estático del pack prohíbe para que nadie escriba un borrado físico por costumbre.
-@router.api_route("/inmuebles/{inmueble_id}/fotos/{medio_id}", methods=["DELETE"], response_model=InmuebleOut)
+@router.delete("/inmuebles/{inmueble_id}/fotos/{medio_id}", response_model=InmuebleOut)
 async def quitar_foto(
     inmueble_id: uuid.UUID,
     medio_id: uuid.UUID,
@@ -545,12 +551,15 @@ def _reporte(r: importacion.ReporteImportacion) -> ReporteImportacionOut:
 
 
 async def _leer_archivo(file: UploadFile) -> bytes:
-    return await file.read(1_000_001)
+    return await file.read(TOPE_BYTES + 1)
 
 
-@router.get("/importacion/plantilla.csv")
-async def plantilla(principal: Annotated[Principal, Depends(require(SECCION_INVENTARIO))]) -> Any:
-    from fastapi.responses import Response
+@router.get(
+    "/importacion/plantilla.csv",
+    response_class=Response,
+    responses={200: {"content": {"text/csv": {"schema": {"type": "string"}}}, "description": "Plantilla CSV."}},
+)
+async def plantilla(principal: Annotated[Principal, Depends(require(SECCION_INVENTARIO))]) -> Response:
 
     _tenant(principal)
     return Response(
@@ -594,8 +603,6 @@ async def importar(
 
 # ------------------------------------------------------------------ asesores
 async def _asesores() -> list[AsesorOut]:
-    from pack_inmobiliario.inventario import _tenant as _tenant_id
-
     asesores = await inventario.listar_asesores(solo_activos=False)
     if not asesores:
         return []

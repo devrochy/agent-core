@@ -118,7 +118,14 @@ def upgrade() -> None:
         ["tenant_id", "captacion_id"],
         ["tenant_id", "id"],
     )
-    op.create_index("ix_pack_inmobiliario_inmuebles_captacion", INMUEBLES, ["tenant_id", "captacion_id"])
+    # Una captación origina a lo sumo un inmueble vivo (aprobar dos veces no duplica).
+    op.create_index(
+        "uq_pack_inmobiliario_inmuebles_captacion",
+        INMUEBLES,
+        ["tenant_id", "captacion_id"],
+        unique=True,
+        postgresql_where=sa.text("captacion_id IS NOT NULL AND deleted_at IS NULL"),
+    )
 
 
 def downgrade() -> None:
@@ -132,7 +139,7 @@ def downgrade() -> None:
         END $do$;
         """
     )
-    op.drop_index("ix_pack_inmobiliario_inmuebles_captacion", table_name=INMUEBLES)
+    op.drop_index("uq_pack_inmobiliario_inmuebles_captacion", table_name=INMUEBLES)
     op.drop_constraint("fk_pack_inmobiliario_inmuebles_captacion", INMUEBLES, type_="foreignkey")
     op.execute(f"DROP POLICY IF EXISTS tenant_isolation ON {CAPTACIONES}")
     op.execute(f"ALTER TABLE {CAPTACIONES} NO FORCE ROW LEVEL SECURITY")

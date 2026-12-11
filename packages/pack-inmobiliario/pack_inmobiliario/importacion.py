@@ -34,7 +34,7 @@ from core.db.session import get_session
 from core.qa.contrato_importacion import TOPE_BYTES, TOPE_FILAS, entero, normalizar_cabecera, numero
 from core.shared.tenant import get_current_tenant_id
 from pack_inmobiliario.config import InmobiliarioConfig
-from pack_inmobiliario.inventario import InventarioError, _config, _traducir
+from pack_inmobiliario.inventario import InventarioError, _config, _traducir, _validar_actor
 from pack_inmobiliario.models import OPERACIONES, Inmueble
 
 TOPE_ERRORES_MOSTRADOS = 100
@@ -336,6 +336,7 @@ async def _procesar(contenido: bytes, *, aplicar: bool, actor_admin_id: uuid.UUI
         validas.append((numero_fila, valores))
 
     async with get_session() as session:
+        await _validar_actor(session, actor_admin_id)
         existentes = {
             i.codigo: i
             for i in (

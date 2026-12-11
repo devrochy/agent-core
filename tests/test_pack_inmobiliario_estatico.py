@@ -157,8 +157,13 @@ def test_el_pack_no_tiene_borrado_fisico() -> None:
     for ruta in _fuentes():
         arbol = ast.parse(ruta.read_text())
         for nodo in ast.walk(arbol):
-            if isinstance(nodo, ast.Attribute) and nodo.attr == "delete":
+            # `@router.delete(...)` es la ruta HTTP (el servicio hace borrado lógico); lo que se prohíbe es `session.delete`.
+            if isinstance(nodo, ast.Attribute) and nodo.attr == "delete" and not (
+                isinstance(nodo.value, ast.Name) and nodo.value.id == "router"
+            ):
                 pytest.fail(f"{ruta.name}:{nodo.lineno}: borrado físico")
+            if isinstance(nodo, ast.ImportFrom) and nodo.module and nodo.module.startswith("sqlalchemy"):
+                assert "delete" not in {a.name for a in nodo.names}, f"{ruta.name}:{nodo.lineno}: importa delete"
         assert not re.search(r"\bDELETE\s+FROM\b", ruta.read_text(), re.I), ruta.name
 
 

@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from core import almacenamiento
 from core.almacenamiento.perfiles import StorageInvalido
 from core.db.session import get_owned, get_session
-from core.shared.events import event_bus
+from core.events.outbox import emit_domain
 from core.shared.logger import get_logger
 from pack_inmobiliario import inventario
 from pack_inmobiliario.inventario import (
@@ -43,8 +43,16 @@ ESTADOS_POR_VALIDAR = ("enviada", "en_validacion")
 _CAMPOS_DATOS = inventario._CAMPOS_EDITABLES - {"codigo", "propietario_customer_id", "asesor_admin_id", "custom"}
 
 
-async def _viva(session: Any, captacion_id: uuid.UUID) -> Captacion:
-    captacion = await get_owned(session, Captacion, captacion_id)
+async def _viva(session: Any, captacion_id: uuid.UUID, *, bloquear: bool = False) -> Captacion:
+    """La captación viva del negocio. Con `bloquear`, `FOR UPDATE`: aprobar o rechazar dos veces a la vez se serializa."""
+    if bloquear:
+        captacion = (
+            await session.execute(
+                select(Captacion).where(Captacion.tenant_id == _tenant(), Captacion.id == captacion_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+    else:
+        captacion = await get_owned(session, Captacion, captacion_id)
     if captacion is None or captacion.deleted_at is not None:
         raise InventarioError("captacion_inexistente", "La captación no existe en este negocio.")
     return captacion
@@ -199,13 +207,17 @@ async def aprobar(
     Idempotente: aprobar una captación ya aprobada devuelve su inmueble sin crear otro."""
     cfg = await inventario._config(config)
     async with get_session() as session:
-        captacion = await _viva(session, captacion_id)
+        captacion = await _viva(session, captacion_id, bloquear=True)
         if captacion.estado == "aprobada" and captacion.inmueble_id is not None:
             return captacion.inmueble_id
         if captacion.estado not in ESTADOS_POR_VALIDAR:
             raise InventarioError("estado_invalido", "Solo se aprueba una captación enviada o en validación.")
         if actor_admin_id is not None:
             await _validar_administrador(session, actor_admin_id)
+        if captacion.propietario_customer_id is not None:
+            await _validar_cliente(session, captacion.propietario_customer_id)
+        if captacion.asesor_admin_id is not None:
+            await _validar_administrador(session, captacion.asesor_admin_id)
         datos = {k: v for k, v in captacion.datos.items() if k in _CAMPOS_DATOS and v is not None}
         for obligatorio in ("operacion", "tipo"):
             if not datos.get(obligatorio):
@@ -238,10 +250,14 @@ async def aprobar(
         captacion.asesor_admin_id = captacion.asesor_admin_id or actor_admin_id
         captacion.validaciones = {**captacion.validaciones, "aprobada_por": str(actor_admin_id) if actor_admin_id else None}
         inmueble_id = inmueble.id
-        tenant = _tenant()
-    await event_bus.emit(
-        EVENTO_APROBADA, tenant_id=str(tenant), captacion_id=str(captacion_id), inmueble_id=str(inmueble_id)
-    )
+        # Outbox (ADR-0107): el evento sale con el commit del cambio de estado; si el proceso muere no se pierde.
+        await emit_domain(
+            session,
+            tenant_id=_tenant(),
+            topic=EVENTO_APROBADA,
+            dedupe_key=f"{EVENTO_APROBADA}:{captacion_id}",
+            payload={"captacion_id": str(captacion_id), "inmueble_id": str(inmueble_id)},
+        )
     return inmueble_id
 
 
@@ -268,7 +284,7 @@ async def rechazar(captacion_id: uuid.UUID, motivo: str, *, actor_admin_id: uuid
     if not motivo:
         raise InventarioError("motivo_obligatorio", "Escribe el motivo del rechazo.")
     async with get_session() as session:
-        captacion = await _viva(session, captacion_id)
+        captacion = await _viva(session, captacion_id, bloquear=True)
         if captacion.estado == "rechazada":
             return
         if captacion.estado not in ESTADOS_POR_VALIDAR:
@@ -279,5 +295,10 @@ async def rechazar(captacion_id: uuid.UUID, motivo: str, *, actor_admin_id: uuid
         captacion.motivo_rechazo = motivo[:500]
         captacion.revisada_at = datetime.now(UTC)
         captacion.asesor_admin_id = captacion.asesor_admin_id or actor_admin_id
-        tenant = _tenant()
-    await event_bus.emit(EVENTO_RECHAZADA, tenant_id=str(tenant), captacion_id=str(captacion_id))
+        await emit_domain(
+            session,
+            tenant_id=_tenant(),
+            topic=EVENTO_RECHAZADA,
+            dedupe_key=f"{EVENTO_RECHAZADA}:{captacion_id}",
+            payload={"captacion_id": str(captacion_id)},
+        )

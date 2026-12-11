@@ -55195,11 +55195,11 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "Plantilla CSV.",
             "content": {
-              "application/json": {
+              "text/csv": {
                 "schema": {
-                  "title": "Response Plantilla Api V1 Pack Inmobiliario Importacion Plantilla Csv Get"
+                  "type": "string"
                 }
               }
             }
