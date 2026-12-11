@@ -1119,7 +1119,7 @@ async def _avisar_cita_desde_panel(out: AppointmentOut, tipo: Any, config: Any) 
                 "appointment_id": str(out.id),
                 "customer_id": str(out.customer_id),
                 "origen": "panel",
-                "referencia": out.referencia,
+                "referencia_cita": out.referencia,
                 **datos,
                 "texto": config.cita_desde_panel_texto,
             },

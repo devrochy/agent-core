@@ -63,13 +63,12 @@ responsable, no un `agenda_admin_id` en la cita. De este ADR sigue vigente:
   `<pack>:<ref_local>`, con índice parcial `(tenant_id, referencia)`. Hoy solo la guarda y la
   expone la API de citas; la compone el core en ADR-0159.
 - **Correo opcional por tipo de cita** (punto 3), con el nombre `correo_obligatorio` (por defecto
-  `true`): con `false`, `create_calendar_event` agenda sin correo, la respuesta lleva
-  `email_reason: "sin_correo"` y no sale el correo determinista de la cita; el aviso al cliente es
-  la confirmación de la conversación. La descripción de la tool y el playbook **no cambian** (el
+  `true`): con `false`, `create_calendar_event` agenda sin correo, no se envía correo al cliente (el aviso es la confirmación de la conversación) y el aviso por correo
+  al equipo sigue saliendo. La descripción de la tool y el playbook **no cambian** (el
   modelo sigue pidiendo el correo): cambiarlos invalida los cassettes del gate de replay. Cuando
   el negocio lo pida se enmienda junto con una regrabación autorizada.
 - **Sin confirmación doble:** `appointment.confirmed` agrega `origen` (`panel` | `asistente`) y
-  `referencia`; el handler del core no manda el aviso de texto cuando `origen == "asistente"`.
+  `referencia_cita` (no `referencia`: el handler ya usa esa clave para la referencia del pago); el handler del core no manda el aviso de texto cuando `origen == "asistente"`.
   La cita creada por la tool del asistente no emite este evento: ya se confirmó en la conversación.
 
 Migración: `0007` de pack-calendar (no toca el core, no hay Alembic del core en esta HU).

@@ -891,7 +891,11 @@ class CalendarSkill(BaseSkill):
         from core.gateway.channels.email import single_recipient
 
         email = str(arguments.get("attendee_email") or "").strip()
-        correo_opcional = appt_type is not None and not getattr(appt_type, "correo_obligatorio", True)
+        correo_opcional = (
+            appt_type is not None
+            and bool(getattr(appt_type, "active", True))
+            and not getattr(appt_type, "correo_obligatorio", True)
+        )
         if not email and not correo_opcional:
             return {
                 "error": "Falta el email del cliente: pedíselo antes de agendar (es obligatorio).",
@@ -1000,19 +1004,15 @@ class CalendarSkill(BaseSkill):
             conversation_id=context.conversation_id,
             new_start=start,
         )
-        if email or not correo_opcional:
-            email_sent, email_reason = await self._notify_appointment_email(
-                "confirmed",
-                title=title,
-                start=start,
-                attendee_email=(
-                    str(arguments["attendee_email"]) if arguments.get("attendee_email") else None
-                ),
-                config=config,
-                link=calendar_link,
-            )
-        else:
-            email_sent, email_reason = False, "sin_correo"
+        # Sin correo del cliente igual avisa al equipo (colaboradores con notificaciones de agenda).
+        email_sent, email_reason = await self._notify_appointment_email(
+            "confirmed",
+            title=title,
+            start=start,
+            attendee_email=email or None,
+            config=config,
+            link=calendar_link,
+        )
         return {
             "event_id": google_event_id or (str(appt_id) if appt_id else None),
             "status": "created",

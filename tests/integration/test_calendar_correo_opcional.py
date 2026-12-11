@@ -94,7 +94,7 @@ async def test_tipo_con_correo_opcional_agenda_sin_correo() -> None:
         )
     assert res["status"] == "created"
     assert res["email_sent"] is False
-    assert res["email_reason"] == "sin_correo"
+    assert res["email_reason"] != "sin_correo"
 
 
 async def test_tipo_con_correo_obligatorio_sigue_pidiendolo() -> None:
