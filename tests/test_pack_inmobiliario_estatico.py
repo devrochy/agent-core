@@ -94,7 +94,7 @@ def test_cada_tabla_trae_rls_forzada_policy_con_nullif_y_grants_sin_delete() -> 
 
 def test_todo_unique_e_indice_de_toda_migracion_empieza_por_tenant_id() -> None:
     for ruta in _migraciones():
-        _revisar_tenant_primero(ruta.read_text(), minimo=13 if ruta == MIGRACION else 4)
+        _revisar_tenant_primero(ruta.read_text(), minimo=13 if ruta == MIGRACION else (4 if "op.create_table" in ruta.read_text() else 0))
 
 
 def _revisar_tenant_primero(texto: str, minimo: int) -> None:
@@ -298,3 +298,20 @@ def test_el_rectangulo_de_una_ciudad_tiene_tope() -> None:
 
     assert Bbox(5.0, -75.6, 5.1, -75.4).valido
     assert not Bbox(0.0, -75.6, 5.1, -75.4).valido  # un pin en (0, 0) no estira la ciudad de los demás
+
+
+def test_el_pack_se_suscribe_a_la_escalacion_con_tracking() -> None:
+    """HU-INMO-07: `host.subscribe` (se limpia al desactivar), sin registro nuevo en el core."""
+    from pack_inmobiliario.module import InmobiliarioModule
+    from pack_inmobiliario.relevo import al_escalar
+
+    class _Host:
+        def __init__(self) -> None:
+            self.suscripciones: list[tuple[str, object]] = []
+
+        def subscribe(self, evento: str, handler: object) -> None:
+            self.suscripciones.append((evento, handler))
+
+    host = _Host()
+    InmobiliarioModule().on_activate(host)  # type: ignore[arg-type]
+    assert host.suscripciones == [("escalation.triggered", al_escalar)]

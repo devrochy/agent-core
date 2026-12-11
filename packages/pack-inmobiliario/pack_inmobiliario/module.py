@@ -2,8 +2,9 @@
 
 HU-INMO-10 trae el inventario geoespacial: inmuebles, medios y asesores con RLS forzada, y el servicio
 (`inventario.py`) que usan el panel (HU-INMO-11), la geocodificación (HU-INMO-12), las cercanías (HU-INMO-13) y las
-oportunidades (HU-INMO-20). HU-INMO-13 suma los puntos de interés y las cercanías precalculadas (dos crons). Todavía no declara
-herramientas del asistente: la búsqueda llega con HU-INMO-14 y las fichas con HU-INMO-17.
+oportunidades (HU-INMO-20). HU-INMO-07 suma el relevo al asesor del caso (`relevo.py`) y HU-INMO-13 los puntos de interés y
+las cercanías precalculadas (dos crons). Todavía no declara herramientas del asistente: la búsqueda llega con HU-INMO-14
+y las fichas con HU-INMO-17.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import pack_inmobiliario.jobs  # noqa: F401  (registra los crons `recalcular_cercanias` y `refrescar_pois`)
-from core.mcp.types import BaseModule
+from core.mcp.types import BaseModule, ResumenSupresion
 from pack_inmobiliario import cercanias
 from pack_inmobiliario.config import InmobiliarioConfig
 
@@ -54,6 +55,17 @@ class InmobiliarioModule(BaseModule):
         fijados = [uuid.UUID(str(a)) for a in data.get("asesores", [])]
         return await sembrar_piloto(tenant, fijados or await administradores_del_negocio(tenant))
 
+    async def suprimir_titular(self, tenant_id: Any, customer_id: Any) -> ResumenSupresion:
+        """Supresión de los datos de un titular (ADR-0164, HU-INMO-09): ver `pack_inmobiliario.suprimir`."""
+        import uuid
+
+        from pack_inmobiliario.suprimir import suprimir_titular
+
+        return await suprimir_titular(uuid.UUID(str(tenant_id)), uuid.UUID(str(customer_id)))
+
     def on_activate(self, host: MCPHost) -> None:
-        # Sin skills, guardrails ni eventos en esta HU: el inventario se consume por `pack_inmobiliario.inventario`.
-        return None
+        # HU-INMO-07: el relevo al asesor del caso. Suscripción con tracking (`host.subscribe`): se limpia al desactivar.
+        from core.shared.events import ON_ESCALATION_TRIGGERED
+        from pack_inmobiliario.relevo import al_escalar
+
+        host.subscribe(ON_ESCALATION_TRIGGERED, al_escalar)

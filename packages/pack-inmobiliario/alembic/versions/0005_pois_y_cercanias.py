@@ -15,7 +15,7 @@ FK compuestas `(tenant_id, x_id) → (tenant_id, id)`. Grants `SELECT, INSERT, U
 sin reescritura ni bloqueos largos. El downgrade se niega si ya hay puntos de interés.
 
 Revision ID: pack_inmobiliario_0005
-Revises: pack_inmobiliario_0001
+Revises: pack_inmobiliario_0002
 Create Date: 2026-12-11
 """
 
@@ -27,8 +27,8 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from alembic import op
 
 revision = "pack_inmobiliario_0005"
-# Al rebasar sobre las HU 05/06 (0002 a 0004) se apunta a la cabeza vigente.
-down_revision = "pack_inmobiliario_0001"
+# Cuelga de la cabeza vigente (0002, supresión del titular); 0003 y 0004 las trae otra HU y se encadenan sobre la cabeza que haya.
+down_revision = "pack_inmobiliario_0002"
 branch_labels = None
 depends_on = None
 
