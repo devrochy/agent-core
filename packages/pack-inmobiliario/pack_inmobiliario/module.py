@@ -2,8 +2,8 @@
 
 HU-INMO-10 trae el inventario geoespacial: inmuebles, medios y asesores con RLS forzada, y el servicio
 (`inventario.py`) que usan el panel (HU-INMO-11), la geocodificación (HU-INMO-12), las cercanías (HU-INMO-13) y las
-oportunidades (HU-INMO-20). Todavía no declara herramientas del asistente: la búsqueda llega con HU-INMO-14 y las fichas
-con HU-INMO-17.
+oportunidades (HU-INMO-20). HU-INMO-07 suma el relevo al asesor del caso (`relevo.py`). Todavía no declara herramientas
+del asistente: la búsqueda llega con HU-INMO-14 y las fichas con HU-INMO-17.
 """
 
 from __future__ import annotations
@@ -51,5 +51,8 @@ class InmobiliarioModule(BaseModule):
         return await sembrar_piloto(tenant, fijados or await administradores_del_negocio(tenant))
 
     def on_activate(self, host: MCPHost) -> None:
-        # Sin skills, guardrails ni eventos en esta HU: el inventario se consume por `pack_inmobiliario.inventario`.
-        return None
+        # HU-INMO-07: el relevo al asesor del caso. Suscripción con tracking (`host.subscribe`): se limpia al desactivar.
+        from core.shared.events import ON_ESCALATION_TRIGGERED
+        from pack_inmobiliario.relevo import al_escalar
+
+        host.subscribe(ON_ESCALATION_TRIGGERED, al_escalar)
