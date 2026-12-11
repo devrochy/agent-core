@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pack-inmobiliario"
+version = "0.1.0"
+description = "Pack inmobiliario para agent-core: inventario geoespacial por negocio, ADR-0156"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.entry-points."agent_core.plugins"]
+pack_inmobiliario = "pack_inmobiliario.module:InmobiliarioModule"
+
+[tool.setuptools.packages.find]
+include = ["pack_inmobiliario*"]
+
+[tool.agent_core.plugin]
+# Manifest del pack (ADR-0019). Sin salida a red en HU-INMO-10: la geocodificación llega con HU-INMO-12 y usa el
+# servicio del core (ADR-0156 §3), no un dominio propio.
+network = []
+
+# entidades que este pack gestiona (para el wizard de importación)
+[tool.agent_core.plugin.entities]
+pack_inmobiliario_inmuebles = ["codigo", "operacion", "tipo", "canon_mensual", "precio_venta"]

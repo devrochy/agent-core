@@ -32,3 +32,4 @@ test_webhook_firma_por_negocio
 test_webhook_multitenant_payload
 test_webhook_por_conexion
 test_webhook_slug
+test_pack_inmobiliario_aislamiento
