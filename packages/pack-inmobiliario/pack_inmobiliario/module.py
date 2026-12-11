@@ -11,7 +11,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar
 
-import pack_inmobiliario.jobs  # noqa: F401  (registra los crons `recalcular_cercanias` y `refrescar_pois`)
+import pack_inmobiliario.jobs
+import pack_inmobiliario.providers  # noqa: F401  (registra la contribución a la vista global de leads, ADR-0056)
 from core.mcp.types import BaseModule, ResumenSupresion
 from pack_inmobiliario import cercanias
 from pack_inmobiliario.config import InmobiliarioConfig
@@ -39,6 +40,18 @@ class InmobiliarioModule(BaseModule):
     config_schema = InmobiliarioConfig
     # Única salida a red (ADR-0052): Overpass, para importar los puntos de interés. Igual al manifest del pyproject.
     network_allowlist: ClassVar[tuple[str, ...]] = cercanias.NETWORK
+
+    # Menú del panel y sub-sección de permiso (ADR-0063) del tablero de oportunidades (HU-INMO-20).
+    admin_menu: ClassVar[list[dict[str, str]]] = [
+        {"label": "Oportunidades", "path": "/inmobiliario/oportunidades", "section_key": "pack_inmobiliario:oportunidades"},
+    ]
+    section_keys: ClassVar[list[str]] = ["pack_inmobiliario:oportunidades"]
+
+    def admin_api_routes(self) -> list[Any]:
+        """API admin del panel: tablero de oportunidades (HU-INMO-20)."""
+        from pack_inmobiliario.oportunidades_api import router
+
+        return [router]
 
     async def seed_data(self, tenant_id: Any, data: dict[str, Any]) -> list[str]:
         """Datos de ejemplo del piloto (ADR-0083): `{"piloto": "manizales"}` siembra 4 asesores y 250 inmuebles.
