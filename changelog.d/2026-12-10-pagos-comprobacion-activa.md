@@ -1,0 +1,5 @@
+## Pack de pagos: comprobación activa de los links pendientes (consulta a Wompi)
+
+- **Un pago cuyo webhook se perdió ya se recupera.** El link de Wompi es de un solo uso: si el cliente pagó y el aviso llegó a otra URL (pasó en test el 2026-12-10), la transacción se quedaba `pendiente` para siempre y el link no se podía pagar otra vez. Ahora `pack_payments.comprobacion` le pregunta a Wompi (`GET /transactions`, `transacciones_de_links` en el proveedor del pack) y aplica lo aprobado por la misma puerta que el webhook: mismo estado, mismo evento `payment.confirmed` (idempotente por `dedupe_key`) y misma comparación de monto (un monto distinto no confirma y alerta).
+- **Cuándo corre:** cron nuevo `pack_payments.comprobar_pagos_pendientes` (cada 15 min, en «Comercio y CRM» del catálogo de crons) y, al pedir un link para una referencia con una transacción pendiente, antes de devolver el mismo link o crear otro (si ya pagó responde «ya está pagado»).
+- Si Wompi no responde no se concluye nada. Los rechazos no se aplican. Sin migración ni cambios de API.

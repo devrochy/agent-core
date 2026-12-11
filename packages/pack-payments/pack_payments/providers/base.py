@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 
@@ -43,6 +44,15 @@ class PaymentLinkResult:
     payment_link_url: str
 
 
+@dataclass(frozen=True)
+class TransaccionDeLink:
+    """Una transacción del proveedor hecha sobre un link de pago (consulta activa, sin webhook)."""
+
+    id: str
+    status: str  # normalizado: pendiente | aprobado | rechazado
+    amount_in_cents: int | None
+
+
 @dataclass
 class WebhookEvent:
     """Resultado de interpretar un webhook ya verificado como legítimo."""
@@ -73,3 +83,10 @@ class BasePaymentProvider(ABC):
     @abstractmethod
     def parse_webhook_event(self, payload: dict[str, Any]) -> WebhookEvent:
         """Solo llamar tras `verify_webhook_signature` — no valida nada por su cuenta."""
+
+    async def transacciones_de_links(
+        self, links: set[str], *, desde: datetime, hasta: datetime
+    ) -> dict[str, list[TransaccionDeLink]] | None:
+        """Consulta activa: las transacciones hechas sobre esos links, por `provider_reference`. `None` si el
+        proveedor no puede consultarlo; si falla la consulta, lanza (quien llama no concluye nada)."""
+        return None

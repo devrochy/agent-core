@@ -59,9 +59,9 @@ async def procesar_evento_de_plataforma(
     """Verifica y aplica un evento de Wompi como pago de la plataforma.
 
     `ruta` es la etiqueta de la URL por la que llegó (sin slug ni ids: es la clave de la alerta). `reenviar`:
-    si el link no es de la plataforma, `True` lo pasa al pack de pagos de `BILLING_WOMPI_EVENTOS_TENANT` (solo
-    la ruta correcta); `False` (los fallbacks) devuelve `no_es_de_la_plataforma` sin reenviar, para no hacer
-    un bucle con la ruta del pack."""
+    si el link no es de la plataforma, `True` lo pasa al pack de pagos de `BILLING_WOMPI_EVENTOS_TENANT` (la ruta
+    correcta y sus alias sin slug); `False` (las rutas del pack, que ya intentaron el pack) devuelve
+    `no_es_de_la_plataforma` sin reenviar, para no hacer un bucle."""
     from core.billing.providers import get_billing_provider
 
     provider = get_billing_provider()
@@ -102,6 +102,9 @@ async def procesar_evento_de_plataforma(
             from core.billing.enrutador import reenviar_al_negocio
 
             destino = await reenviar_al_negocio(payload)
+            if destino != "ignored" and ruta != RUTA_CORRECTA:
+                # El pago del negocio se aplicó, pero Wompi lo entregó por una URL que no es la de eventos.
+                await _avisar_ruta_alterna(ruta)
             return ResultadoEvento(
                 NO_ES_DE_LA_PLATAFORMA,
                 200,
@@ -142,15 +145,15 @@ async def procesar_evento_de_plataforma(
 
 
 async def _avisar_ruta_alterna(ruta: str) -> None:
-    """Un pago del plan se aplicó por una URL que no es la de la plataforma: se compensó, pero la URL de eventos
-    del dashboard de Wompi está mal. Una alerta por día y por ruta (ADR-0224 §4)."""
+    """Un pago (del plan o del negocio que vende los planes) se aplicó por una URL que no es la de la plataforma:
+    se compensó, pero la URL de eventos del dashboard de Wompi está mal. Una alerta por día y por ruta (ADR-0224 §4)."""
     from core.shared.alerts import send_alert_once
 
     log.warning("billing_webhook_ruta_alterna", ruta=ruta)
     await send_alert_once(
         f"billing_webhook_ruta_alterna:{ruta}",
-        "Wompi entrega pagos del plan en una URL equivocada",
-        f"Se aplicó un pago del plan que llegó por «/webhooks/{ruta}». El pago quedó bien, pero la URL de eventos "
+        "Wompi entrega pagos en una URL equivocada",
+        f"Se aplicó un pago que llegó por «/webhooks/{ruta}». El pago quedó bien, pero la URL de eventos "
         f"del dashboard de Wompi debe ser «/webhooks/{RUTA_CORRECTA}»: corregirla.",
         severity="warning",
     )

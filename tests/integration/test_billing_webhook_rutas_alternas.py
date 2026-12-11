@@ -178,3 +178,49 @@ async def test_un_link_que_no_es_del_plan_no_se_aplica_en_el_alias(app_client, m
     r = await app_client.post("/webhooks/payments/wompi", json=_evento("link-de-un-pedido"))
     assert r.status_code == 200 and r.json()["status"] == "ignored"
     assert alertas == []
+
+
+async def test_el_alias_reenvia_al_negocio_lo_que_no_es_del_plan_y_avisa(app_client, monkeypatch):
+    """Cuenta compartida: un pago del negocio que Wompi entrega al alias sin slug no se pierde (ADR-0224)."""
+    from core.config import get_settings
+
+    _tid, _slug, _link, alertas = await _negocio_con_cobro(monkeypatch)
+    llamados: list[dict] = []
+
+    async def reenviar(payload):
+        llamados.append(payload)
+        return "aplicado"
+
+    monkeypatch.setattr("core.billing.enrutador.reenviar_al_negocio", reenviar)
+    monkeypatch.setenv("BILLING_WOMPI_EVENTOS_TENANT", str(uuid.uuid4()))
+    get_settings.cache_clear()
+    try:
+        r = await app_client.post("/webhooks/payments/wompi", json=_evento("link-de-un-pedido"))
+        assert r.status_code == 200 and r.json()["status"] == "reenviado"
+        assert len(llamados) == 1
+        assert alertas == ["billing_webhook_ruta_alterna:payments/wompi"]
+        r = await app_client.post("/webhooks/billing/wompi/solvershub/1", json=_evento("link-de-otro-pedido"))
+        assert r.json()["status"] == "reenviado" and len(llamados) == 2
+    finally:
+        monkeypatch.delenv("BILLING_WOMPI_EVENTOS_TENANT", raising=False)
+        get_settings.cache_clear()
+
+
+async def test_la_ruta_correcta_reenvia_sin_avisar(app_client, monkeypatch):
+    from core.config import get_settings
+
+    _tid, _slug, _link, alertas = await _negocio_con_cobro(monkeypatch)
+
+    async def reenviar(payload):
+        return "aplicado"
+
+    monkeypatch.setattr("core.billing.enrutador.reenviar_al_negocio", reenviar)
+    monkeypatch.setenv("BILLING_WOMPI_EVENTOS_TENANT", str(uuid.uuid4()))
+    get_settings.cache_clear()
+    try:
+        r = await app_client.post("/webhooks/billing/wompi", json=_evento("link-de-un-pedido"))
+        assert r.status_code == 200 and r.json()["status"] == "reenviado"
+        assert alertas == []
+    finally:
+        monkeypatch.delenv("BILLING_WOMPI_EVENTOS_TENANT", raising=False)
+        get_settings.cache_clear()
