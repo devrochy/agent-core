@@ -20,6 +20,7 @@ la base (rutas permitidas por evento en `EVENTOS`). Nunca del texto del LLM.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,6 +28,7 @@ from sqlalchemy import select
 
 from core.db.models import AppSettings, Conversation, Message, MessageTemplate, WabaAccount
 from core.db.session import get_session
+from core.gateway.aviso_registry import aviso_registry
 from core.kernel.mensajes import (
     EVENTOS,
     LLAVE_DE_RUTA,
@@ -101,13 +103,31 @@ def render_body(template: MessageTemplate, values: dict[str, str]) -> str:
     return render_meta(str((body or {}).get("text", "")), values)
 
 
+# ---------------------------------------------------------------- catálogo
+def rutas_de_evento(event_key: str) -> Mapping[str, str]:
+    """Rutas permitidas del evento: las del core (`EVENTOS`) o las que declaró su pack (ADR-0157). Vacío si no existe."""
+    if event_key in EVENTOS:
+        return EVENTOS[event_key]
+    registrado = aviso_registry.get(event_key)
+    return registrado[1].variables if registrado else {}
+
+
+async def eventos_del_negocio(tenant_id: uuid.UUID) -> dict[str, dict[str, str]]:
+    """Catálogo de avisos del negocio: los del core más los declarados por las habilidades que tiene instaladas
+    (ADR-0157 §3). Para el panel; el envío además descarta las deshabilitadas. Exige el `tenant_scope`."""
+    from core.agents.instalaciones_agente import packs_del_negocio
+
+    packs = await packs_del_negocio(tenant_id, con_core=False)
+    return {**{k: dict(v) for k, v in EVENTOS.items()}, **aviso_registry.rutas_de(packs)}
+
+
 # ---------------------------------------------------------------- variables
 def resolve_values(
     event_key: str, variables: list[str] | dict[str, str], placeholders: list[str], context: dict[str, Any]
 ) -> dict[str, str]:
     """placeholder → valor, solo con rutas permitidas del evento. Lanza
     `NoticeConfigError` si una ruta no está permitida o falta el dato."""
-    permitidas = EVENTOS.get(event_key, {})
+    permitidas = rutas_de_evento(event_key)
     if isinstance(variables, dict):
         mapeo = {str(k): str(v) for k, v in variables.items()}
     else:
@@ -130,7 +150,7 @@ def resolve_values(
 
 def render_fallback(texto: str, context: dict[str, Any], event_key: str) -> str:
     """Texto de respaldo con `{ruta}` reemplazadas por datos del evento (solo rutas permitidas)."""
-    return _render_fallback(texto, context, EVENTOS.get(event_key, {}))
+    return _render_fallback(texto, context, rutas_de_evento(event_key))
 
 
 # ---------------------------------------------------------------- config
