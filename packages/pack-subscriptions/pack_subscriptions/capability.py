@@ -33,6 +33,7 @@ from core.subscriptions import (
 )
 from pack_subscriptions import promociones
 from pack_subscriptions.cargos import crear_cargo_de_periodo
+from pack_subscriptions.gestion import exigir_gestion
 from pack_subscriptions.models import Plan, Subscription, SubscriptionCharge
 from pack_subscriptions.periodos import PERIODICIDADES, etiqueta_periodo, sumar_periodo
 
@@ -72,7 +73,7 @@ def _view(
     return {
         "subscription_id": str(sub.id),
         "plan_code": plan_codigo or "",
-        "plan_id": str(sub.plan_id),
+        "plan_id": str(sub.plan_id) if sub.plan_id else None,
         "numero_publico": sub.numero_publico,
         "plan": sub.concepto,
         "estado": sub.estado,
@@ -91,6 +92,10 @@ def _view(
         ],
         "referencia": sub.numero_publico,
         "cambio_programado": sub.cambio_programado,
+        "referencia_externa": sub.referencia_externa,
+        "plazo_fijo": bool(sub.plazo_fijo),
+        "autogestion": bool(sub.autogestion),
+        "fin": sub.fin.isoformat() if sub.fin else None,
     }
 
 
@@ -181,6 +186,8 @@ def reactivar_por_pago(sub: Subscription, cargo: SubscriptionCharge, *, fin: dat
         sub.periodo_actual_inicio = inicio
     if sub.proximo_cargo is None or sub.proximo_cargo < siguiente:
         sub.proximo_cargo = siguiente
+    if sub.fin is not None and sub.proximo_cargo is not None and sub.proximo_cargo > sub.fin:
+        sub.proximo_cargo = None  # HU-INMO-08: no se cobra después del fin del contrato
 
 
 async def crear_suscripcion_para(*, customer_id: uuid.UUID, plan_id: uuid.UUID) -> Subscription:
@@ -264,9 +271,13 @@ async def _emitir_activada(
             "valor_periodo": str(sub.valor_periodo),
             "periodicidad": sub.periodicidad,
             "trial_termina": sub.trial_termina.isoformat() if sub.trial_termina else None,
+            # HU-INMO-08: un contrato manda `plazo_fijo` y su referencia externa; el alta automática lo ignora.
+            # `referencia` sigue siendo el número público (correlación de tareas).
             "referencia": sub.numero_publico,
+            "referencia_externa": sub.referencia_externa,
+            "plazo_fijo": bool(sub.plazo_fijo),
             "cambio_de_plan": cambio,
-            "plan_id": str(sub.plan_id),
+            "plan_id": str(sub.plan_id) if sub.plan_id else None,
             "numero_publico": sub.numero_publico,
             "monto_cobrado": str(monto_cobrado) if monto_cobrado is not None else None,
             "periodo_inicio": sub.periodo_actual_inicio.isoformat() if sub.periodo_actual_inicio else None,
@@ -571,10 +582,14 @@ class SubscriptionCapabilityImpl:
             ]
 
     async def pause(
-        self, subscription_id: uuid.UUID, *, reason: str = "", actor: str = ""
+        self, subscription_id: uuid.UUID, *, reason: str = "", actor: str = "", solicitante: str | None = None
     ) -> SubscriptionView:
         async with get_session() as session:
             sub = await self._sub_vigente(session, subscription_id)
+            exigir_gestion(sub, actor=actor, solicitante=solicitante)
+            if sub.plazo_fijo:
+                # Pausar apagaría el canon y `resume` saltaría meses: un contrato se cancela, no se pausa.
+                raise SubscriptionError("Un contrato de plazo fijo no se pausa.", code="contrato_no_se_pausa")
             if sub.estado == _PENDIENTE:
                 raise SubscriptionError(
                     "La inscripción todavía espera el pago: no se puede pausar.", code="inscripcion_pendiente"
@@ -606,12 +621,13 @@ class SubscriptionCapabilityImpl:
             return _view(sub)
 
     async def cancel(
-        self, subscription_id: uuid.UUID, *, reason: str = "", actor: str = ""
+        self, subscription_id: uuid.UUID, *, reason: str = "", actor: str = "", solicitante: str | None = None
     ) -> SubscriptionView:
         async with get_session() as session:
             # Mismo orden de locks que el pago y la expiración: suscripción → cargo.
             await self._sub_bloqueada(session, subscription_id)
             sub = await self._sub_vigente(session, subscription_id)
+            exigir_gestion(sub, actor=actor, solicitante=solicitante)
             antes = sub.estado
             sub.estado = "cancelada"
             sub.motivo_cancelacion = "admin" if actor else "cliente"
@@ -633,6 +649,19 @@ class SubscriptionCapabilityImpl:
             await session.flush()
             return _view(sub, plan_codigo=await codigo_de_plan(session, sub))
 
+    async def crear_contrato(self, **kwargs: Any) -> SubscriptionView:
+        """Operación opcional del contrato (HU-INMO-08, ADR-0160): ver `pack_subscriptions.contratos`."""
+        from pack_subscriptions import contratos
+
+        return await contratos.crear(**kwargs)
+
+    async def programar_valor(
+        self, subscription_id: uuid.UUID, *, valor: Decimal | float | str, desde: Any, solicitante: str
+    ) -> SubscriptionView:
+        from pack_subscriptions import contratos
+
+        return await contratos.programar_valor(subscription_id, valor=valor, desde=desde, solicitante=solicitante)
+
     async def permite_varias(self) -> bool:
         """Operación opcional del contrato (ADR-0111): ¿varias suscripciones por cliente?"""
         return bool((await _config()).varias_por_cliente)
@@ -645,6 +674,8 @@ class SubscriptionCapabilityImpl:
         plan: PlanSnapshot,
         monto_esperado: Decimal | float | None = None,
         codigo_promocion: str | None = None,
+        actor: str = "",
+        solicitante: str | None = None,
     ) -> SubscriptionView:
         """Cambio de plan con el snapshot del CATÁLOGO (HU-SUB-07, ADR-0111).
 
@@ -670,6 +701,9 @@ class SubscriptionCapabilityImpl:
         codigo = promociones.normalizar_codigo(codigo_promocion)
         async with get_session() as session:
             sub = await self._sub_vigente(session, subscription_id)
+            exigir_gestion(sub, actor=actor, solicitante=solicitante)
+            if sub.plan_id is None:
+                raise SubscriptionError("Un contrato de plazo fijo no tiene plan que cambiar.", code="contrato_sin_plan")
             # Dos cambios a la vez (dos canales) no dejan dos cargos pendientes: se serializan.
             await session.refresh(sub, with_for_update=True)
             # Con un código explícito el descuento sale del código; sin él, el período en curso conserva el factor

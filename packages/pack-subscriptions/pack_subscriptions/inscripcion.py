@@ -209,6 +209,7 @@ async def _vivas_del_cliente(session, customer_id: uuid.UUID, *, bloquear: bool)
             Subscription.customer_id == customer_id,
             Subscription.estado.in_(_VIVOS),
             Subscription.deleted_at.is_(None),
+            Subscription.plazo_fijo.is_(False),  # HU-INMO-08: un contrato no es una inscripción a un plan
         )
         .order_by(Subscription.created_at.desc())
     )
