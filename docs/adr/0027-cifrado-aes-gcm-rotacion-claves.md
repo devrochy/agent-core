@@ -58,3 +58,7 @@ eliminar `_unseal_legacy_fernet()` y `MASTER_ENCRYPTION_KEY` del todo.
 `TOKEN_ACTIVE_KEY_ID`), `.env.example`, `cli/commands/init.py` (genera las
 claves nuevas en `agent-core init`), `core/gateway/meta_token_store.py`
 (único consumidor de `seal_parts`/`unseal_parts`, la variante con AAD).
+
+## Adenda 2026-12-10 — re-cifrado a la clave activa (HU-ARCH-43)
+
+«Cada fila migra sola al guardarse» deja filas que nadie vuelve a guardar con su clave vieja, y entonces la clave vieja no se puede retirar. `scripts/recifrar_claves.py` (módulo `core/shared/recifrado.py`) las pasa todas a la clave activa: dry-run por defecto, idempotente, por negocio bajo RLS, sin valores en la salida. El registro de columnas es explícito porque el AAD cambia por columna (vacío en `SecretBox`; por fila en `pack_installations`, `pack_invoicing_settings`, `pack_payments_accounts` y los tokens de Meta); `tests/test_recifrado.py` falla si aparece una columna cifrada nueva sin registrar. Procedimiento: `docs/runbooks/rotar-claves-de-cifrado.md`. El retiro de `MASTER_ENCRYPTION_KEY` sigue pendiente de confirmar que producción no tiene filas Fernet (el script lo informa como `fernet-legado`).
