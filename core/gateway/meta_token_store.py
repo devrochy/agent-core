@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -20,6 +21,9 @@ from core.db.session import get_session
 from core.shared.crypto import seal_parts, token_fingerprint, unseal_parts
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
+
+if TYPE_CHECKING:
+    from core.shared.recifrado import Conteo
 
 log = get_logger(__name__)
 
@@ -180,3 +184,58 @@ async def revoke_all_for_connection(connection_id: uuid.UUID, *, tenant_id: uuid
             .values(revoked_at=datetime.now(UTC))
         )
     return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def recifrar_tokens(tenant_id: uuid.UUID, *, aplicar: bool) -> Conteo:
+    """Pasa los tokens del negocio a la clave activa (HU-ARCH-43). Incluye los revocados y vencidos: siguen
+    guardando texto cifrado. Se descifra con el AAD de cada fila; el UPDATE solo escribe si el cifrado no
+    cambió entre la lectura y la escritura. El llamador está dentro del `tenant_scope` del negocio."""
+    from sqlalchemy import update
+
+    from core.shared.recifrado import Conteo, clave_activa
+    from core.shared.tenant import exigir_tenant_scope
+
+    exigir_tenant_scope(tenant_id, "recifrado")  # fuera de scope la RLS daría 0 filas y un falso «todo al día»
+    conteo = Conteo("tokens_meta")
+    activa = clave_activa()
+    async with get_session() as session:
+        filas = (await session.execute(select(MetaToken).where(MetaToken.tenant_id == tenant_id))).scalars().all()
+        for fila in filas:
+            conteo.total += 1
+            conteo.por_clave[fila.key_id] += 1
+            if fila.key_id == activa:
+                conteo.al_dia += 1
+                continue
+            try:
+                aad = _aad(fila.tenant_id, fila.connection_id, fila.kind)
+                plano = unseal_parts(fila.ciphertext, fila.iv, fila.auth_tag, fila.key_id, aad=aad)
+                ciphertext, iv, auth_tag, key_id = seal_parts(plano, aad=aad)
+                if unseal_parts(ciphertext, iv, auth_tag, key_id, aad=aad) != plano:  # pragma: no cover
+                    raise RuntimeError("el valor re-cifrado no coincide")
+            except Exception as exc:
+                conteo.fallidas += 1
+                conteo.fallos.append(f"tokens_meta {fila.id} ({type(exc).__name__})")
+                log.warning(
+                    "recifrado_fila_fallida",
+                    tabla="tokens_meta",
+                    fila=str(fila.id),
+                    error=type(exc).__name__,
+                )
+                continue
+            if not aplicar:
+                conteo.migradas += 1
+                continue
+            resultado = await session.execute(
+                update(MetaToken)
+                .where(
+                    MetaToken.id == fila.id,
+                    MetaToken.ciphertext == fila.ciphertext,
+                    MetaToken.key_id == fila.key_id,
+                )
+                .values(ciphertext=ciphertext, iv=iv, auth_tag=auth_tag, key_id=key_id)
+            )
+            if resultado.rowcount == 1:  # type: ignore[attr-defined]
+                conteo.migradas += 1
+            else:
+                conteo.cambiadas += 1
+    return conteo
