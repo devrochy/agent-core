@@ -116,19 +116,23 @@ def _jid_full(jid: object) -> str | None:
 async def _resolver_pn(client: object, lid: object) -> object | None:
     """Teléfono (JID) de un LID desde el store de la sesión, o `None`.
 
-    Nunca levanta ni descarta el mensaje: un fallo, un tiempo agotado o una respuesta sin teléfono
+    Nunca levanta ni descarta el mensaje: un fallo, un candado ocupado o una respuesta sin teléfono
     devuelven `None` y el remitente se publica como `<id>@lid` (HU-CONN-34).
     """
-
-    async def _consulta() -> object:
-        async with _BRIDGE_LOCK:
-            return await client.get_pn_from_lid(lid)  # type: ignore[attr-defined]
-
+    # El tope cubre SOLO la espera del candado: cancelar una llamada al puente ya en curso lo soltaría con
+    # el hilo todavía dentro de Go y el próximo en entrar reproduciría el `concurrent map writes`.
     try:
-        pn = await asyncio.wait_for(_consulta(), RESOLVER_PN_TIMEOUT_S)
-    except Exception as exc:  # TimeoutError, GetJIDFromStoreError, cliente sin el método…
+        await asyncio.wait_for(_BRIDGE_LOCK.acquire(), RESOLVER_PN_TIMEOUT_S)
+    except TimeoutError:
+        log.info("waweb_lid_sin_telefono", motivo="puente_ocupado")
+        return None
+    try:
+        pn = await client.get_pn_from_lid(lid)  # type: ignore[attr-defined]
+    except Exception as exc:  # GetJIDFromStoreError, cliente sin el método…
         log.info("waweb_lid_sin_telefono", motivo=type(exc).__name__)
         return None
+    finally:
+        _BRIDGE_LOCK.release()
     return pn if _jid_phone(pn) else None
 
 
@@ -361,7 +365,7 @@ class NeonizeSocket:
             # Si el remitente es un LID, el número real (PN) viene en SenderAlt.
             alt = getattr(source, "SenderAlt", None)
             es_lid = sender_jid is not None and bool(jid_is_lid(sender_jid))
-            if es_lid and _jid_number(alt):
+            if es_lid and _jid_phone(alt):
                 sender_jid, es_lid = alt, False
             elif es_lid:
                 # Sin SenderAlt: se intenta pasar el LID a teléfono antes de publicarlo como LID.

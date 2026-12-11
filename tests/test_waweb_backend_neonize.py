@@ -528,17 +528,49 @@ async def test_lid_sin_alt_que_no_se_resuelve_publica_el_lid_con_su_servidor(
     assert [e.sender for e in capturados] == ["988877766655544@lid"]
 
 
-async def test_lid_sin_alt_con_el_puente_colgado_no_pierde_el_mensaje(
+async def test_lid_sin_alt_con_el_puente_ocupado_no_pierde_el_mensaje(
     tmp_path: Path, _lid_por_servidor: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Si el candado del puente no llega a tiempo, no se corta ninguna llamada en curso: se publica el LID."""
     monkeypatch.setattr(backend_neonize, "RESOLVER_PN_TIMEOUT_S", 0.05)
+    consultas: list[object] = []
 
-    async def _colgado(_jid: object) -> _JID:
-        await asyncio.sleep(3600)
+    async def _resolver(jid: object) -> _JID:
+        consultas.append(jid)
         return _JID("573004445566")
 
     source = _SourceLid(_JID("988877766655544", "lid"))
-    capturados = await _publicado_por(tmp_path, source, resolver=_colgado)
+    capturados: list[backend_neonize.InboundEvent] = []
+    socket, handler = await _socket_con_mensajes(tmp_path, capturados)
+    socket._client.get_pn_from_lid = _resolver  # type: ignore[attr-defined]
+    try:
+        async with backend_neonize._BRIDGE_LOCK:  # otro negocio está usando el puente
+            await handler(None, _evento_de(source))
+    finally:
+        await socket.disconnect()
+
+    assert [e.sender for e in capturados] == ["988877766655544@lid"]
+    assert consultas == []
+
+
+async def test_el_candado_del_puente_se_suelta_tras_resolver(tmp_path: Path, _lid_por_servidor: None) -> None:
+    async def _falla(_jid: object) -> _JID:
+        raise RuntimeError("sin mapeo")
+
+    await _publicado_por(tmp_path, _SourceLid(_JID("988877766655544", "lid")), resolver=_falla)
+    assert not backend_neonize._BRIDGE_LOCK.locked()
+
+
+async def test_sender_alt_con_servidor_lid_no_se_toma_como_telefono(
+    tmp_path: Path, _lid_por_servidor: None
+) -> None:
+    """Un `SenderAlt` que también fuera un LID no es un teléfono: el remitente se publica como LID."""
+
+    async def _sin_mapeo(_jid: object) -> _JID:
+        raise RuntimeError("sin mapeo")
+
+    source = _SourceLid(_JID("988877766655544", "lid"), alt=_JID("111222333444555", "lid"))
+    capturados = await _publicado_por(tmp_path, source, resolver=_sin_mapeo)
     assert [e.sender for e in capturados] == ["988877766655544@lid"]
 
 
