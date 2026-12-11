@@ -12,7 +12,7 @@ Tabla nueva y vacía: sin reescritura. La FK desde `inmuebles` se crea sobre `ca
 dejó como uuid suelto): validación inmediata, sin bloqueos largos. El downgrade se niega si ya hay captaciones.
 
 Revision ID: pack_inmobiliario_0004
-Revises: pack_inmobiliario_0002
+Revises: pack_inmobiliario_0005
 Create Date: 2026-12-11
 """
 
@@ -24,7 +24,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from alembic import op
 
 revision = "pack_inmobiliario_0004"
-down_revision = "pack_inmobiliario_0002"
+down_revision = "pack_inmobiliario_0005"
 branch_labels = None
 depends_on = None
 

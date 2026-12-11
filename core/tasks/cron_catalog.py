@@ -25,6 +25,7 @@ MODULOS: tuple[str, ...] = (
     "Facturación de la plataforma",
     "Suscripciones",
     "Cobranza",
+    "Inmobiliaria",
     "Comercio y CRM",
     "Calendario",
     "Memoria e IA",
@@ -246,6 +247,14 @@ CATALOGO: dict[str, CronMeta] = dict(
            "Avisa al propietario y al gestor de las cuotas por vencer, las del día y los clientes en mora.", "20 * * * *",
            ambito="negocio", configurable=True, pack="pack_cobranza", hora_local=True,
            hora_local_por_defecto=7),
+        # ---- Inmobiliaria (pack, HU-INMO-13)
+        _m("pack_inmobiliario.recalcular_cercanias", "Inmobiliaria", "Recalcular cercanías",
+           "Calcula la distancia de cada inmueble publicado al colegio, transporte, supermercado, parque y demás "
+           "puntos de interés más cercanos.", "30 7 * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.refrescar_pois", "Inmobiliaria", "Refrescar puntos de interés",
+           "Actualiza desde OpenStreetMap los puntos de interés de las ciudades con inmuebles (cada 30 días por ciudad).",
+           "0 8 * * *", ambito="plataforma", configurable=False, record_success=False),
         # ---- Comercio y CRM (pack)
         _m("pack_invoicing.emitir", "Comercio y CRM", "Emisión de facturas",
            "Emite las facturas y comprobantes listos, reintenta los fallidos y vence el plazo de los datos del cliente.",

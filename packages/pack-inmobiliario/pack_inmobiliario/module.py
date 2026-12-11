@@ -2,15 +2,18 @@
 
 HU-INMO-10 trae el inventario geoespacial: inmuebles, medios y asesores con RLS forzada, y el servicio
 (`inventario.py`) que usan el panel (HU-INMO-11), la geocodificación (HU-INMO-12), las cercanías (HU-INMO-13) y las
-oportunidades (HU-INMO-20). HU-INMO-07 suma el relevo al asesor del caso (`relevo.py`). Todavía no declara herramientas
-del asistente: la búsqueda llega con HU-INMO-14 y las fichas con HU-INMO-17.
+oportunidades (HU-INMO-20). HU-INMO-07 suma el relevo al asesor del caso (`relevo.py`) y HU-INMO-13 los puntos de interés y
+las cercanías precalculadas (dos crons). Todavía no declara herramientas del asistente: la búsqueda llega con HU-INMO-14
+y las fichas con HU-INMO-17.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import pack_inmobiliario.jobs  # noqa: F401  (registra los crons `recalcular_cercanias` y `refrescar_pois`)
 from core.mcp.types import BaseModule, ResumenSupresion
+from pack_inmobiliario import cercanias
 from pack_inmobiliario.config import InmobiliarioConfig
 
 if TYPE_CHECKING:
@@ -34,6 +37,8 @@ class InmobiliarioModule(BaseModule):
     setup_guide = "Registra tus inmuebles y asesores; el asistente los usará para buscar y mostrar."
     requires_config = False  # todos los campos tienen valor por defecto (como payments e invoicing)
     config_schema = InmobiliarioConfig
+    # Única salida a red (ADR-0052): Overpass, para importar los puntos de interés. Igual al manifest del pyproject.
+    network_allowlist: ClassVar[tuple[str, ...]] = cercanias.NETWORK
 
     # Menú del panel y sub-secciones de permiso (ADR-0063): quien tiene `inventario` o `captaciones` entra a esa pantalla.
     admin_menu: ClassVar[list[dict[str, str]]] = [

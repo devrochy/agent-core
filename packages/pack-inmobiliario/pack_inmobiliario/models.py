@@ -156,3 +156,49 @@ class Captacion(TenantMixin, Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+CATEGORIAS_POI = (
+    "colegio",
+    "universidad",
+    "transporte_masivo",
+    "supermercado",
+    "parque",
+    "hospital",
+    "centro_comercial",
+)
+FUENTES_POI = ("osm", "negocio")
+
+
+class Poi(TenantMixin, Base):
+    """Punto de interés del negocio (HU-INMO-13). `geom` (geography Point) no se mapea: se escribe y se lee con SQL."""
+
+    __tablename__ = "pack_inmobiliario_pois"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    categoria: Mapped[str] = mapped_column(Text, nullable=False)
+    nombre: Mapped[str | None] = mapped_column(Text, default=None)  # sin nombre en OSM: NULL
+    nombre_norm: Mapped[str] = mapped_column(Text, nullable=False)
+    ciudad: Mapped[str | None] = mapped_column(Text, default=None)
+    lat: Mapped[float] = mapped_column(Float, nullable=False)
+    lng: Mapped[float] = mapped_column(Float, nullable=False)
+    fuente: Mapped[str] = mapped_column(Text, nullable=False)  # osm | negocio
+    fuente_id: Mapped[str] = mapped_column(Text, nullable=False)  # «node/123» en OSM
+    refrescado_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    custom: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Cercania(TenantMixin, Base):
+    """El POI más cercano de una categoría para un inmueble. Tabla derivada: sin `id` ni `deleted_at` (design.md)."""
+
+    __tablename__ = "pack_inmobiliario_cercanias"
+
+    inmueble_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    categoria: Mapped[str] = mapped_column(Text, primary_key=True)
+    poi_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    distancia_m: Mapped[int | None] = mapped_column(Integer, default=None)
+    conteo_radio: Mapped[int] = mapped_column(Integer, default=0)
+    calculado_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

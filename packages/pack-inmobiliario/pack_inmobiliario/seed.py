@@ -1,4 +1,5 @@
-"""Datos de ejemplo del piloto (Manizales, D-31): 250 inmuebles (180 arriendo y 70 venta) y 4 asesores.
+"""Datos de ejemplo del piloto (Manizales, D-31): 250 inmuebles (180 arriendo y 70 venta), 4 asesores y los puntos de
+interés de ejemplo (HU-INMO-13).
 
 Son DATOS DE EJEMPLO, no del cliente: coordenadas aproximadas por barrio con una pequeña dispersión, precios inventados y
 sin propietarios ni direcciones reales. Sirven para construir y probar HU-INMO-11 a 20 antes de tener el inventario real.
@@ -21,7 +22,7 @@ from sqlalchemy import select
 from core.db.models import TenantUser
 from core.db.session import get_session
 from core.shared.tenant import tenant_scope
-from pack_inmobiliario import inventario
+from pack_inmobiliario import cercanias, inventario
 from pack_inmobiliario.models import Inmueble
 
 TOTAL_ARRIENDO = 180
@@ -80,6 +81,62 @@ def _generar(rng: random.Random, n: int, operacion: str) -> dict[str, object]:
     }
 
 
+# Puntos de interés de ejemplo (HU-INMO-13): fuente `osm` y `fuente_id` `ejemplo/…`: el primer refresco real de
+# OpenStreetMap de la ciudad los retira solos (los puntos de `fuente = 'negocio'` son las correcciones del negocio). Coordenadas APROXIMADAS: no son cartografía.
+_PUNTOS_EJEMPLO: tuple[tuple[str, str, float, float], ...] = (
+    ("universidad", "Universidad de Caldas (ejemplo)", 5.0568, -75.4893),
+    ("universidad", "Universidad Nacional, sede Manizales (ejemplo)", 5.0556, -75.4929),
+    ("universidad", "Universidad de Manizales (ejemplo)", 5.0603, -75.4985),
+    ("hospital", "Hospital de Caldas (ejemplo)", 5.0617, -75.4960),
+    ("hospital", "Clínica de Villamaría (ejemplo)", 5.0450, -75.5170),
+    ("transporte_masivo", "Estación del Cable aéreo, Fundadores (ejemplo)", 5.0627, -75.4845),
+    ("transporte_masivo", "Terminal de transportes (ejemplo)", 5.0517, -75.4828),
+    ("transporte_masivo", "Estación Betania (ejemplo)", 5.0710, -75.5170),
+    ("centro_comercial", "Centro comercial Avenida Santander (ejemplo)", 5.0577, -75.4882),
+    ("centro_comercial", "Centro comercial del Centro (ejemplo)", 5.0693, -75.5128),
+    ("parque", "Parque Los Fundadores (ejemplo)", 5.0631, -75.4851),
+    ("parque", "Parque Antonio Nariño (ejemplo)", 5.0715, -75.5163),
+)
+# Por barrio, uno de estos con una dispersión corta: sin ellos las cercanías de ejemplo quedarían casi todas vacías.
+_POR_BARRIO = (
+    ("colegio", "Colegio de ejemplo"),
+    ("colegio", "Escuela de ejemplo"),
+    ("supermercado", "Supermercado de ejemplo"),
+    ("parque", "Parque de ejemplo"),
+    ("transporte_masivo", "Parada de ejemplo"),
+)
+
+
+def _puntos_de_ejemplo() -> list[cercanias.PoiOsm]:
+    rng = random.Random(1328)
+    puntos = [
+        cercanias.PoiOsm(categoria, nombre, lat, lng, f"ejemplo/{n:03d}")
+        for n, (categoria, nombre, lat, lng) in enumerate(_PUNTOS_EJEMPLO, start=1)
+    ]
+    for barrio, lat, lng in _BARRIOS:
+        for categoria, base in _POR_BARRIO:
+            n = len(puntos) + 1
+            puntos.append(
+                cercanias.PoiOsm(
+                    categoria,
+                    f"{base} en {barrio}",
+                    round(lat + rng.uniform(-0.006, 0.006), 6),
+                    round(lng + rng.uniform(-0.006, 0.006), 6),
+                    f"ejemplo/{n:03d}",
+                )
+            )
+    return puntos
+
+
+async def sembrar_pois_piloto() -> int:
+    """Siembra los puntos de interés de ejemplo de Manizales en el negocio actual y calcula las cercanías de sus
+    inmuebles publicados. Idempotente (el upsert reconoce `fuente_id`). Devuelve cuántos puntos hay en el ejemplo."""
+    puntos = _puntos_de_ejemplo()
+    await cercanias.escribir_pois(puntos, ciudad=CIUDAD)
+    await cercanias.recalcular_negocio()
+    return len(puntos)
+
+
 async def administradores_del_negocio(tenant_id: uuid.UUID, limite: int = TOTAL_ASESORES) -> list[uuid.UUID]:
     """Los primeros administradores del negocio (por antigüedad) para usarlos de asesores del piloto."""
     async with get_session() as session:
@@ -133,4 +190,5 @@ async def sembrar_piloto(tenant_id: uuid.UUID, admin_ids: Sequence[uuid.UUID]) -
                 )
                 nuevos += 1
         pasos.append(f"inmobiliario: {len(admin_ids)} asesores y {nuevos} inmuebles de ejemplo nuevos ({len(filas)} en total)")
+        pasos.append(f"inmobiliario: {await sembrar_pois_piloto()} puntos de interés de ejemplo y sus cercanías")
     return pasos

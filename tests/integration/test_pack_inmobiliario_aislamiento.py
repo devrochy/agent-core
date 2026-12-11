@@ -110,13 +110,16 @@ async def _tablas() -> list[str]:
         return [f[0] for f in filas]
 
 
-async def test_el_pack_tiene_sus_cuatro_tablas() -> None:
-    assert await _tablas() == [
+async def test_el_pack_tiene_sus_tablas() -> None:
+    """Las del inventario (HU-INMO-10) y las de puntos de interés (HU-INMO-13); cada HU nueva suma las suyas."""
+    assert {
         "pack_inmobiliario_asesores",
         "pack_inmobiliario_captaciones",
         "pack_inmobiliario_inmuebles",
         "pack_inmobiliario_medios",
-    ]
+        "pack_inmobiliario_pois",
+        "pack_inmobiliario_cercanias",
+    } <= set(await _tablas())
 
 
 async def test_rls_habilitada_forzada_y_con_policy_en_todas_las_tablas() -> None:
@@ -198,7 +201,8 @@ async def test_pk_unique_e_indices_empiezan_por_tenant_id() -> None:
 
 async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla() -> None:
     a, b = await _negocio(), await _negocio()
-    from pack_inmobiliario.models import Asesor, Captacion, Inmueble, Medio
+    from pack_inmobiliario import cercanias
+    from pack_inmobiliario.models import Asesor, Captacion, Cercania, Inmueble, Medio
 
     ids: dict[uuid.UUID, uuid.UUID] = {}
     for tid in (a, b):
@@ -208,6 +212,11 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
             s.add(Medio(inmueble_id=ids[tid], tipo="foto", storage_key="x/1.jpg", es_portada=True))
             s.add(Asesor(admin_id=admin))
             s.add(Captacion(datos={"tipo": "casa"}, estado="enviada"))
+        # Un punto de interés y una cercanía por negocio (HU-INMO-13).
+        async with _scope(tid):
+            await cercanias.escribir_pois([cercanias.PoiOsm("colegio", "Colegio", 5.069, -75.517, "node/1")], ciudad=None)
+        async with _scope(tid) as s:
+            s.add(Cercania(inmueble_id=ids[tid], categoria="colegio"))
     inmueble_a = ids[a]
 
     for tid, ajeno in ((a, b), (b, a)):

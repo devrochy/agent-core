@@ -83,3 +83,9 @@ Se crea un pack de primera parte, `pack_inmobiliario`, con estas reglas. Cada pu
 - `core/geocoding/config.py`: `GEOCODING_MAX_IMPORTACION_POR_DIA`, con tope del 25 % del global.
 - Secreto de plataforma para el HMAC de `geocache`.
 - Lo del canal y la supresión, en ADR-0165 y ADR-0164.
+
+## Adenda 2026-12-11 · HU-INMO-13 (puntos de interés)
+
+- **Proveedor y salida.** Los puntos de interés se importan de OpenStreetMap con la API pública de Overpass (`overpass-api.de`, host fijo en el código y en el manifest del pack, `plugin_http`). Es uso justo: una consulta por ciudad y como mucho cada 30 días. Si el servicio cae o limita, el cron reintenta al día siguiente y las cercanías siguen con lo ya guardado; la salida es un Overpass propio, que `ScopedHttp` no alcanza por IP privada y por eso iría como servicio de plataforma del core (molde de ADR-0163).
+- **Rendimiento bajo RLS.** `ST_DWithin` no es LEAKPROOF: no se usa como condición de índice. `pois` guarda `lat` y `lng` planas con índice `(tenant_id, categoria, lat)` y el recálculo acota con ese rango antes de medir la distancia exacta. Sin SECURITY DEFINER ni BYPASSRLS.
+- **Atribución.** Quien muestre al cliente un nombre de POI atribuye «© OpenStreetMap contributors» (ODbL).
