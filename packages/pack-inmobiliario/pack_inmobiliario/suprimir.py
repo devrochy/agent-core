@@ -1,0 +1,80 @@
+"""Supresión de los datos de un titular en la vertical (ADR-0164, HU-INMO-09, Ley 1581 de 2012).
+
+`suprimir_titular` anonimiza lo que el pack guarda de una persona y borra su memoria de trabajo en Redis. Es idempotente
+y corre en su propia transacción bajo el `tenant_scope` del negocio. Devuelve tablas y conteos, nunca datos.
+
+Cada HU que agrega datos personales registra su anonimizador en `ANONIMIZADORES` (perfil y búsquedas, captaciones,
+partes con documento, `cma_calculos`, `oportunidad_eventos`, contratos…); las tablas append-only los habilitan con el
+trigger `pack_inmobiliario_solo_anonimizar` (migración 0002), nunca con una RULE (rompería `purge_tenant`). Lo que la
+ley obliga a conservar (contratos vigentes, por validar con el abogado, HU-GTM-02) se informa en `conservado`.
+
+Hoy el pack guarda de una persona el vínculo de propietario de un inmueble (`propietario_customer_id`).
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from sqlalchemy import select, update
+
+from core.db.models import Conversation
+from core.db.session import get_session
+from core.mcp.types import ResumenSupresion
+from core.shared.logger import get_logger
+from core.shared.tenant import tenant_scope
+from pack_inmobiliario.models import Inmueble
+
+log = get_logger(__name__)
+
+# (sesión, tenant_id, customer_id) -> {tabla: filas anonimizadas}
+Anonimizador = Callable[[Any, uuid.UUID, uuid.UUID], Awaitable[dict[str, int]]]
+
+
+async def _inmuebles(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> dict[str, int]:
+    """El inmueble es del negocio: se conserva, pero deja de apuntar a la persona."""
+    hechas = await session.execute(
+        update(Inmueble)
+        .where(Inmueble.tenant_id == tenant_id, Inmueble.propietario_customer_id == customer_id)
+        .values(propietario_customer_id=None)
+    )
+    return {Inmueble.__tablename__: hechas.rowcount}
+
+
+ANONIMIZADORES: list[Anonimizador] = [_inmuebles]
+
+
+async def borrar_claves_redis(tenant_id: uuid.UUID, conversaciones: list[uuid.UUID]) -> int:
+    """Borra `inmo:{tenant_id}:{conversation_id}:*` de cada conversación del titular (destinos, embedding de la consulta)."""
+    from core.memory.working import get_redis
+
+    redis = get_redis()
+    borradas = 0
+    for conversacion in conversaciones:
+        claves = [c async for c in redis.scan_iter(match=f"inmo:{tenant_id}:{conversacion}:*", count=500)]
+        if claves:
+            borradas += await redis.delete(*claves)
+    return int(borradas)
+
+
+async def suprimir_titular(tenant_id: uuid.UUID, customer_id: uuid.UUID) -> ResumenSupresion:
+    tablas: dict[str, int] = {}
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            for anonimizar in ANONIMIZADORES:
+                for tabla, filas in (await anonimizar(session, tenant_id, customer_id)).items():
+                    tablas[tabla] = tablas.get(tabla, 0) + filas
+            conversaciones = list(
+                (
+                    await session.execute(
+                        select(Conversation.id).where(
+                            Conversation.tenant_id == tenant_id, Conversation.customer_id == customer_id
+                        )
+                    )
+                ).scalars()
+            )
+        # Después del commit: si Redis falla, la base ya quedó suprimida y el hook se puede reintentar.
+        claves = await borrar_claves_redis(tenant_id, conversaciones)
+    log.info("supresion_titular_inmobiliario", tenant_id=str(tenant_id), tablas=tablas, claves_redis=claves)
+    return ResumenSupresion(tablas=tablas, claves_redis=claves)

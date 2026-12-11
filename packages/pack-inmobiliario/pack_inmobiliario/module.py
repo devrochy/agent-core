@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from core.mcp.types import BaseModule
+from core.mcp.types import BaseModule, ResumenSupresion
 from pack_inmobiliario.config import InmobiliarioConfig
 
 if TYPE_CHECKING:
@@ -49,6 +49,14 @@ class InmobiliarioModule(BaseModule):
         tenant = uuid.UUID(str(tenant_id))
         fijados = [uuid.UUID(str(a)) for a in data.get("asesores", [])]
         return await sembrar_piloto(tenant, fijados or await administradores_del_negocio(tenant))
+
+    async def suprimir_titular(self, tenant_id: Any, customer_id: Any) -> ResumenSupresion:
+        """Supresión de los datos de un titular (ADR-0164, HU-INMO-09): ver `pack_inmobiliario.suprimir`."""
+        import uuid
+
+        from pack_inmobiliario.suprimir import suprimir_titular
+
+        return await suprimir_titular(uuid.UUID(str(tenant_id)), uuid.UUID(str(customer_id)))
 
     def on_activate(self, host: MCPHost) -> None:
         # Sin skills, guardrails ni eventos en esta HU: el inventario se consume por `pack_inmobiliario.inventario`.
