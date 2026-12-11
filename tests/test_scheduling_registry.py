@@ -43,7 +43,7 @@ async def test_compone_la_referencia_con_el_solicitante() -> None:
     await agenda.reagendar("visita:7", INICIO)
     await agenda.cancelar("visita:7")
     assert cap.llamadas[0][1]["referencia"] == "pack_inmobiliario:visita:7"
-    assert cap.llamadas[0][1]["idempotency_key"] == "k"
+    assert cap.llamadas[0][1]["idempotency_key"] == "pack_inmobiliario:k"
     assert [c[1] for c in cap.llamadas[1:]] == ["pack_inmobiliario:visita:7"] * 2
 
 
