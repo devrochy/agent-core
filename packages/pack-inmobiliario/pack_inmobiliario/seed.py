@@ -1,5 +1,5 @@
-"""Datos de ejemplo del piloto (Manizales, D-31): 250 inmuebles (180 arriendo y 70 venta), 4 asesores y los puntos de
-interés de ejemplo (HU-INMO-13).
+"""Datos de ejemplo del piloto (Manizales, D-31): 250 inmuebles (180 arriendo y 70 venta), 4 asesores los puntos de
+interés de ejemplo (HU-INMO-13) y las zonas de ejemplo (HU-INMO-12).
 
 Son DATOS DE EJEMPLO, no del cliente: coordenadas aproximadas por barrio con una pequeña dispersión, precios inventados y
 sin propietarios ni direcciones reales. Sirven para construir y probar HU-INMO-11 a 20 antes de tener el inventario real.
@@ -22,7 +22,7 @@ from sqlalchemy import select
 from core.db.models import TenantUser
 from core.db.session import get_session
 from core.shared.tenant import tenant_scope
-from pack_inmobiliario import cercanias, inventario
+from pack_inmobiliario import cercanias, inventario, zonas
 from pack_inmobiliario.models import Inmueble
 
 TOTAL_ARRIENDO = 180
@@ -128,6 +128,51 @@ def _puntos_de_ejemplo() -> list[cercanias.PoiOsm]:
     return puntos
 
 
+# Zonas de ejemplo (HU-INMO-12): dos municipios, y un cuadrado de ~1,1 km alrededor del centro de cada barrio. Son
+# rectángulos APROXIMADOS, no cartografía: el primer refresco de OpenStreetMap trae los contornos reales (los de ejemplo
+# tienen `fuente_id` `ejemplo/…` y ese refresco los retira). Un barrio de Manizales y uno de Villamaría con el mismo
+# nombre sirven para ver la lista de desambiguación.
+_MEDIO_LADO = 0.005  # grados (~550 m)
+_MUNICIPIOS: tuple[tuple[str, float, float, float, float], ...] = (  # nombre, sur, oeste, norte, este
+    ("Manizales", 5.0200, -75.5450, 5.0900, -75.4600),
+    ("Villamaría", 4.9900, -75.5450, 5.0480, -75.4950),
+)
+_ALIAS = {"Centro": ("centro de manizales", "el centro"), "Cable": ("cable aereo", "los fundadores")}
+
+
+def _rectangulo(sur: float, oeste: float, norte: float, este: float) -> str:
+    return f"MULTIPOLYGON((({oeste} {sur},{este} {sur},{este} {norte},{oeste} {norte},{oeste} {sur})))"
+
+
+def _zonas_de_ejemplo() -> list[zonas.ZonaOsm]:
+    municipios = [
+        zonas.ZonaOsm(nombre, "municipio", _rectangulo(s, o, n, e), f"ejemplo/m{i}", contexto="urbano")
+        for i, (nombre, s, o, n, e) in enumerate(_MUNICIPIOS, start=1)
+    ]
+    barrios = [
+        zonas.ZonaOsm(
+            nombre,
+            "barrio",
+            _rectangulo(lat - _MEDIO_LADO, lng - _MEDIO_LADO, lat + _MEDIO_LADO, lng + _MEDIO_LADO),
+            f"ejemplo/b{i}",
+            alias=tuple(_ALIAS.get(nombre, ())),
+            contexto="suburbano" if nombre in {"Chipre", "La Enea"} else "urbano",
+        )
+        for i, (nombre, lat, lng) in enumerate(_BARRIOS, start=1)
+    ]
+    return municipios + barrios
+
+
+async def sembrar_zonas_piloto() -> int:
+    """Siembra las zonas de ejemplo de Manizales en el negocio actual, las cuelga de su municipio y asigna `zona_id` a los
+    inmuebles ya sembrados. Idempotente (el upsert reconoce `fuente_id`). Devuelve cuántas zonas hay en el ejemplo."""
+    ejemplo = _zonas_de_ejemplo()
+    await zonas.escribir_zonas(ejemplo, ciudad=CIUDAD)
+    await zonas.asignar_padres()
+    await zonas.reasignar_zonas_de_inmuebles()
+    return len(ejemplo)
+
+
 async def sembrar_pois_piloto() -> int:
     """Siembra los puntos de interés de ejemplo de Manizales en el negocio actual y calcula las cercanías de sus
     inmuebles publicados. Idempotente (el upsert reconoce `fuente_id`). Devuelve cuántos puntos hay en el ejemplo."""
@@ -190,5 +235,6 @@ async def sembrar_piloto(tenant_id: uuid.UUID, admin_ids: Sequence[uuid.UUID]) -
                 )
                 nuevos += 1
         pasos.append(f"inmobiliario: {len(admin_ids)} asesores y {nuevos} inmuebles de ejemplo nuevos ({len(filas)} en total)")
+        pasos.append(f"inmobiliario: {await sembrar_zonas_piloto()} zonas de ejemplo (barrios y municipios) y la zona de cada inmueble")
         pasos.append(f"inmobiliario: {await sembrar_pois_piloto()} puntos de interés de ejemplo y sus cercanías")
     return pasos

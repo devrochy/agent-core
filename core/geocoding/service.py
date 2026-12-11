@@ -11,10 +11,12 @@ cerrado: es preferible no geocodificar a gastar sin control.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 
@@ -76,9 +78,55 @@ class ResultadoGeocodificacionInversa:
     proveedor: str
 
 
+@dataclass(frozen=True)
+class CandidatoGeocodificacion:
+    """Un lugar posible para una consulta: el cliente (no el modelo) elige entre hasta 3 (ADR-0156 §3)."""
+
+    latitud: float
+    longitud: float
+    nombre: str
+    precision: str | None
+    tipo: str | None
+    proveedor: str
+
+
+MAX_CANDIDATOS = 3
+# Cuánto puede guardar quien llama el resultado de cada proveedor (design.md «Licencias de geocodificación»); `None` = no se
+# guarda. Lista cerrada y fail-closed: un proveedor que no esté aquí no se cachea.
+VIGENCIA_LICENCIA: dict[str, timedelta | None] = {
+    "locationiq": timedelta(days=90),  # ADR-0154: permite almacenar la respuesta
+    "google": timedelta(days=30),  # lat/lng ≤ 30 días
+    "mapbox_temporary": None,  # sin caché
+}
+
+
+def vigencia_licencia(proveedor: str) -> timedelta | None:
+    return VIGENCIA_LICENCIA.get(proveedor)
+
+
+def proveedor_vigente() -> str:
+    """Nombre del proveedor configurado en la plataforma (sin exponer su configuración ni su clave)."""
+    return get_geocoding_settings().provider
+
+
 def disponible() -> bool:
     settings = get_geocoding_settings()
     return settings.provider == PROVEEDOR_LOCATIONIQ and bool(settings.api_key)
+
+
+def huella_de_consulta(tenant_id: uuid.UUID, consulta: str, sesgo: str = "") -> str:
+    """HMAC-SHA256 (hex) de la consulta ya normalizada con una llave derivada POR NEGOCIO del secreto de la plataforma.
+
+    Es lo que se guarda en la caché de un pack en lugar del texto (una dirección es dato personal, ADR-0156 §3): el
+    mismo texto da huellas distintas en negocios distintos, y sin el secreto no se puede volver al texto. El secreto
+    no sale de aquí: los packs no leen la configuración de la plataforma (invariante 6).
+    """
+    from core.config import get_settings
+
+    llave = hmac.new(
+        get_settings().app_secret_key.encode(), b"geocache|" + tenant_id.bytes, hashlib.sha256
+    ).digest()
+    return hmac.new(llave, f"{consulta}\x1f{sesgo}".encode(), hashlib.sha256).hexdigest()
 
 
 def _clave_del_dia(tenant_id: uuid.UUID | None) -> list[tuple[str, int]]:
@@ -211,6 +259,91 @@ async def geocodificar(direccion: str, *, pais: str | None = None) -> ResultadoG
         precision=_precision(primero.get("type")),
         proveedor=settings.provider,
     )
+
+
+async def geocodificar_candidatos(
+    consulta: str, *, pais: str | None = None, limite: int = MAX_CANDIDATOS
+) -> list[CandidatoGeocodificacion]:
+    """Hasta `limite` (máximo 3) lugares posibles para un texto: «Unicentro», «Cl 72 # 10-34, Manizales».
+
+    No toca `geocodificar` (que sigue pidiendo uno solo para el perfil). Solo se envía el texto de la consulta; los
+    logs no lo llevan. Sin resultados devuelve una lista vacía; un fallo del proveedor es `GeocodingError`.
+    """
+    settings = get_geocoding_settings()
+    if not disponible():
+        raise GeocodingError(
+            503, "geocoding_no_configurado", "La geocodificación no está configurada en la plataforma."
+        )
+    texto = " ".join(str(consulta or "").split())
+    if not texto:
+        raise GeocodingError(400, "geocoding_direccion_vacia", "Escribe un lugar o una dirección para ubicar.")
+    params: dict[str, str | int] = {
+        "key": settings.api_key,
+        "q": texto,
+        "format": "json",
+        "limit": max(1, min(int(limite), MAX_CANDIDATOS)),
+        "addressdetails": 1,
+        "accept-language": "es",
+    }
+    country = (pais or settings.country or "").strip().lower()
+    if country:
+        params["countrycodes"] = country
+    inicio = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=settings.timeout_seconds) as client:
+            respuesta = await client.get(f"{settings.base_url.rstrip('/')}/search", params=params)
+    except httpx.TimeoutException as exc:
+        log.warning("geocoding_candidatos_timeout", provider=settings.provider)
+        raise GeocodingError(
+            504, "geocoding_timeout", "El proveedor de mapas tardó demasiado. Intenta de nuevo."
+        ) from exc
+    except httpx.HTTPError as exc:
+        # Solo el tipo: el mensaje de httpx puede traer la URL con la clave y la consulta.
+        log.warning("geocoding_candidatos_proveedor_error", provider=settings.provider, error=type(exc).__name__)
+        raise GeocodingError(502, "geocoding_proveedor", "No se pudo consultar el proveedor de mapas.") from exc
+
+    latencia = int((time.monotonic() - inicio) * 1000)
+    if respuesta.status_code == 429:
+        log.warning("geocoding_candidatos_cuota_proveedor", provider=settings.provider, latency_ms=latencia)
+        raise GeocodingError(429, "geocoding_cuota", "El proveedor de mapas no acepta más consultas por hoy.")
+    if respuesta.status_code in (404, 400):
+        log.info("geocoding_candidatos_sin_resultado", provider=settings.provider, latency_ms=latencia)
+        return []
+    if respuesta.status_code != 200:
+        log.warning(
+            "geocoding_candidatos_respuesta", provider=settings.provider, status=respuesta.status_code, latency_ms=latencia
+        )
+        raise GeocodingError(502, "geocoding_proveedor", "El proveedor de mapas respondió con un error.")
+    try:
+        datos = respuesta.json()
+    except ValueError as exc:
+        raise GeocodingError(502, "geocoding_proveedor", "El proveedor de mapas respondió mal.") from exc
+    if not isinstance(datos, list):
+        raise GeocodingError(502, "geocoding_proveedor", "El proveedor de mapas respondió mal.")
+
+    candidatos: list[CandidatoGeocodificacion] = []
+    for fila in datos[:MAX_CANDIDATOS]:
+        if not isinstance(fila, dict):
+            continue
+        try:
+            latitud, longitud = float(fila["lat"]), float(fila["lon"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not (-90 <= latitud <= 90 and -180 <= longitud <= 180):
+            continue
+        tipo = fila.get("addresstype") or fila.get("type")
+        candidatos.append(
+            CandidatoGeocodificacion(
+                latitud=latitud,
+                longitud=longitud,
+                nombre=str(fila.get("display_name") or "").strip()[:200],
+                precision=_precision(tipo if isinstance(tipo, str) else None),
+                tipo=tipo if isinstance(tipo, str) else None,
+                proveedor=settings.provider,
+            )
+        )
+    log.info("geocoding_candidatos_llamado", provider=settings.provider, latency_ms=latencia, candidatos=len(candidatos))
+    return candidatos
 
 
 def _texto_direccion(valor: object) -> str | None:

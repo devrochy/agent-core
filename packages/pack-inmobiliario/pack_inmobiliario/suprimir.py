@@ -51,7 +51,7 @@ def clave_redis(tenant_id: uuid.UUID, conversation_id: uuid.UUID, nombre: str) -
 
 
 async def borrar_claves_redis(tenant_id: uuid.UUID, conversaciones: list[uuid.UUID]) -> int:
-    """Borra `inmo:{tenant_id}:{conversation_id}:*` de cada conversación del titular (destinos, embedding de la consulta).
+    """Borra `inmo:{tenant_id}:{conversation_id}:*` de cada conversación del titular (destinos, embedding de la consulta, candidatos y lugar confirmado, conteo de geocodificaciones).
 
     Un solo recorrido del negocio (`inmo:{tenant_id}:*`), filtrando por conversación en el cliente."""
     from core.memory.working import get_redis

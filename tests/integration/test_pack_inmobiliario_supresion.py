@@ -116,7 +116,7 @@ async def test_la_supresion_anonimiza_y_borra_redis_de_cada_conversacion() -> No
     redis = get_redis()
     from pack_inmobiliario.suprimir import clave_redis
 
-    claves = [clave_redis(tid, c, sufijo) for c in conversaciones for sufijo in ("destinos", "consulta_embedding")]
+    claves = [clave_redis(tid, c, sufijo) for c in conversaciones for sufijo in ("destinos", "consulta_embedding", "ubicacion_candidatos", "ubicacion_confirmada", "geocodificaciones")]
     intactas = [f"inmo:{tid}:{conv_ajena[0]}:destinos", f"inmo:{otro}:{conversaciones[0]}:destinos"]
     for clave in claves + intactas:
         await redis.set(clave, "x")
@@ -125,14 +125,14 @@ async def test_la_supresion_anonimiza_y_borra_redis_de_cada_conversacion() -> No
 
     assert informe["packs"]["pack_inmobiliario"] == {
         "tablas": {"pack_inmobiliario_inmuebles": 1},
-        "claves_redis": 4,
+        "claves_redis": 10,
         "conservado": {},
     }
     assert informe["fallidos"] == {}
     assert await _propietario(tid, suyo) is None
     assert await _propietario(tid, de_otra_persona) == ajeno
     assert await _propietario(otro, homonimo) == cliente
-    assert [await redis.exists(c) for c in claves] == [0, 0, 0, 0]
+    assert [await redis.exists(c) for c in claves] == [0] * 10
     assert [await redis.exists(c) for c in intactas] == [1, 1]
     await redis.delete(*intactas)
 

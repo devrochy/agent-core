@@ -178,3 +178,45 @@ class Cercania(TenantMixin, Base):
     distancia_m: Mapped[int | None] = mapped_column(Integer, default=None)
     conteo_radio: Mapped[int] = mapped_column(Integer, default=0)
     calculado_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+TIPOS_ZONA = ("barrio", "localidad", "municipio", "sector")
+CONTEXTOS_ZONA = ("urbano", "suburbano", "rural")
+
+
+class Zona(TenantMixin, Base):
+    """Barrio, localidad o municipio del negocio (HU-INMO-12). `geom` y `centroide` (PostGIS) no se mapean: se escriben y
+    se leen con SQL, como `geom` de inmuebles."""
+
+    __tablename__ = "pack_inmobiliario_zonas"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    nombre: Mapped[str] = mapped_column(Text, nullable=False)
+    nombre_norm: Mapped[str] = mapped_column(Text, nullable=False)
+    alias: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)  # ya normalizados
+    tipo: Mapped[str] = mapped_column(Text, nullable=False)
+    contexto: Mapped[str] = mapped_column(Text, default="urbano")
+    ciudad: Mapped[str | None] = mapped_column(Text, default=None)
+    padre_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    fuente: Mapped[str] = mapped_column(Text, nullable=False)  # osm | negocio
+    fuente_id: Mapped[str] = mapped_column(Text, nullable=False)
+    refrescado_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    custom: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Geocache(TenantMixin, Base):
+    """Respuesta del geocodificador, por negocio y con la consulta como HMAC (nunca el texto)."""
+
+    __tablename__ = "pack_inmobiliario_geocache"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    consulta_hmac: Mapped[str] = mapped_column(Text, nullable=False)
+    sesgo_ciudad: Mapped[str] = mapped_column(Text, default="")
+    proveedor: Mapped[str] = mapped_column(Text, nullable=False)
+    candidatos: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    expira_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
