@@ -19,7 +19,7 @@ Tablas nuevas y vacías: sin reescritura. La FK se añade `NOT VALID` y se valid
 unos 10⁴ inmuebles). El downgrade se niega si ya hay zonas o consultas guardadas.
 
 Revision ID: pack_inmobiliario_0006
-Revises: pack_inmobiliario_0005
+Revises: pack_inmobiliario_0004
 Create Date: 2026-12-11
 """
 
@@ -31,9 +31,9 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from alembic import op
 
 revision = "pack_inmobiliario_0006"
-# Cuelga de la cabeza vigente al abrir el PR (0005, puntos de interés); si HU-INMO-11 aterriza antes con su 0004, quien
-# llegue después se re-encadena (test_un_solo_head).
-down_revision = "pack_inmobiliario_0005"
+# Cuelga de la cabeza vigente de feat/inmoagent al abrir el PR (0004, captaciones de HU-INMO-11, que a su vez sigue a la 0005);
+# si otra HU aterriza antes, quien llegue después se re-encadena (test_un_solo_head).
+down_revision = "pack_inmobiliario_0004"
 branch_labels = None
 depends_on = None
 

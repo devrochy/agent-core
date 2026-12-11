@@ -94,6 +94,26 @@ async def _inmueble(tid: uuid.UUID, propietario: uuid.UUID) -> uuid.UUID:
         return inmueble.id
 
 
+async def _captacion(tid: uuid.UUID, propietario: uuid.UUID) -> uuid.UUID:
+    from pack_inmobiliario.models import Captacion
+
+    async with _scope(tid) as s:
+        captacion = Captacion(propietario_customer_id=propietario, estado="enviada", datos={"tipo": "casa"})
+        s.add(captacion)
+        await s.flush()
+        return captacion.id
+
+
+async def _propietario_de_captacion(tid: uuid.UUID, captacion: uuid.UUID) -> uuid.UUID | None:
+    async with _scope(tid) as s:
+        return (
+            await s.execute(
+                text("select propietario_customer_id from pack_inmobiliario_captaciones where id = :i"),
+                {"i": captacion},
+            )
+        ).scalar_one()
+
+
 async def _propietario(tid: uuid.UUID, inmueble: uuid.UUID) -> uuid.UUID | None:
     async with _scope(tid) as s:
         return (
@@ -112,6 +132,7 @@ async def test_la_supresion_anonimiza_y_borra_redis_de_cada_conversacion() -> No
     ajeno, conv_ajena = await _titular(tid, conversaciones=1)
     homonimo = await _inmueble(otro, cliente)  # mismo customer_id en OTRO negocio (no debería existir, pero RLS manda)
     suyo, de_otra_persona = await _inmueble(tid, cliente), await _inmueble(tid, ajeno)
+    captacion, captacion_ajena = await _captacion(tid, cliente), await _captacion(tid, ajeno)
 
     redis = get_redis()
     from pack_inmobiliario.suprimir import clave_redis
@@ -124,7 +145,7 @@ async def test_la_supresion_anonimiza_y_borra_redis_de_cada_conversacion() -> No
     informe = await suprimir_titular_del_negocio(tid, cliente, actor="admin:prueba")
 
     assert informe["packs"]["pack_inmobiliario"] == {
-        "tablas": {"pack_inmobiliario_inmuebles": 1},
+        "tablas": {"pack_inmobiliario_inmuebles": 1, "pack_inmobiliario_captaciones": 1},
         "claves_redis": 10,
         "conservado": {},
     }
@@ -132,13 +153,18 @@ async def test_la_supresion_anonimiza_y_borra_redis_de_cada_conversacion() -> No
     assert await _propietario(tid, suyo) is None
     assert await _propietario(tid, de_otra_persona) == ajeno
     assert await _propietario(otro, homonimo) == cliente
+    assert await _propietario_de_captacion(tid, captacion) is None  # se conserva la captación, sin el vínculo
+    assert await _propietario_de_captacion(tid, captacion_ajena) == ajeno
     assert [await redis.exists(c) for c in claves] == [0] * 10
     assert [await redis.exists(c) for c in intactas] == [1, 1]
     await redis.delete(*intactas)
 
     # Idempotente: una segunda corrida no encuentra nada y no falla.
     again = await suprimir_titular_del_negocio(tid, cliente, actor="admin:prueba")
-    assert again["packs"]["pack_inmobiliario"]["tablas"] == {"pack_inmobiliario_inmuebles": 0}
+    assert again["packs"]["pack_inmobiliario"]["tablas"] == {
+        "pack_inmobiliario_inmuebles": 0,
+        "pack_inmobiliario_captaciones": 0,
+    }
 
     async with _scope(tid) as s:
         auditoria = (
@@ -244,7 +270,10 @@ async def test_suprimir_un_cliente_de_otro_negocio_no_escribe_en_el_otro() -> No
 
     informe = await suprimir_titular_del_negocio(a, cliente_b, actor="admin:prueba")
 
-    assert informe["packs"]["pack_inmobiliario"]["tablas"] == {"pack_inmobiliario_inmuebles": 0}
+    assert informe["packs"]["pack_inmobiliario"]["tablas"] == {
+        "pack_inmobiliario_inmuebles": 0,
+        "pack_inmobiliario_captaciones": 0,
+    }
     assert await _propietario(b, inmueble_b) == cliente_b
 
 

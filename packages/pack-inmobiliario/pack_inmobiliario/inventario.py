@@ -16,7 +16,7 @@ from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -342,3 +342,143 @@ async def agregar_medio(
         except IntegrityError as exc:
             raise InventarioError("medio_invalido", "El medio no cumple las reglas (tipo o portada repetida).") from exc
         return medio.id
+
+
+async def fijar_ubicacion(
+    inmueble_id: uuid.UUID,
+    lat: float,
+    lng: float,
+    *,
+    precision: str = "exacta",
+    actor_admin_id: uuid.UUID | None = None,
+) -> None:
+    """El asesor pone el pin en el mapa: queda `ubicacion_fuente = 'panel'` y confirmada (HU-INMO-11).
+
+    No pasa por `actualizar_inmueble` a propósito: `ubicacion_confirmada_at` no es un campo editable por el cuerpo de
+    una petición, solo lo fija una acción humana explícita como esta."""
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        raise InventarioError("coordenadas_invalidas", "Las coordenadas están fuera de rango.")
+    async with get_session() as session:
+        inmueble = await _vivo(session, inmueble_id)
+        await _validar_actor(session, actor_admin_id)
+        inmueble.lat = lat
+        inmueble.lng = lng
+        inmueble.ubicacion_fuente = "panel"
+        inmueble.ubicacion_precision = precision
+        inmueble.ubicacion_confirmada_at = datetime.now(UTC)
+        inmueble.actualizado_por = actor_admin_id
+
+
+def _filtros(
+    *,
+    operacion: str | None,
+    estado: str | None,
+    tipo: str | None,
+    asesor_admin_id: uuid.UUID | None,
+    q: str | None,
+    sin_ubicacion: bool,
+) -> list[Any]:
+    donde: list[Any] = [Inmueble.tenant_id == _tenant(), Inmueble.deleted_at.is_(None)]
+    if operacion:
+        donde.append(Inmueble.operacion == operacion)
+    donde.append(Inmueble.estado_comercial == estado if estado else Inmueble.estado_comercial != "retirado")
+    if tipo:
+        donde.append(Inmueble.tipo == tipo)
+    if asesor_admin_id:
+        donde.append(Inmueble.asesor_admin_id == asesor_admin_id)
+    if sin_ubicacion:
+        donde.append(Inmueble.ubicacion_confirmada_at.is_(None))
+    if q and q.strip():
+        patron = f"%{q.strip().replace(chr(92), '').replace('%', '').replace('_', '')}%"
+        donde.append(
+            or_(Inmueble.codigo.ilike(patron), Inmueble.titulo.ilike(patron), Inmueble.barrio_texto.ilike(patron))
+        )
+    return donde
+
+
+async def buscar_inmuebles(
+    *,
+    operacion: str | None = None,
+    estado: str | None = None,
+    tipo: str | None = None,
+    asesor_admin_id: uuid.UUID | None = None,
+    q: str | None = None,
+    sin_ubicacion: bool = False,
+    limite: int = 20,
+    desplazamiento: int = 0,
+) -> tuple[list[Inmueble], int]:
+    """Página de inmuebles con el total del filtro (la tabla del panel pagina con él)."""
+    donde = _filtros(
+        operacion=operacion, estado=estado, tipo=tipo, asesor_admin_id=asesor_admin_id, q=q, sin_ubicacion=sin_ubicacion
+    )
+    async with get_session() as session:
+        total = (await session.execute(select(func.count()).select_from(Inmueble).where(*donde))).scalar_one()
+        filas = (
+            await session.execute(
+                select(Inmueble)
+                .where(*donde)
+                .order_by(Inmueble.codigo)
+                .limit(min(max(limite, 1), 200))
+                .offset(max(desplazamiento, 0))
+            )
+        ).scalars()
+        return list(filas), int(total)
+
+
+async def conteo_por_estado(*, asesor_admin_id: uuid.UUID | None = None) -> dict[str, int]:
+    consulta = (
+        select(Inmueble.estado_comercial, func.count())
+        .where(Inmueble.tenant_id == _tenant(), Inmueble.deleted_at.is_(None))
+        .group_by(Inmueble.estado_comercial)
+    )
+    if asesor_admin_id:
+        consulta = consulta.where(Inmueble.asesor_admin_id == asesor_admin_id)
+    async with get_session() as session:
+        return {estado: int(n) for estado, n in (await session.execute(consulta)).all()}
+
+
+async def obtener_inmueble(inmueble_id: uuid.UUID) -> Inmueble:
+    async with get_session() as session:
+        return await _vivo(session, inmueble_id)
+
+
+async def listar_medios(inmueble_id: uuid.UUID) -> list[Medio]:
+    consulta = (
+        select(Medio)
+        .where(Medio.tenant_id == _tenant(), Medio.inmueble_id == inmueble_id, Medio.deleted_at.is_(None))
+        .order_by(Medio.orden, Medio.created_at)
+    )
+    async with get_session() as session:
+        return list((await session.execute(consulta)).scalars())
+
+
+async def quitar_medio(inmueble_id: uuid.UUID, medio_id: uuid.UUID) -> None:
+    """Borrado lógico del medio (el archivo se conserva: invariante 8)."""
+    async with get_session() as session:
+        medio = await get_owned(session, Medio, medio_id)
+        if medio is None or medio.deleted_at is not None or medio.inmueble_id != inmueble_id:
+            raise InventarioError("medio_inexistente", "La foto no existe en este inmueble.")
+        medio.deleted_at = datetime.now(UTC)
+        medio.es_portada = False
+
+
+async def fijar_portada(inmueble_id: uuid.UUID, medio_id: uuid.UUID) -> None:
+    """Una sola portada viva por inmueble: se quita la anterior antes de marcar la nueva."""
+    async with get_session() as session:
+        medio = await get_owned(session, Medio, medio_id)
+        if medio is None or medio.deleted_at is not None or medio.inmueble_id != inmueble_id or medio.tipo != "foto":
+            raise InventarioError("medio_inexistente", "La foto no existe en este inmueble.")
+        actuales = (
+            await session.execute(
+                select(Medio).where(
+                    Medio.tenant_id == _tenant(),
+                    Medio.inmueble_id == inmueble_id,
+                    Medio.es_portada.is_(True),
+                    Medio.deleted_at.is_(None),
+                )
+            )
+        ).scalars()
+        for otra in actuales:
+            otra.es_portada = False
+        await session.flush()
+        medio.es_portada = True
