@@ -1,0 +1,55 @@
+"""Módulo del pack inmobiliario (ADR-0156, SPEC-28 InmoAgent).
+
+HU-INMO-10 trae el inventario geoespacial: inmuebles, medios y asesores con RLS forzada, y el servicio
+(`inventario.py`) que usan el panel (HU-INMO-11), la geocodificación (HU-INMO-12), las cercanías (HU-INMO-13) y las
+oportunidades (HU-INMO-20). Todavía no declara herramientas del asistente: la búsqueda llega con HU-INMO-14 y las fichas
+con HU-INMO-17.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from core.mcp.types import BaseModule
+from pack_inmobiliario.config import InmobiliarioConfig
+
+if TYPE_CHECKING:
+    from core.mcp.host import MCPHost
+
+PLUGIN_ID = "pack_inmobiliario"
+
+
+class InmobiliarioModule(BaseModule):
+    # Sin `tipo` mientras no haya habilidades ni tipo de agente (como pack_payments): el tipo `inmobiliaria` lo
+    # define HU-INMO-30/25 junto con sus procedimientos y presets (HU-AOS-64).
+    tipo = ""
+    id = PLUGIN_ID
+    name = "Inmobiliaria"
+    version = "0.1.0"
+    description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
+    display_name = "Inmobiliaria"
+    category = "Inmuebles"
+    min_plan = "free"
+    action_summary: ClassVar[list[str]] = ["Consultar el inventario de inmuebles"]
+    setup_guide = "Registra tus inmuebles y asesores; el asistente los usará para buscar y mostrar."
+    requires_config = False  # todos los campos tienen valor por defecto (como payments e invoicing)
+    config_schema = InmobiliarioConfig
+
+    async def seed_data(self, tenant_id: Any, data: dict[str, Any]) -> list[str]:
+        """Datos de ejemplo del piloto (ADR-0083): `{"piloto": "manizales"}` siembra 4 asesores y 250 inmuebles.
+
+        Los asesores son administradores que ya existen en el negocio; `data["asesores"]` puede fijar sus ids, y si no, se
+        usan los primeros del negocio. Idempotente (ver `pack_inmobiliario.seed`)."""
+        import uuid
+
+        from pack_inmobiliario.seed import administradores_del_negocio, sembrar_piloto
+
+        if data.get("piloto") != "manizales":
+            return []
+        tenant = uuid.UUID(str(tenant_id))
+        fijados = [uuid.UUID(str(a)) for a in data.get("asesores", [])]
+        return await sembrar_piloto(tenant, fijados or await administradores_del_negocio(tenant))
+
+    def on_activate(self, host: MCPHost) -> None:
+        # Sin skills, guardrails ni eventos en esta HU: el inventario se consume por `pack_inmobiliario.inventario`.
+        return None

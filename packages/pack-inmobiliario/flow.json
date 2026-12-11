@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "sections": [
+    {
+      "id": "inventario",
+      "label": "Inventario de inmuebles",
+      "purpose": "Atender consultas sobre los inmuebles del negocio usando solo los datos del inventario; las herramientas de búsqueda llegan en HU-INMO-14.",
+      "pack": "pack_inmobiliario",
+      "tools": []
+    }
+  ]
+}
