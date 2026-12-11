@@ -36,8 +36,8 @@ Detalle:
    cliente. Se registra el rechazo en `audit_log` (conexión, canal, remitente, hora), con un tope de registros por
    remitente y por hora para que un atacante no llene la tabla. Responder confirmaría que el número existe y
    permitiría usar el canal como relé.
-4. **Canales admitidos en la primera versión.** WhatsApp (Meta, Twilio y QR) y Telegram, donde la plataforma del
-   canal autentica al remitente. El chat web no se admite: su identidad es un `visitor_id` sin verificar. Una
+4. **Canales admitidos en la primera versión.** WhatsApp (Meta, Twilio y QR, este último solo con vínculo por código;
+   ver la adenda) y Telegram, donde la plataforma del canal autentica al remitente. El chat web no se admite: su identidad es un `visitor_id` sin verificar. Una
    conexión web no puede pasar a `restringido`.
 5. **Datos.** Tabla nueva `connection_authorized_contacts`: `tenant_id`, `connection_id`, `canal`,
    `external_id` normalizado (E.164 en WhatsApp, identificador de usuario en Telegram), `etiqueta`, `creado_por`,
@@ -90,7 +90,7 @@ Detalle:
 - Una tabla nueva, una pantalla de acceso en la conexión y un cambio en el camino caliente del consumidor.
 - Quien se equivoca de número no recibe ninguna pista; hay que mostrar los rechazos recientes en el panel.
 - La normalización del identificador es delicada. WhatsApp Web puede identificar a un remitente con un id distinto
-  del número de teléfono; **no está verificado en este código** y hay que comprobarlo antes de admitir el canal QR.
+  del número de teléfono (comprobado en la adenda: ocurre en ≈ 19 % de los remitentes QR de test).
 - Los contactos autorizados ocupan cupo de `clientes` y aparecen en Clientes como cualquier otro.
 
 **Qué haría que revisáramos esto:** que en los primeros 30 días más del 5 % de los remitentes rechazados en conexiones
@@ -105,7 +105,27 @@ segundo caso de uso que necesite roles dentro de la lista (dueño frente a equip
 - API `/api/v1/admin/connections/{id}/access` (leer y cambiar el acceso, listar, agregar y quitar contactos) y
   `docs/openapi.json`.
 - `core/releases/build.py`: nueva invariante `personal_en_conexion_publica`.
-- Canal Telegram (`packages/channel-telegram`): comando de vinculación con código de un solo uso.
+- Canal Telegram (`packages/channel-telegram`) y conector QR (`core/waweb`): comando de vinculación con código de un solo uso.
 - Leads (`core/leads`): omitir el lead base y el aviso en conexiones restringidas.
 - Panel y APK: pestaña «Acceso» en la conexión y lista de rechazos recientes.
 - Sin cambios en `packages/contracts` (`agentspec/3` ni `kernelspec/1`).
+
+## Adenda (2026-12-11): canal QR solo con vínculo por código
+
+**Qué se comprobó** (lectura de `core/waweb/backend_neonize.py` y `core/waweb/inbound.py` en `develop`, y consulta de solo lectura a la base de test):
+- El conector toma `source.Sender` como remitente. Si es un LID (id interno de WhatsApp que no es un teléfono), usa `SenderAlt` (el teléfono real) solo cuando viene informado; si no viene, se queda con el LID y `_jid_number` guarda esos dígitos como si fueran un teléfono (`whatsapp:+<dígitos>`).
+- En los clientes de conexiones QR de test, 74 tienen 12 dígitos (teléfono colombiano), 9 tienen 14 y 9 tienen 15 (no son teléfonos), y 2 tienen 11. Los 18 de 14 y 15 dígitos son ≈ 19 % de 94 y son personas reales con conversaciones.
+- Los mensajes de grupo y los propios se descartan antes del turno (`IsGroup`, `IsFromMe`).
+- **No comprobado:** no se midió en vivo ni se sabe por qué falta `SenderAlt` en esos casos.
+
+**Decisión del dueño (2026-12-10):** el canal QR se admite en una conexión restringida **solo con vínculo por código**, no por número.
+1. En QR el panel no permite agregar un contacto escribiendo su número; la API rechaza esa alta con un error que indica usar el código.
+2. El panel genera un código de un solo uso con vencimiento corto (Redis, mismo patrón que Telegram y ADR-0068). La persona lo envía al número conectado; el conector guarda como `external_id` el identificador que llegue, sea teléfono o LID.
+3. El corte del punto 2 compara con ese mismo identificador, así que una persona vinculada con LID sigue reconocida mientras WhatsApp la entregue como LID.
+4. Meta y Twilio no cambian: siguen por número (puntos 4 y 6).
+
+**Consecuencias:**
+- Quien se vincula por QR depende de que su identificador no cambie. Si WhatsApp pasa a entregarla con otro (por ejemplo, ahora con `SenderAlt`), el corte la rechaza y el rechazo aparece en los rechazos recientes del panel; basta repetir el código. Cuenta para la condición de revisión del 5 %.
+- **Fuera de este ADR:** la respuesta a un cliente que llegó como LID se envía a `<dígitos>@s.whatsapp.net`; no se sabe si WhatsApp la entrega. Es un hallazgo de canales, no de acceso.
+
+**Impacto en el código:** el de la sección anterior más el comando de vínculo en el conector QR y el rechazo del alta por número en conexiones QR. Sin cambios en `agentspec/3` ni `kernelspec/1`.
