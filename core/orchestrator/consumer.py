@@ -39,6 +39,8 @@ from core.db.models import (
     utcnow,
 )
 from core.db.session import get_session
+from core.gateway import ubicacion_bandera
+from core.gateway.channels.base import ubicacion_valida
 from core.gateway.conexion_canonica import asegurar_conexion_en_vuelo
 from core.gateway.webhooks import INBOUND_STREAM
 from core.kernel.decisions import anotar_entrada, en_turno
@@ -363,7 +365,11 @@ async def handle_inbound(fields: dict[str, str]) -> str:
             return TURN_DUPLICATE
         # La fila del negocio ya se leyó para el gate de arriba: de ella sale la bandera de las opciones directas
         # (sin otra consulta a `tenants` por mensaje; ver `_toque_de_opcion`).
-        await _handle_inbound_scoped(fields, opciones_habilitada=habilitada_desde(tenant.settings))
+        await _handle_inbound_scoped(
+            fields,
+            opciones_habilitada=habilitada_desde(tenant.settings),
+            ubicacion_habilitada=ubicacion_bandera.habilitada_desde(tenant.settings),
+        )
         await _mark_event_completed(uuid.UUID(tenant_id), fields.get("external_message_id", ""))
         return TURN_PROCESSED
 
@@ -446,9 +452,36 @@ async def _avisar_cuota_de_clientes() -> None:
     await notify_standalone(tenant_id, catalog.cuota_de_clientes_agotada(dia=utcnow().date().isoformat()))
 
 
+TEXTO_UBICACION_COMPARTIDA = "📍 Ubicación compartida"
+
+
+def _ubicacion_del_stream(fields: dict[str, str]) -> dict[str, Any] | None:
+    """El pin que trae el stream (`ubicacion` en JSON), revalidado aquí: el stream lo escribe el gateway, pero lo
+    que llega es dato de fuera. Un pin ilegible o fuera de rango es None."""
+    crudo = fields.get("ubicacion")
+    if not crudo:
+        return None
+    try:
+        dato = json.loads(crudo)
+    except ValueError:
+        return None
+    return ubicacion_valida({"latitude": dato.get("lat"), "longitude": dato.get("lng"), "name": dato.get("nombre"), "address": dato.get("direccion")}) if isinstance(dato, dict) else None
+
+
 @en_turno  # decisión y resultado del turno (HU-AOS-10); el loop reusa este turno
-async def _handle_inbound_scoped(fields: dict[str, str], *, opciones_habilitada: bool | None = None) -> None:
+async def _handle_inbound_scoped(
+    fields: dict[str, str], *, opciones_habilitada: bool | None = None, ubicacion_habilitada: bool | None = None
+) -> None:
     settings = get_settings()
+    # Pin compartido (HU-INMO-02, ADR-0165 §1). Con la bandera apagada la conducta es la de hoy: el pin se descarta
+    # ANTES de crear cliente, conversación o mensaje (ni cuota, ni ventana, ni geodatos de un negocio que no los pidió).
+    ubicacion = _ubicacion_del_stream(fields)
+    if fields.get("ubicacion") and (
+        ubicacion is None
+        or not (ubicacion_habilitada if ubicacion_habilitada is not None else await ubicacion_bandera.habilitada_actual())
+    ):
+        log.info("ubicacion_entrante_descartada", tenant_id=get_current_tenant_id(), valida=ubicacion is not None)
+        return
     content = fields.get("content", "")
     media_context = fields.get("media_context", "")
     effective_message = f"{content}\n{media_context}".strip() if media_context else content
@@ -505,11 +538,17 @@ async def _handle_inbound_scoped(fields: dict[str, str], *, opciones_habilitada:
         # Canal aún no soportado (Messenger/Instagram/waweb): el mensaje no queda vacío.
         effective_message = "[El cliente envió un archivo multimedia que no puedo procesar]"
 
+    # Pin compartido (HU-INMO-02, bandera encendida): el texto visible no lleva coordenadas ni el nombre que el
+    # cliente puso (dato no confiable), solo la marca de que hubo un pin.
+    if ubicacion is not None and not effective_message:
+        effective_message = TEXTO_UBICACION_COMPARTIDA
+
     # Persistir SIEMPRE el inbound (historial completo aunque el bot esté pausado)
     persisted = await _persist_inbound(
         conversation.id,
         fields,
         effective_message,
+        ubicacion=ubicacion,
         content=media_outcome.content if media_outcome.handled else None,
         media_type=media_outcome.media_type if media_outcome.handled else None,
         media_key=media_outcome.media_key if media_outcome.handled else None,
@@ -890,6 +929,7 @@ async def _persist_inbound(
     media_type: str | None = None,
     media_key: str | None = None,
     media_transcription: str | None = None,
+    ubicacion: dict[str, Any] | None = None,
 ) -> uuid.UUID | None:
     """Guarda el inbound y devuelve su id (None si es un duplicado).
 
@@ -920,6 +960,7 @@ async def _persist_inbound(
                         else (fields.get("media_context") or None)
                     ),
                     idempotency_key=fields.get("external_message_id") or None,
+                    ubicacion=ubicacion,
                 )
             )
             # Ventana de 24h de Meta (WhatsApp, Messenger e Instagram): cada inbound la refresca --

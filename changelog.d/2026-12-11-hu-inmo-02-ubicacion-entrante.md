@@ -1,0 +1,3 @@
+## Ubicación entrante de WhatsApp (2026-12-11)
+
+- **Ubicación entrante de WhatsApp (HU-INMO-02, ADR-0165 adenda).** El pin que el cliente comparte ya no se descarta del todo: el adaptador lo parsea (latitud, longitud, nombre, dirección) y, con la bandera `canal_ubicacion_entrante` encendida por el master (`PUT /api/v1/admin/platform/tenants/{id}/ubicacion-entrante`), se guarda en `messages.ubicacion` (migración 0170) y abre turno con un texto fijo. Apagada (por defecto) se descarta como hasta hoy. `core.mcp.ubicacion.ultima_ubicacion(context)` lo lee acotado a la conversación, el episodio y 24 h. La fila de lista ya llegaba como `interactive_id`; ahora hay pruebas con las formas reales de Meta.

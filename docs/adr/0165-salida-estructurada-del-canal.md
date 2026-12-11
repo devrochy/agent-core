@@ -48,3 +48,18 @@
 - `core/orchestrator/safe_renderer.py` (claves `_interactive`, `_location`, `_media`).
 - `docs/SAFE-RENDERER.md`.
 - Adaptador del chat web (degradación).
+
+## Adenda 2026-12-11 — Ubicación entrante (HU-INMO-02)
+
+- **Bandera.** `canal_ubicacion_entrante` en `tenants.settings`, apagada por defecto y solo la cambia el master
+  (`PUT /api/v1/admin/platform/tenants/{id}/ubicacion-entrante`, auditada). Apagada, un pin se descarta en el consumer
+  antes de crear cliente, conversación o mensaje: es la conducta de hoy y no se guardan geodatos de un negocio que no
+  los pidió (minimización, Ley 1581).
+- **Guardado.** Encendida, el pin queda en `messages.ubicacion` (jsonb `{lat, lng, nombre, direccion}`, migración 0170,
+  sin tabla nueva: hereda la RLS de `messages`). El adaptador de entrada y el consumer validan con una sola función
+  (`ubicacion_valida`); el texto visible del mensaje es fijo y nunca lleva coordenadas ni el nombre que puso el cliente.
+- **Lectura.** `core.mcp.ubicacion.ultima_ubicacion(context)` toma la conversación del `ToolContext` y devuelve solo un
+  mensaje entrante del episodio en curso y de las últimas 24 h. El pin es dato no confiable: candidato a confirmar.
+- **Fila de lista.** `list_reply.id` ya viaja como `interactive_id` hasta el router y el motor de procedimientos; sin cambios.
+- **Supresión.** `messages.ubicacion` es una columna del core: la supresión por titular (HU-INMO-09) debe incluir
+  `UPDATE messages SET ubicacion = NULL` de sus conversaciones; ningún pack la limpia.

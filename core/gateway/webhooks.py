@@ -797,6 +797,8 @@ async def _publicar(tenant_id: uuid.UUID, message: Any, connection_id: uuid.UUID
             # Solo si el cliente tocó un botón o una fila de lista (HU-AOS-05).
             **({"interactive_id": message.interactive_id} if message.interactive_id else {}),
             # Teléfono compartido por el propio cliente (Telegram, ADR-0199 §8).
+            # Pin compartido por el cliente (HU-INMO-02): JSON, solo si el mensaje lo trae.
+            **({"ubicacion": json.dumps(message.ubicacion)} if getattr(message, "ubicacion", None) else {}),
             **({"shared_phone": message.shared_phone} if getattr(message, "shared_phone", None) else {}),
             **({"connection_id": str(connection_id)} if connection_id else {}),
         },
