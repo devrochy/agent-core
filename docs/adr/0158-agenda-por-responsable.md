@@ -1,6 +1,6 @@
 # ADR-0158 — Agenda por responsable en pack-calendar
 
-- **Estado:** propuesto (se acepta al firmarse el piloto, D-31 de solvershub-docs).
+- **Estado:** aceptado (D-31 levantada por el dueño el 2026-12-11; ver la adenda).
 - **Fecha:** 2026-10-24
 - **Contexto:** SPEC-28, HU-INMO-05. **Enmienda:** ADR-0084 (agenda interna).
 
