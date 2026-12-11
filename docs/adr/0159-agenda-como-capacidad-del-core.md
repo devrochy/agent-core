@@ -71,7 +71,7 @@ El core define `SchedulingCapability`, que implementa pack-calendar, con interfa
   `horarios_libres`, `proximos_dias`), no una excepción. Las excepciones son `SchedulingError(BusinessError)`
   con `code` estable (`sin_agenda_del_asesor`, `agenda_ambigua`, `agenda_no_interna`, `reserva_no_encontrada`,
   `cliente_invalido`, `datos_invalidos`).
-- **Idempotencia.** `pack_calendar_appointments.idempotency_key` con único parcial `(tenant_id, idempotency_key)`
+- **Idempotencia.** La clave se compone con el solicitante (`<pack>:<clave>`) y repetirla con otro cliente o referencia es `datos_invalidos`. `pack_calendar_appointments.idempotency_key` con único parcial `(tenant_id, idempotency_key)`
   (migración `0008`). Repetir la clave devuelve la reserva ya hecha (`repetida=true`), también si dos llamadas
   corren a la vez. Se mantiene aparte de `referencia` porque el criterio de la HU exige la clave y porque la
   referencia puede repetirse tras cancelar.

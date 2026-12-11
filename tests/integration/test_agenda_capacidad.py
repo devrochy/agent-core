@@ -96,6 +96,10 @@ async def _cliente(tenant_id: uuid.UUID) -> uuid.UUID:
         return c.id
 
 
+async def _cliente_en_scope(tenant_id: uuid.UUID) -> uuid.UUID:
+    return await _cliente(tenant_id)
+
+
 async def _citas(tenant_id: uuid.UUID) -> list:
     from pack_calendar.models import Appointment
     from sqlalchemy import select
@@ -108,7 +112,7 @@ async def _citas(tenant_id: uuid.UUID) -> list:
 
 
 async def test_reservar_es_idempotente() -> None:
-    from core.scheduling import scheduling_registry
+    from core.scheduling import SchedulingError, scheduling_registry
     from core.shared.tenant import tenant_scope
 
     tid = await _negocio()
@@ -129,6 +133,23 @@ async def test_reservar_es_idempotente() -> None:
     assert b.get("repetida") is True and a["reserva_id"] == b["reserva_id"]
     citas = await _citas(tid)
     assert len(citas) == 1 and citas[0].referencia == f"{SOLICITANTE}:visita:1"
+    assert citas[0].idempotency_key == f"{SOLICITANTE}:k-1"
+    # La misma clave con otro cliente no devuelve la reserva ajena, ni otro pack la alcanza.
+    async with tenant_scope(tid):
+        otro = await _cliente_en_scope(tid)
+        with pytest.raises(SchedulingError) as dato:
+            await agenda.reservar(
+                customer_id=otro, admin_id=asesor, inicio=_manana(), duracion=60,
+                titulo="Visita", ref_local="visita:1", idempotency_key="k-1",
+            )
+        de_otro_pack = await scheduling_registry.para(solicitante="pack_cobranza")
+        assert de_otro_pack is not None
+        distinta = await de_otro_pack.reservar(
+            customer_id=cliente, admin_id=asesor, inicio=_manana(15), duracion=60,
+            titulo="Cobro", ref_local="visita:1", idempotency_key="k-1",
+        )
+    assert dato.value.code == "datos_invalidos"
+    assert distinta["estado"] == "reservada" and not distinta.get("repetida")
 
 
 async def test_choque_devuelve_alternativas_y_dos_asesores_a_la_misma_hora() -> None:

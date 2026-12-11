@@ -63,7 +63,8 @@ class Reserva(TypedDict, total=False):
 
 @runtime_checkable
 class SchedulingCapability(Protocol):
-    """Interfaz del proveedor. `referencia` ya viene compuesta por el core (`<solicitante>:<ref_local>`):
+    """Interfaz del proveedor. El pack que llama verifica que `correo` sea del cliente (la capacidad no lo
+    ata al `customer_id`). `referencia` e `idempotency_key` ya vienen compuestas por el core (`<solicitante>:<ref_local>`):
     solo el envoltorio la escribe, ni el LLM ni el panel la reciben."""
 
     async def disponibilidad(
@@ -135,7 +136,8 @@ class AgendaDelSolicitante:
             duracion=duracion,
             titulo=titulo,
             referencia=self._compone(ref_local),
-            idempotency_key=idempotency_key.strip(),
+            # La clave también lleva el prefijo del solicitante: un pack no alcanza la reserva de otro repitiéndola.
+            idempotency_key=f"{self._solicitante}:{idempotency_key.strip()}",
             correo=correo,
         )
 

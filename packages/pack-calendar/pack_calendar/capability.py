@@ -40,6 +40,13 @@ def _solicitante(referencia: str) -> str:
     return referencia.split(":", 1)[0]
 
 
+def _repetida(previa: Any, customer_id: uuid.UUID, referencia: str) -> Reserva:
+    """La clave ya tiene reserva: se devuelve tal cual está, si es del mismo cliente y referencia."""
+    if previa.customer_id != customer_id or previa.referencia != referencia:
+        raise SchedulingError("Esa clave de idempotencia ya se usó con otros datos.", code="datos_invalidos")
+    return _reserva(previa, "reservada" if previa.status == "scheduled" else "cancelada", repetida=True)
+
+
 def _reserva(cita: Any, estado: str, *, repetida: bool = False) -> Reserva:
     out: Reserva = {
         "estado": estado,  # type: ignore[typeddict-item]
@@ -235,13 +242,13 @@ class PackCalendarScheduling:
         tenant_id = get_current_tenant_id()
         if tenant_id is None:
             raise SchedulingError("Sin negocio activo.", code="sin_negocio")
+        await self._validar_cliente(customer_id)
         previa = await self._por_clave(idempotency_key)
         if previa is not None:
-            return _reserva(previa, "reservada", repetida=True)
+            return _repetida(previa, customer_id, referencia)
         correo = (correo or "").strip() or None
         if correo is not None and single_recipient(correo) is None:
             raise SchedulingError("El correo no es válido.", code="datos_invalidos")
-        await self._validar_cliente(customer_id)
         skill, agenda, cfg = await self._contexto(admin_id)
         fin = inicio + timedelta(minutes=duracion)
         conflicto = await skill._validate_internal_slot(cfg, inicio, fin, agenda=agenda)
@@ -288,7 +295,7 @@ class PackCalendarScheduling:
                     # Otra llamada con la misma clave ganó la carrera: la cita que quedó es esa.
                     ganadora = await self._por_clave(idempotency_key)
                     if ganadora is not None:
-                        return _reserva(ganadora, "reservada", repetida=True)
+                        return _repetida(ganadora, customer_id, referencia)
                 if es_solape(exc):
                     return await self._choque(skill, cfg, agenda, inicio, duracion, "occupied")
                 if es_bloqueo_mutuo(exc) and intento < 2:
@@ -312,8 +319,8 @@ class PackCalendarScheduling:
             await skill._notify_appointment_email(
                 "confirmed", title=titulo, start=inicio, attendee_email=correo, config=cfg, link=enlace
             )
-        except Exception:
-            log.warning("calendar_capability_correo_failed", exc_info=True)
+        except Exception as exc:
+            log.warning("calendar_capability_correo_failed", error=type(exc).__name__)
 
     async def reagendar(self, referencia: str, inicio: datetime) -> Reserva:
         from core.db.models import utcnow
