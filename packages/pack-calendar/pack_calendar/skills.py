@@ -884,27 +884,29 @@ class CalendarSkill(BaseSkill):
         end = start + timedelta(minutes=duration)
         title = str(arguments.get("title") or (getattr(appt_type, "name", "") or "Cita"))
 
-        # Email OBLIGATORIO (corrección post-prueba 2026-10-05): sin email no hay
-        # confirmación posible. La tool NO crea y pide el dato; el `error` hace que
-        # el guardrail no cuente el intento como respaldo de "quedó agendada".
+        # Email OBLIGATORIO salvo en el tipo con `correo_obligatorio=False` (HU-INMO-05): sin email no hay
+        # confirmación posible por correo. La tool NO crea y pide el dato; el `error` hace que
+        # el guardrail no cuente el intento como respaldo de "quedó agendada". Sin correo, el
+        # aviso al cliente es el de la conversación (WhatsApp) y no sale correo de la cita.
         from core.gateway.channels.email import single_recipient
 
         email = str(arguments.get("attendee_email") or "").strip()
-        if not email:
+        correo_opcional = appt_type is not None and not getattr(appt_type, "correo_obligatorio", True)
+        if not email and not correo_opcional:
             return {
                 "error": "Falta el email del cliente: pedíselo antes de agendar (es obligatorio).",
                 "status": "needs_data",
                 "missing": ["attendee_email"],
                 "faltan_datos": await sobre_faltan_datos({}, context.agent_id),
             }
-        if single_recipient(email) is None:
+        if email and single_recipient(email) is None:
             return {
                 "error": "El email del cliente no es válido: pedíselo de nuevo.",
                 "status": "needs_data",
                 "missing": ["attendee_email"],
                 "faltan_datos": await sobre_faltan_datos({}, context.agent_id),
             }
-        if not await self._email_provided_by_client(email, context):
+        if email and not await self._email_provided_by_client(email, context):
             # El modelo inventó el email (probado 2026-10-05): solo se acepta el
             # que el cliente escribió o el que está en su perfil.
             return {
@@ -998,16 +1000,19 @@ class CalendarSkill(BaseSkill):
             conversation_id=context.conversation_id,
             new_start=start,
         )
-        email_sent, email_reason = await self._notify_appointment_email(
-            "confirmed",
-            title=title,
-            start=start,
-            attendee_email=(
-                str(arguments["attendee_email"]) if arguments.get("attendee_email") else None
-            ),
-            config=config,
-            link=calendar_link,
-        )
+        if email or not correo_opcional:
+            email_sent, email_reason = await self._notify_appointment_email(
+                "confirmed",
+                title=title,
+                start=start,
+                attendee_email=(
+                    str(arguments["attendee_email"]) if arguments.get("attendee_email") else None
+                ),
+                config=config,
+                link=calendar_link,
+            )
+        else:
+            email_sent, email_reason = False, "sin_correo"
         return {
             "event_id": google_event_id or (str(appt_id) if appt_id else None),
             "status": "created",

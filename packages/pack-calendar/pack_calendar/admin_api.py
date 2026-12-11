@@ -560,6 +560,8 @@ class TypeOut(BaseModel):
     # HU-UX-08: clave de la paleta categórica (`cat-1`…`cat-4`) y código corto.
     color: str = "cat-1"
     codigo: str = ""
+    # HU-INMO-05: con `False` el asistente agenda sin pedir correo.
+    correo_obligatorio: bool = True
 
 
 ColorTipo = Literal["cat-1", "cat-2", "cat-3", "cat-4"]
@@ -575,6 +577,8 @@ class TypeSave(BaseModel):
     # la paleta y el código sale del nombre.
     color: ColorTipo | None = None
     codigo: str | None = Field(default=None, max_length=6)
+    # HU-INMO-05. Sin enviar (None) se conserva al editar; al crear, el correo es obligatorio.
+    correo_obligatorio: bool | None = None
 
 
 def codigo_por_defecto(nombre: str) -> str:
@@ -639,6 +643,7 @@ async def list_types(
             enlace_reunion=t.enlace_reunion,
             color=t.color or "cat-1",
             codigo=t.codigo or codigo_por_defecto(t.name),
+            correo_obligatorio=bool(t.correo_obligatorio),
         )
         for t in rows
     ]
@@ -681,6 +686,7 @@ async def create_type(
                 enlace_reunion=_enlace(payload.enlace_reunion),
                 color=color,
                 codigo=codigo,
+                correo_obligatorio=payload.correo_obligatorio is not False,
             )
         )
     return Response(status_code=204)
@@ -712,6 +718,8 @@ async def update_type(
             tipo.color = payload.color
         if payload.codigo is not None:
             tipo.codigo = _codigo(payload.codigo) or codigo_por_defecto(name)
+        if payload.correo_obligatorio is not None:
+            tipo.correo_obligatorio = payload.correo_obligatorio
     return Response(status_code=204)
 
 
@@ -816,6 +824,7 @@ class AppointmentOut(BaseModel):
     customer_id: uuid.UUID | None = None  # HU-SH-02
     asignado_admin_id: uuid.UUID | None = None
     calendar_id: uuid.UUID | None = None  # HU-CAL-08: agenda (None = la principal)
+    referencia: str | None = None  # HU-INMO-05: `<pack>:<ref_local>` de lo que originó la cita
 
 
 @router.get("/appointments", response_model=list[AppointmentOut])
@@ -860,6 +869,7 @@ async def list_appointments(
             created_by=a.created_by,
             timezone=a.timezone,
             calendar_id=a.calendar_id,
+            referencia=a.referencia,
         )
         for a in rows
     ]
@@ -1072,6 +1082,7 @@ async def create_appointment(
                 customer_id=cita.customer_id,
                 asignado_admin_id=cita.asignado_admin_id,
                 calendar_id=cita.calendar_id,
+                referencia=cita.referencia,
             )
     except Exception as exc:
         if es_solape(exc):
@@ -1107,6 +1118,8 @@ async def _avisar_cita_desde_panel(out: AppointmentOut, tipo: Any, config: Any) 
             payload={
                 "appointment_id": str(out.id),
                 "customer_id": str(out.customer_id),
+                "origen": "panel",
+                "referencia": out.referencia,
                 **datos,
                 "texto": config.cita_desde_panel_texto,
             },
