@@ -110,9 +110,10 @@ async def _tablas() -> list[str]:
         return [f[0] for f in filas]
 
 
-async def test_el_pack_tiene_sus_tres_tablas() -> None:
+async def test_el_pack_tiene_sus_cuatro_tablas() -> None:
     assert await _tablas() == [
         "pack_inmobiliario_asesores",
+        "pack_inmobiliario_captaciones",
         "pack_inmobiliario_inmuebles",
         "pack_inmobiliario_medios",
     ]
@@ -197,7 +198,7 @@ async def test_pk_unique_e_indices_empiezan_por_tenant_id() -> None:
 
 async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla() -> None:
     a, b = await _negocio(), await _negocio()
-    from pack_inmobiliario.models import Asesor, Inmueble, Medio
+    from pack_inmobiliario.models import Asesor, Captacion, Inmueble, Medio
 
     ids: dict[uuid.UUID, uuid.UUID] = {}
     for tid in (a, b):
@@ -206,6 +207,7 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
         async with _scope(tid) as s:
             s.add(Medio(inmueble_id=ids[tid], tipo="foto", storage_key="x/1.jpg", es_portada=True))
             s.add(Asesor(admin_id=admin))
+            s.add(Captacion(datos={"tipo": "casa"}, estado="enviada"))
     inmueble_a = ids[a]
 
     for tid, ajeno in ((a, b), (b, a)):

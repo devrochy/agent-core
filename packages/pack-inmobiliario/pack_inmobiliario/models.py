@@ -1,6 +1,6 @@
 """Modelos de pack-inmobiliario — SQLAlchemy sobre su PROPIA Base (invariante nº5 de CLAUDE.md).
 
-Tres tablas de NEGOCIO (ADR-0156 §1, HU-INMO-10): inmuebles, medios y asesores (`partes` llega con HU-INMO-18/09). Todas con `tenant_id`, RLS
+Cuatro tablas de NEGOCIO (ADR-0156 §1, HU-INMO-10/11): inmuebles, medios, asesores y captaciones (`partes` llega con HU-INMO-18/09). Todas con `tenant_id`, RLS
 forzada, PK `(tenant_id, id)` y borrado lógico (`deleted_at`).
 
 `geom` y `tsv` de `pack_inmobiliario_inmuebles` NO se mapean: `geom` lo calcula un trigger desde `lat`/`lng` y `tsv` es
@@ -23,6 +23,7 @@ from core.shared.tenant import get_current_tenant_id
 OPERACIONES = ("venta", "arriendo", "venta_arriendo")
 ESTADOS_COMERCIALES = ("borrador", "en_validacion", "publicado", "reservado", "arrendado", "vendido", "retirado")
 OPERACIONES_ASESOR = ("venta", "arriendo", "captacion")
+ESTADOS_CAPTACION = ("borrador", "enviada", "en_validacion", "aprobada", "rechazada")
 
 
 def utcnow() -> datetime:
@@ -128,6 +129,29 @@ class Asesor(TenantMixin, Base):
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
     orden_rotacion: Mapped[int] = mapped_column(Integer, default=0)
     ultimo_asignado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    custom: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Captacion(TenantMixin, Base):
+    """Inmueble que un propietario ofrece, antes de ser inventario (HU-INMO-11). Aprobarla crea el inmueble en `borrador`."""
+
+    __tablename__ = "pack_inmobiliario_captaciones"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    propietario_customer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    canal: Mapped[str] = mapped_column(Text, default="panel")  # whatsapp | formulario | panel
+    estado: Mapped[str] = mapped_column(Text, default="borrador")
+    datos: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    fotos: Mapped[list[str]] = mapped_column(JSONB, default=list)  # storage_key bajo `<slug>/captaciones/<id>/`
+    inmueble_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    validaciones: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    asesor_admin_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    motivo_rechazo: Mapped[str | None] = mapped_column(Text, default=None)
+    idempotency_key: Mapped[str | None] = mapped_column(Text, default=None)
+    revisada_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     custom: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

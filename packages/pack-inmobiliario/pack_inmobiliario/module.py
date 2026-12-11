@@ -35,6 +35,19 @@ class InmobiliarioModule(BaseModule):
     requires_config = False  # todos los campos tienen valor por defecto (como payments e invoicing)
     config_schema = InmobiliarioConfig
 
+    # Menú del panel y sub-secciones de permiso (ADR-0063): quien tiene `inventario` o `captaciones` entra a esa pantalla.
+    admin_menu: ClassVar[list[dict[str, str]]] = [
+        {"label": "Inventario", "path": "/inmobiliario/inventario", "section_key": "pack_inmobiliario:inventario"},
+        {"label": "Captaciones", "path": "/inmobiliario/captaciones", "section_key": "pack_inmobiliario:captaciones"},
+    ]
+    section_keys: ClassVar[list[str]] = ["pack_inmobiliario:inventario", "pack_inmobiliario:captaciones"]
+
+    def admin_api_routes(self) -> list[Any]:
+        """API admin del panel (HU-INMO-11): inventario, importación, asesores y captaciones."""
+        from pack_inmobiliario.admin_api import router
+
+        return [router]
+
     async def seed_data(self, tenant_id: Any, data: dict[str, Any]) -> list[str]:
         """Datos de ejemplo del piloto (ADR-0083): `{"piloto": "manizales"}` siembra 4 asesores y 250 inmuebles.
 
