@@ -117,14 +117,24 @@ async def _escalacion(tid: uuid.UUID, conversacion: uuid.UUID) -> uuid.UUID | No
         ).scalar_one()
 
 
+async def _estado(tid: uuid.UUID, conversacion: uuid.UUID) -> str:
+    async with _scope(tid) as s:
+        return (await s.execute(text("select status from escalations where conversation_id = :c"), {"c": conversacion})).scalar_one()
+
+
 @pytest.fixture
 def pushes(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[Any, ...]]]:
     """Captura `send_push_batch.delay` y suscribe el handler del pack al bus durante el test."""
+    from pack_inmobiliario import relevo
     from pack_inmobiliario.relevo import al_escalar
 
     from core.shared.events import ON_ESCALATION_TRIGGERED, event_bus
     from core.tasks import push_tasks
 
+    async def _habilitado(_: uuid.UUID) -> bool:
+        return True
+
+    monkeypatch.setattr(relevo, "_pack_habilitado", _habilitado)
     enviados: list[tuple[Any, ...]] = []
     monkeypatch.setattr(push_tasks.send_push_batch, "delay", lambda *a, **k: enviados.append(a))
     event_bus.subscribe(ON_ESCALATION_TRIGGERED, al_escalar)
@@ -139,6 +149,7 @@ async def test_escalar_asigna_al_asesor_del_inmueble_y_le_avisa(pushes: list[tup
     await _inmueble(tid, cliente, asesor)
 
     assert await _escalar(tid, conversacion) == asesor
+    assert await _estado(tid, conversacion) == "asignada"
     avisos = [p for p in pushes if p[1] == [str(asesor)]]
     assert len(avisos) == 1
     assert avisos[0][0] == str(tid)
@@ -194,3 +205,36 @@ async def test_no_pisa_una_escalacion_que_un_humano_ya_tomo(pushes: list[tuple[A
     async with tenant_scope(tid):
         assert await asignar_asesor(conversacion) is None
     assert await _escalacion(tid, conversacion) == otro_miembro
+
+
+async def test_una_cuenta_desactivada_no_recibe_el_caso(pushes: list[tuple[Any, ...]]) -> None:
+    from core.db.session import get_session
+
+    tid = await _negocio()
+    asesor = await _administrador(tid)
+    async with get_session() as session:
+        await session.execute(text("update admins set active = false where id = :a"), {"a": asesor})
+        await session.commit()
+    cliente, conversacion = await _conversacion(tid)
+    await _inmueble(tid, cliente, asesor)
+
+    assert await _escalar(tid, conversacion) is None
+    assert pushes == []
+
+
+async def test_donde_el_pack_no_esta_habilitado_no_hace_nada(
+    pushes: list[tuple[Any, ...]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pack_inmobiliario import relevo
+
+    async def _apagado(_: uuid.UUID) -> bool:
+        return False
+
+    monkeypatch.setattr(relevo, "_pack_habilitado", _apagado)
+    tid = await _negocio()
+    asesor = await _administrador(tid)
+    cliente, conversacion = await _conversacion(tid)
+    await _inmueble(tid, cliente, asesor)
+
+    assert await _escalar(tid, conversacion) is None
+    assert pushes == []

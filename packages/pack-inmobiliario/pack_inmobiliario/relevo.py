@@ -21,13 +21,15 @@ from typing import Any
 
 from sqlalchemy import select, update
 
-from core.db.models import Conversation, Escalation, TenantUser
+from core.db.models import Admin, Conversation, Escalation, TenantUser
 from core.db.session import get_session
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 from pack_inmobiliario.models import Asesor, Inmueble
 
 log = get_logger(__name__)
+
+PLUGIN_ID = "pack_inmobiliario"
 
 TITULO_RELEVO = "Un cliente tuyo pidió atención"
 CUERPO_RELEVO = "El asistente te pasó una conversación de uno de tus clientes. Atiéndela desde Escalaciones."
@@ -50,11 +52,27 @@ async def asesor_del_cliente(session: Any, tenant_id: uuid.UUID, customer_id: uu
     ).scalar_one_or_none()
 
 
+async def _pack_habilitado(tenant_id: uuid.UUID) -> bool:
+    """El bus es del proceso: el handler corre para TODOS los negocios; solo actúa donde el pack está habilitado."""
+    from core.agents.instalaciones_agente import packs_del_negocio
+    from core.plugin_manager import plugin_manager
+
+    habilitados = await packs_del_negocio(tenant_id, con_core=False)
+    return PLUGIN_ID in habilitados - await plugin_manager.disabled_plugins_for_tenant(tenant_id)
+
+
 async def _asesor_valido(session: Any, tenant_id: uuid.UUID, admin_id: uuid.UUID) -> bool:
-    """Está en `tenant_user` de ESTE negocio y no se desactivó como asesor del pack."""
+    """Está en `tenant_user` de ESTE negocio, con la cuenta activa, y no se desactivó como asesor del pack."""
     miembro = (
         await session.execute(
-            select(TenantUser.id).where(TenantUser.tenant_id == tenant_id, TenantUser.admin_id == admin_id)
+            select(TenantUser.id)
+            .join(Admin, Admin.id == TenantUser.admin_id)
+            .where(
+                TenantUser.tenant_id == tenant_id,
+                TenantUser.admin_id == admin_id,
+                Admin.active.is_(True),
+                Admin.deleted_at.is_(None),
+            )
         )
     ).first()
     if miembro is None:
@@ -75,7 +93,7 @@ async def _asesor_valido(session: Any, tenant_id: uuid.UUID, admin_id: uuid.UUID
 async def asignar_asesor(conversation_id: uuid.UUID) -> uuid.UUID | None:
     """Asigna la escalación abierta de la conversación a su asesor. Devuelve el asesor, o None si no se asignó."""
     tenant_id = get_current_tenant_id()
-    if tenant_id is None:
+    if tenant_id is None or not await _pack_habilitado(tenant_id):
         return None
     async with get_session() as session:
         conversacion = await session.get(Conversation, conversation_id)
@@ -106,7 +124,7 @@ async def asignar_asesor(conversation_id: uuid.UUID) -> uuid.UUID | None:
         tomada = await session.execute(
             update(Escalation)
             .where(Escalation.id == abierta, Escalation.tenant_id == tenant_id, Escalation.assigned_admin_id.is_(None))
-            .values(assigned_admin_id=admin_id)
+            .values(assigned_admin_id=admin_id, status="asignada")
         )
         return admin_id if tomada.rowcount else None
 
