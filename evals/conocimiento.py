@@ -43,7 +43,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-DIR = Path(__file__).resolve().parent / "conocimiento"
+DIR_CAFE = Path(__file__).resolve().parent / "conocimiento"
+DIR = DIR_CAFE
 GRABACION = DIR / "grabacion.json"
 # Recuperación (adenda de la parte 3 de ADR-0145): recall@4 y MRR son el criterio. Las negativas en
 # cero quedan como piso de regresión (≥ 5/10 con el `minScore` calibrado): que el agente no invente
@@ -134,10 +135,29 @@ def _docx(secciones: list[tuple[str, str]]) -> bytes:
     return salida.getvalue()
 
 
+def _documentos_de_carpeta() -> list[tuple[str, str, bytes, str]]:
+    """Golden set ajeno al del café (`--carpeta`): cada `.md`/`.txt` de `documentos/` es un documento y su título
+    es su primer encabezado `# `."""
+    from pack_knowledge.archivos import MIME_MD, MIME_TXT
+
+    salida = []
+    for archivo in sorted((DIR / "documentos").iterdir()):
+        if archivo.suffix in (".md", ".txt"):
+            contenido = archivo.read_bytes()
+            titulo = next(
+                (r[2:].strip() for r in contenido.decode("utf-8").splitlines() if r.startswith("# ")), archivo.stem
+            )
+            mime = MIME_MD if archivo.suffix == ".md" else MIME_TXT
+            salida.append((titulo, mime, contenido, archivo.name))
+    return salida
+
+
 def documentos() -> list[tuple[str, str, bytes, str]]:
     """`(título, mime, contenido, nombre)` de los tres documentos del golden set."""
     from pack_knowledge.archivos import MIME_DOCX, MIME_PDF, MIME_TXT
 
+    if DIR != DIR_CAFE:
+        return _documentos_de_carpeta()
     fuentes = DIR / "documentos"
     faq = _secciones_md((fuentes / "preguntas-frecuentes.md").read_text(encoding="utf-8"), "##")
     politica = _secciones_md((fuentes / "politica-de-cambios.md").read_text(encoding="utf-8"), "#")
@@ -297,10 +317,19 @@ def _sin_grabacion() -> Iterator[None]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--carpeta",
+        help="otro golden set en evals/<carpeta> (documentos/*.md|txt, preguntas.json, grabacion.json); "
+        "el del café es el valor por defecto",
+    )
     grupo = parser.add_mutually_exclusive_group()
     grupo.add_argument("--grabar", action="store_true", help="llamada real a OpenAI (con OK del dueño)")
     grupo.add_argument("--hash", action="store_true", help="embeddings hash, sin grabación")
     args = parser.parse_args()
+    if args.carpeta:
+        global DIR, GRABACION
+        DIR = Path(__file__).resolve().parent / args.carpeta
+        GRABACION = DIR / "grabacion.json"
     if args.grabar and not _llave_de_embeddings():
         print(
             "Falta OPENAI_API_KEY (en el entorno o en el .env). DeepSeek no tiene API de embeddings: "
