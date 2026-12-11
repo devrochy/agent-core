@@ -202,3 +202,49 @@ class Cercania(TenantMixin, Base):
     distancia_m: Mapped[int | None] = mapped_column(Integer, default=None)
     conteo_radio: Mapped[int] = mapped_column(Integer, default=0)
     calculado_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+TIPOS_OPORTUNIDAD = ("compra", "arriendo", "captacion")
+# Orden del embudo (design.md «oportunidades»). Las dos últimas cierran y son terminales.
+ETAPAS_OPORTUNIDAD = ("nuevo", "contactado", "visita", "oferta", "separado", "cerrado_ganado", "cerrado_perdido")
+ETAPAS_CERRADAS = ("cerrado_ganado", "cerrado_perdido")
+TIPOS_EVENTO_OPORTUNIDAD = ("creada", "etapa", "asignacion", "nota", "oferta")
+
+
+class Oportunidad(TenantMixin, Base):
+    """Pipeline comercial de la vertical (HU-INMO-20): un cliente con etapa y asesor. El lead es el `Customer` del core."""
+
+    __tablename__ = "pack_inmobiliario_oportunidades"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    tipo: Mapped[str] = mapped_column(Text, nullable=False)  # compra | arriendo | captacion
+    etapa: Mapped[str] = mapped_column(Text, default="nuevo")  # solo `oportunidades.cambiar_etapa` la asigna
+    inmueble_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    zona_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    asesor_admin_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    valor_estimado: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
+    motivo_perdida: Mapped[str | None] = mapped_column(Text, default=None)
+    ultima_actividad_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    cerrada_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class OportunidadEvento(TenantMixin, Base):
+    """Historia append-only de una oportunidad. Solo se inserta; `detalle` es lo único que admite anonimización."""
+
+    __tablename__ = "pack_inmobiliario_oportunidad_eventos"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    oportunidad_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    tipo: Mapped[str] = mapped_column(Text, nullable=False)
+    etapa_antes: Mapped[str | None] = mapped_column(Text, default=None)
+    etapa_despues: Mapped[str | None] = mapped_column(Text, default=None)
+    asesor_antes: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    asesor_despues: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    actor: Mapped[str] = mapped_column(Text, nullable=False)
+    detalle: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    dedupe_key: Mapped[str | None] = mapped_column(Text, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

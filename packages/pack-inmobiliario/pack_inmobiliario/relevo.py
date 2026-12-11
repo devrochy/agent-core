@@ -4,8 +4,7 @@ Cuando el asistente escala, el core emite `escalation.triggered` (bus en proceso
 acceso a Escalaciones. Este handler, suscrito por el pack, hace que el caso le llegue **a quien lo lleva**:
 
 1. Busca el asesor de la persona de la conversación. Hoy sale del inmueble que la persona tiene a su nombre
-   (`propietario_customer_id` → `asesor_admin_id`); las oportunidades (HU-INMO-20) se suman a `asesor_del_cliente`
-   sin tocar el resto.
+   (`propietario_customer_id` → `asesor_admin_id`); la oportunidad abierta del cliente (HU-INMO-20) tiene prioridad.
 2. Lo valida contra `tenant_user` del negocio: un `admin_id` de otro negocio o dado de baja se rechaza y el caso
    queda como hoy, para los dueños.
 3. Llena `escalations.assigned_admin_id` (solo si nadie la tomó ya) y le manda un push con `send_push_batch`.
@@ -36,7 +35,13 @@ CUERPO_RELEVO = "El asistente te pasó una conversación de uno de tus clientes.
 
 
 async def asesor_del_cliente(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> uuid.UUID | None:
-    """El asesor que lleva a la persona: el del inmueble más reciente que tiene a su nombre (o None)."""
+    """El asesor que lleva a la persona: el de su oportunidad abierta (HU-INMO-20) o, si no tiene, el del inmueble más
+    reciente que tiene a su nombre (o None)."""
+    from pack_inmobiliario.oportunidades import abierta_del_cliente
+
+    oportunidad = await abierta_del_cliente(session, tenant_id, customer_id)
+    if oportunidad is not None and oportunidad.asesor_admin_id is not None:
+        return oportunidad.asesor_admin_id
     return (
         await session.execute(
             select(Inmueble.asesor_admin_id)

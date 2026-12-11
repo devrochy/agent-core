@@ -89,3 +89,31 @@ Se crea un pack de primera parte, `pack_inmobiliario`, con estas reglas. Cada pu
 - **Proveedor y salida.** Los puntos de interés se importan de OpenStreetMap con la API pública de Overpass (`overpass-api.de`, host fijo en el código y en el manifest del pack, `plugin_http`). Es uso justo: una consulta por ciudad y como mucho cada 30 días. Si el servicio cae o limita, el cron reintenta al día siguiente y las cercanías siguen con lo ya guardado; la salida es un Overpass propio, que `ScopedHttp` no alcanza por IP privada y por eso iría como servicio de plataforma del core (molde de ADR-0163).
 - **Rendimiento bajo RLS.** `ST_DWithin` no es LEAKPROOF: no se usa como condición de índice. `pois` guarda `lat` y `lng` planas con índice `(tenant_id, categoria, lat)` y el recálculo acota con ese rango antes de medir la distancia exacta. Sin SECURITY DEFINER ni BYPASSRLS.
 - **Atribución.** Quien muestre al cliente un nombre de POI atribuye «© OpenStreetMap contributors» (ODbL).
+
+## Adenda 2026-12-11 — Oportunidades y leads (HU-INMO-20)
+
+Precisa §7 frente a ADR-0193 (aceptado después): los leads viven en el core y ningún pack importa su modelo.
+
+1. **Dos embudos, dos preguntas.** El lead del core es el embudo de la **persona** (`nuevo → … → convertido/perdido`,
+   seguimiento y valor del lead). La oportunidad del pack es el **negocio inmobiliario** de esa persona por tipo
+   (`compra`, `arriendo`, `captacion`) e inmueble, con asesor y etapas propias (`nuevo → contactado → visita → oferta →
+   separado → cerrado_ganado/cerrado_perdido`). **Nada se sincroniza entre los dos**: cada uno tiene su dueño y su puerta
+   de escritura (`core.leads.etapas` y `pack_inmobiliario.oportunidades.cambiar_etapa`).
+2. **Lo que NO duplica.** La oportunidad no lleva `origen`, `proxima_accion_at` ni texto libre: el origen sale del canal
+   del lead y el seguimiento/recordatorios son del lead (`lead_followups`). Sí guarda `valor_estimado` (precio del
+   inmueble, distinto del valor del lead) y `motivo_perdida` del catálogo cerrado del core
+   (`core.leads.catalogo.MOTIVOS_DE_PERDIDA`, con CHECK).
+3. **Vista global (ADR-0056).** El pack aporta a Clientes tres columnas (`inmo_etapa`, `inmo_asesor`, `inmo_interes`), el
+   filtro `inmo_etapa` y los cambios en la línea de tiempo, por `lead_registry`. Las claves llevan prefijo porque el core
+   ya registra `origen`, `valor_estimado` y `motivo_perdida`. Con varias oportunidades se muestra la abierta más reciente.
+   El provider lee solo tablas del pack, nunca el modelo `Lead` del core.
+4. **Asignación.** Asesores activos con cuenta vigente en el negocio que atienden la operación del tipo (`compra→venta`);
+   con zona, primero los de la zona, luego los generalistas y por último cualquiera; entre varios, rotación por
+   `ultimo_asignado_at` bajo `FOR UPDATE OF asesores SKIP LOCKED`. Sin asesor elegible la oportunidad queda sin asignar
+   (el aviso a los dueños sigue siendo la red de seguridad, ADR-0107).
+5. **Historia append-only.** `oportunidad_eventos` solo admite INSERT; el trigger de HU-INMO-09 deja anonimizar
+   `detalle` (notas). El vínculo `customer_id` de la oportunidad se **conserva** en la supresión del titular: es un UUID
+   lógico al `Customer` del core, que ya queda anonimizado, y la oportunidad no guarda datos personales propios.
+6. **Visita confirmada.** `registrar_visita` es la única puerta; la llama HU-INMO-21 desde su handler de
+   `appointment.confirmed` (la `referencia` de la cita lleva el prefijo del pack, ADR-0158). Aquí no hay suscripción: sin
+   la tabla `visitas` nadie emitiría el evento con un cliente real.
