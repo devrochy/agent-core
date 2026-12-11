@@ -56,6 +56,7 @@ from core.orchestrator.ruta_de_conversacion import (
 from core.orchestrator.turn_gate import TurnQueueTimeout, run_turn
 from core.shared.events import ON_CONVERSATION_STARTED, ON_MESSAGE_RECEIVED, event_bus
 from core.shared.logger import get_logger
+from core.shared.telefono import telefono_de_whatsapp
 from core.shared.tenant import get_current_tenant_id, tenant_scope
 
 log = get_logger(__name__)
@@ -665,7 +666,7 @@ async def _resolve_conversation(
             # nuevo; los clientes existentes se siguen atendiendo. Se pasa la
             # sesión abierta para no anidar otra (RLS es transaction-scoped).
             await enforce_metric(tenant_id, "clientes", session=session)
-            contact_phone = external_id.removeprefix("whatsapp:") if channel == "whatsapp" else None
+            contact_phone = telefono_de_whatsapp(external_id) if channel == "whatsapp" else None
             try:
                 async with session.begin_nested():
                     customer = Customer(

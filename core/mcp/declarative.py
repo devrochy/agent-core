@@ -42,6 +42,7 @@ from urllib.parse import quote, urlsplit
 
 from core.mcp.types import MCPTool, ScopedHttp, ToolContext, public_fqdn
 from core.shared.logger import get_logger
+from core.shared.telefono import telefono_de_whatsapp
 
 log = get_logger(__name__)
 
@@ -73,9 +74,12 @@ def identidad_del_cliente(customer: Any, conversation_id: Any) -> dict[str, str]
     verificada = canal in CANALES_CON_IDENTIDAD_VERIFICADA
     telefono = ""
     if verificada:
-        if canal == "whatsapp" and ext.startswith("whatsapp:"):
-            telefono = ext.split(":", 1)[1]
-        telefono = telefono or str(getattr(customer, "contact_phone", "") or "")
+        if canal == "whatsapp":
+            # Un id `whatsapp:<id>@lid` no es un teléfono, ni siquiera por `contact_phone`: los clientes
+            # creados antes de HU-CONN-34 lo tienen con los dígitos del LID.
+            telefono = telefono_de_whatsapp(ext) or ""
+        else:
+            telefono = str(getattr(customer, "contact_phone", "") or "")
     valores = {
         "customer_id": str(getattr(customer, "id", "") or ""),
         "customer_phone": telefono,

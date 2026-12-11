@@ -64,6 +64,7 @@ class FakeClient:
         if audio is not None:
             self.audio_enviado = (_jid, audio.archivo, audio.PTT, audio.mimetype)
             return types.SimpleNamespace(ID="WA-AUDIO")
+        self.jid_enviado = _jid
         return types.SimpleNamespace(ID="WAMID-1")
 
     async def send_image(self, _jid: str, _file: str, caption: str | None = None) -> object:
@@ -160,6 +161,24 @@ async def test_send_serializado_y_devuelve_wamid(tmp_path: Path) -> None:
 
     assert wamid == "WAMID-1"
     await socket.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("to", "jid_esperado"),
+    [
+        ("573001112233", "573001112233@s.whatsapp.net"),
+        ("988877766655544@lid", "988877766655544@lid"),
+    ],
+)
+async def test_send_respeta_el_servidor_del_destino(tmp_path: Path, to: str, jid_esperado: str) -> None:
+    """HU-CONN-34: un teléfono sale a `@s.whatsapp.net`; un LID conserva su `@lid`."""
+    socket = backend_neonize.NeonizeSocket()
+    await socket.connect(session_dir=tmp_path / "d", on_qr=_noop, on_status=_noop, on_message=_noop)
+    try:
+        await socket.send(to=to, text="hola")
+        assert socket._client.jid_enviado == jid_esperado
+    finally:
+        await socket.disconnect()
 
 
 async def _conectado(tmp_path: Path) -> backend_neonize.NeonizeSocket:
@@ -433,3 +452,100 @@ async def test_send_image_envia_imagen_nativa(tmp_path: Path) -> None:
         "mirá",
     )
     await socket.disconnect()
+
+
+# ---------------------------------------------------------------- remitente LID (HU-CONN-34)
+class _SourceLid:
+    """Remitente con un LID (id interno de WhatsApp) y, a veces, su teléfono en `SenderAlt`."""
+
+    IsFromMe = False
+    IsGroup = False
+
+    def __init__(self, sender: _JID, alt: _JID | None = None) -> None:
+        self.Sender = sender
+        self.SenderAlt = alt
+
+
+def _evento_de(source: object) -> object:
+    info = types.SimpleNamespace(ID="W-LID", Pushname="Ana", MessageSource=source)
+    return types.SimpleNamespace(Info=info, Message=_Msg(conversation="hola"))
+
+
+@pytest.fixture
+def _lid_por_servidor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`jid_is_lid` como el real: por el servidor del JID, nunca por la cantidad de dígitos."""
+    modulo = sys.modules["neonize.utils.jid"]
+    monkeypatch.setattr(modulo, "jid_is_lid", lambda jid: getattr(jid, "Server", "") == "lid")
+
+
+async def _publicado_por(
+    tmp_path: Path, source: object, *, resolver: object = None
+) -> list[backend_neonize.InboundEvent]:
+    capturados: list[backend_neonize.InboundEvent] = []
+    socket, handler = await _socket_con_mensajes(tmp_path, capturados)
+    if resolver is not None:
+        socket._client.get_pn_from_lid = resolver  # type: ignore[attr-defined]
+    try:
+        await handler(None, _evento_de(source))
+    finally:
+        await socket.disconnect()
+    return capturados
+
+
+async def test_remitente_con_telefono_de_15_digitos_sigue_siendo_telefono(
+    tmp_path: Path, _lid_por_servidor: None
+) -> None:
+    """Un E.164 puede tener 15 dígitos: el LID se distingue por el servidor, no por el largo."""
+    capturados = await _publicado_por(tmp_path, _SourceLid(_JID("123456789012345")))
+    assert [e.sender for e in capturados] == ["123456789012345"]
+
+
+async def test_lid_con_sender_alt_publica_el_telefono(tmp_path: Path, _lid_por_servidor: None) -> None:
+    source = _SourceLid(_JID("988877766655544", "lid"), alt=_JID("573001112233"))
+    capturados = await _publicado_por(tmp_path, source)
+    assert [e.sender for e in capturados] == ["573001112233"]
+
+
+async def test_lid_sin_alt_que_el_puente_resuelve_publica_el_telefono(
+    tmp_path: Path, _lid_por_servidor: None
+) -> None:
+    async def _resolver(_jid: object) -> _JID:
+        return _JID("573004445566")
+
+    source = _SourceLid(_JID("988877766655544", "lid"))
+    capturados = await _publicado_por(tmp_path, source, resolver=_resolver)
+    assert [e.sender for e in capturados] == ["573004445566"]
+
+
+async def test_lid_sin_alt_que_no_se_resuelve_publica_el_lid_con_su_servidor(
+    tmp_path: Path, _lid_por_servidor: None
+) -> None:
+    async def _falla(_jid: object) -> _JID:
+        raise RuntimeError("GetJIDFromStoreError: no está en el store")
+
+    source = _SourceLid(_JID("988877766655544", "lid"))
+    capturados = await _publicado_por(tmp_path, source, resolver=_falla)
+    assert [e.sender for e in capturados] == ["988877766655544@lid"]
+
+
+async def test_lid_sin_alt_con_el_puente_colgado_no_pierde_el_mensaje(
+    tmp_path: Path, _lid_por_servidor: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(backend_neonize, "RESOLVER_PN_TIMEOUT_S", 0.05)
+
+    async def _colgado(_jid: object) -> _JID:
+        await asyncio.sleep(3600)
+        return _JID("573004445566")
+
+    source = _SourceLid(_JID("988877766655544", "lid"))
+    capturados = await _publicado_por(tmp_path, source, resolver=_colgado)
+    assert [e.sender for e in capturados] == ["988877766655544@lid"]
+
+
+async def test_lid_con_resolucion_vacia_publica_el_lid(tmp_path: Path, _lid_por_servidor: None) -> None:
+    async def _vacio(_jid: object) -> _JID:
+        return _JID("")
+
+    source = _SourceLid(_JID("988877766655544", "lid"))
+    capturados = await _publicado_por(tmp_path, source, resolver=_vacio)
+    assert [e.sender for e in capturados] == ["988877766655544@lid"]
