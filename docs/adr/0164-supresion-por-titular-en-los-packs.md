@@ -12,7 +12,7 @@ La Ley 1581 da al titular el derecho a suprimir sus datos. Hoy la purga por clie
 
 El core define un punto de extensión opcional por pack para suprimir los datos de un titular.
 
-1. **Método opcional** `BaseModule.suprimir_titular(ctx, customer_id) -> ResumenSupresion` (`core/mcp/types.py`).
+1. **Método opcional** `BaseModule.suprimir_titular(tenant_id, customer_id) -> ResumenSupresion` (como los demás hooks de `BaseModule`; corre bajo el `tenant_scope` del negocio) (`core/mcp/types.py`).
    - Por defecto no hace nada.
    - Cada pack anonimiza o borra lo suyo y devuelve qué tocó (tablas y conteos, nunca datos).
 2. **Quién lo invoca:** una acción del core «Suprimir datos del titular», solo propietario, con confirmación.

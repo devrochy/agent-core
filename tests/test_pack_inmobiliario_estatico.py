@@ -51,12 +51,21 @@ def test_las_tres_tablas_tienen_pk_compuesta_con_tenant_id_primero() -> None:
     assert "primary_key=True" not in texto
 
 
-def test_la_migracion_es_la_unica_cabeza_del_pack() -> None:
+def test_las_migraciones_forman_una_sola_cadena_con_una_cabeza() -> None:
+    """0001 es la raíz y cada migración cuelga de la anterior: una sola cabeza, sin ramas (renumerar al rebasar)."""
     versiones = sorted((RAIZ / "alembic" / "versions").glob("*.py"))
-    assert [v.name for v in versiones] == ["0001_inventario.py"]
-    texto = MIGRACION.read_text()
-    assert 'revision = "pack_inmobiliario_0001"' in texto
-    assert "down_revision = None" in texto
+    revisiones: dict[str, str | None] = {}
+    for v in versiones:
+        texto = v.read_text()
+        rev = re.search(r'^revision = "([^"]+)"', texto, re.M)
+        padre = re.search(r'^down_revision = (None|"[^"]+")', texto, re.M)
+        assert rev and padre, v.name
+        revisiones[rev.group(1)] = None if padre.group(1) == "None" else padre.group(1).strip('"')
+    assert 'revision = "pack_inmobiliario_0001"' in MIGRACION.read_text()
+    assert [r for r, p in revisiones.items() if p is None] == ["pack_inmobiliario_0001"]
+    cabezas = set(revisiones) - {p for p in revisiones.values() if p}
+    assert len(cabezas) == 1
+    assert all(p in revisiones for p in revisiones.values() if p)
 
 
 def test_la_migracion_crea_las_extensiones_sin_depender_de_otro_pack() -> None:
