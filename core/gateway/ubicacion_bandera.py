@@ -1,7 +1,7 @@
 """Bandera por negocio de la ubicación entrante (ADR-0165 §1, HU-INMO-02): APAGADA por defecto.
 
 Con la bandera apagada un pin entrante se descarta antes de crear cliente, conversación o mensaje: es la conducta de
-hoy y no se guardan geodatos de un negocio que no los pidió. Encendida, el pin se guarda en `messages.ubicacion`, corre
+hoy y no se guarda el pin en `messages` (el payload crudo del webhook sigue en `webhook_events`, como antes). Encendida, el pin se guarda en `messages.ubicacion`, corre
 el turno y la acción que lo necesite lo lee con `core.mcp.ubicacion.ultima_ubicacion`.
 
 Vive en `tenants.settings["canal_ubicacion_entrante"] = {"habilitada": bool}`: clave propia, mismo patrón y mismo

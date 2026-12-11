@@ -915,8 +915,8 @@ async def put_canal_bandera(
 # ---------------------------------------------------------------- ubicación entrante (ADR-0165 §1, HU-INMO-02)
 class UbicacionEntranteBandera(BaseModel):
     habilitada: bool = Field(
-        description="Si el pin que el cliente comparte por WhatsApp abre turno del asistente. El pin se guarda siempre; "
-        "apagada, no recibe respuesta (como hasta hoy)."
+        description="Si el pin que el cliente comparte por WhatsApp se guarda y abre turno del asistente. Apagada, "
+        "el pin se descarta sin guardarse (como hasta hoy)."
     )
 
 

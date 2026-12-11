@@ -96308,7 +96308,7 @@
           "habilitada": {
             "type": "boolean",
             "title": "Habilitada",
-            "description": "Si el pin que el cliente comparte por WhatsApp abre turno del asistente. El pin se guarda siempre; apagada, no recibe respuesta (como hasta hoy)."
+            "description": "Si el pin que el cliente comparte por WhatsApp se guarda y abre turno del asistente. Apagada, el pin se descarta sin guardarse (como hasta hoy)."
           }
         },
         "type": "object",

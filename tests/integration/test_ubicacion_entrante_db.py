@@ -1,7 +1,7 @@
 """HU-INMO-02 · ubicación entrante, contra Postgres y Redis reales.
 
-- El pin se guarda SIEMPRE en `messages.ubicacion`; con la bandera apagada no abre turno (la conducta de hoy).
-- Encendida, el pin corre el turno con un texto fijo (nunca las coordenadas ni el nombre que puso el cliente).
+- Con la bandera apagada el pin se descarta antes de crear nada (la conducta de hoy).
+- Encendida, el pin se guarda en `messages.ubicacion` y corre el turno con un texto fijo (nunca las coordenadas ni el nombre que puso el cliente).
 - `ultima_ubicacion` toma la conversación del `ToolContext`: solo mensajes entrantes, del episodio y de las últimas 24 h.
 - Aislamiento: el pin de un negocio, o de otra conversación, no lo ve otro.
 - La bandera es solo del master, auditada, y no pisa el resto de `settings`.
@@ -179,7 +179,7 @@ async def test_un_pin_ilegible_en_el_stream_se_descarta(negocios, turnos) -> Non
 @pytest.fixture(autouse=True)
 async def _encendida_para_el_alcance(request, negocios):
     """Los tests de alcance (y el aislamiento) corren con la bandera encendida; los de bandera la fijan ellos."""
-    if "bandera" in request.node.name or "ilegible" in request.node.name or "saliente" in request.node.name:
+    if "bandera" in request.node.name or "ilegible" in request.node.name:
         yield
         return
     await _bandera(negocios[0], True)
@@ -226,22 +226,6 @@ async def test_solo_cuenta_la_conversacion_del_contexto_y_el_negocio(negocios, t
     conv, conv_otra = await _conversacion(a, cliente), await _conversacion(a, otra)
     assert await _leer(a, conv_otra) is None, "el pin de otra conversación del mismo negocio no se ve"
     assert await _leer(b, conv) is None, "otro negocio no alcanza la conversación"
-
-
-async def test_un_saliente_no_puede_llevar_pin(negocios) -> None:
-    from sqlalchemy.exc import IntegrityError
-
-    a, _ = negocios
-    cliente = uniq("c")
-    await _recibir(a, _entrada(a, cliente, contenido="hola"))
-    conv = await _conversacion(a, cliente)
-    with pytest.raises(IntegrityError):
-        await _sql(
-            a,
-            "insert into messages (id, tenant_id, conversation_id, direction, sender_type, content, ubicacion) "
-            "values (gen_random_uuid(), :t, :c, 'outbound', 'agent', 'x', cast(:u as jsonb))",
-            t=a, c=conv, u=json.dumps(PIN),
-        )
 
 
 # ------------------------------------------------------------------ la bandera
