@@ -181,3 +181,20 @@ async def test_seed_data_ignora_los_datos_que_no_son_del_piloto() -> None:
     from pack_inmobiliario.module import InmobiliarioModule
 
     assert await InmobiliarioModule().seed_data(uuid.uuid4(), {}) == []
+
+
+def test_el_pack_se_suscribe_a_la_escalacion_con_tracking() -> None:
+    """HU-INMO-07: `host.subscribe` (se limpia al desactivar), sin registro nuevo en el core."""
+    from pack_inmobiliario.module import InmobiliarioModule
+    from pack_inmobiliario.relevo import al_escalar
+
+    class _Host:
+        def __init__(self) -> None:
+            self.suscripciones: list[tuple[str, object]] = []
+
+        def subscribe(self, evento: str, handler: object) -> None:
+            self.suscripciones.append((evento, handler))
+
+    host = _Host()
+    InmobiliarioModule().on_activate(host)  # type: ignore[arg-type]
+    assert host.suscripciones == [("escalation.triggered", al_escalar)]
