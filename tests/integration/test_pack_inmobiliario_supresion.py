@@ -30,6 +30,16 @@ pytestmark = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _solo_el_pack(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sin `plugin_manager.scan()`: escanear en este proceso cambiaría el registro de los tests que vienen después."""
+    from pack_inmobiliario.module import InmobiliarioModule
+
+    from core.plugin_manager import plugin_manager
+
+    monkeypatch.setattr(plugin_manager, "list_modules", lambda: [InmobiliarioModule()])
+
+
 @asynccontextmanager
 async def _scope(tid: uuid.UUID | None) -> AsyncIterator[Any]:
     from core.db.session import get_session
@@ -159,7 +169,9 @@ async def test_un_pack_que_falla_no_deshace_a_los_demas(monkeypatch: pytest.Monk
             raise RuntimeError("fallo del pack")
 
     roto = _Roto.__new__(_Roto)
-    monkeypatch.setattr(plugin_manager, "list_modules", lambda: [roto, *plugin_manager._modules.values()])
+    from pack_inmobiliario.module import InmobiliarioModule
+
+    monkeypatch.setattr(plugin_manager, "list_modules", lambda: [roto, InmobiliarioModule()])
 
     informe = await suprimir_titular_del_negocio(tid, cliente, actor="admin:prueba")
 

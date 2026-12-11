@@ -41,7 +41,8 @@ async def suprimir_titular_del_negocio(
     from core.memory.vector import purge_memory
     from core.plugin_manager import plugin_manager
 
-    plugin_manager.scan()  # idempotente: en un worker o un CLI nadie lo escaneó todavía
+    if not plugin_manager.list_modules():
+        plugin_manager.scan()  # un CLI o un worker que nadie escaneó; nunca se re-escanea un proceso ya activo
     informe: dict[str, Any] = {"memoria": 0, "packs": {}, "sin_hook": [], "fallidos": {}}
     async with tenant_scope(tenant_id):
         try:
