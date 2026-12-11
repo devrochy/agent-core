@@ -503,10 +503,20 @@ class GoogleCalendarModule(BaseModule):
         from core.shared.events import ON_APPOINTMENT_CHANGED
 
         host.subscribe(ON_APPOINTMENT_CHANGED, _on_cita_cambiada)
+        # HU-INMO-06 (ADR-0159): la agenda como capacidad del core para los packs que agendan.
+        from core.scheduling import scheduling_registry
+        from pack_calendar.capability import PackCalendarScheduling
+
+        scheduling_registry.register(PLUGIN_ID, PackCalendarScheduling())
         # HU-AOS-08: procedimiento `agendar_cita` y sus resolvers (solo los usa el motor).
         from pack_calendar.procedimientos import registrar
 
         registrar(host, PLUGIN_ID)
+
+    def on_deactivate(self) -> None:
+        from core.scheduling import scheduling_registry
+
+        scheduling_registry.unregister(PLUGIN_ID)
 
     async def seed_data(self, tenant_id: uuid.UUID, data: dict[str, Any]) -> list[str]:
         """Datos de ejemplo de la agenda (ADR-0083): tipos de cita, citas y bloqueos.

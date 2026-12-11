@@ -151,6 +151,13 @@ class Appointment(Base):
             postgresql_where=text("referencia is not null and deleted_at is null"),
         ),
         Index(
+            "uq_pack_calendar_appts_idempotency",
+            "tenant_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key is not null and deleted_at is null"),
+        ),
+        Index(
             "uq_pack_calendar_appt_google_event",
             "tenant_id",
             "google_event_id",
@@ -181,6 +188,8 @@ class Appointment(Base):
     calendar_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     # HU-INMO-05 (ADR-0158): referencia opaca `<pack>:<ref_local>` de lo que originó la cita.
     referencia: Mapped[str | None] = mapped_column(Text)
+    # HU-INMO-06: clave de la reserva hecha por la capacidad de agenda del core (única por negocio).
+    idempotency_key: Mapped[str | None] = mapped_column(Text)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
