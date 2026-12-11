@@ -104,7 +104,9 @@ async def test_la_supresion_anonimiza_y_borra_redis_de_cada_conversacion() -> No
     suyo, de_otra_persona = await _inmueble(tid, cliente), await _inmueble(tid, ajeno)
 
     redis = get_redis()
-    claves = [f"inmo:{tid}:{c}:{sufijo}" for c in conversaciones for sufijo in ("destinos", "consulta_embedding")]
+    from pack_inmobiliario.suprimir import clave_redis
+
+    claves = [clave_redis(tid, c, sufijo) for c in conversaciones for sufijo in ("destinos", "consulta_embedding")]
     intactas = [f"inmo:{tid}:{conv_ajena[0]}:destinos", f"inmo:{otro}:{conversaciones[0]}:destinos"]
     for clave in claves + intactas:
         await redis.set(clave, "x")
@@ -219,3 +221,25 @@ async def test_el_trigger_rechaza_todo_lo_demas() -> None:
 async def test_sin_columnas_personales_ningun_update_pasa() -> None:
     async with _tabla_append_only() as s:
         await _rechaza(s, "update eventos_prueba set monto = null where id = 1")
+
+
+async def test_suprimir_un_cliente_de_otro_negocio_no_escribe_en_el_otro() -> None:
+    from core.memory.supresion import suprimir_titular_del_negocio
+
+    a, b = await _negocio(), await _negocio()
+    cliente_b, _ = await _titular(b)
+    inmueble_b = await _inmueble(b, cliente_b)
+
+    informe = await suprimir_titular_del_negocio(a, cliente_b, actor="admin:prueba")
+
+    assert informe["packs"]["pack_inmobiliario"]["tablas"] == {"pack_inmobiliario_inmuebles": 0}
+    assert await _propietario(b, inmueble_b) == cliente_b
+
+
+async def test_los_triggers_append_only_no_son_enable_always() -> None:
+    """`purge_tenant` los apaga con `session_replication_role = replica`; un `ENABLE ALWAYS` lo bloquearía."""
+    async with _tabla_append_only("monto") as s:
+        estado = (
+            await s.execute(text("select tgenabled from pg_trigger where tgname = 'eventos_prueba_solo_anonimizar'"))
+        ).scalar_one()
+        assert bytes(estado).decode() == "O" if not isinstance(estado, str) else estado == "O"

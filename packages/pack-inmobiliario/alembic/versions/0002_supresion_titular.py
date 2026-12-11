@@ -8,11 +8,11 @@ genérica; cada tabla la engancha en su migración con sus columnas personales c
     FOR EACH ROW EXECUTE FUNCTION pack_inmobiliario_solo_anonimizar('monto', 'banda');
 
 Reglas de la función:
-- DELETE: siempre rechazado.
+- Todo lo que no sea UPDATE (DELETE, vaciado) se rechaza.
 - UPDATE: se rechaza si cambia cualquier columna que no esté en los argumentos, y cada columna personal solo puede
   quedar igual, en NULL, en el marcador `"[suprimido]"` o vacía (`{}` / `[]`). Sin argumentos, ningún UPDATE pasa.
 
-Nunca una RULE: `purge_tenant` solo desactiva triggers (`ALTER TABLE … DISABLE TRIGGER ALL`), y una RULE lo rompería.
+Nunca una RULE: `purge_tenant` apaga los triggers con `session_replication_role = replica` (migración 0072 del core), y una RULE lo rompería. Por eso estos triggers nunca pueden ser `ENABLE ALWAYS`. Las tablas append-only que los usen no llevan columnas que cambien solas en un UPDATE (`updated_at`, `actualizado_por`) ni otros BEFORE UPDATE triggers que modifiquen NEW, y además llevan un trigger BEFORE de vaciado por sentencia que lance error.
 Función `SECURITY INVOKER` con `search_path` fijo. No toca tablas: sin bloqueos ni reescrituras.
 
 Revision ID: pack_inmobiliario_0002
@@ -35,15 +35,15 @@ def upgrade() -> None:
     op.execute(
         r"""
         CREATE OR REPLACE FUNCTION pack_inmobiliario_solo_anonimizar() RETURNS trigger
-        LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+        LANGUAGE plpgsql SET search_path = pg_catalog AS $$
         DECLARE
             col text;
             personales text[] := COALESCE(TG_ARGV, ARRAY[]::text[]);
             viejo jsonb;
             nuevo jsonb;
         BEGIN
-            IF TG_OP = 'DELETE' THEN
-                RAISE EXCEPTION 'la tabla % es append-only: no admite DELETE', TG_TABLE_NAME
+            IF TG_OP <> 'UPDATE' THEN
+                RAISE EXCEPTION 'la tabla % es append-only: no admite %', TG_TABLE_NAME, TG_OP
                     USING ERRCODE = 'integrity_constraint_violation';
             END IF;
             viejo := to_jsonb(OLD);

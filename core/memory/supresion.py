@@ -11,8 +11,9 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from core.db.models import AuditLog
+from core.db.session import get_session
 from core.mcp.types import BaseModule, ResumenSupresion
-from core.shared.audit import record_audit
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
 
@@ -33,14 +34,21 @@ async def suprimir_titular_del_negocio(
     """Suprime al titular en la memoria y en todos los packs. Devuelve el informe que también queda en `audit_log`.
 
     `packs`: resumen por pack que lo hizo; `sin_hook`: packs que no implementan el hook (no guardan datos personales
-    o todavía no lo implementan: la acción lo informa); `fallidos`: pack → tipo de error, para reintentar."""
+    o todavía no lo implementan: la acción lo informa); `fallidos`: pack (o `memoria`) → tipo de error, para reintentar.
+
+    El llamador (ruta del panel/API, HU aparte) saca `tenant_id` de su sesión, nunca del cuerpo, y comprueba que el
+    cliente sea del negocio (404 si no). `audit_log` se escribe sin best-effort: si falla, la acción falla."""
     from core.memory.vector import purge_memory
     from core.plugin_manager import plugin_manager
 
     plugin_manager.scan()  # idempotente: en un worker o un CLI nadie lo escaneó todavía
     informe: dict[str, Any] = {"memoria": 0, "packs": {}, "sin_hook": [], "fallidos": {}}
     async with tenant_scope(tenant_id):
-        informe["memoria"] = await purge_memory(customer_id=customer_id)
+        try:
+            informe["memoria"] = await purge_memory(customer_id=customer_id)
+        except Exception as exc:
+            log.warning("supresion_titular_memoria_fallo", error=type(exc).__name__)
+            informe["fallidos"]["memoria"] = type(exc).__name__
         for modulo in plugin_manager.list_modules():
             if type(modulo).suprimir_titular is BaseModule.suprimir_titular:
                 informe["sin_hook"].append(str(modulo.id))
@@ -48,12 +56,18 @@ async def suprimir_titular_del_negocio(
             try:
                 informe["packs"][str(modulo.id)] = _resumen_json(await modulo.suprimir_titular(tenant_id, customer_id))
             except Exception as exc:
-                log.warning("supresion_titular_pack_fallo", plugin_id=str(modulo.id), exc_info=True)
+                # Sin traza: el DETAIL de Postgres puede traer la fila que se suprimía.
+                log.warning("supresion_titular_pack_fallo", plugin_id=str(modulo.id), error=type(exc).__name__)
                 informe["fallidos"][str(modulo.id)] = type(exc).__name__
-        await record_audit(
-            actor=actor,
-            action="suprimir_titular",
-            input_data={"customer_id": str(customer_id)},
-            output_data=informe,
-        )
+        # Sin `record_audit` (best-effort): el registro de una acción legal no puede perderse en silencio.
+        async with get_session() as session:
+            session.add(
+                AuditLog(
+                    tenant_id=tenant_id,
+                    actor=actor,
+                    action="suprimir_titular",
+                    input={"customer_id": str(customer_id)},
+                    output=informe,
+                )
+            )
     return informe

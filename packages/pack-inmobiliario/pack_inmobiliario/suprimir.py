@@ -5,7 +5,7 @@ y corre en su propia transacción bajo el `tenant_scope` del negocio. Devuelve t
 
 Cada HU que agrega datos personales registra su anonimizador en `ANONIMIZADORES` (perfil y búsquedas, captaciones,
 partes con documento, `cma_calculos`, `oportunidad_eventos`, contratos…); las tablas append-only los habilitan con el
-trigger `pack_inmobiliario_solo_anonimizar` (migración 0002), nunca con una RULE (rompería `purge_tenant`). Lo que la
+trigger `pack_inmobiliario_solo_anonimizar` (migración 0002), nunca con una RULE (rompería `purge_tenant`, que apaga los triggers con `session_replication_role`). Lo que la
 ley obliga a conservar (contratos vigentes, por validar con el abogado, HU-GTM-02) se informa en `conservado`.
 
 Hoy el pack guarda de una persona el vínculo de propietario de un inmueble (`propietario_customer_id`).
@@ -45,17 +45,23 @@ async def _inmuebles(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID)
 ANONIMIZADORES: list[Anonimizador] = [_inmuebles]
 
 
+def clave_redis(tenant_id: uuid.UUID, conversation_id: uuid.UUID, nombre: str) -> str:
+    """ÚNICA forma de armar una clave de Redis del pack: el supresor y el purgador del negocio dependen del formato."""
+    return f"inmo:{tenant_id}:{conversation_id}:{nombre}"
+
+
 async def borrar_claves_redis(tenant_id: uuid.UUID, conversaciones: list[uuid.UUID]) -> int:
-    """Borra `inmo:{tenant_id}:{conversation_id}:*` de cada conversación del titular (destinos, embedding de la consulta)."""
+    """Borra `inmo:{tenant_id}:{conversation_id}:*` de cada conversación del titular (destinos, embedding de la consulta).
+
+    Un solo recorrido del negocio (`inmo:{tenant_id}:*`), filtrando por conversación en el cliente."""
     from core.memory.working import get_redis
 
+    prefijos = tuple(clave_redis(tenant_id, c, "") for c in conversaciones)
+    if not prefijos:
+        return 0
     redis = get_redis()
-    borradas = 0
-    for conversacion in conversaciones:
-        claves = [c async for c in redis.scan_iter(match=f"inmo:{tenant_id}:{conversacion}:*", count=500)]
-        if claves:
-            borradas += await redis.unlink(*claves)  # claves de Redis, no filas de negocio
-    return int(borradas)
+    claves = [c async for c in redis.scan_iter(match=f"inmo:{tenant_id}:*", count=500) if c.startswith(prefijos)]
+    return int(await redis.unlink(*claves)) if claves else 0  # claves de Redis, no filas de negocio
 
 
 async def suprimir_titular(tenant_id: uuid.UUID, customer_id: uuid.UUID) -> ResumenSupresion:
