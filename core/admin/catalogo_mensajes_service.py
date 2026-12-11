@@ -48,7 +48,11 @@ from core.db.models import (
 )
 from core.db.session import get_session
 from core.gateway.connection_types import canales_con, connection_types
-from core.gateway.event_notices import EVENTOS, load_templates_map, template_placeholders
+from core.gateway.event_notices import (
+    eventos_del_negocio,
+    load_templates_map,
+    template_placeholders,
+)
 from core.kernel.mensajes import variables_de
 from core.kernel.opciones import bandera
 from core.kernel.opciones.definicion import Definicion
@@ -259,7 +263,7 @@ async def _entradas_de_evento(tenant_id: uuid.UUID) -> list[Entrada]:
             ).all()
         }
     salida: list[Entrada] = []
-    for evento, rutas in EVENTOS.items():
+    for evento, rutas in (await eventos_del_negocio(tenant_id)).items():
         cfg = mapa.get(evento)
         cfg = cfg if isinstance(cfg, dict) else {}
         plantilla = str(cfg.get("template") or "")

@@ -392,7 +392,7 @@ async def test_send_to_conversation_relanza_solo_si_se_pide(monkeypatch) -> None
 
 # ---------------------------------------------------------------- config (PUT)
 @pytest.mark.asyncio
-async def test_guardar_mapa_rechaza_evento_y_rutas_no_permitidas() -> None:
+async def test_guardar_mapa_rechaza_evento_y_rutas_no_permitidas(monkeypatch) -> None:
     """El mapa se valida antes de tocar la base: evento desconocido o una ruta que
     no está en el catálogo del evento (p. ej. texto libre) se rechazan por campo."""
     from core.api.errors import ApiError
@@ -404,8 +404,14 @@ async def test_guardar_mapa_rechaza_evento_y_rutas_no_permitidas() -> None:
             EVENTO: settings_router.EventTemplateEntry(template="aviso_cobro", variables=["llm.texto"]),
         }
     )
+
+    async def _sin_packs(tenant_id, *, con_core=True):
+        return set()
+
+    monkeypatch.setattr("core.agents.instalaciones_agente.packs_del_negocio", _sin_packs)
     with pytest.raises(ApiError) as exc:
-        await settings_router.save_message_templates(payload, SimpleNamespace(tenant_id=TENANT))
+        async with tenant_scope(TENANT):
+            await settings_router.save_message_templates(payload, SimpleNamespace(tenant_id=TENANT))
     assert exc.value.code == "message_templates_invalid"
     assert set(exc.value.fields) == {"evento.inventado", EVENTO}
     assert "llm.texto" in exc.value.fields[EVENTO]
