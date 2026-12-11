@@ -18,8 +18,8 @@ barrio antes que localidad antes que municipio, y a igual tipo la de menor área
 Tablas nuevas y vacías: sin reescritura. La FK se añade `NOT VALID` y se valida aparte (el inventario de un negocio es de
 unos 10⁴ inmuebles). El downgrade se niega si ya hay zonas o consultas guardadas.
 
-Revision ID: pack_inmobiliario_0006
-Revises: pack_inmobiliario_0004
+Revision ID: pack_inmobiliario_0007
+Revises: pack_inmobiliario_0006
 Create Date: 2026-12-11
 """
 
@@ -30,10 +30,10 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 
 from alembic import op
 
-revision = "pack_inmobiliario_0006"
-# Cuelga de la cabeza vigente de feat/inmoagent al abrir el PR (0004, captaciones de HU-INMO-11, que a su vez sigue a la 0005);
+revision = "pack_inmobiliario_0007"
+# Cuelga de la cabeza vigente de feat/inmoagent al abrir el PR (0006, oportunidades de HU-INMO-20);
 # si otra HU aterriza antes, quien llegue después se re-encadena (test_un_solo_head).
-down_revision = "pack_inmobiliario_0004"
+down_revision = "pack_inmobiliario_0006"
 branch_labels = None
 depends_on = None
 
@@ -203,7 +203,7 @@ def downgrade() -> None:
         DO $do$
         BEGIN
             IF EXISTS (SELECT 1 FROM {ZONAS}) OR EXISTS (SELECT 1 FROM {GEOCACHE}) THEN
-                RAISE EXCEPTION 'pack_inmobiliario_0006: hay zonas o geocache; no se revierte sin respaldo';
+                RAISE EXCEPTION 'pack_inmobiliario_0007: hay zonas o geocache; no se revierte sin respaldo';
             END IF;
         END $do$;
         """

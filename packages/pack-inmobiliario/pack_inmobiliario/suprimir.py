@@ -8,7 +8,8 @@ partes con documento, `cma_calculos`, `oportunidad_eventos`, contratos…); las 
 trigger `pack_inmobiliario_solo_anonimizar` (migración 0002), nunca con una RULE (rompería `purge_tenant`, que apaga los triggers con `session_replication_role`). Lo que la
 ley obliga a conservar (contratos vigentes, por validar con el abogado, HU-GTM-02) se informa en `conservado`.
 
-Hoy el pack guarda de una persona el vínculo de propietario de un inmueble y de una captación (`propietario_customer_id`).
+Hoy el pack guarda de una persona el vínculo de propietario de un inmueble y de una captación (`propietario_customer_id`)
+y sus oportunidades con su historia (HU-INMO-20).
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from core.db.session import get_session
 from core.mcp.types import ResumenSupresion
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
-from pack_inmobiliario.models import Captacion, Inmueble
+from pack_inmobiliario.models import Captacion, Inmueble, Oportunidad, OportunidadEvento
 
 log = get_logger(__name__)
 
@@ -42,6 +43,19 @@ async def _inmuebles(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID)
     return {Inmueble.__tablename__: hechas.rowcount}
 
 
+async def _oportunidades(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> dict[str, int]:
+    """La oportunidad es del negocio (embudo y métricas) y no guarda texto libre de la persona: el vínculo
+    `customer_id` se conserva (el `Customer` ya queda anonimizado por el core, ADR-0164). Lo personal está en la
+    historia: `oportunidad_eventos.detalle` (notas), append-only que solo admite esta anonimización (trigger de 0002)."""
+    propias = select(Oportunidad.id).where(Oportunidad.tenant_id == tenant_id, Oportunidad.customer_id == customer_id)
+    eventos = await session.execute(
+        update(OportunidadEvento)
+        .where(OportunidadEvento.tenant_id == tenant_id, OportunidadEvento.oportunidad_id.in_(propias))
+        .values(detalle={})
+    )
+    return {OportunidadEvento.__tablename__: eventos.rowcount} if eventos.rowcount else {}
+
+
 async def _captaciones(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> dict[str, int]:
     """La captación es del negocio (el inmueble que se ofreció): se conserva, pero deja de apuntar al propietario."""
     hechas = await session.execute(
@@ -52,7 +66,7 @@ async def _captaciones(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUI
     return {Captacion.__tablename__: hechas.rowcount}
 
 
-ANONIMIZADORES: list[Anonimizador] = [_inmuebles, _captaciones]
+ANONIMIZADORES: list[Anonimizador] = [_inmuebles, _captaciones, _oportunidades]
 
 
 def clave_redis(tenant_id: uuid.UUID, conversation_id: uuid.UUID, nombre: str) -> str:

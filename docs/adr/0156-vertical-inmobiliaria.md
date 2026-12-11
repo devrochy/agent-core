@@ -99,3 +99,32 @@ Se crea un pack de primera parte, `pack_inmobiliario`, con estas reglas. Cada pu
 - **El modelo no elige.** El cliente confirma con una lista de índices opacos `ubi:N` guardada en Redis (`inmo:{tenant}:{conversación}:ubicacion_candidatos`, 30 min). `inmo_resolver_ubicacion` solo recibe `registrar_eleccion`: el servidor lee la elección del último mensaje del cliente (número o título de la fila) y la cruza con lo guardado. Lo confirmado queda en `ubicacion_confirmada` (24 h) para HU-INMO-14, 18 y 35; las coordenadas nunca pasan por el modelo.
 - **Lista.** Se envía con `send_interactive_to_conversation` (el molde de `pedir_telefono`), no con la clave reservada `_interactive` de ADR-0165 §2, que aún no está implementada en el `safe_renderer`; en canales sin botones sale numerada en texto.
 - **Zonas.** `zonas` por negocio con `fuente` osm|negocio; contornos de OSM de relaciones y vías cerradas (los barrios que OSM solo trae como nodo no tienen polígono y quedan sin zona hasta que el negocio la dibuje). La zona de un inmueble la calcula un trigger `SECURITY INVOKER`; con RLS forzada `ST_Contains` y `%` no son LEAKPROOF y el planificador puede no usar GIST/GIN, tolerable con cientos de zonas por negocio.
+
+
+## Adenda 2026-12-11 — Oportunidades y leads (HU-INMO-20)
+
+Precisa §7 frente a ADR-0193 (aceptado después): los leads viven en el core y ningún pack importa su modelo.
+
+1. **Dos embudos, dos preguntas.** El lead del core es el embudo de la **persona** (`nuevo → … → convertido/perdido`,
+   seguimiento y valor del lead). La oportunidad del pack es el **negocio inmobiliario** de esa persona por tipo
+   (`compra`, `arriendo`, `captacion`) e inmueble, con asesor y etapas propias (`nuevo → contactado → visita → oferta →
+   separado → cerrado_ganado/cerrado_perdido`). **Nada se sincroniza entre los dos**: cada uno tiene su dueño y su puerta
+   de escritura (`core.leads.etapas` y `pack_inmobiliario.oportunidades.cambiar_etapa`).
+2. **Lo que NO duplica.** La oportunidad no lleva `origen`, `proxima_accion_at` ni texto libre: el origen sale del canal
+   del lead y el seguimiento/recordatorios son del lead (`lead_followups`). Sí guarda `valor_estimado` (precio del
+   inmueble, distinto del valor del lead) y `motivo_perdida` del catálogo cerrado del core
+   (`core.leads.catalogo.MOTIVOS_DE_PERDIDA`, con CHECK).
+3. **Vista global (ADR-0056).** El pack aporta a Clientes tres columnas (`inmo_etapa`, `inmo_asesor`, `inmo_interes`), el
+   filtro `inmo_etapa` y los cambios en la línea de tiempo, por `lead_registry`. Las claves llevan prefijo porque el core
+   ya registra `origen`, `valor_estimado` y `motivo_perdida`. Con varias oportunidades se muestra la abierta más reciente.
+   El provider lee solo tablas del pack, nunca el modelo `Lead` del core.
+4. **Asignación.** Asesores activos con cuenta vigente en el negocio que atienden la operación del tipo (`compra→venta`);
+   con zona, primero los de la zona, luego los generalistas y por último cualquiera; entre varios, rotación por
+   `ultimo_asignado_at` bajo `FOR UPDATE OF asesores SKIP LOCKED`. Sin asesor elegible la oportunidad queda sin asignar
+   (el aviso a los dueños sigue siendo la red de seguridad, ADR-0107).
+5. **Historia append-only.** `oportunidad_eventos` solo admite INSERT; el trigger de HU-INMO-09 deja anonimizar
+   `detalle` (notas). El vínculo `customer_id` de la oportunidad se **conserva** en la supresión del titular: es un UUID
+   lógico al `Customer` del core, que ya queda anonimizado, y la oportunidad no guarda datos personales propios.
+6. **Visita confirmada.** `registrar_visita` es la única puerta; la llama HU-INMO-21 desde su handler de
+   `appointment.confirmed` (la `referencia` de la cita lleva el prefijo del pack, ADR-0158). Aquí no hay suscripción: sin
+   la tabla `visitas` nadie emitiría el evento con un cliente real.

@@ -92,5 +92,8 @@ echo "Migrando la base efímera…"
 "$PY" -m cli.main db migrate >"$METADATOS/migrar.log" 2>&1 || { cat "$METADATOS/migrar.log"; exit 1; }
 "$PY" "$RAIZ/scripts/init_db.py" >"$METADATOS/init.log" 2>&1 || { cat "$METADATOS/init.log"; exit 1; }
 echo "Grabando los embeddings del golden set…"
-"$PY" "$RAIZ/evals/conocimiento.py" --grabar
-echo "Grabación lista: $RAIZ/evals/conocimiento/grabacion.json (commitearla)."
+# EVAL_ARGS cambia el modo o el golden set: `EVAL_ARGS="--grabar --carpeta conocimiento-inmobiliario"` graba el de la
+# vertical inmobiliaria (HU-INMO-38); `EVAL_ARGS="--hash --carpeta conocimiento-inmobiliario"` lo corre sin llave.
+# shellcheck disable=SC2086
+"$PY" "$RAIZ/evals/conocimiento.py" ${EVAL_ARGS:---grabar}
+echo "Listo. Si grabaste, commitea la grabacion.json de la carpeta del golden set (evals/conocimiento/ por defecto)."

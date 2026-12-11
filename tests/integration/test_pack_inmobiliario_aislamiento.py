@@ -122,6 +122,8 @@ async def test_el_pack_tiene_sus_tablas() -> None:
         "pack_inmobiliario_cercanias",
         "pack_inmobiliario_zonas",
         "pack_inmobiliario_geocache",
+        "pack_inmobiliario_oportunidades",
+        "pack_inmobiliario_oportunidad_eventos",
     } <= set(await _tablas())
 
 
@@ -199,13 +201,25 @@ async def test_pk_unique_e_indices_empiezan_por_tenant_id() -> None:
         ).all()
     for nombre, definicion in definiciones:
         if nombre.startswith("uq_") and not definicion.endswith("(tenant_id, id)"):
-            assert "deleted_at IS NULL" in definicion or "es_portada" in definicion, nombre
+            # `oportunidad_eventos` es append-only: sin `deleted_at`, su único es parcial por la clave de idempotencia.
+            assert "deleted_at IS NULL" in definicion or "es_portada" in definicion or "dedupe_key IS NOT NULL" in definicion, nombre
 
 
 async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla() -> None:
     a, b = await _negocio(), await _negocio()
     from pack_inmobiliario import cercanias, zonas
-    from pack_inmobiliario.models import Asesor, Captacion, Cercania, Geocache, Inmueble, Medio
+    from pack_inmobiliario.models import (
+        Asesor,
+        Captacion,
+        Cercania,
+        Geocache,
+        Inmueble,
+        Medio,
+        Oportunidad,
+        OportunidadEvento,
+    )
+
+    from core.db.models import Customer
 
     ids: dict[uuid.UUID, uuid.UUID] = {}
     for tid in (a, b):
@@ -228,6 +242,15 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
             )
         async with _scope(tid) as s:
             s.add(Geocache(consulta_hmac="h" * 64, proveedor="locationiq", candidatos=[], expira_at=datetime.now(UTC) + timedelta(days=1)))
+        # Una oportunidad y su historia por negocio (HU-INMO-20).
+        async with _scope(tid) as s:
+            cliente = Customer(tenant_id=tid, channel="whatsapp", external_id=f"whatsapp:{uuid.uuid4().hex[:10]}")
+            s.add(cliente)
+            await s.flush()
+            oportunidad = Oportunidad(customer_id=cliente.id, tipo="compra")
+            s.add(oportunidad)
+            await s.flush()
+            s.add(OportunidadEvento(oportunidad_id=oportunidad.id, tipo="creada", actor="sistema"))
     inmueble_a = ids[a]
 
     for tid, ajeno in ((a, b), (b, a)):
