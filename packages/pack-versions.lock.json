@@ -51,7 +51,8 @@
     "4.9.0": "45d62f8691fa59a6f98ba5e313f166610e7bbcc9651e317fe2ab6e4ba500a58f"
   },
   "pack_inmobiliario": {
-    "0.1.0": "0b98beda0b164bf0e4acc6ffb4c3d58336b2e1eb88d26001cde2e5dd0ae35f01"
+    "0.1.0": "0b98beda0b164bf0e4acc6ffb4c3d58336b2e1eb88d26001cde2e5dd0ae35f01",
+    "0.2.0": "8e6814f07a5266172a48cea4cba7b8cbe4f9dd59ff082d18e2e90de20f824262"
   },
   "pack_invoicing": {
     "0.6.0": "63e0f89f2085bfa34b621935e3cc97f77497f5ec36f12e17a1772a8807349400",

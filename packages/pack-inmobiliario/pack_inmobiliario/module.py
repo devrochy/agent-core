@@ -28,13 +28,17 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.1.0"
+    version = "0.2.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
     min_plan = "free"
     action_summary: ClassVar[list[str]] = ["Consultar el inventario de inmuebles"]
-    setup_guide = "Registra tus inmuebles y asesores; el asistente los usará para buscar y mostrar."
+    setup_guide = (
+        "Registra tus inmuebles y asesores; el asistente los usará para buscar y mostrar. "
+        "Para que responda por requisitos, políticas o reglamentos, súbelos como documentos en Conocimiento; "
+        "no subas contratos firmados ni documentos con datos personales (Ley 1581)."
+    )
     requires_config = False  # todos los campos tienen valor por defecto (como payments e invoicing)
     config_schema = InmobiliarioConfig
     # Única salida a red (ADR-0052): Overpass, para importar los puntos de interés. Igual al manifest del pyproject.
