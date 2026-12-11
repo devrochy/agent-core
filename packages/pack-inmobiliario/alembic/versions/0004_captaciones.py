@@ -12,7 +12,7 @@ Tabla nueva y vacía: sin reescritura. La FK desde `inmuebles` se crea sobre `ca
 dejó como uuid suelto): validación inmediata, sin bloqueos largos. El downgrade se niega si ya hay captaciones.
 
 Revision ID: pack_inmobiliario_0004
-Revises: pack_inmobiliario_0001
+Revises: pack_inmobiliario_0002
 Create Date: 2026-12-11
 """
 
