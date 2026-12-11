@@ -1,0 +1,134 @@
+"""Modelos de pack-inmobiliario — SQLAlchemy sobre su PROPIA Base (invariante nº5 de CLAUDE.md).
+
+Tres tablas de NEGOCIO (ADR-0156 §1, HU-INMO-10): inmuebles, medios y asesores (`partes` llega con HU-INMO-18/09). Todas con `tenant_id`, RLS
+forzada, PK `(tenant_id, id)` y borrado lógico (`deleted_at`).
+
+`geom` y `tsv` de `pack_inmobiliario_inmuebles` NO se mapean: `geom` lo calcula un trigger desde `lat`/`lng` y `tsv` es
+una columna generada; se leen con SQL (así el modelo no necesita `geoalchemy2`, igual que pack-cobranza).
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import Boolean, DateTime, Float, Integer, Numeric, SmallInteger, Text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from core.shared.tenant import get_current_tenant_id
+
+OPERACIONES = ("venta", "arriendo", "venta_arriendo")
+ESTADOS_COMERCIALES = ("borrador", "en_validacion", "publicado", "reservado", "arrendado", "vendido", "retirado")
+OPERACIONES_ASESOR = ("venta", "arriendo", "captacion")
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def _tenant_or_raise() -> uuid.UUID:
+    tenant_id = get_current_tenant_id()
+    if tenant_id is None:
+        raise RuntimeError("tenant_id requerido: usar dentro de tenant_scope()")
+    return tenant_id
+
+
+class TenantMixin:
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, nullable=False, default=_tenant_or_raise
+    )
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def _uuid_pk() -> Mapped[uuid.UUID]:
+    return mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+
+class Inmueble(TenantMixin, Base):
+    """La entidad central de la vertical: precio, características y ubicación de un inmueble del negocio."""
+
+    __tablename__ = "pack_inmobiliario_inmuebles"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    codigo: Mapped[str] = mapped_column(Text, nullable=False)
+    operacion: Mapped[str] = mapped_column(Text, nullable=False)  # venta | arriendo | venta_arriendo
+    tipo: Mapped[str] = mapped_column(Text, nullable=False)  # validado contra `tipos_inmueble` de la configuración
+    estado_comercial: Mapped[str] = mapped_column(Text, default="borrador")
+    estado_fisico: Mapped[str | None] = mapped_column(Text, default=None)
+    precio_venta: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
+    canon_mensual: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
+    valor_administracion: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
+    moneda: Mapped[str] = mapped_column(Text, default="COP")
+    habitaciones: Mapped[int | None] = mapped_column(SmallInteger, default=None)
+    banos: Mapped[Decimal | None] = mapped_column(Numeric(3, 1), default=None)
+    area_construida_m2: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), default=None)
+    area_privada_m2: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), default=None)
+    area_lote_m2: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), default=None)
+    estrato: Mapped[int | None] = mapped_column(SmallInteger, default=None)
+    parqueaderos: Mapped[int | None] = mapped_column(SmallInteger, default=None)
+    piso: Mapped[int | None] = mapped_column(SmallInteger, default=None)
+    antiguedad_anios: Mapped[int | None] = mapped_column(SmallInteger, default=None)
+    caracteristicas: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    titulo: Mapped[str | None] = mapped_column(Text, default=None)
+    descripcion: Mapped[str | None] = mapped_column(Text, default=None)
+    # La dirección exacta es reservada (D-SPEC-28-8): solo se muestra según `revelar_direccion`.
+    direccion: Mapped[str | None] = mapped_column(Text, default=None)
+    barrio_texto: Mapped[str | None] = mapped_column(Text, default=None)
+    zona_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)  # FK compuesta en HU-INMO-12
+    ciudad: Mapped[str | None] = mapped_column(Text, default=None)
+    lat: Mapped[float | None] = mapped_column(Float, default=None)
+    lng: Mapped[float | None] = mapped_column(Float, default=None)
+    ubicacion_fuente: Mapped[str | None] = mapped_column(Text, default=None)  # pin | panel | geocodificador:<x> | import
+    ubicacion_precision: Mapped[str | None] = mapped_column(Text, default=None)
+    ubicacion_confirmada_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    propietario_customer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    asesor_admin_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    captacion_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    publicado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    actualizado_por: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    custom: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Medio(TenantMixin, Base):
+    """Foto, plano o video de un inmueble. El archivo vive en `core.almacenamiento` (`storage_key`)."""
+
+    __tablename__ = "pack_inmobiliario_medios"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    inmueble_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    tipo: Mapped[str] = mapped_column(Text, nullable=False)  # foto | plano | video_url
+    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    orden: Mapped[int] = mapped_column(Integer, default=0)
+    es_portada: Mapped[bool] = mapped_column(Boolean, default=False)
+    origen: Mapped[str] = mapped_column(Text, default="panel")
+    custom: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Asesor(TenantMixin, Base):
+    """Administrador del negocio (`tenant_user`) que atiende zonas y operaciones; su agenda es su `admin_id`."""
+
+    __tablename__ = "pack_inmobiliario_asesores"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    admin_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    zonas: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(UUID(as_uuid=True)), default=list)
+    operaciones: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    activo: Mapped[bool] = mapped_column(Boolean, default=True)
+    orden_rotacion: Mapped[int] = mapped_column(Integer, default=0)
+    ultimo_asignado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    custom: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

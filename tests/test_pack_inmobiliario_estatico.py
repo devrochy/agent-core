@@ -1,0 +1,183 @@
+"""HU-INMO-10 · contrato estático del pack inmobiliario (sin base de datos).
+
+- El pack se detecta, no declara tipo de agente y expone su configuración.
+- La migración cumple las reglas de aislamiento del diseño: RLS forzada con `nullif`, grants sin DELETE, y todo UNIQUE,
+  PK compuesta e índice empieza por `tenant_id`.
+- El código del pack no lee `os.environ` ni `self.config`, no guarda datos de un negocio en cachés de módulo y no importa
+  de otro pack (invariantes 5 y 6).
+- El seed del piloto es determinista y respeta la forma pedida: 250 inmuebles (180 arriendo y 70 venta).
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parents[1] / "packages" / "pack-inmobiliario"
+PACK = RAIZ / "pack_inmobiliario"
+MIGRACION = RAIZ / "alembic" / "versions" / "0001_inventario.py"
+
+
+def test_el_pack_se_detecta_y_su_config_es_valida() -> None:
+    from pack_inmobiliario.config import InmobiliarioConfig
+
+    from core.plugin_manager import plugin_manager
+
+    modulo = next(m for m in plugin_manager.scan() if str(m.id) == "pack_inmobiliario")
+    assert modulo.config_schema is InmobiliarioConfig
+    assert modulo.tipo == ""
+    assert modulo.requires_config is False
+    config = InmobiliarioConfig()
+    assert config.revelar_direccion == "tras_agendar"
+    assert "apartamento" in config.tipos_inmueble
+    with pytest.raises(ValueError):
+        InmobiliarioConfig(revelar_direccion="a_veces")  # type: ignore[arg-type]
+
+
+def test_el_catalogo_de_procedimientos_sigue_valido_con_el_pack_nuevo() -> None:
+    from core.kernel.procedures.catalogo import validar_catalogo
+    from core.plugin_manager import plugin_manager
+
+    assert validar_catalogo(plugin_manager.scan()) == []
+
+
+def test_las_tres_tablas_tienen_pk_compuesta_con_tenant_id_primero() -> None:
+    texto = MIGRACION.read_text()
+    assert texto.count('sa.PrimaryKeyConstraint("tenant_id", "id")') == 3
+    assert "primary_key=True" not in texto
+
+
+def test_la_migracion_es_la_unica_cabeza_del_pack() -> None:
+    versiones = sorted((RAIZ / "alembic" / "versions").glob("*.py"))
+    assert [v.name for v in versiones] == ["0001_inventario.py"]
+    texto = MIGRACION.read_text()
+    assert 'revision = "pack_inmobiliario_0001"' in texto
+    assert "down_revision = None" in texto
+
+
+def test_la_migracion_crea_las_extensiones_sin_depender_de_otro_pack() -> None:
+    texto = MIGRACION.read_text()
+    for extension in ("postgis", "btree_gist", "btree_gin", "pg_trgm", "unaccent"):
+        assert f"CREATE EXTENSION IF NOT EXISTS {extension}" in texto or extension in texto
+    assert "IMMUTABLE" in texto
+
+
+def test_cada_tabla_trae_rls_forzada_policy_con_nullif_y_grants_sin_delete() -> None:
+    texto = MIGRACION.read_text()
+    tablas = re.findall(r'^(?:INMUEBLES|MEDIOS|ASESORES) = "(pack_inmobiliario_\w+)"', texto, re.M)
+    assert len(tablas) == 3
+    assert texto.count("_rls(") == 1 + 3, "una definición y una llamada por tabla"
+    for llamada in ("_rls(INMUEBLES)", "_rls(MEDIOS)", "_rls(ASESORES)"):
+        assert llamada in texto, llamada
+    assert "FORCE ROW LEVEL SECURITY" in texto
+    assert "nullif(current_setting('app.tenant_id', true), '')::uuid" in texto
+    assert "USING (tenant_id = {RLS}) WITH CHECK (tenant_id = {RLS})" in texto
+    assert "GRANT SELECT, INSERT, UPDATE ON" in texto
+    assert not re.search(r"^\s*GRANT[^;\n]*DELETE", texto, re.I | re.M)
+
+
+def test_todo_unique_e_indice_de_la_migracion_empieza_por_tenant_id() -> None:
+    texto = MIGRACION.read_text()
+    arbol = ast.parse(texto)
+    revisados = 0
+    for nodo in ast.walk(arbol):
+        if not isinstance(nodo, ast.Call):
+            continue
+        nombre = ast.unparse(nodo.func)
+        if nombre == "sa.PrimaryKeyConstraint":
+            assert [ast.literal_eval(a) for a in nodo.args] == ["tenant_id", "id"], ast.unparse(nodo)
+            revisados += 1
+        elif nombre == "sa.UniqueConstraint":
+            assert ast.literal_eval(nodo.args[0]) == "tenant_id", ast.unparse(nodo)
+            revisados += 1
+        elif nombre == "op.create_index":
+            columnas = ast.literal_eval(nodo.args[2])
+            assert columnas[0] == "tenant_id", ast.unparse(nodo)
+            revisados += 1
+        elif nombre == "sa.ForeignKeyConstraint":
+            assert ast.literal_eval(nodo.args[0])[0] == "tenant_id", ast.unparse(nodo)
+            revisados += 1
+    assert revisados >= 13
+    # Los índices GIST/GIN van por SQL (btree_gist/btree_gin): también compuestos con `tenant_id` al frente.
+    for definicion in re.findall(r"USING (?:gist|gin) \(([^)]*)\)", texto):
+        assert definicion.startswith("tenant_id"), definicion
+
+
+def test_los_unicos_de_negocio_son_parciales_para_no_bloquear_el_borrado_logico() -> None:
+    texto = MIGRACION.read_text()
+    for nombre in ("codigo", "admin"):
+        bloque = re.search(rf'"uq_pack_inmobiliario_\w*{nombre}"[\s\S]*?\)\n', texto)
+        assert bloque and "deleted_at IS NULL" in bloque.group(0), nombre
+
+
+def _fuentes() -> list[Path]:
+    return sorted(PACK.rglob("*.py"))
+
+
+def test_el_codigo_del_pack_respeta_las_invariantes() -> None:
+    assert _fuentes()
+    for ruta in _fuentes():
+        arbol = ast.parse(ruta.read_text())
+        for nodo in ast.walk(arbol):
+            if isinstance(nodo, ast.Attribute):
+                assert not (
+                    isinstance(nodo.value, ast.Name) and nodo.value.id == "self" and nodo.attr == "config"
+                ), f"{ruta.name}:{nodo.lineno}: usa self.config"
+                assert not (
+                    isinstance(nodo.value, ast.Name) and nodo.value.id == "os" and nodo.attr in {"environ", "getenv"}
+                ), f"{ruta.name}:{nodo.lineno}: lee el entorno"
+            if isinstance(nodo, ast.ImportFrom) and nodo.module:
+                assert nodo.module != "core.config", f"{ruta.name}:{nodo.lineno}: importa la configuración global"
+                assert not re.match(r"pack_(?!inmobiliario)\w+", nodo.module), f"{ruta.name}:{nodo.lineno}: importa otro pack"
+            if isinstance(nodo, ast.Import):
+                for alias in nodo.names:
+                    assert not re.match(r"pack_(?!inmobiliario)\w+", alias.name), f"{ruta.name}: importa otro pack"
+            if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for deco in nodo.decorator_list:
+                    nombre = ast.unparse(deco)
+                    assert "lru_cache" not in nombre and nombre not in {"cache", "functools.cache"}, (
+                        f"{ruta.name}:{nodo.lineno}: caché de módulo"
+                    )
+
+
+def test_el_pack_no_tiene_borrado_fisico() -> None:
+    for ruta in _fuentes():
+        arbol = ast.parse(ruta.read_text())
+        for nodo in ast.walk(arbol):
+            if isinstance(nodo, ast.Attribute) and nodo.attr == "delete":
+                pytest.fail(f"{ruta.name}:{nodo.lineno}: borrado físico")
+        assert not re.search(r"\bDELETE\s+FROM\b", ruta.read_text(), re.I), ruta.name
+
+
+def test_el_seed_del_piloto_es_determinista_y_tiene_la_forma_pedida() -> None:
+    import random
+
+    from pack_inmobiliario import seed
+
+    def generar() -> list[dict[str, object]]:
+        rng = random.Random(28)
+        return [seed._generar(rng, n, "arriendo") for n in range(1, seed.TOTAL_ARRIENDO + 1)] + [
+            seed._generar(rng, seed.TOTAL_ARRIENDO + n, "venta") for n in range(1, seed.TOTAL_VENTA + 1)
+        ]
+
+    filas = generar()
+    assert filas == generar()
+    assert len(filas) == 250
+    assert Counter(f["operacion"] for f in filas) == {"arriendo": 180, "venta": 70}
+    assert len({f["codigo"] for f in filas}) == 250
+    for f in filas:
+        assert (f["operacion"] == "arriendo") == ("canon_mensual" in f)  # cada operación trae su precio
+        assert 4.9 < f["lat"] < 5.2 and -75.7 < f["lng"] < -75.3, f["codigo"]  # Manizales
+    assert {f["ciudad"] for f in filas} == {"Manizales"}
+
+
+async def test_seed_data_ignora_los_datos_que_no_son_del_piloto() -> None:
+    import uuid
+
+    from pack_inmobiliario.module import InmobiliarioModule
+
+    assert await InmobiliarioModule().seed_data(uuid.uuid4(), {}) == []
