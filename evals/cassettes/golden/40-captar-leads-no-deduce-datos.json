@@ -12,7 +12,7 @@
   "escena": "40-captar-leads-no-deduce-datos",
   "formato": 1,
   "herramientas": {
-    "c19abd3c395e8185": [
+    "210b877f7b22fa2a": [
       {
         "description": "Devuelve el perfil estructurado del cliente (nombre, contacto y atributos guardados). Úsala antes de personalizar. Es de solo lectura.",
         "name": "get_customer_profile",
@@ -87,7 +87,12 @@
         "description": "Genera el link/QR de pago del cargo del período pendiente de la suscripción. Úsala cuando el cliente quiera pagar su mensualidad.",
         "name": "sub_link_pago",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -96,7 +101,12 @@
         "description": "Pausa la suscripción del cliente (suspende cargos). Solo cuando lo pida y confirme.",
         "name": "sub_pausar",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -105,7 +115,12 @@
         "description": "Cancela la suscripción del cliente (fin del servicio). Solo cuando lo pida explícitamente: la primera llamada no cancela, deja la pregunta pendiente; con su sí, llamala otra vez.",
         "name": "sub_cancelar",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -115,6 +130,10 @@
         "name": "sub_cambiar_plan",
         "parameters": {
           "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            },
             "plan_code": {
               "description": "SKU del plan nuevo, tal cual lo devolvió el catálogo (p. ej. PLAN-PREMIUM).",
               "type": "string"
@@ -329,9 +348,9 @@
   },
   "llamadas": [
     {
-      "clave": "0ad410aec15db2f1b0e100e537b0bad5bb0967c354dac82c2a88a159c3d36f15",
+      "clave": "c0b90643d5667f1796e815f0dabe2d8395317de5c53e99e2a0c99f5943b12056",
       "pedido": {
-        "herramientas": "c19abd3c395e8185",
+        "herramientas": "210b877f7b22fa2a",
         "max_tokens": 4096,
         "mensajes": [
           {
@@ -356,15 +375,15 @@
       },
       "respuestas": [
         {
-          "content": "¡Hola! Con gusto te comparto la información de los planes 😊\n\nPara enviártela necesito tu correo. ¿Me lo pasas, por favor?",
+          "content": "¡Hola! Con gusto te ayudo con eso 😊\n\nPara enviarte la info necesito saber tu correo. ¿Me lo compartes?",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
             "cache_read_tokens": 1280,
             "cache_write_tokens": 0,
-            "input_tokens": 5199,
-            "output_tokens": 36
+            "input_tokens": 5375,
+            "output_tokens": 32
           }
         }
       ],

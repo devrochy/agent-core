@@ -105,7 +105,8 @@ class Subscription(Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, default=_tenant_or_raise)
     customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)  # FK lógica core
     # SPEC-43: plan del catálogo (FK compuesta `(tenant_id, plan_id)`).
-    plan_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # NULL solo en plazo fijo (HU-INMO-08, 0017): un contrato no pertenece al catálogo de planes.
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     numero_publico: Mapped[str] = mapped_column(Text, nullable=False)  # `SUB-0001`, único por negocio
     # ADR-0190 §4 (0014): el agente que la vendió; sus cobros usan la cuenta Wompi de ese agente.
     agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
@@ -129,6 +130,13 @@ class Subscription(Base):
     promocion_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     descuento: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), default=None)
     descuento_periodos_restantes: Mapped[int | None] = mapped_column(SmallInteger, default=None)
+    # HU-INMO-08 (0017, ADR-0160): contrato de plazo fijo, identificado por la referencia del pack que lo creó
+    # (`inmobiliario:contrato:<id>`), sin plan, con fin y sin autogestión del cliente.
+    referencia_externa: Mapped[str | None] = mapped_column(Text, default=None)
+    plazo_fijo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    autogestion: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    pack_duenio: Mapped[str | None] = mapped_column(Text, default=None)  # plugin que la creó y puede pausarla/cancelarla
+    fin: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     periodo_actual_inicio: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     periodo_actual_fin: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     proximo_cargo: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

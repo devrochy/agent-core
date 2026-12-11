@@ -334,7 +334,7 @@ async def _emitir_cargo_pagado(
             "monto_bruto": str(cargo.monto_bruto) if cargo.monto_bruto is not None else None,
             "descuento": cargo.descuento,
             "moneda": sub.moneda,
-            "plan_id": str(sub.plan_id),
+            "plan_id": str(sub.plan_id) if sub.plan_id else None,
             "provider_reference": provider_reference,
             "pago_duplicado": duplicado,
         },

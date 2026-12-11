@@ -93,11 +93,51 @@ async def _capability(ctx: ToolContext) -> SubscriptionCapability:
     return cap
 
 
-async def _suscripcion_del_cliente(ctx: ToolContext) -> SubscriptionView | None:
+async def _suscripcion_del_cliente(
+    ctx: ToolContext, *, gestionable: bool = False, numero_publico: str | None = None
+) -> SubscriptionView | None:
+    """La suscripción vigente del cliente sobre la que actúa una tool.
+
+    HU-INMO-08 (ADR-0160 §4): con varias candidatas no se toma la más reciente, se pide cuál (`numero_publico`).
+    `gestionable=True` (pausar, cancelar, cambiar de plan) deja fuera las de `autogestion=false` (un contrato de
+    plazo fijo): si el cliente solo tiene de esas, `sin_autogestion` con escalamiento, no «no tienes suscripción»."""
     cap = await _capability(ctx)
     suscripciones = await cap.list_for_customer(ctx.customer_id)
     activas = [s for s in suscripciones if s.get("estado") != "cancelada"]
+    if numero_publico:
+        activas = [s for s in activas if s.get("numero_publico") == numero_publico.strip()]
+    if gestionable:
+        propias = [s for s in activas if s.get("autogestion", True)]
+        if activas and not propias:
+            raise SubscriptionError(
+                "Esa suscripción la gestiona el equipo del negocio: no se pausa, cancela ni cambia por chat.",
+                code="sin_autogestion",
+                escalate=True,
+            )
+        activas = propias
+    if len(activas) > 1:
+        raise SubscriptionError(
+            "El cliente tiene varias suscripciones: pregúntale cuál (por su número) y vuelve a llamar con numero_publico.",
+            code="varias_suscripciones",
+            data={
+                "opciones": [
+                    {"numero_publico": s.get("numero_publico"), "concepto": s.get("plan"), "estado": s.get("estado")}
+                    for s in activas
+                ]
+            },
+        )
     return activas[0] if activas else None
+
+
+def _numero(arguments: dict[str, Any]) -> str | None:
+    valor = arguments.get("numero_publico")
+    return valor.strip()[:40] if isinstance(valor, str) and valor.strip() else None
+
+
+_PARAM_NUMERO = {
+    "type": "string",
+    "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+}
 
 
 def _proveedor_habilitado() -> Callable[[set[str]], Awaitable[bool]]:
@@ -202,7 +242,7 @@ class SubscriptionSkill(BaseSkill):
                     "Genera el link/QR de pago del cargo del período pendiente de la "
                     "suscripción. Úsala cuando el cliente quiera pagar su mensualidad."
                 ),
-                parameters={"type": "object", "properties": {}, "required": []},
+                parameters={"type": "object", "properties": {"numero_publico": _PARAM_NUMERO}, "required": []},
                 handler=self.link_pago,
                 side_effects=True,
                 simular=sandbox_prueba.simular_link_pago,
@@ -215,7 +255,7 @@ class SubscriptionSkill(BaseSkill):
                     "Pausa la suscripción del cliente (suspende cargos). Solo cuando lo "
                     "pida y confirme."
                 ),
-                parameters={"type": "object", "properties": {}, "required": []},
+                parameters={"type": "object", "properties": {"numero_publico": _PARAM_NUMERO}, "required": []},
                 handler=self.pausar,
                 side_effects=True,
                 simular=sandbox_prueba.simular_pausar,
@@ -229,7 +269,7 @@ class SubscriptionSkill(BaseSkill):
                     "explícitamente: la primera llamada no cancela, deja la pregunta pendiente; con "
                     "su sí, llamala otra vez."
                 ),
-                parameters={"type": "object", "properties": {}, "required": []},
+                parameters={"type": "object", "properties": {"numero_publico": _PARAM_NUMERO}, "required": []},
                 handler=self.cancelar,
                 side_effects=True,
                 simular=sandbox_prueba.simular_cancelar,
@@ -253,6 +293,7 @@ class SubscriptionSkill(BaseSkill):
                             "type": "string",
                             "description": "SKU del plan nuevo, tal cual lo devolvió el catálogo (p. ej. PLAN-PREMIUM).",
                         },
+                        "numero_publico": _PARAM_NUMERO,
                     },
                     "required": ["plan_code"],
                 },
@@ -480,11 +521,24 @@ class SubscriptionSkill(BaseSkill):
         cap = await _capability(ctx)
         suscripciones = await cap.list_for_customer(ctx.customer_id)
         activas = [s for s in suscripciones if s.get("estado") != "cancelada"]
-        return _view_como_resultado(activas[0] if activas else None)
+        resultado = _view_como_resultado(activas[0] if activas else None)
+        if len(activas) > 1:
+            # HU-INMO-08: el cliente puede tener varias (un plan y un contrato): se le dicen todas, no solo la primera.
+            resultado["suscripciones"] = [
+                {
+                    "numero_publico": s.get("numero_publico"),
+                    "concepto": s.get("plan"),
+                    "estado": s.get("estado"),
+                    "valor_periodo": s.get("valor_periodo"),
+                    "proximo_cargo": s.get("proximo_cargo"),
+                }
+                for s in activas
+            ]
+        return resultado
 
     async def link_pago(self, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         cap = await _capability(ctx)
-        sub = await _suscripcion_del_cliente(ctx)
+        sub = await _suscripcion_del_cliente(ctx, numero_publico=_numero(arguments))
         if sub is None:
             return {"encontrado": False, "mensaje": "No tienes una suscripción activa."}
         link = await cap.charge_link(uuid.UUID(sub["subscription_id"]))
@@ -503,7 +557,7 @@ class SubscriptionSkill(BaseSkill):
 
     async def pausar(self, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         cap = await _capability(ctx)
-        sub = await _suscripcion_del_cliente(ctx)
+        sub = await _suscripcion_del_cliente(ctx, gestionable=True, numero_publico=_numero(arguments))
         if sub is None:
             return {"encontrado": False, "mensaje": "No tienes una suscripción activa."}
         vista = await cap.pause(uuid.UUID(sub["subscription_id"]), actor="asistente")
@@ -511,7 +565,7 @@ class SubscriptionSkill(BaseSkill):
 
     async def cancelar(self, arguments: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
         cap = await _capability(ctx)
-        sub = await _suscripcion_del_cliente(ctx)
+        sub = await _suscripcion_del_cliente(ctx, gestionable=True, numero_publico=_numero(arguments))
         if sub is None:
             return {"encontrado": False, "mensaje": "No tienes una suscripción activa."}
         vista = await cap.cancel(uuid.UUID(sub["subscription_id"]), actor="asistente")
@@ -525,7 +579,7 @@ class SubscriptionSkill(BaseSkill):
         prorrateada (el plan cambia al pagarlo), downgrade → programado al próximo período.
         """
         cap = await _capability(ctx)
-        sub = await _suscripcion_del_cliente(ctx)
+        sub = await _suscripcion_del_cliente(ctx, gestionable=True, numero_publico=_numero(arguments))
         if sub is None:
             return {"encontrado": False, "mensaje": "No tienes una suscripción activa."}
         plan_id, plan = await plan_del_catalogo(cap, str(arguments.get("plan_code") or ""))
@@ -729,7 +783,7 @@ async def _cambio_cotizable(
         raise SubscriptionError(
             "Este proveedor de suscripciones no cotiza cambios de plan.", code="sin_cotizacion"
         )
-    sub = await _suscripcion_del_cliente(ctx)
+    sub = await _suscripcion_del_cliente(ctx, gestionable=True)
     if sub is None:
         raise SubscriptionError(
             "El cliente no tiene una suscripción activa.", code="sin_suscripcion"
