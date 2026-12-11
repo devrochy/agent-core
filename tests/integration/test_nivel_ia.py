@@ -318,7 +318,7 @@ async def test_el_coordinador_no_tiene_nivel(negocios, app_client) -> None:  # t
 
 
 # ---------------------------------------------------------------- hash y BYOK
-async def test_el_hash_cambia_con_el_nivel_y_volver_reusa_la_version(negocios) -> None:  # type: ignore[no-untyped-def]
+async def test_el_hash_cambia_con_el_nivel_y_volver_publica_una_version_nueva(negocios) -> None:  # type: ignore[no-untyped-def]
     tid = negocios["premium"]
     aid = await _atencion(tid)
     await _sql(tid, "update agents set nivel_ia = 'estandar' where id = :a", a=aid)
@@ -330,11 +330,13 @@ async def test_el_hash_cambia_con_el_nivel_y_volver_reusa_la_version(negocios) -
     assert avanzado.content["model"]["primary"] == "deepseek-v4-pro"
     await _sql(tid, "update agents set nivel_ia = 'estandar' where id = :a", a=aid)
     otra_vez, creada = await _republicar(tid, avanzado.content)
-    assert not creada and otra_vez.id == estandar.id
+    # Volver al contenido de una versión anterior es una versión nueva y vigente (HU-AOS-67, 0169).
+    assert creada and otra_vez.id != estandar.id and otra_vez.content_hash == estandar.content_hash
+    assert otra_vez.version > avanzado.version
     # El master que fija otro modelo a mano: el nivel manda al publicar.
     a_mano = {**estandar.content, "model": {**estandar.content["model"], "primary": "deepseek-v4-pro"}}
     version, _ = await _republicar(tid, a_mano)
-    assert version.id == estandar.id and version.content["model"]["primary"] == "deepseek-flash"
+    assert version.id == otra_vez.id and version.content["model"]["primary"] == "deepseek-flash"
 
 
 async def test_con_llave_propia_publicar_conserva_el_modelo_del_negocio(negocios, monkeypatch) -> None:  # type: ignore[no-untyped-def]
