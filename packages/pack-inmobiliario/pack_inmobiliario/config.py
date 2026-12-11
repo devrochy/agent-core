@@ -44,3 +44,15 @@ class InmobiliarioConfig(BasePluginConfig):
         default="tras_agendar",
         description="Cuándo se le muestra al cliente la dirección exacta (antes solo ve el barrio y distancias redondeadas)",
     )
+    radio_cercania_max_m: int = Field(
+        default=2000,
+        ge=100,
+        le=10_000,
+        description="Distancia máxima a la que se busca el punto de interés más cercano de cada categoría",
+    )
+    radio_conteo_m: int = Field(
+        default=500,
+        ge=100,
+        le=5_000,
+        description="Radio en el que se cuentan los puntos de interés de cada categoría alrededor de un inmueble",
+    )
