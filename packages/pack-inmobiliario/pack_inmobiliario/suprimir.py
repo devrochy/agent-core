@@ -8,8 +8,8 @@ partes con documento, `cma_calculos`, `oportunidad_eventos`, contratos…); las 
 trigger `pack_inmobiliario_solo_anonimizar` (migración 0002), nunca con una RULE (rompería `purge_tenant`, que apaga los triggers con `session_replication_role`). Lo que la
 ley obliga a conservar (contratos vigentes, por validar con el abogado, HU-GTM-02) se informa en `conservado`.
 
-Hoy el pack guarda de una persona el vínculo de propietario de un inmueble (`propietario_customer_id`) y sus
-oportunidades con su historia (HU-INMO-20).
+Hoy el pack guarda de una persona el vínculo de propietario de un inmueble y de una captación (`propietario_customer_id`)
+y sus oportunidades con su historia (HU-INMO-20).
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from core.db.session import get_session
 from core.mcp.types import ResumenSupresion
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
-from pack_inmobiliario.models import Inmueble, Oportunidad, OportunidadEvento
+from pack_inmobiliario.models import Captacion, Inmueble, Oportunidad, OportunidadEvento
 
 log = get_logger(__name__)
 
@@ -56,7 +56,17 @@ async def _oportunidades(session: Any, tenant_id: uuid.UUID, customer_id: uuid.U
     return {OportunidadEvento.__tablename__: eventos.rowcount} if eventos.rowcount else {}
 
 
-ANONIMIZADORES: list[Anonimizador] = [_inmuebles, _oportunidades]
+async def _captaciones(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> dict[str, int]:
+    """La captación es del negocio (el inmueble que se ofreció): se conserva, pero deja de apuntar al propietario."""
+    hechas = await session.execute(
+        update(Captacion)
+        .where(Captacion.tenant_id == tenant_id, Captacion.propietario_customer_id == customer_id)
+        .values(propietario_customer_id=None)
+    )
+    return {Captacion.__tablename__: hechas.rowcount}
+
+
+ANONIMIZADORES: list[Anonimizador] = [_inmuebles, _captaciones, _oportunidades]
 
 
 def clave_redis(tenant_id: uuid.UUID, conversation_id: uuid.UUID, nombre: str) -> str:

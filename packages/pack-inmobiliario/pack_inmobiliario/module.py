@@ -41,17 +41,24 @@ class InmobiliarioModule(BaseModule):
     # Única salida a red (ADR-0052): Overpass, para importar los puntos de interés. Igual al manifest del pyproject.
     network_allowlist: ClassVar[tuple[str, ...]] = cercanias.NETWORK
 
-    # Menú del panel y sub-sección de permiso (ADR-0063) del tablero de oportunidades (HU-INMO-20).
+    # Menú del panel y sub-secciones de permiso (ADR-0063): quien tiene una de ellas entra a esa pantalla.
     admin_menu: ClassVar[list[dict[str, str]]] = [
+        {"label": "Inventario", "path": "/inmobiliario/inventario", "section_key": "pack_inmobiliario:inventario"},
+        {"label": "Captaciones", "path": "/inmobiliario/captaciones", "section_key": "pack_inmobiliario:captaciones"},
         {"label": "Oportunidades", "path": "/inmobiliario/oportunidades", "section_key": "pack_inmobiliario:oportunidades"},
     ]
-    section_keys: ClassVar[list[str]] = ["pack_inmobiliario:oportunidades"]
+    section_keys: ClassVar[list[str]] = [
+        "pack_inmobiliario:inventario",
+        "pack_inmobiliario:captaciones",
+        "pack_inmobiliario:oportunidades",
+    ]
 
     def admin_api_routes(self) -> list[Any]:
-        """API admin del panel: tablero de oportunidades (HU-INMO-20)."""
-        from pack_inmobiliario.oportunidades_api import router
+        """API admin del panel: inventario, importación, asesores y captaciones (HU-INMO-11) y oportunidades (HU-INMO-20)."""
+        from pack_inmobiliario.admin_api import router
+        from pack_inmobiliario.oportunidades_api import router as oportunidades
 
-        return [router]
+        return [router, oportunidades]
 
     async def seed_data(self, tenant_id: Any, data: dict[str, Any]) -> list[str]:
         """Datos de ejemplo del piloto (ADR-0083): `{"piloto": "manizales"}` siembra 4 asesores y 250 inmuebles.

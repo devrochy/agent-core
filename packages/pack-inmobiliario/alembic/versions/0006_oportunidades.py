@@ -14,7 +14,7 @@ FK compuestas `(tenant_id, x_id) → (tenant_id, id)`. Grants `SELECT, INSERT, U
 pasar el trigger para anonimizar). Sin `origen`, `proxima_accion_at` ni `custom`: el origen y el seguimiento del lead son del core (ADR-0193). Tablas nuevas y vacías: sin reescritura. El downgrade se niega si ya hay oportunidades.
 
 Revision ID: pack_inmobiliario_0006
-Revises: pack_inmobiliario_0005
+Revises: pack_inmobiliario_0004
 Create Date: 2026-12-11
 """
 
@@ -26,8 +26,8 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from alembic import op
 
 revision = "pack_inmobiliario_0006"
-# Cuelga de la cabeza vigente (0005, cercanías). 0004 (captaciones, HU-INMO-11) y la de HU-INMO-12 se encadenan sobre la que haya.
-down_revision = "pack_inmobiliario_0005"
+# Cuelga de la cabeza vigente (0004, captaciones). La de HU-INMO-12 se encadena sobre la que haya.
+down_revision = "pack_inmobiliario_0004"
 branch_labels = None
 depends_on = None
 

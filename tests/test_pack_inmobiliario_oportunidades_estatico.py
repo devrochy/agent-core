@@ -48,7 +48,7 @@ def _dentro_de(arbol: ast.AST, nodo: ast.AST, funcion: str) -> bool:
 
 def test_migracion_0006_cumple_las_reglas_de_aislamiento() -> None:
     texto = MIGRACION.read_text(encoding="utf-8")
-    assert 'down_revision = "pack_inmobiliario_0005"' in texto
+    assert 'down_revision = "pack_inmobiliario_0004"' in texto
     assert "FORCE ROW LEVEL SECURITY" in texto and "nullif(current_setting('app.tenant_id', true), '')::uuid" in texto
     assert "GRANT SELECT, INSERT, UPDATE" in texto and "DELETE ON" not in texto.replace("BEFORE UPDATE OR DELETE ON", "")
     assert "CREATE RULE" not in texto.upper()
