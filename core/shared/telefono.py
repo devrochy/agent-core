@@ -105,3 +105,16 @@ def dividir_telefono(valor: object, pais_por_defecto: str = PAIS_POR_DEFECTO) ->
 def normalizar_telefono(valor: object, pais_por_defecto: str = PAIS_POR_DEFECTO) -> str | None:
     """El teléfono en E.164, o `None` si no hay dígitos."""
     return dividir_telefono(valor, pais_por_defecto)["e164"]
+
+
+_ID_WHATSAPP_CON_TELEFONO = re.compile(r"^whatsapp:(\+\d+)$")
+
+
+def telefono_de_whatsapp(external_id: str) -> str | None:
+    """`+<dígitos>` de un id `whatsapp:+<dígitos>`; `None` si el id no es un teléfono.
+
+    Un cliente de QR que WhatsApp identifica con un LID tiene id `whatsapp:<id>@lid` y no tiene teléfono
+    conocido: tomar sus dígitos como número daría uno falso (HU-CONN-34).
+    """
+    coincide = _ID_WHATSAPP_CON_TELEFONO.match(external_id or "")
+    return coincide.group(1) if coincide else None

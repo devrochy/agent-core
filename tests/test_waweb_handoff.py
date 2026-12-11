@@ -141,6 +141,21 @@ async def test_adapter_quita_prefijo_whatsapp(monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.asyncio
+async def test_el_adaptador_entrega_un_lid_con_su_servidor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HU-CONN-34: `whatsapp:<id>@lid` sale al conector como `<id>@lid`, no como dígitos sueltos."""
+    tenant = uuid.UUID(int=7)
+    fake = FakeRedis(reply={"ok": True, "wamid": "WA-9"})
+    fake.kv[f"waweb:ready:{tenant}"] = "1"
+    monkeypatch.setattr(handoff, "_redis", lambda: fake)
+    monkeypatch.setattr(adapters, "get_current_tenant_id", lambda: tenant)
+
+    await adapters.WaWebOutbound().send_text({"connection_id": "c1"}, "whatsapp:988877766655544@lid", "hola")
+
+    job = json.loads(fake.outbox[f"waweb:outbox:{tenant}"][0])
+    assert job["to"] == "988877766655544@lid"
+
+
+@pytest.mark.asyncio
 async def test_request_send_audio_encola_kind_audio(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = FakeRedis(reply={"ok": True, "wamid": "WA-AUDIO"})
     fake.kv["waweb:ready:t1"] = "1"

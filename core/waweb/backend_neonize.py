@@ -92,6 +92,10 @@ def _jid_number(jid: object) -> str:
 
 _JID_SERVER_DEFECTO = "s.whatsapp.net"
 
+# Tope para pasar un LID a teléfono con el puente Go (HU-CONN-34): el puente se serializa con
+# `_BRIDGE_LOCK` y un hilo agotado no puede frenar la entrada de mensajes.
+RESOLVER_PN_TIMEOUT_S = 3.0
+
 
 def _jid_full(jid: object) -> str | None:
     """JID completo `<numero>@<servidor>` de un proto de Neonize.
@@ -107,6 +111,29 @@ def _jid_full(jid: object) -> str | None:
         return None
     server = getattr(jid, "Server", "") or _JID_SERVER_DEFECTO
     return f"{limpio}@{server}"
+
+
+async def _resolver_pn(client: object, lid: object) -> object | None:
+    """Teléfono (JID) de un LID desde el store de la sesión, o `None`.
+
+    Nunca levanta ni descarta el mensaje: un fallo, un candado ocupado o una respuesta sin teléfono
+    devuelven `None` y el remitente se publica como `<id>@lid` (HU-CONN-34).
+    """
+    # El tope cubre SOLO la espera del candado: cancelar una llamada al puente ya en curso lo soltaría con
+    # el hilo todavía dentro de Go y el próximo en entrar reproduciría el `concurrent map writes`.
+    try:
+        await asyncio.wait_for(_BRIDGE_LOCK.acquire(), RESOLVER_PN_TIMEOUT_S)
+    except TimeoutError:
+        log.info("waweb_lid_sin_telefono", motivo="puente_ocupado")
+        return None
+    try:
+        pn = await client.get_pn_from_lid(lid)  # type: ignore[attr-defined]
+    except Exception as exc:  # GetJIDFromStoreError, cliente sin el método…
+        log.info("waweb_lid_sin_telefono", motivo=type(exc).__name__)
+        return None
+    finally:
+        _BRIDGE_LOCK.release()
+    return pn if _jid_phone(pn) else None
 
 
 def _jid_phone(jid: object) -> str | None:
@@ -337,8 +364,14 @@ class NeonizeSocket:
             sender_jid = getattr(source, "Sender", None)
             # Si el remitente es un LID, el número real (PN) viene en SenderAlt.
             alt = getattr(source, "SenderAlt", None)
-            if sender_jid is not None and jid_is_lid(sender_jid) and _jid_number(alt):
-                sender_jid = alt
+            es_lid = sender_jid is not None and bool(jid_is_lid(sender_jid))
+            if es_lid and _jid_phone(alt):
+                sender_jid, es_lid = alt, False
+            elif es_lid:
+                # Sin SenderAlt: se intenta pasar el LID a teléfono antes de publicarlo como LID.
+                telefono = await _resolver_pn(client, sender_jid)
+                if telefono is not None:
+                    sender_jid, es_lid = telefono, False
             message = getattr(event, "Message", None)
             text = _message_text(message) if message is not None else ""
             descripciones = _media_descripcion(message) if message is not None else []
@@ -354,7 +387,9 @@ class NeonizeSocket:
                 for descripcion in descripciones:
                     media.append(await _descargar_media(client, message, descripcion))
             wamid = str(getattr(info, "ID", "") or "")
-            sender = _jid_number(sender_jid)
+            # Un LID sin teléfono se publica con su servidor (`<id>@lid`): sin él, la respuesta saldría a
+            # `<id>@s.whatsapp.net`, que no existe (HU-CONN-34). Se distingue por el servidor, no por el largo.
+            sender = (_jid_full(sender_jid) if es_lid else _jid_number(sender_jid)) or ""
             if not wamid or not sender or (not text and not media):
                 # Sin remitente resoluble no se publica: mejor no crear un
                 # customer basura ni responder a un destino inválido. Sin texto

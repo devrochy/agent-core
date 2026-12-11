@@ -88,3 +88,22 @@ El modo «solo respuesta» (`waweb_mode = reply_only`) se mostraba en el panel p
 por evento por QR (ADR-0108, adenda D2 de ADR-0178, tras bandera) son el primer camino que lo hace cumplir: solo salen con
 `allow_outbound`. Los demás envíos siguen como estaban.
 
+## Adenda (2026-12-11): identidad del remitente cuando WhatsApp lo identifica con un LID
+
+**Problema.** WhatsApp a veces identifica al remitente con un LID (id interno de 14 o 15 dígitos, servidor `@lid`) y no con su teléfono. El conector dejaba solo los dígitos como `whatsapp:+<dígitos>` y la respuesta salía a `<dígitos>@s.whatsapp.net`, que no existe para un LID. En la base de test, los 10 envíos a esos clientes fallaron con «no LID found for …@s.whatsapp.net».
+
+**Decisión.** El conector emite como identidad del cliente:
+1. **El teléfono, si se conoce:** `whatsapp:+<dígitos>`. Se conoce por `SenderAlt` o, si no viene, por una consulta al store de la sesión (`get_pn_from_lid`) con tope de espera y bajo el candado del puente.
+2. **Si no se conoce, `whatsapp:<dígitos>@lid`** (sin `+`: no es un teléfono). El servidor viaja en el id porque la respuesta lo necesita.
+
+Un LID se distingue **por el servidor del JID, nunca por la cantidad de dígitos**: un E.164 puede tener 15.
+
+**Consecuencias.**
+- El envío no cambia: el adaptador entrega `<dígitos>@lid` y `send`, `send_image` y `send_audio` ya respetan un destino que trae `@`.
+- `customers.contact_phone` queda nulo para esos clientes y las tools que piden `customer_phone` no se ejecutan.
+- El adaptador de Meta rechaza un destino que no sea un teléfono (`RECIPIENT`, sin llamar a la API).
+- La misma persona que llega como LID y luego con su teléfono sigue siendo dos clientes; unirlos queda fuera de esta adenda.
+- **Sin cambio de contrato congelado**, sin migración de esquema.
+
+**No probado:** que WhatsApp entregue un mensaje enviado a `<dígitos>@lid`. Se deduce del error actual y se comprueba con un envío real en test antes de cerrar la HU-CONN-34.
+
