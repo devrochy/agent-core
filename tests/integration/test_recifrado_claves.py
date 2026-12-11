@@ -192,3 +192,21 @@ async def test_el_recifrado_de_un_negocio_no_toca_a_otro(dos_claves) -> None:
 
     assert all(c == {"k2"} for c in (await _clave_de_las_filas(a)).values())
     assert all(c == {"k1"} for c in (await _clave_de_las_filas(b)).values())
+
+
+async def test_fuera_del_scope_del_negocio_falla_en_vez_de_dar_todo_al_dia(dos_claves) -> None:
+    from core.gateway.meta_token_store import recifrar_tokens
+    from core.shared.recifrado import COLUMNAS, recifrar_columna, recifrar_todo
+    from core.shared.tenant import tenant_scope
+
+    a, b = await _negocio(), await _negocio()
+    dos_claves("k2")
+    with pytest.raises(RuntimeError):
+        await recifrar_columna(COLUMNAS[0], a, aplicar=False)  # sin scope
+    async with tenant_scope(b):
+        with pytest.raises(RuntimeError):
+            await recifrar_columna(COLUMNAS[0], a, aplicar=False)  # scope de otro negocio
+        with pytest.raises(RuntimeError):
+            await recifrar_tokens(a, aplicar=False)
+    with pytest.raises(ValueError):
+        await recifrar_todo(aplicar=False, tenant_id=uuid.uuid4())  # negocio que no existe

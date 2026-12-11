@@ -35,6 +35,11 @@ def _cifrar_con(monkeypatch, settings, key_id: str, plano: str, aad: bytes = b""
     return crypto.seal(plano, aad)
 
 
+def test_clave_de_no_cuela_texto_cifrado_de_un_valor_mal_formado():
+    assert recifrado.clave_de("gcm:v1:esto-no-es-una-clave-sino-texto") == recifrado.DESCONOCIDA
+    assert recifrado.clave_de("gcm:v1::aXY=:Y3Q=") == recifrado.DESCONOCIDA
+
+
 def test_clave_de_distingue_gcm_y_legado():
     assert recifrado.clave_de("gcm:v1:k7:aXY=:Y3Q=") == "k7"
     assert recifrado.clave_de(Fernet.generate_key().decode()) == recifrado.LEGADO

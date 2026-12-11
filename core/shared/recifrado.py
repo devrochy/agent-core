@@ -28,13 +28,16 @@ log = get_logger(__name__)
 
 _PREFIJO_GCM = "gcm:v1:"
 LEGADO = "fernet-legado"
+DESCONOCIDA = "desconocida"
 
 
 def clave_de(valor: str) -> str:
     """`key_id` con el que está cifrado un valor `gcm:v1:<key_id>:...`; `fernet-legado` si no lleva prefijo."""
     if not valor.startswith(_PREFIJO_GCM):
         return LEGADO
-    return valor[len(_PREFIJO_GCM) :].split(":", 1)[0]
+    partes = valor[len(_PREFIJO_GCM) :].split(":")
+    # Un valor mal formado (sin iv ni texto) no debe colar su contenido como si fuera un `key_id`.
+    return partes[0] if len(partes) >= 3 and partes[0] else DESCONOCIDA
 
 
 def _aad_vacio(_fila: dict[str, Any]) -> bytes:
@@ -131,7 +134,9 @@ async def recifrar_columna(col: ColumnaCifrada, tenant_id: uuid.UUID, *, aplicar
     """Re-cifra una columna de UN negocio (el llamador está dentro de su `tenant_scope`: RLS).
     Incluye filas borradas o inactivas: siguen guardando texto cifrado."""
     from core.db.session import get_session
+    from core.shared.tenant import exigir_tenant_scope
 
+    exigir_tenant_scope(tenant_id, "recifrado")  # fuera de scope la RLS daría 0 filas y un falso «todo al día»
     conteo = Conteo(f"{col.tabla}.{col.columna}")
     activa = clave_activa()
     columnas = list(dict.fromkeys(["tenant_id", *col.pk, col.columna]))
@@ -140,7 +145,9 @@ async def recifrar_columna(col: ColumnaCifrada, tenant_id: uuid.UUID, *, aplicar
         f"WHERE tenant_id = :tenant AND {col.columna} IS NOT NULL AND {col.columna} <> ''"
     )
     where_pk = " AND ".join(f"{c} = :pk_{c}" for c in col.pk)
-    update_sql = text(f"UPDATE {col.tabla} SET {col.columna} = :nuevo WHERE {where_pk} AND {col.columna} = :viejo")
+    update_sql = text(
+        f"UPDATE {col.tabla} SET {col.columna} = :nuevo WHERE tenant_id = :tenant AND {where_pk} AND {col.columna} = :viejo"
+    )
     async with get_session() as session:
         if (await session.execute(text("SELECT to_regclass(:tabla)"), {"tabla": col.tabla})).scalar() is None:
             conteo.ausente = True
@@ -171,7 +178,7 @@ async def recifrar_columna(col: ColumnaCifrada, tenant_id: uuid.UUID, *, aplicar
             if not aplicar:
                 conteo.migradas += 1
                 continue
-            parametros = {f"pk_{c}": fila[c] for c in col.pk} | {"nuevo": nuevo, "viejo": valor}
+            parametros = {f"pk_{c}": fila[c] for c in col.pk} | {"tenant": tenant_id, "nuevo": nuevo, "viejo": valor}
             resultado = await session.execute(update_sql, parametros)
             if resultado.rowcount == 1:  # type: ignore[attr-defined]
                 conteo.migradas += 1
@@ -203,7 +210,10 @@ async def ids_de_negocios() -> list[uuid.UUID]:
 
 async def recifrar_todo(*, aplicar: bool, tenant_id: uuid.UUID | None = None) -> dict[str, Conteo]:
     """Recorre negocio por negocio (una transacción por columna y negocio) y suma por tabla."""
-    ids = [tenant_id] if tenant_id is not None else await ids_de_negocios()
+    existentes = await ids_de_negocios()
+    if tenant_id is not None and tenant_id not in existentes:
+        raise ValueError("el negocio indicado no existe")
+    ids = [tenant_id] if tenant_id is not None else existentes
     total: dict[str, Conteo] = {}
     for tid in ids:
         for conteo in await recifrar_negocio(tid, aplicar=aplicar):

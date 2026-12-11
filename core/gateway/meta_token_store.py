@@ -193,7 +193,9 @@ async def recifrar_tokens(tenant_id: uuid.UUID, *, aplicar: bool) -> Conteo:
     from sqlalchemy import update
 
     from core.shared.recifrado import Conteo, clave_activa
+    from core.shared.tenant import exigir_tenant_scope
 
+    exigir_tenant_scope(tenant_id, "recifrado")  # fuera de scope la RLS daría 0 filas y un falso «todo al día»
     conteo = Conteo("tokens_meta")
     activa = clave_activa()
     async with get_session() as session:
