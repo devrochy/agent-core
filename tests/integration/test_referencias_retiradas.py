@@ -405,19 +405,17 @@ async def test_con_un_canary_en_curso_construye_la_release_pero_no_la_promueve()
 
 async def test_si_lo_corregido_repite_una_version_anterior_igual_publica_una_nueva_para_que_el_build_la_tome() -> None:
     from core.agents import versiones
-    from core.releases.referencias_retiradas import MARCA
     from core.shared.tenant import tenant_scope
 
-    # Corregida, la versión 2 queda idéntica a la 1: `publicar` devolvería la 1 y el build seguiría con la 2.
+    # Corregida, la versión 2 queda idéntica a la 1: `publicar` crea la 3 (antes devolvía la 1 y el build seguía con la 2).
     tid, _slug, _cid, aid, version = await _negocio_del_incidente(distinto=False)
 
     reporte = await _migrar(tid, aplicar=True)
 
     (n,) = reporte.negocios
     assert not reporte.fallo and [a.accion for a in n.agentes] == ["migrada"]
-    assert any(MARCA in aviso for aviso in n.agentes[0].avisos)
     async with tenant_scope(tid):
         nueva = (await versiones.listar_versiones(tid, aid))[0]
-    assert nueva.version == version.version + 1 and MARCA in nueva.content["extensions"]
+    assert nueva.version == version.version + 1
     assert [c.accion for c in n.conexiones] == ["promovida"]
     assert not (await _auditar(tid)).fallo
