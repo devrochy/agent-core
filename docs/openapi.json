@@ -100341,223 +100341,6 @@
         ],
         "title": "Payment"
       },
-      "AprobacionOut": {
-        "properties": {
-          "inmueble_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Inmueble Id"
-          }
-        },
-        "type": "object",
-        "required": [
-          "inmueble_id"
-        ],
-        "title": "AprobacionOut"
-      },
-      "AsesorOut": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "admin_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Admin Id"
-          },
-          "nombre": {
-            "type": "string",
-            "title": "Nombre"
-          },
-          "email": {
-            "type": "string",
-            "title": "Email"
-          },
-          "operaciones": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Operaciones"
-          },
-          "activo": {
-            "type": "boolean",
-            "title": "Activo"
-          },
-          "inmuebles": {
-            "type": "integer",
-            "title": "Inmuebles"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "admin_id",
-          "nombre",
-          "email",
-          "operaciones",
-          "activo",
-          "inmuebles"
-        ],
-        "title": "AsesorOut"
-      },
-      "Body_foto_de_captacion_api_v1_pack_inmobiliario_captaciones__captacion_id__fotos_post": {
-        "properties": {
-          "file": {
-            "type": "string",
-            "contentMediaType": "application/octet-stream",
-            "title": "File"
-          }
-        },
-        "type": "object",
-        "required": [
-          "file"
-        ],
-        "title": "Body_foto_de_captacion_api_v1_pack_inmobiliario_captaciones__captacion_id__fotos_post"
-      },
-      "Body_importar_api_v1_pack_inmobiliario_importacion_post": {
-        "properties": {
-          "file": {
-            "type": "string",
-            "contentMediaType": "application/octet-stream",
-            "title": "File"
-          }
-        },
-        "type": "object",
-        "required": [
-          "file"
-        ],
-        "title": "Body_importar_api_v1_pack_inmobiliario_importacion_post"
-      },
-      "Body_subir_foto_api_v1_pack_inmobiliario_inmuebles__inmueble_id__fotos_post": {
-        "properties": {
-          "file": {
-            "type": "string",
-            "contentMediaType": "application/octet-stream",
-            "title": "File"
-          }
-        },
-        "type": "object",
-        "required": [
-          "file"
-        ],
-        "title": "Body_subir_foto_api_v1_pack_inmobiliario_inmuebles__inmueble_id__fotos_post"
-      },
-      "Body_vista_previa_api_v1_pack_inmobiliario_importacion_vista_previa_post": {
-        "properties": {
-          "file": {
-            "type": "string",
-            "contentMediaType": "application/octet-stream",
-            "title": "File"
-          }
-        },
-        "type": "object",
-        "required": [
-          "file"
-        ],
-        "title": "Body_vista_previa_api_v1_pack_inmobiliario_importacion_vista_previa_post"
-      },
-      "CaptacionDetalle": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "canal": {
-            "type": "string",
-            "title": "Canal"
-          },
-          "estado": {
-            "type": "string",
-            "title": "Estado"
-          },
-          "datos": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Datos"
-          },
-          "fotos": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Fotos"
-          },
-          "inmueble_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Inmueble Id"
-          },
-          "asesor_admin_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Asesor Admin Id"
-          },
-          "motivo_rechazo": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Motivo Rechazo"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "revisada_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revisada At"
-          },
-          "validaciones": {
-            "$ref": "#/components/schemas/ValidacionesOut"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "canal",
-          "estado",
-          "datos",
-          "fotos",
-          "inmueble_id",
-          "asesor_admin_id",
-          "motivo_rechazo",
-          "created_at",
-          "revisada_at",
-          "validaciones"
-        ],
-        "title": "CaptacionDetalle"
-      },
       "CaptacionIn": {
         "properties": {
           "datos": {
@@ -100703,6 +100486,138 @@
         ],
         "title": "CaptacionOut"
       },
+      "Page_InmuebleResumen_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InmuebleResumen"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size",
+          "has_more"
+        ],
+        "title": "Page[InmuebleResumen]"
+      },
+      "FotoOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "orden": {
+            "type": "integer",
+            "title": "Orden"
+          },
+          "es_portada": {
+            "type": "boolean",
+            "title": "Es Portada"
+          },
+          "tipo": {
+            "type": "string",
+            "title": "Tipo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "url",
+          "orden",
+          "es_portada",
+          "tipo"
+        ],
+        "title": "FotoOut"
+      },
+      "OpcionesInventario": {
+        "properties": {
+          "operaciones": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Operaciones"
+          },
+          "estados": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Estados"
+          },
+          "tipos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tipos"
+          },
+          "caracteristicas": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Caracteristicas"
+          },
+          "asesores": {
+            "items": {
+              "$ref": "#/components/schemas/AsesorOut"
+            },
+            "type": "array",
+            "title": "Asesores"
+          }
+        },
+        "type": "object",
+        "required": [
+          "operaciones",
+          "estados",
+          "tipos",
+          "caracteristicas",
+          "asesores"
+        ],
+        "title": "OpcionesInventario"
+      },
+      "Body_subir_foto_api_v1_pack_inmobiliario_inmuebles__inmueble_id__fotos_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_subir_foto_api_v1_pack_inmobiliario_inmuebles__inmueble_id__fotos_post"
+      },
       "ErrorFilaOut": {
         "properties": {
           "fila": {
@@ -100745,356 +100660,48 @@
         ],
         "title": "ErrorFilaOut"
       },
-      "EstadoIn": {
+      "Body_importar_api_v1_pack_inmobiliario_importacion_post": {
         "properties": {
-          "estado": {
+          "file": {
             "type": "string",
-            "enum": [
-              "borrador",
-              "en_validacion",
-              "publicado",
-              "reservado",
-              "arrendado",
-              "vendido",
-              "retirado"
-            ],
-            "title": "Estado"
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
           }
         },
         "type": "object",
         "required": [
-          "estado"
+          "file"
         ],
-        "title": "EstadoIn"
+        "title": "Body_importar_api_v1_pack_inmobiliario_importacion_post"
       },
-      "FotoOut": {
+      "CaptacionDetalle": {
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid",
             "title": "Id"
           },
-          "url": {
+          "canal": {
             "type": "string",
-            "title": "Url"
+            "title": "Canal"
           },
-          "orden": {
-            "type": "integer",
-            "title": "Orden"
-          },
-          "es_portada": {
-            "type": "boolean",
-            "title": "Es Portada"
-          },
-          "tipo": {
+          "estado": {
             "type": "string",
-            "title": "Tipo"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "url",
-          "orden",
-          "es_portada",
-          "tipo"
-        ],
-        "title": "FotoOut"
-      },
-      "InmuebleIn": {
-        "properties": {
-          "codigo": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 40
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Codigo"
+            "title": "Estado"
           },
-          "operacion": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "venta",
-                  "arriendo",
-                  "venta_arriendo"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Operacion"
+          "datos": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Datos"
           },
-          "tipo": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tipo"
+          "fotos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fotos"
           },
-          "estado_fisico": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Estado Fisico"
-          },
-          "precio_venta": {
-            "anyOf": [
-              {
-                "type": "number",
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Precio Venta"
-          },
-          "canon_mensual": {
-            "anyOf": [
-              {
-                "type": "number",
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Canon Mensual"
-          },
-          "valor_administracion": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Valor Administracion"
-          },
-          "habitaciones": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Habitaciones"
-          },
-          "banos": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Banos"
-          },
-          "area_construida_m2": {
-            "anyOf": [
-              {
-                "type": "number",
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Area Construida M2"
-          },
-          "area_privada_m2": {
-            "anyOf": [
-              {
-                "type": "number",
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Area Privada M2"
-          },
-          "area_lote_m2": {
-            "anyOf": [
-              {
-                "type": "number",
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Area Lote M2"
-          },
-          "estrato": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 6.0,
-                "minimum": 1.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Estrato"
-          },
-          "parqueaderos": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parqueaderos"
-          },
-          "piso": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Piso"
-          },
-          "antiguedad_anios": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Antiguedad Anios"
-          },
-          "caracteristicas": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Caracteristicas"
-          },
-          "titulo": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Titulo"
-          },
-          "descripcion": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Descripcion"
-          },
-          "direccion": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Direccion"
-          },
-          "barrio_texto": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Barrio Texto"
-          },
-          "ciudad": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ciudad"
-          },
-          "propietario_customer_id": {
+          "inmueble_id": {
             "anyOf": [
               {
                 "type": "string",
@@ -101104,7 +100711,7 @@
                 "type": "null"
               }
             ],
-            "title": "Propietario Customer Id"
+            "title": "Inmueble Id"
           },
           "asesor_admin_id": {
             "anyOf": [
@@ -101117,11 +100724,90 @@
               }
             ],
             "title": "Asesor Admin Id"
+          },
+          "motivo_rechazo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo Rechazo"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "revisada_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revisada At"
+          },
+          "validaciones": {
+            "$ref": "#/components/schemas/ValidacionesOut"
           }
         },
         "type": "object",
-        "title": "InmuebleIn",
-        "description": "Alta y edición: solo los campos editables; el estado y el pin tienen sus propias rutas."
+        "required": [
+          "id",
+          "canal",
+          "estado",
+          "datos",
+          "fotos",
+          "inmueble_id",
+          "asesor_admin_id",
+          "motivo_rechazo",
+          "created_at",
+          "revisada_at",
+          "validaciones"
+        ],
+        "title": "CaptacionDetalle"
+      },
+      "Page_CaptacionOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CaptacionOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size",
+          "has_more"
+        ],
+        "title": "Page[CaptacionOut]"
       },
       "InmuebleOut": {
         "properties": {
@@ -101541,6 +101227,28 @@
         ],
         "title": "InmuebleOut"
       },
+      "UbicacionIn": {
+        "properties": {
+          "lat": {
+            "type": "number",
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat"
+          },
+          "lng": {
+            "type": "number",
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lng"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lat",
+          "lng"
+        ],
+        "title": "UbicacionIn"
+      },
       "InmuebleResumen": {
         "properties": {
           "id": {
@@ -101696,8 +101404,52 @@
         ],
         "title": "InmuebleResumen"
       },
-      "OpcionesInventario": {
+      "ResumenInventario": {
         "properties": {
+          "por_estado": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Por Estado"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "sin_ubicacion": {
+            "type": "integer",
+            "title": "Sin Ubicacion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "por_estado",
+          "total",
+          "sin_ubicacion"
+        ],
+        "title": "ResumenInventario"
+      },
+      "AsesorOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "admin_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Admin Id"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
           "operaciones": {
             "items": {
               "type": "string"
@@ -101705,131 +101457,348 @@
             "type": "array",
             "title": "Operaciones"
           },
-          "estados": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Estados"
+          "activo": {
+            "type": "boolean",
+            "title": "Activo"
           },
-          "tipos": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Tipos"
+          "inmuebles": {
+            "type": "integer",
+            "title": "Inmuebles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "admin_id",
+          "nombre",
+          "email",
+          "operaciones",
+          "activo",
+          "inmuebles"
+        ],
+        "title": "AsesorOut"
+      },
+      "InmuebleIn": {
+        "properties": {
+          "codigo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codigo"
+          },
+          "operacion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "venta",
+                  "arriendo",
+                  "venta_arriendo"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operacion"
+          },
+          "tipo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tipo"
+          },
+          "estado_fisico": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estado Fisico"
+          },
+          "precio_venta": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precio Venta"
+          },
+          "canon_mensual": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canon Mensual"
+          },
+          "valor_administracion": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valor Administracion"
+          },
+          "habitaciones": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Habitaciones"
+          },
+          "banos": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Banos"
+          },
+          "area_construida_m2": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area Construida M2"
+          },
+          "area_privada_m2": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area Privada M2"
+          },
+          "area_lote_m2": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area Lote M2"
+          },
+          "estrato": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 6.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estrato"
+          },
+          "parqueaderos": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parqueaderos"
+          },
+          "piso": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Piso"
+          },
+          "antiguedad_anios": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Antiguedad Anios"
           },
           "caracteristicas": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Caracteristicas"
           },
-          "asesores": {
-            "items": {
-              "$ref": "#/components/schemas/AsesorOut"
-            },
-            "type": "array",
-            "title": "Asesores"
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "descripcion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Descripcion"
+          },
+          "direccion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direccion"
+          },
+          "barrio_texto": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Barrio Texto"
+          },
+          "ciudad": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ciudad"
+          },
+          "propietario_customer_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Propietario Customer Id"
+          },
+          "asesor_admin_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asesor Admin Id"
           }
         },
         "type": "object",
-        "required": [
-          "operaciones",
-          "estados",
-          "tipos",
-          "caracteristicas",
-          "asesores"
-        ],
-        "title": "OpcionesInventario"
-      },
-      "Page_CaptacionOut_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/CaptacionOut"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "total": {
-            "type": "integer",
-            "title": "Total"
-          },
-          "page": {
-            "type": "integer",
-            "title": "Page"
-          },
-          "page_size": {
-            "type": "integer",
-            "title": "Page Size"
-          },
-          "has_more": {
-            "type": "boolean",
-            "title": "Has More"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items",
-          "total",
-          "page",
-          "page_size",
-          "has_more"
-        ],
-        "title": "Page[CaptacionOut]"
-      },
-      "Page_InmuebleResumen_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/InmuebleResumen"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "total": {
-            "type": "integer",
-            "title": "Total"
-          },
-          "page": {
-            "type": "integer",
-            "title": "Page"
-          },
-          "page_size": {
-            "type": "integer",
-            "title": "Page Size"
-          },
-          "has_more": {
-            "type": "boolean",
-            "title": "Has More"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items",
-          "total",
-          "page",
-          "page_size",
-          "has_more"
-        ],
-        "title": "Page[InmuebleResumen]"
-      },
-      "RechazoIn": {
-        "properties": {
-          "motivo": {
-            "type": "string",
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Motivo"
-          }
-        },
-        "type": "object",
-        "required": [
-          "motivo"
-        ],
-        "title": "RechazoIn"
+        "title": "InmuebleIn",
+        "description": "Alta y edición: solo los campos editables; el estado y el pin tienen sus propias rutas."
       },
       "ReporteImportacionOut": {
         "properties": {
@@ -101890,53 +101859,42 @@
         ],
         "title": "ReporteImportacionOut"
       },
-      "ResumenInventario": {
+      "RechazoIn": {
         "properties": {
-          "por_estado": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "type": "object",
-            "title": "Por Estado"
-          },
-          "total": {
-            "type": "integer",
-            "title": "Total"
-          },
-          "sin_ubicacion": {
-            "type": "integer",
-            "title": "Sin Ubicacion"
+          "motivo": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Motivo"
           }
         },
         "type": "object",
         "required": [
-          "por_estado",
-          "total",
-          "sin_ubicacion"
+          "motivo"
         ],
-        "title": "ResumenInventario"
+        "title": "RechazoIn"
       },
-      "UbicacionIn": {
+      "EstadoIn": {
         "properties": {
-          "lat": {
-            "type": "number",
-            "maximum": 90.0,
-            "minimum": -90.0,
-            "title": "Lat"
-          },
-          "lng": {
-            "type": "number",
-            "maximum": 180.0,
-            "minimum": -180.0,
-            "title": "Lng"
+          "estado": {
+            "type": "string",
+            "enum": [
+              "borrador",
+              "en_validacion",
+              "publicado",
+              "reservado",
+              "arrendado",
+              "vendido",
+              "retirado"
+            ],
+            "title": "Estado"
           }
         },
         "type": "object",
         "required": [
-          "lat",
-          "lng"
+          "estado"
         ],
-        "title": "UbicacionIn"
+        "title": "EstadoIn"
       },
       "ValidacionesOut": {
         "properties": {
@@ -101964,6 +101922,48 @@
           "duplicados"
         ],
         "title": "ValidacionesOut"
+      },
+      "Body_foto_de_captacion_api_v1_pack_inmobiliario_captaciones__captacion_id__fotos_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_foto_de_captacion_api_v1_pack_inmobiliario_captaciones__captacion_id__fotos_post"
+      },
+      "Body_vista_previa_api_v1_pack_inmobiliario_importacion_vista_previa_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_vista_previa_api_v1_pack_inmobiliario_importacion_vista_previa_post"
+      },
+      "AprobacionOut": {
+        "properties": {
+          "inmueble_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inmueble Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "inmueble_id"
+        ],
+        "title": "AprobacionOut"
       }
     }
   }
