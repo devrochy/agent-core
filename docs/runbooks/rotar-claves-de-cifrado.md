@@ -25,6 +25,8 @@ Registro en `core/shared/recifrado.py` (`COLUMNAS_CORE`) y `scripts/recifrar_cla
 1. `pg_dump -Fc` de la base de producción a un lugar fuera de la máquina.
 2. Dry-run en el contenedor de la API: `docker exec <api> python scripts/recifrar_claves.py`. Informa por columna cuántas filas hay y con qué clave están (`Filas por clave al empezar`). No escribe.
 
+**Preflight de arranque:** con `APP_ENV=production` la API, el worker y el beat se niegan a arrancar si `TOKEN_ACTIVE_KEY_ID` no está entre las claves de `TOKEN_MASTER_KEYS` o si estas están vacías o mal formadas (`verificar_claves_de_cifrado`). Un reinicio con la activa mal escrita falla al arrancar con un mensaje claro, sin imprimir claves, en vez de fallar al guardar el primer secreto.
+
 **Procesos que leen la base y necesitan las mismas claves:** API, worker, beat **y el conector del QR** (`entrypoint-connector.sh`; descifra `waweb_sessions.creds_encrypted` con la misma caja de secretos). En Coolify, comprobar antes de P1 cuáles existen en el ambiente (el de test tiene conector; producción puede tenerlo o no). Un proceso que no conozca la clave activa falla al leer lo re-cifrado.
 
 **P1 · Añadir la clave nueva (sin cambiar nada visible)**
