@@ -15,7 +15,7 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1] / "packages" / "pack-inmobiliario"
 PACK = RAIZ / "pack_inmobiliario"
-MIGRACION = RAIZ / "alembic" / "versions" / "0008_contratos.py"
+MIGRACION = RAIZ / "alembic" / "versions" / "0009_contratos.py"
 
 
 def _asignaciones(atributo: str) -> list[tuple[str, int]]:
@@ -82,7 +82,7 @@ def test_migracion_0008_cumple_las_reglas_de_aislamiento() -> None:
     # Sin el docstring del módulo ni los comentarios: lo que queda es lo que ejecuta la migración.
     codigo = re.sub(r"#.*", "", texto.split('"""', 2)[2])
     assert "GRANT SELECT, INSERT, UPDATE" in codigo and "DELETE" not in codigo
-    assert 'down_revision = "pack_inmobiliario_0007"' in texto
+    assert 'down_revision = "pack_inmobiliario_0008"' in texto
     # FK compuestas: nunca a un id suelto, y sin FK a tablas de otro pack.
     assert "pack_subscriptions" not in codigo
     assert "uq_pack_inmobiliario_contratos_vigente" in texto

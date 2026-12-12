@@ -13,8 +13,8 @@ Dos tablas de NEGOCIO con RLS forzada:
 
 Sin DELETE (invariante 8). Grants `SELECT, INSERT, UPDATE`. Tablas nuevas y vacías: sin reescritura. El downgrade se niega si ya hay contratos.
 
-Revision ID: pack_inmobiliario_0008
-Revises: pack_inmobiliario_0007
+Revision ID: pack_inmobiliario_0009
+Revises: pack_inmobiliario_0008
 Create Date: 2026-12-11
 """
 
@@ -25,9 +25,9 @@ from sqlalchemy.dialects.postgresql import UUID
 
 from alembic import op
 
-revision = "pack_inmobiliario_0008"
-# Cuelga de la cabeza vigente (0007, zonas y geocache); si otra HU aterriza antes, se re-apunta al rebasar.
-down_revision = "pack_inmobiliario_0007"
+revision = "pack_inmobiliario_0009"
+# Cuelga de la cabeza vigente (0008, búsquedas); si otra HU aterriza antes, se re-apunta al rebasar.
+down_revision = "pack_inmobiliario_0008"
 branch_labels = None
 depends_on = None
 
@@ -203,7 +203,7 @@ def downgrade() -> None:
         DO $do$
         BEGIN
             IF EXISTS (SELECT 1 FROM {CONTRATOS}) THEN
-                RAISE EXCEPTION 'pack_inmobiliario_0008: hay contratos; no se revierte sin respaldo';
+                RAISE EXCEPTION 'pack_inmobiliario_0009: hay contratos; no se revierte sin respaldo';
             END IF;
         END $do$;
         """

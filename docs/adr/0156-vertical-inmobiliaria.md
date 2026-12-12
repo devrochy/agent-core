@@ -131,7 +131,7 @@ Precisa §7 frente a ADR-0193 (aceptado después): los leads viven en el core y 
 
 ## Adenda 2026-12-11 — Contratos de arriendo y cobro del canon (HU-INMO-23)
 
-1. **Dos tablas del pack** (migración 0008, RLS forzada): `contratos` (inmueble, arrendatario, canon, día de pago, fechas,
+1. **Dos tablas del pack** (migración 0009, RLS forzada): `contratos` (inmueble, arrendatario, canon, día de pago, fechas,
    `estado` borrador→vigente→terminado, `estado_cobro`) y `contrato_cargos`, el **espejo** de los cargos. Ninguna FK ni
    lectura hacia `pack_subscriptions`: `suscripcion_id` y `charge_id` son UUID lógicos (invariante 5).
 2. **El cobro es de pack-subscriptions** (ADR-0160). Marcar vigente llama a `core.subscriptions.crear_contrato` con
@@ -157,3 +157,24 @@ Precisa §7 frente a ADR-0193 (aceptado después): los leads viven en el core y 
    vínculo `arrendatario_customer_id` se conserva como en las oportunidades. Sin datos personales nuevos: ADR-0161 no aplica
    hasta que se sumen cédula, codeudor o documentos.
 8. **Fuera de alcance.** Gestión de la mora (HU-INMO-24), incremento anual (HU-INMO-25), PDF y firma, y liquidación al propietario.
+
+## Adenda 2026-12-11 · HU-INMO-14 (búsqueda con filtros y consultas geoespaciales)
+
+- **Una consulta del servidor bajo RLS.** `pack_inmobiliario.busqueda` arma una sola consulta parametrizada con `tenant_id`, `deleted_at IS NULL` y `estado_comercial = 'publicado'`. Con RLS forzada `ST_DWithin` no es LEAKPROOF: se acota antes con `lat`/`lng BETWEEN` y se mide después; sin SECURITY DEFINER ni BYPASSRLS ni índice nuevo. Medido como `app_runtime` con 10⁴ inmuebles (más 5·10³ de otro negocio): p95 ≈ 15 ms, muy por debajo de los 300 ms; no hace falta ADR aparte.
+- **Presupuesto.** La tolerancia (`tolerancia_presupuesto_pct`, 10 %) es filtro duro, como pide design.md «Filtros duros». Lo que supera el máximo del cliente se marca `sobre_presupuesto` y se ordena después. HU-INMO-15 debe definir su relajación «+10 %» sobre un tope que ya incluye la tolerancia.
+- **Orden mínimo, sin puntaje.** Primero lo que cabe en el presupuesto, luego por distancia REDONDEADA (si hay punto) y luego los más recientes. El puntaje, la explicación y la escalera de relajación son de HU-INMO-15.
+- **Privacidad (D-SPEC-28-8).** La distancia que ve el modelo y el cliente va a 100 m. Los radios (`radio_m`, `radio_min_m`) y las distancias de cercanía pedidas se ajustan a múltiplos de 100 m: con enteros libres, búsquedas de 1000, 999, 998… delatarían la distancia exacta. Se ordena por la distancia redondeada y hay un tope diario de búsquedas por conversación (`max_busquedas_por_conversacion_dia`, 30) contra mover el pin de a poco. La tool devuelve `radio_aplicado_m` cuando el radio se recorta al máximo.
+- **El modelo no elige el lugar.** `usar_ubicacion_confirmada` lee `ubicacion_confirmada` (HU-INMO-12). Un candidato de `fuente = "zona"` sin radio busca por zona y sus hijas (CTE recursivo, profundidad ≤ 5); cualquier otro, o una zona con radio, busca por círculo. La decisión sale de `fuente`, no de que exista `zona_id` (que `_con_zona` también pone a pines y POI).
+- **Lista y contrato con HU-INMO-17.** Las filas son `inm:N` con N ACUMULADO en la conversación (la segunda búsqueda sigue en el siguiente número; un inmueble repetido conserva el suyo) y el número va en el título de la fila (el cliente responde con el título). Los ids reales están solo en Redis: `inmo:{tenant}:{conversación}:inmuebles_mostrados` (JSON, 24 h, 100 como máximo y luego se reinicia). Se envía con `send_interactive_to_conversation` como la lista de lugares de HU-INMO-12, no con `_interactive` (ADR-0165 §2 sigue sin implementarse en el `safe_renderer`).
+- **`busquedas`.** Migración 0008, append-only como `oportunidad_eventos` (trigger de 0002 con `customer_id`, `conversation_id` y `parametros`). `parametros` guarda zona o celda de ~1 km, nunca la coordenada cruda ni el texto libre (solo un indicador y su hash). `recomendaciones` y `perfiles_busqueda` siguen en HU-INMO-15/16. Un reintento con la misma `idempotency_key` no registra dos veces (`SET NX` en Redis).
+- **Se aparta de design.md.** (1) `side_effect = "write"` (ADR-0207) y no «read»: registra la búsqueda; por eso no es `solo_lectura` y no responde consultas entre agentes. (2) No hay caché de resultados `(conversation_id, hash(parametros))`: cada búsqueda se calcula (≈ 15 ms) y la deduplicación es la de la escritura. (3) El simulador del panel SÍ lee el inventario del negocio, pero no registra ni manda la lista.
+- **Cercanías con retraso.** Las `cercanias` se recalculan de noche (HU-INMO-13): un inmueble publicado hoy no pasa el filtro de cercanía hasta el día siguiente.
+
+## Adenda 2026-12-11 · HU-INMO-35 (entorno del barrio y desplazamiento)
+
+- **Celda gruesa.** Rejilla fija de 0,005° (~550 m), constante de `pack_inmobiliario.desplazamiento` (`celda_gruesa`, `centro_de_celda`), no configuración del negocio: es un piso de privacidad. Sin visita al inmueble (HU-INMO-19 aún no existe), el origen de la ruta es el centro de la celda del inmueble y el destino se rutea hasta el centro de SU celda; nunca el punto exacto. Con las dos puntas en celda el error puede pasar de 500 m (a pie, hasta un par de pasos de 5 min): el aviso dice que son tiempos estimados.
+- **Destino.** Vive solo en Redis (`inmo:{tenant}:{conversación}:destinos`, 24 h) como nombre y celda; el lugar lo confirma el cliente con `inmo_resolver_ubicacion` (sin cambios) y `inmo_guardar_destino` (única tool que escribe, solo estado de la conversación) lo copia del servidor. Tope `max_destinos_por_conversacion` (3, entre 1 y 5). Guardarlo en el perfil como celda gruesa con consentimiento llega con HU-INMO-16.
+- **Caché de ruta.** `inmo:{tenant}:ruta:{inmueble}:{celda_destino}:{modo}`, 24 h como el destino. No lleva conversación ni cliente (es el tiempo entre dos celdas), por eso `suprimir_titular` no la toca y vence sola; el purge del negocio la cubre.
+- **Inmuebles mostrados.** `inmo_entorno` e `inmo_desplazamiento` leen los ids de `inmuebles_mostrados` (Redis, que escribe la búsqueda de HU-INMO-14); entran por el índice que el cliente ve y la base los revalida con el negocio. Sin HU-INMO-14 las tools responden «aún no has mostrado inmuebles».
+- **El lugar confirmado es único** (`ubicacion_confirmada`): confirmar un destino pisa el lugar de una búsqueda en curso. Contrato con HU-INMO-14: la búsqueda debe guardar su ancla con sus criterios y no releer ese slot en «muéstrame más».
+- **Seguridad.** No se califican barrios: `inmo_entorno(tema=seguridad)` devuelve un texto fijo de configuración y ofrece al asesor.

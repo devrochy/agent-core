@@ -147,7 +147,8 @@ _QUERY_TAPADA = "[redactado]"
 _ATRIBUTOS_URL = ("http.url", "url.full")
 _ATRIBUTOS_RUTA = ("http.target", "url.path")
 # Rutas cuyo último segmento es la autorización (token firmado de un archivo, HU de archivos).
-_RUTAS_CON_SECRETO = ("/api/v1/files/",)
+# `/table/v1/` es OSRM (ADR-0163): las coordenadas de la ruta van en el path y no deben quedar en los spans.
+_RUTAS_CON_SECRETO = ("/api/v1/files/", "/table/v1/")
 # La Bot API de Telegram lleva el token del bot EN la ruta (`/bot<token>/método` y `/file/bot<token>/<archivo>`,
 # ADR-0199). Solo se tapa en su host: un prefijo `/bot` genérico taparía rutas ajenas.
 _TELEGRAM_HOST = "api.telegram.org"

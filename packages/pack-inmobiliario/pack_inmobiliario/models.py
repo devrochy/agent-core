@@ -337,3 +337,19 @@ class ContratoCargo(TenantMixin, Base):
     pagado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+class Busqueda(TenantMixin, Base):
+    """Una búsqueda del cliente (HU-INMO-14), append-only. `parametros` no lleva coordenada cruda ni texto libre.
+
+    `customer_id`, `conversation_id` y `parametros` son lo único que admite anonimización (supresión por titular)."""
+
+    __tablename__ = "pack_inmobiliario_busquedas"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    parametros: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    relajaciones: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    total_resultados: Mapped[int] = mapped_column(Integer, nullable=False)
+    latencia_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

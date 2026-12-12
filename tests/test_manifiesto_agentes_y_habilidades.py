@@ -149,6 +149,11 @@ def test_registro_valido_al_arrancar(modulos) -> None:
 def test_validacion_detecta_tool_sin_efecto_o_sin_grupo(modulos, monkeypatch) -> None:
     import dataclasses
 
+    import core.kernel.procedures.catalogo as catalogo_mod
+
+    # El catálogo se cachea por identidad de módulos: sin esto, lo armado con la tool rota quedaría en la caché y
+    # envenenaría a los tests que corren después en el mismo worker (el fallo dependía del orden de ejecución).
+    monkeypatch.setattr(catalogo_mod, "_cache", None)
     calendar = next(m for m in modulos if m.id == "pack_calendar")
     skill_cls = calendar.declared_skills[0]
     originales = skill_cls.get_tools

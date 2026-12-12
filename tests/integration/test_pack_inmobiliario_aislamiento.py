@@ -126,6 +126,7 @@ async def test_el_pack_tiene_sus_tablas() -> None:
         "pack_inmobiliario_oportunidad_eventos",
         "pack_inmobiliario_contratos",
         "pack_inmobiliario_contrato_cargos",
+        "pack_inmobiliario_busquedas",
     } <= set(await _tablas())
 
 
@@ -218,6 +219,7 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
     from pack_inmobiliario import cercanias, zonas
     from pack_inmobiliario.models import (
         Asesor,
+        Busqueda,
         Captacion,
         Cercania,
         Contrato,
@@ -272,6 +274,10 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
             s.add(contrato)
             await s.flush()
             s.add(ContratoCargo(contrato_id=contrato.id, charge_id=uuid.uuid4(), periodo="2026-12", monto=Decimal("1500000")))
+
+        # Una búsqueda por negocio (HU-INMO-14).
+        async with _scope(tid) as s:
+            s.add(Busqueda(parametros={"operacion": "arriendo"}, total_resultados=0, latencia_ms=3))
     inmueble_a = ids[a]
 
     for tid, ajeno in ((a, b), (b, a)):
