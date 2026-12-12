@@ -405,6 +405,48 @@ class InmobiliarioConfig(BasePluginConfig):
         description="Línea con la que se confirma el perfil guardado antes de buscar con él; usa {resumen}",
         json_schema_extra={"mensaje": "whatsapp"},
     )
+    # HU-INMO-19 (ADR-0159): visitas con el asesor del inmueble. La cita se reserva en la agenda del asesor por la capacidad del
+    # core; aquí solo la duración, la ventana que se ofrece y los textos que el servidor manda al cliente.
+    duracion_visita_min: int = Field(
+        default=45, ge=15, le=240, description="Minutos que dura una visita a un inmueble (lo que se reserva en la agenda del asesor)"
+    )
+    dias_ventana_visitas: int = Field(
+        default=14, ge=1, le=31, description="Cuántos días hacia adelante se ofrecen horarios de visita"
+    )
+    max_horarios_visita: int = Field(
+        default=8, ge=1, le=10, description="Horarios que se le ofrecen al cliente en la lista (WhatsApp admite hasta 10 filas)"
+    )
+    texto_lista_horarios: str = Field(
+        default="Estos son los horarios disponibles para visitarlo:",
+        max_length=200,
+        description="Texto que acompaña la lista de horarios de visita",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
+    boton_lista_horarios: str = Field(default="Ver horarios", max_length=20, description="Texto del botón que abre la lista de horarios")
+    texto_visita_confirmada: str = Field(
+        default="¡Listo! Tu visita a {inmueble} quedó para el {fecha} a las {hora}. Te espera en {direccion}. Te recordaremos antes de la visita.",
+        max_length=400,
+        description="Confirmación de la visita con la dirección exacta; usa {inmueble}, {fecha}, {hora} y {direccion}",
+        json_schema_extra={"mensaje": "whatsapp", "format": "textarea"},
+    )
+    texto_visita_confirmada_sin_direccion: str = Field(
+        default="¡Listo! Tu visita a {inmueble} quedó para el {fecha} a las {hora}. Te enviaremos la dirección antes de la visita.",
+        max_length=400,
+        description="Confirmación cuando el negocio no entrega la dirección por el chat; usa {inmueble}, {fecha} y {hora}",
+        json_schema_extra={"mensaje": "whatsapp", "format": "textarea"},
+    )
+    texto_visita_reprogramada: str = Field(
+        default="Listo, moví tu visita a {inmueble} para el {fecha} a las {hora}.",
+        max_length=300,
+        description="Confirmación de una visita reprogramada; usa {inmueble}, {fecha} y {hora}",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
+    texto_visita_cancelada: str = Field(
+        default="Listo, cancelé tu visita a {inmueble} del {fecha} a las {hora}.",
+        max_length=300,
+        description="Confirmación de una visita cancelada; usa {inmueble}, {fecha} y {hora}",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
 
     @field_validator("cma_pesos")
     @classmethod

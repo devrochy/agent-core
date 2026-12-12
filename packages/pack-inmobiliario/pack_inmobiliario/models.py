@@ -489,3 +489,34 @@ class PerfilBusqueda(TenantMixin, Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+ESTADOS_VISITA = ("agendada", "reprogramada", "cancelada", "realizada", "no_asistio")
+ESTADOS_VISITA_ACTIVA = ("agendada", "reprogramada")
+
+
+class Visita(TenantMixin, Base):
+    """La visita de un cliente a un inmueble con el asesor que lo lleva (HU-INMO-19).
+
+    La cita vive en pack-calendar: aquí solo el vínculo (`reserva_ref`, la referencia local con que se reservó, y `reserva_id`,
+    el id de la cita). Una visita ACTIVA (agendada o reprogramada) por cliente e inmueble. Sin texto libre ni dirección: la
+    dirección exacta se lee del inmueble y solo se anota que se reveló."""
+
+    __tablename__ = "pack_inmobiliario_visitas"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    inmueble_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    asesor_admin_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    reserva_ref: Mapped[str] = mapped_column(Text, nullable=False)
+    reserva_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    inicio: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    fin: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    estado: Mapped[str] = mapped_column(Text, nullable=False, default="agendada")
+    direccion_revelada_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    calificacion: Mapped[int | None] = mapped_column(SmallInteger, default=None)
+    interes_post: Mapped[str | None] = mapped_column(Text, default=None)
+    oportunidad_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

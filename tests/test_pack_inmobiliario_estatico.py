@@ -307,7 +307,7 @@ def test_el_rectangulo_de_una_ciudad_tiene_tope() -> None:
 
 def test_el_pack_se_suscribe_a_la_escalacion_con_tracking() -> None:
     """HU-INMO-07: `host.subscribe` (se limpia al desactivar), sin registro nuevo en el core."""
-    from pack_inmobiliario import cobro
+    from pack_inmobiliario import cobro, visitas
     from pack_inmobiliario.afirmaciones import afirmaciones
     from pack_inmobiliario.module import InmobiliarioModule
     from pack_inmobiliario.relevo import al_escalar
@@ -329,8 +329,10 @@ def test_el_pack_se_suscribe_a_la_escalacion_con_tracking() -> None:
     InmobiliarioModule().on_activate(host)  # type: ignore[arg-type]
     assert host.afirmaciones is afirmaciones
     # HU-INMO-23 suma los tres eventos del cobro del canon (espejo de cargos).
+    # HU-INMO-19 suma `appointment.changed`: el asesor que cambia la cita en la Agenda mueve la visita.
     assert host.suscripciones == [
         ("escalation.triggered", al_escalar),
+        ("appointment.changed", visitas.al_cambiar_cita),
         ("subscription.charge_created", cobro.al_crearse_cargo),
         ("subscription.charge_paid", cobro.al_pagarse_cargo),
         ("subscription.past_due", cobro.al_vencer_cargo),
