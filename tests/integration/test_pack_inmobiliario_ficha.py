@@ -141,6 +141,19 @@ async def test_la_ficha_trae_portada_precio_area_y_cercanias() -> None:
     assert r["precios"] == {"arriendo_mensual": {"monto": 1850000}, "administracion": {"monto": 320000}}
 
 
+async def test_en_web_no_se_adjunta_la_imagen_y_los_fallos_no_respaldan_el_cierre() -> None:
+    tid = await _negocio()
+    inmueble = await _inmueble(tid)
+    ctx = _contexto()
+    ctx.channel = "web"
+    await _mostrar(tid, ctx, inmueble)
+    r = await _ficha(tid, ctx)
+    assert r["estado"] == "ok" and "_image_url" not in r and "No hay foto" in r["mensaje"]
+    for malo in (2, None):
+        assert (await _ficha(tid, ctx, malo)).get("error") == "indice_no_mostrado"
+    assert (await _ficha(tid, _contexto())).get("error") == "sin_inmuebles_mostrados"
+
+
 async def test_sin_fotos_la_ficha_sale_sin_imagen() -> None:
     tid = await _negocio()
     inmueble = await _inmueble(tid, con_foto=False)

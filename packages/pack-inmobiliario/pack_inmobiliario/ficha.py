@@ -133,8 +133,8 @@ def url_portada(ficha: Ficha) -> str | None:
 async def tiene_visita_confirmada(customer_id: uuid.UUID, inmueble_id: uuid.UUID) -> bool:
     """¿Este cliente tiene una visita confirmada a ESTE inmueble? Es el punto de extensión de HU-INMO-19 (visitas con el asesor).
 
-    Hoy la visita no existe en el pack: no hay tabla de visitas ni señal por cliente e inmueble (la etapa «visita» de la
-    oportunidad es del cliente, no de un inmueble, y la crea HU-INMO-21 al confirmarla). Mientras tanto la respuesta es siempre
+    Hoy nadie registra visitas: HU-INMO-19/21 las confirman y llaman a `oportunidades.registrar_visita`, cuyo `inmueble_id`
+    (`Oportunidad.inmueble_id`) o una tabla propia puede responder esto. Mientras tanto la respuesta es siempre
     `False`: con `revelar_direccion = tras_agendar` la dirección exacta no sale, que es el lado seguro. HU-INMO-19 reemplaza esta
     función por la consulta a su tabla, filtrando por el cliente del turno y el inmueble."""
     return False

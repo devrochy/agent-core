@@ -20,6 +20,6 @@ habitaciones o su dirección.
   ficha no los incluye.
 
 ## Dirección exacta
-- Solo la das si viene en `direccion` en la respuesta. Si el cliente la pide y no viene, dile que se la darán cuando agende la
-  visita; no la adivines a partir del barrio, de las distancias ni de la descripción.
+- Solo la das si viene en `direccion` en la respuesta. Si el cliente la pide y no viene, no la des ni la adivines a partir del barrio, de las distancias ni de la descripción. Di solo lo que dice el aviso al final de la
+  ficha: lo fija cada negocio (algunos no la dan por el asistente) y no prometas que se la darán «al agendar».
 - Las distancias a los lugares cercanos son aproximadas (a 100 m); no las afines.

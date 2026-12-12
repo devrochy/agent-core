@@ -8,8 +8,8 @@ Lo que declara el pack son dos afirmaciones de cierre sobre la ficha:
 
 - `ficha_enviada`: «te envío la ficha», «te mandé las fotos». Solo es verdad si `inmo_ver_ficha` terminó bien en este turno.
 - `link_inmueble`: «te paso el link del mapa». La ficha no entrega ningún link (con la dirección reservada, un mapa la
-  revelaría), así que solo la respalda que otra tool del turno haya devuelto una URL (`basta_url`). Un link que inventa el modelo
-  no se envía: el verificador quita las URLs sin respaldo y esta frase falla.
+  revelaría), así que ninguna tool la respalda y la frase siempre falla. Un link que inventa el modelo tampoco se envía: el
+  verificador quita las URLs sin respaldo.
 
 Atributos del inmueble (área, habitaciones, distancias) y frases prohibidas llegan con HU-INMO-27 (Agent OS, ADR-0156).
 """
@@ -38,5 +38,5 @@ _LINK = re.compile(
 async def afirmaciones() -> list[Afirmacion]:
     return [
         Afirmacion(label="ficha_enviada", patron=_FICHA, tools=frozenset({TOOL_FICHA})),
-        Afirmacion(label="link_inmueble", patron=_LINK, basta_url=True),
+        Afirmacion(label="link_inmueble", patron=_LINK),
     ]

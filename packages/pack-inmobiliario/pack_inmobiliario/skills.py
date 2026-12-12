@@ -18,6 +18,7 @@ from typing import Any, ClassVar
 
 from sqlalchemy.exc import IntegrityError
 
+from core.gateway.channels.capacidades import soporta_imagenes
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
@@ -36,9 +37,10 @@ TTL_MOSTRADOS_S = 86_400  # igual que la ubicación confirmada y la ventana de W
 _MAX_TITULO = 24
 _MAX_DESCRIPCION = 72
 _AVISO_FICHA = (
-    "El servidor ya manda la foto y agrega al final de tu respuesta la ficha con las cifras. Escribe solo una frase corta de "
-    "entrada: no repitas ni inventes precios, áreas, habitaciones ni distancias, y no des la dirección si no viene en `direccion`."
+    "El servidor agrega al final de tu respuesta la ficha con las cifras. Escribe solo una frase corta de entrada: no repitas "
+    "ni inventes precios, áreas, habitaciones ni distancias, y no des la dirección si no viene en `direccion`. No hay foto."
 )
+_AVISO_FICHA_CON_FOTO = _AVISO_FICHA.replace("No hay foto.", "El servidor también manda la foto de portada.")
 _ROTULO_TIPO = {
     "barrio": "Barrio",
     "localidad": "Localidad",
@@ -514,12 +516,14 @@ async def ver_ficha(arguments: dict[str, Any], context: ToolContext) -> dict[str
     if not lista:
         return {
             "estado": "sin_inmuebles_mostrados",
+            "error": "sin_inmuebles_mostrados",  # `_ok` falso: no respalda «te envié la ficha»
             "mensaje": "Aún no le has mostrado inmuebles al cliente. Búscalos primero y vuelve a llamar con el número que ve en la lista.",
         }
     ids, _ = desplazamiento.elegir_por_indice([arguments.get("indice")], lista)
     if not ids:
         return {
             "estado": "indice_no_mostrado",
+            "error": "indice_no_mostrado",
             "mensaje": "Ese número no corresponde a un inmueble que le hayas mostrado al cliente en esta conversación. "
             "Búscalo primero y vuelve a llamar.",
         }
@@ -528,17 +532,19 @@ async def ver_ficha(arguments: dict[str, Any], context: ToolContext) -> dict[str
     if datos is None:
         return {
             "estado": "no_disponible",
+            "error": "no_disponible",
             "mensaje": "Ese inmueble ya no está publicado. Díselo al cliente sin dar ningún dato suyo y ofrécele buscar otras opciones.",
         }
     config = await cercanias.cargar_config(None)
     con_direccion = await ficha.puede_ver_direccion(config, context.customer_id, datos.id)
     cerca = (await cercanias.cercanias_de([datos.id])).get(datos.id, {})
-    portada = ficha.url_portada(datos)
+    # Web y correo no envían imágenes: adjuntarla haría fallar la burbuja que lleva la ficha.
+    portada = ficha.url_portada(datos) if soporta_imagenes(context.channel) else None
     resultado: dict[str, Any] = {
         "estado": "ok",
         **ficha.para_el_modelo(n, datos, con_direccion=con_direccion, tiene_portada=portada is not None),
         "bloque_enviado": True,
-        "mensaje": _AVISO_FICHA,
+        "mensaje": _AVISO_FICHA_CON_FOTO if portada else _AVISO_FICHA,
         "_safe_append": ficha.bloque_ficha(n, datos, cerca, config, con_direccion=con_direccion),
     }
     if portada:
@@ -647,7 +653,7 @@ class BusquedaSkill(BaseSkill):
                     "Muestra la ficha de un inmueble de los que ya le mostraste al cliente: portada, precio, área, habitaciones y "
                     "cercanías. Úsala cuando el cliente elija uno o pida «más información» de uno de la lista. El servidor manda la "
                     "foto y la ficha con las cifras: no las repitas. Cualquier precio, área o dato que digas después tiene que "
-                    "salir de esta respuesta; si el cliente pide la dirección y no viene en `direccion`, dile que se la darán al agendar la visita."
+                    "salir de esta respuesta; si el cliente pide la dirección y no viene en `direccion`, no la des ni la adivines: dile lo que dice el aviso de la ficha."
                 ),
                 parameters={
                     "type": "object",
