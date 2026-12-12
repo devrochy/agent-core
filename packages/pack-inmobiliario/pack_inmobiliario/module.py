@@ -6,7 +6,7 @@ oportunidades (HU-INMO-20). HU-INMO-07 suma el relevo al asesor del caso (`relev
 las cercanías precalculadas (dos crons). HU-INMO-12 suma las zonas, la caché de geocodificación y la herramienta `inmo_resolver_ubicacion`; HU-INMO-14 la
 búsqueda `inmo_buscar` (`busqueda.py`, tabla `busquedas`); HU-INMO-17 la ficha `inmo_ver_ficha` (`ficha.py`) y las afirmaciones
 para el verificador del core (`afirmaciones.py`). HU-INMO-23 suma los contratos de arriendo y el
-cobro del canon (`contratos.py`, `cobro.py`). HU-INMO-24 suma la mora (aviso al asesor y al propietario) y el incremento anual
+cobro del canon (`contratos.py`, `cobro.py`). HU-INMO-19 suma las visitas con el asesor del inmueble (`visitas.py`, tabla `visitas`, sobre la agenda del core). HU-INMO-24 suma la mora (aviso al asesor y al propietario) y el incremento anual
 del canon (`ajustes.py`, avisos declarados `inmobiliario.contrato_en_mora` y `inmobiliario.canon_ajuste_notificado`).
 """
 
@@ -26,6 +26,7 @@ from pack_inmobiliario.config import InmobiliarioConfig
 from pack_inmobiliario.skills import ArriendoSkill, BusquedaSkill, UbicacionSkill
 from pack_inmobiliario.skills_analisis import EntornoSkill, PrecioSugeridoSkill
 from pack_inmobiliario.skills_captacion import CaptacionSkill
+from pack_inmobiliario.skills_visitas import VisitasSkill
 
 if TYPE_CHECKING:
     from core.mcp.host import MCPHost
@@ -102,7 +103,7 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.12.0"
+    version = "0.13.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
@@ -120,7 +121,8 @@ class InmobiliarioModule(BaseModule):
         ArriendoSkill,
         PrecioSugeridoSkill,
         CaptacionSkill,
-    ]  # catálogo y manifiesto (HU-INMO-12, 14, 23, 35, 33, 18)
+        VisitasSkill,
+    ]  # catálogo y manifiesto (HU-INMO-12, 14, 23, 35, 33, 18, 19)
     grupos_de_acciones: ClassVar[dict[str, str]] = {
         "inmo_resolver_ubicacion": "ubicacion",
         "inmo_buscar": "busqueda",
@@ -135,6 +137,10 @@ class InmobiliarioModule(BaseModule):
         "inmo_iniciar_captacion": "captacion",
         "inmo_actualizar_captacion": "captacion",
         "inmo_enviar_captacion": "captacion",
+        "inmo_disponibilidad_visita": "visitas",
+        "inmo_agendar_visita": "visitas",
+        "inmo_reprogramar_visita": "visitas",
+        "inmo_cancelar_visita": "visitas",
     }
     declared_avisos: ClassVar[list[AvisoDeclarado]] = AVISOS  # HU-INMO-24: mora al propietario y aviso del incremento (ADR-0157)
     requires_config = False  # todos los campos tienen valor por defecto (como payments e invoicing)
@@ -200,6 +206,8 @@ class InmobiliarioModule(BaseModule):
         host.register_skill(PrecioSugeridoSkill())
         # HU-INMO-18: el propietario capta su inmueble por conversación (borrador, autorización de datos y envío al asesor).
         host.register_skill(CaptacionSkill())
+        # HU-INMO-19: visitas con el asesor del inmueble, sobre la agenda del core (ADR-0159).
+        host.register_skill(VisitasSkill())
         # HU-INMO-17: los montos de la ficha los verifica el core (claves `precio`/`monto`); aquí solo se declaran los cierres.
         from pack_inmobiliario.afirmaciones import afirmaciones
 
@@ -209,6 +217,11 @@ class InmobiliarioModule(BaseModule):
         from pack_inmobiliario.relevo import al_escalar
 
         host.subscribe(ON_ESCALATION_TRIGGERED, al_escalar)
+        # HU-INMO-19: si el asesor reprograma o cancela en la Agenda una cita de visita, la visita lo sigue (ADR-0159 §4).
+        from core.shared.events import ON_APPOINTMENT_CHANGED
+        from pack_inmobiliario.visitas import al_cambiar_cita
+
+        host.subscribe(ON_APPOINTMENT_CHANGED, al_cambiar_cita)
         # HU-INMO-23: el espejo de los cargos del contrato. El outbox los entrega en el worker, bajo el negocio del evento.
         from core.shared.events import (
             ON_SUBSCRIPTION_CHARGE_CREATED,

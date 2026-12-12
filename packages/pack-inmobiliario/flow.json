@@ -25,6 +25,18 @@
       "tools": [
         "inmo_link_canon"
       ]
+    },
+    {
+      "id": "visitas",
+      "label": "Visitas con el asesor del inmueble",
+      "purpose": "Cuando el cliente quiere visitar un inmueble que ya se le mostró, o pregunta cuándo lo puede ver, le ofrece horarios reales del asesor que lo lleva con inmo_disponibilidad_visita (el servidor manda la lista; nunca propone una hora por su cuenta). Cuando elige uno, confirma con él el inmueble, el día y la hora y llama inmo_agendar_visita con el número del horario; el servidor agrega la confirmación con la dirección exacta. Si el horario se ocupó, ofrece las alternativas que devuelve. Para cambiar o cancelar una visita del cliente usa inmo_disponibilidad_visita con su visita y inmo_reprogramar_visita, o inmo_cancelar_visita; solo ve las visitas de ese cliente. Si el inmueble no tiene asesor o no hay horarios, no inventa uno: dice que un asesor lo contactará y escala.",
+      "pack": "pack_inmobiliario",
+      "tools": [
+        "inmo_disponibilidad_visita",
+        "inmo_agendar_visita",
+        "inmo_reprogramar_visita",
+        "inmo_cancelar_visita"
+      ]
     }
   ]
 }

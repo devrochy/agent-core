@@ -67,7 +67,13 @@ def test_una_venta_y_arriendo_muestra_los_dos_precios() -> None:
 # ------------------------------------------------------------------------------------------------ dirección reservada
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("modo", "esperado"), [("siempre", True), ("nunca", False), ("tras_agendar", False)])
-async def test_la_direccion_depende_de_revelar_direccion_y_hoy_no_hay_visitas(modo: str, esperado: bool) -> None:
+async def test_la_direccion_depende_de_revelar_direccion_y_de_la_visita(
+    modo: str, esperado: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def sin_visita(c: uuid.UUID, i: uuid.UUID) -> bool:
+        return False
+
+    monkeypatch.setattr(ficha, "tiene_visita_confirmada", sin_visita)  # sin visita de ese cliente a ese inmueble
     config = InmobiliarioConfig(revelar_direccion=modo)  # type: ignore[arg-type]
     assert await ficha.puede_ver_direccion(config, uuid.uuid4(), uuid.uuid4()) is esperado
 

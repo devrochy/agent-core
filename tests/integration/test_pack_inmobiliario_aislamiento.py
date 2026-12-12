@@ -132,6 +132,7 @@ async def test_el_pack_tiene_sus_tablas() -> None:
         "pack_inmobiliario_cma_comparables",
         "pack_inmobiliario_recomendaciones",
         "pack_inmobiliario_perfiles_busqueda",
+        "pack_inmobiliario_visitas",
     } <= set(await _tablas())
 
 
@@ -243,6 +244,7 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
         OportunidadEvento,
         PerfilBusqueda,
         Recomendacion,
+        Visita,
     )
 
     from core.db.models import Customer
@@ -310,6 +312,18 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
         # Un perfil de búsqueda por negocio (HU-INMO-16).
         async with _scope(tid) as s:
             s.add(PerfilBusqueda(customer_id=uuid.uuid4(), operacion="arriendo"))
+        # Una visita por negocio (HU-INMO-19).
+        async with _scope(tid) as s:
+            ahora = datetime.now(UTC)
+            s.add(
+                Visita(
+                    inmueble_id=ids[tid],
+                    customer_id=uuid.uuid4(),
+                    reserva_ref=uuid.uuid4().hex,
+                    inicio=ahora,
+                    fin=ahora + timedelta(minutes=45),
+                )
+            )
         # Un cálculo de precio sugerido con un comparable por negocio (HU-INMO-33).
         async with _scope(tid) as s:
             calculo = CmaCalculo(inmueble_id=ids[tid], operacion="arriendo", n_comparables=1)

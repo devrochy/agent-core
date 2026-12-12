@@ -1,0 +1,6 @@
+## Visitas con el asesor del inmueble (2026-12-12)
+
+- HU-INMO-19. `pack_inmobiliario` 0.13.0: cuatro tools nuevas (`inmo_disponibilidad_visita`, `inmo_agendar_visita`, `inmo_reprogramar_visita`, `inmo_cancelar_visita`, grupo `visitas`, sección `visitas` de `flow.json`) sobre la `SchedulingCapability` del core (ADR-0159). El cliente solo ve horarios libres de la agenda del asesor del inmueble; agendar exige un inmueble mostrado y un horario ofrecido en la conversación (entran por número, nunca como hora ni id) y deja una visita y una cita con `referencia`; la dirección exacta se revela según `revelar_direccion` (`ficha.tiene_visita_confirmada` ya consulta la visita real). Reprogramar y cancelar solo alcanzan las visitas del cliente. Un choque devuelve alternativas del servidor.
+- Migración `0014`: `pack_inmobiliario_visitas` (RLS forzada, una visita viva por cliente e inmueble, único por `reserva_ref`).
+- Eventos `inmobiliario.visita_agendada|reprogramada|cancelada` por el outbox; el pack consume `appointment.changed` para que una cita movida o cancelada por el asesor en la Agenda se refleje en la visita. La oportunidad del cliente pasa a «visita» (`registrar_visita`).
+- Config del pack: `duracion_visita_min`, `dias_ventana_visitas`, `max_horarios_visita`, `zona_horaria_visitas` y los textos de la lista y de las confirmaciones.

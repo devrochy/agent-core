@@ -131,13 +131,12 @@ def url_portada(ficha: Ficha) -> str | None:
 
 # ------------------------------------------------------------------------------------------------ dirección reservada
 async def tiene_visita_confirmada(customer_id: uuid.UUID, inmueble_id: uuid.UUID) -> bool:
-    """¿Este cliente tiene una visita confirmada a ESTE inmueble? Es el punto de extensión de HU-INMO-19 (visitas con el asesor).
+    """¿Este cliente tiene una visita confirmada (agendada, reprogramada o ya realizada) a ESTE inmueble? Lo que habilita la
+    dirección exacta con `revelar_direccion = tras_agendar` (HU-INMO-19). Filtra por el cliente del turno y el inmueble: la
+    visita de otra persona del negocio no la habilita."""
+    from pack_inmobiliario import visitas
 
-    Hoy nadie registra visitas: HU-INMO-19/21 las confirman y llaman a `oportunidades.registrar_visita`, cuyo `inmueble_id`
-    (`Oportunidad.inmueble_id`) o una tabla propia puede responder esto. Mientras tanto la respuesta es siempre
-    `False`: con `revelar_direccion = tras_agendar` la dirección exacta no sale, que es el lado seguro. HU-INMO-19 reemplaza esta
-    función por la consulta a su tabla, filtrando por el cliente del turno y el inmueble."""
-    return False
+    return await visitas.tiene_visita(customer_id, inmueble_id)
 
 
 async def puede_ver_direccion(config: InmobiliarioConfig, customer_id: uuid.UUID, inmueble_id: uuid.UUID) -> bool:
