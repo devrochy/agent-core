@@ -56,3 +56,11 @@ class InmobiliarioConfig(BasePluginConfig):
         le=5_000,
         description="Radio en el que se cuentan los puntos de interés de cada categoría alrededor de un inmueble",
     )
+    texto_lista_lugares: str = Field(
+        default="¿A cuál de estos lugares te refieres?",
+        max_length=200,
+        description="Texto que acompaña la lista de lugares que el cliente debe confirmar",
+    )
+    boton_lista_lugares: str = Field(
+        default="Elegir lugar", max_length=20, description="Texto del botón que abre la lista de lugares"
+    )

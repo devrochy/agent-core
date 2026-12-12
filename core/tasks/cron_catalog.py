@@ -252,6 +252,12 @@ CATALOGO: dict[str, CronMeta] = dict(
            "Calcula la distancia de cada inmueble publicado al colegio, transporte, supermercado, parque y demás "
            "puntos de interés más cercanos.", "30 7 * * *",
            ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.expirar_geocache", "Inmobiliaria", "Vencer la caché de ubicaciones",
+           "Anula las coordenadas guardadas de lugares consultados cuando vence lo que permite la licencia del proveedor "
+           "de mapas.", "30 8 * * *", ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.importar_zonas", "Inmobiliaria", "Importar zonas",
+           "Importa desde OpenStreetMap los barrios y localidades de las ciudades con inmuebles (cada 90 días por negocio).",
+           "0 9 * * *", ambito="plataforma", configurable=False, record_success=False),
         _m("pack_inmobiliario.refrescar_pois", "Inmobiliaria", "Refrescar puntos de interés",
            "Actualiza desde OpenStreetMap los puntos de interés de las ciudades con inmuebles (cada 30 días por ciudad).",
            "0 8 * * *", ambito="plataforma", configurable=False, record_success=False),

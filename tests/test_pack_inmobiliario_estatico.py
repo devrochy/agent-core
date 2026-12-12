@@ -317,6 +317,9 @@ def test_el_pack_se_suscribe_a_la_escalacion_con_tracking() -> None:
         def subscribe(self, evento: str, handler: object) -> None:
             self.suscripciones.append((evento, handler))
 
+        def register_skill(self, skill: object) -> None:  # HU-INMO-12: la habilidad de ubicación
+            pass
+
     host = _Host()
     InmobiliarioModule().on_activate(host)  # type: ignore[arg-type]
     assert host.suscripciones == [("escalation.triggered", al_escalar)]

@@ -1,6 +1,8 @@
 """Crons del pack inmobiliario (HU-INMO-13, design.md «Crons»).
 
 - `recalcular_cercanias`: nocturno (02:30 hora de Colombia). Inmuebles publicados con ubicación nueva o cambiada.
+- `expirar_geocache`: diario (03:30 hora de Colombia). Anula las coordenadas vencidas según la licencia del proveedor.
+- `importar_zonas`: diario (04:00 hora de Colombia). Solo atiende negocios sin zonas de OpenStreetMap recientes (90 días).
 - `refrescar_pois`: diario (03:00 hora de Colombia) pero solo atiende las ciudades vencidas (más de 30 días): así es
   «mensual por ciudad» sin depender de una fecha fija y cabe en el límite de tiempo de Celery (retoma al día siguiente).
   Baja OpenStreetMap una vez por ciudad y escribe por negocio.
@@ -12,7 +14,7 @@ from __future__ import annotations
 
 from core.shared.logger import get_logger
 from core.tasks.decorators import register_cron
-from pack_inmobiliario import cercanias
+from pack_inmobiliario import cercanias, ubicacion, zonas
 
 PACK_ID = "pack_inmobiliario"
 log = get_logger(__name__)
@@ -30,3 +32,17 @@ async def refrescar_pois() -> None:
     puntos = await cercanias.refrescar_todos()
     if puntos:
         log.info("inmobiliario_refrescar_pois_completado", puntos=puntos)
+
+
+@register_cron(PACK_ID, "30 8 * * *")
+async def expirar_geocache() -> None:
+    anuladas = await ubicacion.expirar_geocache_todos()
+    if anuladas:
+        log.info("inmobiliario_expirar_geocache_completado", anuladas=anuladas)
+
+
+@register_cron(PACK_ID, "0 9 * * *")
+async def importar_zonas() -> None:
+    escritas = await zonas.importar_zonas_todos()
+    if escritas:
+        log.info("inmobiliario_importar_zonas_completado", zonas=escritas)

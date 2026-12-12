@@ -593,3 +593,7 @@ async def cercanias_de(inmueble_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, dic
             "nombre": nombre,
         }
     return salida
+
+
+# Configuración del negocio para los demás módulos del pack (zonas, ubicación): con valores por defecto fuera de un proceso con plugins.
+cargar_config = _config

@@ -90,6 +90,17 @@ Se crea un pack de primera parte, `pack_inmobiliario`, con estas reglas. Cada pu
 - **Rendimiento bajo RLS.** `ST_DWithin` no es LEAKPROOF: no se usa como condición de índice. `pois` guarda `lat` y `lng` planas con índice `(tenant_id, categoria, lat)` y el recálculo acota con ese rango antes de medir la distancia exacta. Sin SECURITY DEFINER ni BYPASSRLS.
 - **Atribución.** Quien muestre al cliente un nombre de POI atribuye «© OpenStreetMap contributors» (ODbL).
 
+## Adenda 2026-12-11 · HU-INMO-12 (geocodificación con confirmación y zonas)
+
+- **Proveedor.** La clave del geocodificador sigue siendo de la plataforma (ADR-0154 §2): no hay `geocodificador` ni `api_key` en la configuración del negocio, a pesar de design.md «Configuración», y la salida a red es la del servicio del core (`core.geocoding`), no `ScopedHttp` del pack, a pesar del texto de la HU. Rige el §3 de este ADR.
+- **Candidatos y cuota.** `core.geocoding.geocodificar_candidatos` devuelve hasta 3 lugares; `geocodificar` queda igual. `consumir_cuota(tenant_id)` se gasta solo al ir al proveedor (nunca con una respuesta de `geocache`) y hay un tope por conversación (10 al día) para que un chat abierto no agote el cupo global. Sin importación masiva en esta HU, no se agrega `GEOCODING_MAX_IMPORTACION_POR_DIA`: entra con la HU que la use (HU-INMO-11/18).
+- **Licencia.** `core.geocoding.vigencia_licencia` es una lista cerrada y fail-closed (proveedor desconocido = no se guarda). La lectura de `geocache` filtra `expira_at > now()`: el cron diario solo anula las coordenadas vencidas.
+- **HMAC.** `core.geocoding.huella_de_consulta` deriva una llave por negocio de `APP_SECRET_KEY` y firma la consulta normalizada. El secreto no sale del core. (Deuda: la misma derivación existe en `core/kernel/a2a.py`, `core/provisioning/antiabuso.py` y `core/kernel/opciones/payload.py`; unificarla es otro cambio.)
+- **El modelo no elige.** El cliente confirma con una lista de índices opacos `ubi:N` guardada en Redis (`inmo:{tenant}:{conversación}:ubicacion_candidatos`, 30 min). `inmo_resolver_ubicacion` solo recibe `registrar_eleccion`: el servidor lee la elección del último mensaje del cliente (número o título de la fila) y la cruza con lo guardado. Lo confirmado queda en `ubicacion_confirmada` (24 h) para HU-INMO-14, 18 y 35; las coordenadas nunca pasan por el modelo.
+- **Lista.** Se envía con `send_interactive_to_conversation` (el molde de `pedir_telefono`), no con la clave reservada `_interactive` de ADR-0165 §2, que aún no está implementada en el `safe_renderer`; en canales sin botones sale numerada en texto.
+- **Zonas.** `zonas` por negocio con `fuente` osm|negocio; contornos de OSM de relaciones y vías cerradas (los barrios que OSM solo trae como nodo no tienen polígono y quedan sin zona hasta que el negocio la dibuje). La zona de un inmueble la calcula un trigger `SECURITY INVOKER`; con RLS forzada `ST_Contains` y `%` no son LEAKPROOF y el planificador puede no usar GIST/GIN, tolerable con cientos de zonas por negocio.
+
+
 ## Adenda 2026-12-11 — Oportunidades y leads (HU-INMO-20)
 
 Precisa §7 frente a ADR-0193 (aceptado después): los leads viven en el core y ningún pack importa su modelo.

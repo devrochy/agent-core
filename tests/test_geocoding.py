@@ -167,3 +167,46 @@ async def test_reverso_sin_resultado_es_422(monkeypatch: pytest.MonkeyPatch) -> 
         await service.geocodificar_inverso(2, -75)
     assert exc.value.status == 422
     assert exc.value.code == "geocoding_no_encontrada"
+
+
+@pytest.mark.asyncio
+async def test_candidatos_devuelve_hasta_tres_y_no_toca_geocodificar(monkeypatch: pytest.MonkeyPatch) -> None:
+    capturado: dict = {}
+    filas = [{"lat": f"5.0{i}", "lon": "-75.5", "display_name": f"Lugar {i}, Manizales", "type": "suburb"} for i in range(5)]
+    monkeypatch.setattr(service.httpx, "AsyncClient", lambda **kw: _Cliente(_Respuesta(200, filas), capturado))
+
+    candidatos = await service.geocodificar_candidatos("Unicentro, Manizales", limite=9)
+    assert len(candidatos) == 3 and candidatos[0].precision == "barrio" and candidatos[0].nombre.startswith("Lugar 0")
+    assert capturado["params"]["limit"] == 3  # el tope es del servicio, no de quien llama
+    # `geocodificar` (el perfil del cliente) sigue pidiendo uno solo
+    await service.geocodificar("Calle 1")
+    assert capturado["params"]["limit"] == 1
+
+
+@pytest.mark.asyncio
+async def test_candidatos_sin_resultado_es_lista_vacia_y_el_fallo_del_proveedor_es_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(service.httpx, "AsyncClient", lambda **kw: _Cliente(_Respuesta(200, []), {}))
+    assert await service.geocodificar_candidatos("Nada") == []
+    monkeypatch.setattr(service.httpx, "AsyncClient", lambda **kw: _Cliente(_Respuesta(500, {}), {}))
+    with pytest.raises(service.GeocodingError) as exc:
+        await service.geocodificar_candidatos("Algo")
+    assert exc.value.status == 502
+
+
+def test_la_huella_depende_del_negocio_y_no_contiene_el_texto() -> None:
+    import uuid
+
+    a, b = uuid.uuid4(), uuid.uuid4()
+    h = service.huella_de_consulta(a, "cl 72 # 10-34", "manizales")
+    assert h == service.huella_de_consulta(a, "cl 72 # 10-34", "manizales")
+    assert h != service.huella_de_consulta(b, "cl 72 # 10-34", "manizales")
+    assert h != service.huella_de_consulta(a, "cl 72 # 10-34", "")
+    assert "72" not in h.replace("a", "").replace("b", "") or len(h) == 64
+
+
+def test_la_licencia_es_una_lista_cerrada_y_fail_closed() -> None:
+    assert service.vigencia_licencia("google").days == 30
+    assert service.vigencia_licencia("mapbox_temporary") is None
+    assert service.vigencia_licencia("proveedor_nuevo") is None

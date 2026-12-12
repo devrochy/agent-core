@@ -14,6 +14,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -119,6 +120,8 @@ async def test_el_pack_tiene_sus_tablas() -> None:
         "pack_inmobiliario_medios",
         "pack_inmobiliario_pois",
         "pack_inmobiliario_cercanias",
+        "pack_inmobiliario_zonas",
+        "pack_inmobiliario_geocache",
         "pack_inmobiliario_oportunidades",
         "pack_inmobiliario_oportunidad_eventos",
     } <= set(await _tablas())
@@ -204,11 +207,12 @@ async def test_pk_unique_e_indices_empiezan_por_tenant_id() -> None:
 
 async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla() -> None:
     a, b = await _negocio(), await _negocio()
-    from pack_inmobiliario import cercanias
+    from pack_inmobiliario import cercanias, zonas
     from pack_inmobiliario.models import (
         Asesor,
         Captacion,
         Cercania,
+        Geocache,
         Inmueble,
         Medio,
         Oportunidad,
@@ -230,6 +234,14 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
             await cercanias.escribir_pois([cercanias.PoiOsm("colegio", "Colegio", 5.069, -75.517, "node/1")], ciudad=None)
         async with _scope(tid) as s:
             s.add(Cercania(inmueble_id=ids[tid], categoria="colegio"))
+        # Una zona y una consulta de geocodificación por negocio (HU-INMO-12).
+        async with _scope(tid):
+            await zonas.escribir_zonas(
+                [zonas.ZonaOsm("Centro", "barrio", "MULTIPOLYGON(((-75.52 5.06,-75.51 5.06,-75.51 5.07,-75.52 5.06)))", "relation/1")],
+                ciudad=None,
+            )
+        async with _scope(tid) as s:
+            s.add(Geocache(consulta_hmac="h" * 64, proveedor="locationiq", candidatos=[], expira_at=datetime.now(UTC) + timedelta(days=1)))
         # Una oportunidad y su historia por negocio (HU-INMO-20).
         async with _scope(tid) as s:
             cliente = Customer(tenant_id=tid, channel="whatsapp", external_id=f"whatsapp:{uuid.uuid4().hex[:10]}")
