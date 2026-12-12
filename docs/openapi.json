@@ -54081,6 +54081,167 @@
           }
         }
       }
+    },
+    "/api/v1/admin/connections/{connection_id}/access": {
+      "get": {
+        "tags": [
+          "api",
+          "admin · conexiones"
+        ],
+        "summary": "Leer Acceso",
+        "operationId": "leer_acceso_api_v1_admin_connections__connection_id__access_get",
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccesoConexion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "api",
+          "admin · conexiones"
+        ],
+        "summary": "Cambiar Acceso",
+        "description": "Pasa la conexión a `publico` o `restringido`. Lo anterior no se borra: las conversaciones siguen.",
+        "operationId": "cambiar_acceso_api_v1_admin_connections__connection_id__access_put",
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiarAcceso"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccesoConexion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -98612,6 +98773,89 @@
           "items"
         ],
         "title": "OrderCreateIn"
+      },
+      "AccesoConexion": {
+        "properties": {
+          "acceso": {
+            "type": "string",
+            "enum": [
+              "publico",
+              "restringido"
+            ],
+            "title": "Acceso"
+          },
+          "restringible": {
+            "type": "boolean",
+            "title": "Restringible"
+          },
+          "contactos": {
+            "items": {
+              "$ref": "#/components/schemas/ContactoAutorizado"
+            },
+            "type": "array",
+            "title": "Contactos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "acceso",
+          "restringible",
+          "contactos"
+        ],
+        "title": "AccesoConexion"
+      },
+      "CambiarAcceso": {
+        "properties": {
+          "acceso": {
+            "type": "string",
+            "enum": [
+              "publico",
+              "restringido"
+            ],
+            "title": "Acceso"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "acceso"
+        ],
+        "title": "CambiarAcceso"
+      },
+      "ContactoAutorizado": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "canal": {
+            "type": "string",
+            "title": "Canal"
+          },
+          "external_id": {
+            "type": "string",
+            "title": "External Id"
+          },
+          "etiqueta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etiqueta"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "canal",
+          "external_id"
+        ],
+        "title": "ContactoAutorizado"
       }
     }
   }

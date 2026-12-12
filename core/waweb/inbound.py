@@ -93,6 +93,7 @@ async def publish_inbound(
     customer_name: str | None = None,
     media: list[dict[str, Any]] | None = None,
     media_context: str = "",
+    connection_id: uuid.UUID | None = None,
 ) -> bool:
     """Encola un mensaje entrante. `False` si era duplicado o no había contenido. La media
     entra siempre: el crédito del mes la cobra (ADR-0208 §1, sin tope de audios ni imágenes).
@@ -121,5 +122,8 @@ async def publish_inbound(
         "media": json.dumps(descriptores),
         "media_context": media_context,
     }
+    if connection_id is not None:
+        # La conexión que recibió el mensaje: el consumer aplica su acceso (ADR-0228) sin buscarla por número.
+        fields["connection_id"] = str(connection_id)
     await get_redis().xadd(_inbound_stream(), fields)
     return True
