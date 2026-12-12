@@ -104,7 +104,11 @@ def test_los_avisos_declarados_son_validos_con_la_config_real() -> None:
     registro = AvisoRegistry()
     registro.registrar("pack_inmobiliario", InmobiliarioModule.declared_avisos, InmobiliarioConfig)
     eventos = {a.evento for a in InmobiliarioModule.declared_avisos}
-    assert eventos == {"inmobiliario.contrato_en_mora", "inmobiliario.canon_ajuste_notificado"}
+    assert eventos == {
+        "inmobiliario.contrato_en_mora",
+        "inmobiliario.canon_ajuste_notificado",
+        "inmobiliario.visita_encuesta",  # HU-INMO-21
+    }
     for evento in eventos:
         assert registro.get(evento) is not None
 

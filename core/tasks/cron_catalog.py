@@ -268,6 +268,9 @@ CATALOGO: dict[str, CronMeta] = dict(
            "Propone el incremento anual del canon de los contratos que cumplen su aniversario, avisa al arrendatario por "
            "escrito y aplica el canon nuevo en su fecha.", "0 14 * * *",
            ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.seguimiento_post_visita", "Inmobiliaria", "Encuesta tras la visita",
+           "Manda al cliente la encuesta de satisfacción de las visitas realizadas cuando pasa la espera configurada.",
+           "*/30 * * * *", ambito="negocio", configurable=False, pack="pack_inmobiliario"),
         # ---- Comercio y CRM (pack)
         _m("pack_invoicing.emitir", "Comercio y CRM", "Emisión de facturas",
            "Emite las facturas y comprobantes listos, reintenta los fallidos y vence el plazo de los datos del cliente.",

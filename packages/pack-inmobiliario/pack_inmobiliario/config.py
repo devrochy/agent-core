@@ -448,6 +448,32 @@ class InmobiliarioConfig(BasePluginConfig):
         json_schema_extra={"mensaje": "whatsapp"},
     )
 
+    # HU-INMO-21: seguimiento tras la visita. Las horas de espera son del negocio; los textos llevan {variables}.
+    horas_encuesta_post_visita: int = Field(
+        default=2, ge=1, le=72, description="Horas después de marcar la visita como realizada para mandar la encuesta al cliente"
+    )
+    texto_encuesta_post_visita: str = Field(
+        default=(
+            "Hola {cliente.nombre}, ¿cómo te fue en la visita a {inmueble.titulo}? Califícala de 1 (muy mala) a 5 "
+            "(excelente) y cuéntame si el inmueble te interesa."
+        ),
+        max_length=500,
+        description="Encuesta al cliente tras la visita (variables: cliente.nombre, inmueble.titulo)",
+        json_schema_extra={"mensaje": "whatsapp", "format": "textarea"},
+    )
+    texto_encuesta_gracias: str = Field(
+        default="¡Gracias por tu opinión sobre {inmueble}!",
+        max_length=300,
+        description="Cierre cuando el cliente responde la encuesta (variable: inmueble)",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
+    texto_encuesta_gracias_interes: str = Field(
+        default="¡Gracias por tu opinión sobre {inmueble}! Ya le avisé a tu asesor que te interesa para que siga contigo.",
+        max_length=300,
+        description="Cierre cuando el cliente dice que el inmueble le interesa (variable: inmueble)",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
+
     @field_validator("cma_pesos")
     @classmethod
     def _factores_conocidos(cls, pesos: dict[str, int]) -> dict[str, int]:

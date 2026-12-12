@@ -520,6 +520,52 @@ async def registrar_visita(
 
 
 # ---------------------------------------------------------------------------------------------------- lectura
+async def registrar_interes(
+    customer_id: uuid.UUID, *, visita_id: uuid.UUID, interesa: bool, actor: str = "asistente"
+) -> uuid.UUID | None:
+    """El cliente respondió la encuesta de la visita (HU-INMO-21): queda una nota en la línea de tiempo de su oportunidad
+    abierta y sube su actividad. NO cambia la etapa: «oferta» es una oferta hecha (HU-INMO-42), no un interés. Devuelve el asesor
+    de la oportunidad (a quien se avisa) o `None` si el cliente no tiene una abierta. Idempotente por `interes:<visita>`."""
+    tenant_id = _tenant()
+    actor = _actor_valido(actor)
+    async with get_session() as session:
+        o = (
+            await session.execute(
+                select(Oportunidad)
+                .where(
+                    Oportunidad.tenant_id == tenant_id,
+                    Oportunidad.customer_id == customer_id,
+                    Oportunidad.deleted_at.is_(None),
+                    Oportunidad.cerrada_at.is_(None),
+                )
+                .order_by(Oportunidad.ultima_actividad_at.desc())
+                .limit(1)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if o is None:
+            return None
+        clave = f"interes:{visita_id}"
+        ya = (
+            await session.execute(
+                select(OportunidadEvento.id).where(
+                    OportunidadEvento.tenant_id == tenant_id, OportunidadEvento.dedupe_key == clave
+                )
+            )
+        ).first()
+        if ya is None:
+            o.ultima_actividad_at = datetime.now(UTC)
+            await _evento(
+                session,
+                o,
+                "nota",
+                actor=actor,
+                detalle={"interes": "me_interesa" if interesa else "no_me_interesa", "visita": str(visita_id)},
+                dedupe_key=clave,
+            )
+        return o.asesor_admin_id
+
+
 async def listar(
     *,
     etapa: str | None = None,

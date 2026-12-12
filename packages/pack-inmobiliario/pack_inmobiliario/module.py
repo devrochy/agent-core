@@ -6,7 +6,7 @@ oportunidades (HU-INMO-20). HU-INMO-07 suma el relevo al asesor del caso (`relev
 las cercanías precalculadas (dos crons). HU-INMO-12 suma las zonas, la caché de geocodificación y la herramienta `inmo_resolver_ubicacion`; HU-INMO-14 la
 búsqueda `inmo_buscar` (`busqueda.py`, tabla `busquedas`); HU-INMO-17 la ficha `inmo_ver_ficha` (`ficha.py`) y las afirmaciones
 para el verificador del core (`afirmaciones.py`). HU-INMO-23 suma los contratos de arriendo y el
-cobro del canon (`contratos.py`, `cobro.py`). HU-INMO-19 suma las visitas con el asesor del inmueble (`visitas.py`, tabla `visitas`, sobre la agenda del core). HU-INMO-24 suma la mora (aviso al asesor y al propietario) y el incremento anual
+cobro del canon (`contratos.py`, `cobro.py`). HU-INMO-19 suma las visitas con el asesor del inmueble (`visitas.py`, tabla `visitas`, sobre la agenda del core). HU-INMO-21 suma el seguimiento tras la visita y la encuesta (`seguimiento.py`, aviso declarado `inmobiliario.visita_encuesta`, cron `seguimiento_post_visita`). HU-INMO-24 suma la mora (aviso al asesor y al propietario) y el incremento anual
 del canon (`ajustes.py`, avisos declarados `inmobiliario.contrato_en_mora` y `inmobiliario.canon_ajuste_notificado`).
 """
 
@@ -69,6 +69,18 @@ class AvisoCanonAjusteNotificado(BaseModel):
     ajuste: _AjusteAviso
 
 
+class _InmuebleTitulo(BaseModel):
+    titulo: str
+
+
+class AvisoVisitaEncuesta(BaseModel):
+    """Encuesta al cliente tras la visita (HU-INMO-21): solo el título del inmueble, nunca la dirección exacta."""
+
+    customer_id: uuid.UUID
+    visita_id: uuid.UUID
+    inmueble: _InmuebleTitulo
+
+
 AVISOS: list[AvisoDeclarado] = [
     AvisoDeclarado(
         evento="inmobiliario.contrato_en_mora",
@@ -94,6 +106,16 @@ AVISOS: list[AvisoDeclarado] = [
         clave_idempotencia="{ajuste_id}",
         texto_respaldo="texto_ajuste_canon",
     ),
+    AvisoDeclarado(
+        evento="inmobiliario.visita_encuesta",
+        esquema=AvisoVisitaEncuesta,
+        variables={
+            "cliente.nombre": "Nombre del cliente que visitó",
+            "inmueble.titulo": "Título del inmueble visitado",
+        },
+        clave_idempotencia="{visita_id}",
+        texto_respaldo="texto_encuesta_post_visita",
+    ),
 ]
 
 
@@ -103,7 +125,7 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.18.0"
+    version = "0.19.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
@@ -142,6 +164,7 @@ class InmobiliarioModule(BaseModule):
         "inmo_agendar_visita": "visitas",
         "inmo_reprogramar_visita": "visitas",
         "inmo_cancelar_visita": "visitas",
+        "inmo_registrar_encuesta": "visitas",
     }
     declared_avisos: ClassVar[list[AvisoDeclarado]] = AVISOS  # HU-INMO-24: mora al propietario y aviso del incremento (ADR-0157)
     requires_config = False  # todos los campos tienen valor por defecto (como payments e invoicing)
@@ -232,6 +255,12 @@ class InmobiliarioModule(BaseModule):
         from pack_inmobiliario.visitas import al_cambiar_cita
 
         host.subscribe(ON_APPOINTMENT_CHANGED, al_cambiar_cita)
+        # HU-INMO-21: la Agenda marca la asistencia; la visita pasa a realizada / no asistió y de ahí sale la encuesta.
+        from core.shared.events import ON_APPOINTMENT_ATTENDED, ON_APPOINTMENT_NO_SHOW
+        from pack_inmobiliario import seguimiento
+
+        host.subscribe(ON_APPOINTMENT_ATTENDED, seguimiento.al_asistir)
+        host.subscribe(ON_APPOINTMENT_NO_SHOW, seguimiento.al_no_asistir)
         # HU-INMO-23: el espejo de los cargos del contrato. El outbox los entrega en el worker, bajo el negocio del evento.
         from core.shared.events import (
             ON_SUBSCRIPTION_CHARGE_CREATED,
