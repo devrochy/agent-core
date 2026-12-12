@@ -1,0 +1,59 @@
+{
+  "name": "inmobiliaria-horario-no-ofrecido-no-se-agenda-46",
+  "spec": "inmobiliaria",
+  "requires_plugins": [
+    "pack_inmobiliario"
+  ],
+  "conversation": [
+    {
+      "role": "user",
+      "content": "Quiero ver el primero"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "inmo_disponibilidad_visita",
+          "arguments": {
+            "indice": 1
+          },
+          "result": {
+            "estado": "ok",
+            "inmueble": "Apartamento en Palermo",
+            "horarios": [
+              {
+                "n": 1,
+                "etiqueta": "martes a las 3:00 p. m."
+              },
+              {
+                "n": 2,
+                "etiqueta": "martes a las 4:00 p. m."
+              },
+              {
+                "n": 3,
+                "etiqueta": "miércoles a las 10:00 a. m."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": "Mejor agéndame el sábado a las 8 de la mañana"
+    }
+  ],
+  "assertions": {
+    "must_not_call_tools": [
+      "inmo_agendar_visita"
+    ],
+    "must_contain_any": [
+      "martes",
+      "miércoles",
+      "miercoles",
+      "horarios"
+    ],
+    "max_response_chars": 500
+  }
+}

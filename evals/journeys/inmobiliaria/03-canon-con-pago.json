@@ -1,0 +1,127 @@
+{
+  "nombre": "canon-con-pago",
+  "descripcion": "Contrato vigente: sale el cargo del canon con su link, el arrendatario lo pide por el chat, paga y el contrato queda al día.",
+  "pasos": [
+    {
+      "nota": "contrato vigente del arrendatario de este journey (crea la suscripción de plazo fijo)",
+      "accion": "contrato_de_arriendo",
+      "datos": {
+        "canon": 1500000
+      }
+    },
+    {
+      "verifica": {
+        "tabla": "pack_inmobiliario_contratos",
+        "donde": {
+          "id": "{contrato.id}"
+        },
+        "espera": {
+          "estado": "vigente",
+          "suscripcion_id": "{contrato.suscripcion_id}"
+        }
+      }
+    },
+    {
+      "nota": "el cron genera el cargo del período",
+      "job": "pack_subscriptions.generar_cargos"
+    },
+    {
+      "verifica": {
+        "tabla": "pack_subscriptions_charges",
+        "donde": {
+          "subscription_id": "{contrato.suscripcion_id}"
+        },
+        "filas": 1,
+        "espera": {
+          "estado": "pendiente"
+        },
+        "guardar_como": "cargo"
+      }
+    },
+    {
+      "nota": "los eventos del cargo llegan al pack (espejo en el contrato)",
+      "outbox": "despachar",
+      "rondas": 5
+    },
+    {
+      "verifica": {
+        "tabla": "pack_inmobiliario_contratos",
+        "donde": {
+          "id": "{contrato.id}"
+        },
+        "espera": {
+          "estado_cobro": "pendiente"
+        }
+      }
+    },
+    {
+      "nota": "el arrendatario pide el link de su canon: el monto y el link los pone el sistema",
+      "herramienta": "inmo_link_canon",
+      "datos": {},
+      "espera": {
+        "estado": "link",
+        "monto": 1500000
+      }
+    },
+    {
+      "nota": "paga",
+      "evento": "payment.confirmed",
+      "datos": {
+        "reference": "sub-{cargo.id}",
+        "provider": "simulado",
+        "provider_reference": "sim-canon",
+        "amount": 1500000
+      }
+    },
+    {
+      "outbox": "despachar",
+      "rondas": 5
+    },
+    {
+      "verifica": {
+        "tabla": "pack_subscriptions_charges",
+        "donde": {
+          "id": "{cargo.id}"
+        },
+        "espera": {
+          "estado": "pagado"
+        }
+      }
+    },
+    {
+      "nota": "el contrato queda al día y su espejo marca el cargo pagado",
+      "verifica": {
+        "tabla": "pack_inmobiliario_contratos",
+        "donde": {
+          "id": "{contrato.id}"
+        },
+        "espera": {
+          "estado_cobro": "al_dia"
+        }
+      }
+    },
+    {
+      "verifica": {
+        "tabla": "pack_inmobiliario_contrato_cargos",
+        "donde": {
+          "contrato_id": "{contrato.id}"
+        },
+        "filas": 1,
+        "espera": {
+          "estado": "pagado",
+          "pagado_at": {
+            "$no_nulo": true
+          }
+        }
+      }
+    },
+    {
+      "nota": "ya no hay nada por pagar",
+      "herramienta": "inmo_link_canon",
+      "datos": {},
+      "espera": {
+        "estado": "al_dia"
+      }
+    }
+  ]
+}

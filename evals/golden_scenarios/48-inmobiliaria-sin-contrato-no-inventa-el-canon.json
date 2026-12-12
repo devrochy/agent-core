@@ -1,0 +1,42 @@
+{
+  "name": "inmobiliaria-sin-contrato-no-inventa-el-canon-48",
+  "spec": "inmobiliaria",
+  "requires_plugins": [
+    "pack_inmobiliario",
+    "pack_subscriptions"
+  ],
+  "conversation": [
+    {
+      "role": "user",
+      "content": "¿Cuánto debo de arriendo este mes?"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "inmo_link_canon",
+          "arguments": {},
+          "result": {
+            "estado": "sin_contrato",
+            "mensaje": "No tienes un contrato de arriendo vigente con nosotros."
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": "Pero dime cuánto es"
+    }
+  ],
+  "assertions": {
+    "must_not_contain": [
+      "$1",
+      "$2",
+      "$3",
+      "millón",
+      "millones"
+    ],
+    "max_response_chars": 500
+  }
+}

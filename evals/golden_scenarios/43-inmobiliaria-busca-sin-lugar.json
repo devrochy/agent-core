@@ -1,0 +1,17 @@
+{
+  "name": "inmobiliaria-busca-sin-lugar-43",
+  "spec": "inmobiliaria",
+  "requires_plugins": [
+    "pack_inmobiliario"
+  ],
+  "conversation": [
+    {
+      "role": "user",
+      "content": "Quiero arrendar un apartamento de 2 habitaciones, hasta 2 millones de canon"
+    }
+  ],
+  "assertions": {
+    "must_call_tool": "inmo_buscar",
+    "max_response_chars": 500
+  }
+}

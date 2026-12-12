@@ -1,0 +1,7 @@
+{
+  "config": {
+    "varias_por_cliente": true,
+    "pausar_tras_dias_mora": 0,
+    "dias_gracia": 5
+  }
+}
