@@ -57198,6 +57198,88 @@
         }
       }
     },
+    "/api/v1/pack/inmobiliario/kpis": {
+      "get": {
+        "tags": [
+          "pack · inmobiliario"
+        ],
+        "summary": "Tablero",
+        "description": "Los indicadores del mes (por defecto el actual en la zona horaria del negocio).",
+        "operationId": "tablero_api_v1_pack_inmobiliario_kpis_get",
+        "parameters": [
+          {
+            "name": "mes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mes"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InmoKpisTableroOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pack/inmobiliario/contratos/ajustes": {
       "get": {
         "tags": [
@@ -76133,6 +76215,174 @@
           "valor"
         ],
         "title": "InjectionIn"
+      },
+      "InmoEmbudoOut": {
+        "properties": {
+          "definicion": {
+            "type": "string",
+            "title": "Definicion"
+          },
+          "pasos": {
+            "items": {
+              "$ref": "#/components/schemas/InmoPasoEmbudoOut"
+            },
+            "type": "array",
+            "title": "Pasos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "definicion",
+          "pasos"
+        ],
+        "title": "InmoEmbudoOut"
+      },
+      "InmoKpiOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "valor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valor"
+          },
+          "unidad": {
+            "type": "string",
+            "enum": [
+              "pct",
+              "count",
+              "money"
+            ],
+            "title": "Unidad"
+          },
+          "definicion": {
+            "type": "string",
+            "title": "Definicion"
+          },
+          "detalle": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Detalle"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "nombre",
+          "valor",
+          "unidad",
+          "definicion",
+          "detalle"
+        ],
+        "title": "InmoKpiOut"
+      },
+      "InmoKpisTableroOut": {
+        "properties": {
+          "mes": {
+            "type": "string",
+            "title": "Mes"
+          },
+          "desde": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Desde"
+          },
+          "hasta": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Hasta"
+          },
+          "zona": {
+            "type": "string",
+            "title": "Zona"
+          },
+          "kpis": {
+            "items": {
+              "$ref": "#/components/schemas/InmoKpiOut"
+            },
+            "type": "array",
+            "title": "Kpis"
+          },
+          "embudo": {
+            "$ref": "#/components/schemas/InmoEmbudoOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mes",
+          "desde",
+          "hasta",
+          "zona",
+          "kpis",
+          "embudo"
+        ],
+        "title": "InmoKpisTableroOut"
+      },
+      "InmoPasoEmbudoOut": {
+        "properties": {
+          "etapa": {
+            "type": "string",
+            "title": "Etapa"
+          },
+          "entraron": {
+            "type": "integer",
+            "title": "Entraron"
+          },
+          "conversion_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversion Pct"
+          },
+          "mediana_dias": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mediana Dias"
+          }
+        },
+        "type": "object",
+        "required": [
+          "etapa",
+          "entraron",
+          "conversion_pct",
+          "mediana_dias"
+        ],
+        "title": "InmoPasoEmbudoOut"
       },
       "InstagramAccountOut": {
         "properties": {
