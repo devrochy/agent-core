@@ -284,6 +284,7 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
                     contrato_id=contrato.id,
                     canon_anterior=Decimal("1500000"),
                     canon_nuevo=Decimal("1578000"),
+                    ipc_aplicado=Decimal("5.2"),
                     tope_calculado=Decimal("1578000"),
                     fecha_efectiva=datetime.now(UTC).date(),
                 )

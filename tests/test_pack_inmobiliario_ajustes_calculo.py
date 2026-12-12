@@ -74,7 +74,7 @@ def test_regla_ninguno_y_resultados_que_no_suben_no_proponen() -> None:
 
 
 def test_ipc_del_anio_lee_la_configuracion_y_descarta_lo_invalido() -> None:
-    config = InmobiliarioConfig(ipc_por_anio={"2025": 5.2, "2024": -1.0})
+    config = InmobiliarioConfig.model_construct(ipc_por_anio={"2025": 5.2, "2024": -1.0})  # sin validar: dato viejo
     assert ajustes.ipc_del_anio(config, 2025) == D("5.2")
     assert ajustes.ipc_del_anio(config, 2024) is None  # un IPC negativo no es un dato cargado
     assert ajustes.ipc_del_anio(config, 2023) is None

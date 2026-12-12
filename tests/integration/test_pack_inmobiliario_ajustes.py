@@ -188,8 +188,24 @@ async def _fijar_inmueble(tid: uuid.UUID, inmueble: uuid.UUID, **campos: Any) ->
 
 
 # ------------------------------------------------------------------------------------------------ incremento
-async def _vivienda(tid: uuid.UUID, **kw: Any):
-    return await _vigente(tid, fecha_inicio=HACE_UN_ANIO, fecha_fin=(HOY + timedelta(days=700)).date(), **kw)
+async def _conversacion(tid: uuid.UUID, cliente: uuid.UUID) -> None:
+    from core.db.models import Conversation
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tid):
+        async with get_session() as s:
+            s.add(Conversation(tenant_id=tid, customer_id=cliente, channel="whatsapp"))
+
+
+async def _vivienda(tid: uuid.UUID, *, con_canal: bool = True, **kw: Any):
+    """Un contrato de vivienda de hace más de un año; el arrendatario tiene conversación de WhatsApp (canal del aviso)."""
+    cliente = await _cliente(tid)
+    if con_canal:
+        await _conversacion(tid, cliente)
+    return await _vigente(
+        tid, cliente, fecha_inicio=HACE_UN_ANIO, fecha_fin=(HOY + timedelta(days=700)).date(), **kw
+    )
 
 
 async def _proponer(tid: uuid.UUID, hoy: date | None = None) -> int:
@@ -258,7 +274,7 @@ async def test_flujo_completo_aprobar_notificar_y_aplicar() -> None:
 
     tid = await _negocio()
     admin = await _admin_del_negocio(tid)
-    await _config(tid, ipc_por_anio=_ipc(5.0), aviso_incremento_dias=10)
+    await _config(tid, ipc_por_anio=_ipc(5.0), aviso_incremento_dias=5)
     v, _, cliente = await _vivienda(tid)
     await _proponer(tid)
     (a,) = await _ajustes(tid, v.id)
@@ -276,6 +292,10 @@ async def test_flujo_completo_aprobar_notificar_y_aplicar() -> None:
         notificado = await ajustes.notificar(a.id)
         assert notificado.estado == "notificado" and notificado.notificado_at is not None
         assert notificado.fecha_efectiva >= HOY.date() + timedelta(days=10)
+        # El valor se programa al notificar (no al llegar la fecha): el cargo de esa fecha se genera días antes.
+        await ajustes.programar_notificados()
+        sub = await _suscripcion(tid, v.suscripcion_id)
+        assert Decimal(sub.cambio_programado["valor_periodo"]) == notificado.canon_nuevo
         # Antes de la fecha efectiva no se aplica.
         with pytest.raises(ajustes.AjusteError) as exc:
             await ajustes.aplicar(a.id, notificado.fecha_efectiva - timedelta(days=1))
@@ -397,3 +417,70 @@ async def test_la_api_lista_y_aprueba_solo_en_su_negocio(app_client) -> None:
     h_otro = await api_headers(app_client, otro)
     assert (await app_client.get(url, headers=h_otro)).json()["total"] == 0
     assert (await app_client.post(f"{url}/{ajuste['id']}/descartar", headers=h_otro)).status_code == 404
+
+
+async def test_sin_conversacion_del_arrendatario_no_se_notifica_ni_se_aplica() -> None:
+    """El aviso se descartaría sin conversación: el ajuste se queda aprobado y el canon no sube sin aviso escrito."""
+    from pack_inmobiliario import ajustes, contratos
+
+    from core.shared.tenant import tenant_scope
+
+    tid = await _negocio()
+    await _config(tid, ipc_por_anio=_ipc(5.0))
+    v, _, _ = await _vivienda(tid, con_canal=False)
+    await _proponer(tid)
+    (a,) = await _ajustes(tid, v.id)
+    async with tenant_scope(tid):
+        await ajustes.aprobar(a.id, aprobado_por=None)
+        with pytest.raises(ajustes.AjusteError) as exc:
+            await ajustes.notificar(a.id)
+        assert exc.value.codigo == "sin_canal_de_aviso"
+        resumen = await ajustes.procesar()
+        assert (resumen.notificados, resumen.aplicados) == (0, 0)
+        assert (await contratos.obtener(v.id)).canon == Decimal("1500000.00")
+    assert (await _ajustes(tid, v.id))[0].estado == "aprobado"
+    assert await _eventos(tid, "inmobiliario.canon_ajuste_notificado") == []
+
+
+async def test_el_cron_salta_el_negocio_que_deshabilito_el_pack(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pack_inmobiliario import ajustes, relevo
+
+    tid = await _negocio()
+    await _config(tid, ipc_por_anio=_ipc(5.0))
+    v, _, _ = await _vivienda(tid)
+
+    async def _deshabilitado(_: uuid.UUID) -> bool:
+        return False
+
+    monkeypatch.setattr(relevo, "_pack_habilitado", _deshabilitado)
+    await ajustes.procesar_todos()
+    assert await _ajustes(tid, v.id) == []
+
+
+async def test_descartar_un_ajuste_notificado_reprograma_el_canon_anterior() -> None:
+    from pack_inmobiliario import ajustes, contratos
+
+    from core.shared.tenant import tenant_scope
+
+    tid = await _negocio()
+    await _config(tid, ipc_por_anio=_ipc(5.0), incremento_requiere_aprobacion=False)
+    v, _, _ = await _vivienda(tid)
+    async with tenant_scope(tid):
+        await ajustes.procesar()
+    (a,) = await _ajustes(tid, v.id)
+    assert a.estado == "notificado"
+    assert Decimal((await _suscripcion(tid, v.suscripcion_id)).cambio_programado["valor_periodo"]) == a.canon_nuevo
+    async with tenant_scope(tid):
+        assert (await ajustes.descartar(a.id)).estado == "descartado"
+        assert (await contratos.obtener(v.id)).canon == Decimal("1500000.00")
+    sub = await _suscripcion(tid, v.suscripcion_id)
+    assert Decimal(sub.cambio_programado["valor_periodo"]) == Decimal("1500000.00")
+
+
+def test_el_ipc_fuera_de_rango_se_rechaza() -> None:
+    from pack_inmobiliario.config import InmobiliarioConfig
+    from pydantic import ValidationError
+
+    for malo in ({"2025": 52.0}, {"2025": -1.0}, {"abcd": 5.0}):
+        with pytest.raises(ValidationError):
+            InmobiliarioConfig(ipc_por_anio=malo)

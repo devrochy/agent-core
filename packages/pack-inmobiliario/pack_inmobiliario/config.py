@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from core.mcp.types import BasePluginConfig
 
@@ -152,7 +152,7 @@ class InmobiliarioConfig(BasePluginConfig):
     )
     aviso_incremento_dias: int = Field(
         default=30,
-        ge=0,
+        ge=5,  # pack-subscriptions genera el cargo unos días antes del cobro: el valor nuevo debe quedar programado antes
         le=180,
         description="Días de anticipación con que se propone el incremento y con que debe avisarse por escrito al arrendatario",
     )
@@ -163,6 +163,17 @@ class InmobiliarioConfig(BasePluginConfig):
             "El incremento de un contrato de vivienda usa el IPC del año calendario anterior a su fecha efectiva (Ley 820 de 2003, art. 20)"
         ),
     )
+    @field_validator("ipc_por_anio")
+    @classmethod
+    def _ipc_en_rango(cls, valor: dict[str, float]) -> dict[str, float]:
+        """Un error de tecleo (52 por 5.2) volvería «legal» un aumento del 52 %: el IPC anual se acota."""
+        for anio, pct in valor.items():
+            if not (anio.isdigit() and len(anio) == 4 and 2000 <= int(anio) <= 2100):
+                raise ValueError(f"«{anio}» no es un año válido")
+            if not 0 <= pct <= 30:
+                raise ValueError(f"El IPC de {anio} debe estar entre 0 y 30 %")
+        return valor
+
     texto_mora_propietario: str = Field(
         default="El canon del inmueble {inmueble.codigo} sigue sin pagarse (desde {mora.desde}). Tu asesor ya está al tanto.",
         max_length=400,
@@ -171,7 +182,7 @@ class InmobiliarioConfig(BasePluginConfig):
     )
     texto_ajuste_canon: str = Field(
         default=(
-            "Te informamos por escrito que el canon del inmueble {inmueble.codigo} pasará de {ajuste.canon_anterior} "
+            "Te informamos que el canon del inmueble {inmueble.codigo} pasará de {ajuste.canon_anterior} "
             "a {ajuste.canon_nuevo} desde el {ajuste.fecha_efectiva}, según lo pactado en tu contrato."
         ),
         max_length=500,

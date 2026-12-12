@@ -8,9 +8,11 @@ diario `procesar_ajustes` recorre cada negocio con cuatro pasos, en este orden:
    aprueba un asesor desde el panel (`aprobar`, P-28).
 3. `notificar`: el aviso ESCRITO al arrendatario, por el outbox (aviso declarado `inmobiliario.canon_ajuste_notificado`). Sin
    aviso con `aviso_incremento_dias` de anticipación el ajuste no se aplica: si ya es tarde, la fecha efectiva se corre.
-4. `aplicar`: llegada la fecha efectiva, programa el valor nuevo en la suscripción del contrato (`core.subscriptions.
-   programar_valor`: sin prorrateo, lo usan los cargos que empiezan en esa fecha o después) y recién entonces cambia el canon
-   del contrato. Idempotente: si el proceso muere entre los dos pasos, el siguiente cron repite el primero sin efecto.
+4. `programar_notificados`: el valor nuevo se programa en la suscripción (`core.subscriptions.programar_valor`: sin prorrateo,
+   lo usan los cargos que empiezan en la fecha efectiva o después) en cuanto el ajuste queda notificado, NO al llegar la fecha:
+   pack-subscriptions genera el cargo unos días antes de cada cobro y uno posterior a la fecha saldría con el valor viejo.
+   Descartar un ajuste notificado reprograma el valor anterior.
+5. `aplicar`: llegada la fecha efectiva, cambia el canon del contrato (y reprograma el mismo valor, idempotente).
 
 Reglas legales (design.md «Marco legal», por verificar con el abogado antes de producción, HU-GTM-02):
 - Vivienda: un incremento cada 12 meses y nunca por encima del IPC del año calendario anterior a la fecha efectiva
@@ -308,15 +310,75 @@ async def aprobar(ajuste_id: uuid.UUID, *, aprobado_por: uuid.UUID | None) -> Aj
 
 async def descartar(ajuste_id: uuid.UUID) -> AjusteVista:
     """Descarta un ajuste que todavía no se aplicó (también uno ya notificado: el aviso ya salió y el asesor debe avisar
-    por su cuenta al arrendatario). Cierra el ciclo: no se vuelve a proponer hasta el aniversario siguiente."""
+    por su cuenta al arrendatario). Un ajuste notificado ya programó su valor en la suscripción: se reprograma el anterior.
+    Cierra el ciclo: no se vuelve a proponer hasta el aniversario siguiente."""
     tenant_id = _tenant()
     async with get_session() as session:
         a = await _bloquear(session, tenant_id, ajuste_id)
         if a.estado not in ABIERTOS:
             raise AjusteError("ajuste_no_abierto", "Solo un ajuste sin aplicar se descarta.")
-        a.estado = "descartado"
+        compensar = a.estado == "notificado"
+        contrato_id, anterior, desde = a.contrato_id, a.canon_anterior, a.fecha_efectiva
+    if compensar:
+        await _programar(contrato_id, anterior, desde)
+    async with get_session() as session:
+        a = await _bloquear(session, tenant_id, ajuste_id)
+        if a.estado in ABIERTOS:
+            a.estado = "descartado"
         await session.flush()
         return _vista(a)
+
+
+async def _programar(contrato_id: uuid.UUID, valor: Decimal, desde: date) -> bool:
+    """Programa `valor` desde `desde` en la suscripción del contrato. Idempotente. False si el contrato ya no cobra."""
+    tenant_id = _tenant()
+    async with get_session() as session:
+        suscripcion_id = (
+            await session.execute(
+                select(Contrato.suscripcion_id).where(
+                    Contrato.tenant_id == tenant_id,
+                    Contrato.id == contrato_id,
+                    Contrato.estado == "vigente",
+                    Contrato.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+    if suscripcion_id is None:
+        return False
+    capacidad = await capability_del_negocio(tenant_id)
+    try:
+        programada = (
+            await programar_valor(capacidad, suscripcion_id, valor=valor, desde=desde, solicitante=PLUGIN_ID)
+            if capacidad is not None
+            else None
+        )
+    except SubscriptionError as exc:
+        raise AjusteError(f"cobro_{exc.code}", exc.message) from exc
+    if programada is None:
+        raise AjusteError("cobro_no_disponible", "El proveedor de suscripciones no programa el valor del contrato.")
+    return True
+
+
+async def programar_notificados() -> int:
+    """Programa el valor de los ajustes notificados (idempotente). Negocio actual."""
+    tenant_id = _tenant()
+    async with get_session() as session:
+        filas = (
+            await session.execute(
+                select(AjusteCanon.contrato_id, AjusteCanon.canon_nuevo, AjusteCanon.fecha_efectiva).where(
+                    AjusteCanon.tenant_id == tenant_id, AjusteCanon.estado == "notificado"
+                )
+            )
+        ).all()
+    hechos = 0
+    for contrato_id, valor, desde in filas:
+        try:
+            hechos += int(await _programar(contrato_id, valor, desde))
+        except AjusteError as exc:
+            log.warning("inmobiliario_ajuste_sin_programar", contrato_id=str(contrato_id), codigo=exc.codigo)
+        except Exception as exc:
+            log.error("inmobiliario_ajuste_programar_fallo", contrato_id=str(contrato_id), error=type(exc).__name__)
+    return hechos
 
 
 async def aprobar_automaticos() -> int:
@@ -347,7 +409,9 @@ async def aprobar_automaticos() -> int:
 # ---------------------------------------------------------------------------------------------------- notificar
 def _dinero(valor: Decimal, moneda: str) -> str:
     if moneda == "COP":
-        return "$" + f"{valor:,.0f}".replace(",", ".")
+        # Con centavos se muestran: el aviso escrito nunca redondea hacia un valor distinto del que se cobra.
+        texto = f"{valor:,.0f}" if valor == valor.to_integral_value() else f"{valor:,.2f}"
+        return "$" + texto.replace(",", "#").replace(".", ",").replace("#", ".")
     return f"{valor:,.2f} {moneda}"
 
 
@@ -360,6 +424,8 @@ async def notificar(ajuste_id: uuid.UUID, hoy: date | None = None) -> AjusteVist
     tenant_id = _tenant()
     dia = hoy or _hoy()
     config = await config_del_negocio()
+    from core.events.core_handlers import _whatsapp_conversation_for
+
     # Un rechazo que además cambia el estado del ajuste se levanta DESPUÉS de cerrar la sesión: salir con excepción la
     # revertiría y el ajuste seguiría `aprobado` y reintentándose cada día.
     rechazo: AjusteError | None = None
@@ -391,6 +457,10 @@ async def notificar(ajuste_id: uuid.UUID, hoy: date | None = None) -> AjusteVist
         else:
             contrato, codigo = fila
             rechazo = _recalcular_si_es_tarde(a, contrato, config, dia)
+            if rechazo is None and await _whatsapp_conversation_for(contrato.arrendatario_customer_id) is None:
+                # Sin conversación el aviso se descartaría y el ajuste quedaría «notificado» sin aviso escrito: se reintenta
+                # cada día y el asesor lo ve en el panel como aprobado sin notificar.
+                rechazo = AjusteError("sin_canal_de_aviso", "El arrendatario no tiene una conversación de WhatsApp para avisarle.")
             if rechazo is None:
                 await emit_domain(
                     session,
@@ -436,9 +506,10 @@ def _recalcular_si_es_tarde(a: AjusteCanon, contrato: Contrato, config: Inmobili
     if calculo is None:
         return AjusteError("ipc_no_cargado", "Falta el IPC del año que corresponde a la nueva fecha efectiva.")
     a.fecha_efectiva = nueva
+    a.tope_calculado, a.ipc_aplicado = calculo.tope, calculo.ipc
     if calculo.canon_nuevo == a.canon_nuevo:
         return None
-    a.canon_nuevo, a.tope_calculado, a.ipc_aplicado = calculo.canon_nuevo, calculo.tope, calculo.ipc
+    a.canon_nuevo = calculo.canon_nuevo
     a.estado = "propuesto"
     a.aprobado_por, a.aprobado_at = None, None
     return AjusteError("ajuste_recalculado", "La fecha efectiva se corrió y el canon cambió: hay que aprobarlo de nuevo.")
@@ -482,27 +553,17 @@ async def aplicar(ajuste_id: uuid.UUID, hoy: date | None = None) -> AjusteVista:
         contrato = (
             await session.execute(
                 select(Contrato.estado, Contrato.suscripcion_id).where(
-                    Contrato.tenant_id == tenant_id, Contrato.id == a.contrato_id
+                    Contrato.tenant_id == tenant_id,
+                    Contrato.id == a.contrato_id,
+                    Contrato.deleted_at.is_(None),
                 )
             )
-        ).one()
-        nuevo, desde = a.canon_nuevo, a.fecha_efectiva
-    estado, suscripcion_id = contrato
+        ).one_or_none()
+        nuevo, desde, a_contrato = a.canon_nuevo, a.fecha_efectiva, a.contrato_id
+    estado, suscripcion_id = contrato if contrato is not None else (None, None)
     if estado != "vigente" or suscripcion_id is None:
         return await descartar(ajuste_id)
-    capacidad = await capability_del_negocio(tenant_id)
-    try:
-        programada = (
-            await programar_valor(
-                capacidad, suscripcion_id, valor=nuevo, desde=desde, solicitante=PLUGIN_ID
-            )
-            if capacidad is not None
-            else None
-        )
-    except SubscriptionError as exc:
-        raise AjusteError(f"cobro_{exc.code}", exc.message) from exc
-    if programada is None:
-        raise AjusteError("cobro_no_disponible", "El proveedor de suscripciones no programa el valor del contrato.")
+    await _programar(a_contrato, nuevo, desde)
     async with get_session() as session:
         a = await _bloquear(session, tenant_id, ajuste_id)
         if a.estado != "notificado":
@@ -510,13 +571,21 @@ async def aplicar(ajuste_id: uuid.UUID, hoy: date | None = None) -> AjusteVista:
         c = (
             await session.execute(
                 select(Contrato)
-                .where(Contrato.tenant_id == tenant_id, Contrato.id == a.contrato_id)
+                .where(
+                    Contrato.tenant_id == tenant_id,
+                    Contrato.id == a.contrato_id,
+                    Contrato.deleted_at.is_(None),
+                )
                 .with_for_update()
             )
-        ).scalar_one()
-        c.canon = a.canon_nuevo
-        a.estado = "aplicado"
-        a.aplicado_at = datetime.now(UTC)
+        ).scalar_one_or_none()
+        # El contrato pudo terminar o cambiar mientras se programaba el valor: no se toca el canon de otro contrato.
+        if c is None or c.estado != "vigente" or c.canon != a.canon_anterior:
+            a.estado = "descartado"
+        else:
+            c.canon = a.canon_nuevo
+            a.estado = "aplicado"
+            a.aplicado_at = datetime.now(UTC)
         await session.flush()
         return _vista(a)
 
@@ -563,6 +632,7 @@ async def procesar(hoy: date | None = None) -> Resumen:
     resumen.propuestos = await proponer(hoy)
     resumen.aprobados = await aprobar_automaticos()
     resumen.notificados = await notificar_aprobados(hoy)
+    await programar_notificados()
     resumen.aplicados = await aplicar_vencidos(hoy)
     return resumen
 
@@ -570,11 +640,14 @@ async def procesar(hoy: date | None = None) -> Resumen:
 async def procesar_todos() -> Resumen:
     """El cron diario: recorre los negocios con el pack. Uno que falla no corta a los demás."""
     from pack_inmobiliario.cercanias import _negocios_activos
+    from pack_inmobiliario.relevo import _pack_habilitado
 
     total = Resumen()
     for tenant_id in await _negocios_activos():
         try:
             async with tenant_scope(tenant_id):
+                if not await _pack_habilitado(tenant_id):
+                    continue  # el negocio deshabilitó el pack: su aviso se descartaría y el canon subiría sin aviso escrito
                 parcial = await procesar()
         except Exception as exc:
             log.error("inmobiliario_ajustes_fallo", tenant_id=str(tenant_id), error=type(exc).__name__)

@@ -50,6 +50,7 @@ _ESTADOS_HTTP = {
     "canon_cambio": 409,
     "aviso_tardio": 409,
     "ipc_no_cargado": 409,
+    "sin_canal_de_aviso": 409,
 }
 
 

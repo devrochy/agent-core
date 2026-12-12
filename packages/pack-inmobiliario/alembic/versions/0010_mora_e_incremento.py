@@ -120,6 +120,11 @@ def upgrade() -> None:
             "tope_calculado IS NULL OR canon_nuevo <= tope_calculado", name="ck_ajustes_canon_tope"
         ),
         sa.CheckConstraint(
+            "tope_calculado IS NULL OR (ipc_aplicado IS NOT NULL AND ipc_aplicado BETWEEN 0 AND 30"
+            " AND tope_calculado <= canon_anterior * (1 + ipc_aplicado / 100))",
+            name="ck_ajustes_canon_ipc",
+        ),
+        sa.CheckConstraint(
             "(estado = 'aplicado') = (aplicado_at IS NOT NULL)", name="ck_ajustes_canon_aplicado"
         ),
         sa.CheckConstraint(
