@@ -25,3 +25,11 @@ colegio o a otro lugar.
 ## Seguridad, ruido y calidad del aire
 - Si pregunta «¿es seguro el barrio?» (o por ruido o aire), llama a `inmo_entorno` con `tema` seguridad. No des puntajes, no
   compares barrios ni emitas juicios sobre una zona. El servidor responde y ofrece hablar con el asesor.
+
+## Comparar inmuebles (`inmo_comparar`)
+- Cuando el cliente dude entre dos o tres inmuebles que ya le mostraste («compara la 1 y la 3», «¿cuál me conviene?»), llama a
+  `inmo_comparar` con sus números de la lista. Solo se comparan inmuebles que le hayas mostrado: si pide uno que no, búscalo primero.
+- Si pidió comparar algo cercano (colegios, parques…), pásalo en `categorias`. Si ya confirmó un destino (su trabajo), el servidor
+  agrega el tiempo hasta él; si no lo ha dado, no lo preguntes aquí.
+- El servidor arma la comparación con las cifras y las diferencias (precio, minutos, área). Escribe solo una frase corta de
+  entrada: no repitas, restes ni inventes cifras, y no elijas por el cliente; ofrécele agendar la visita del que le guste más.

@@ -28,7 +28,7 @@ from core.mcp.types import BaseSkill, MCPTool, ToolContext
 from core.routing import RoutingError
 from core.routing import disponible as ruteo_disponible
 from core.shared.logger import get_logger
-from pack_inmobiliario import cercanias, cma, desplazamiento, entorno, ubicacion
+from pack_inmobiliario import cercanias, cma, comparar, desplazamiento, entorno, ficha, ubicacion
 from pack_inmobiliario.config import InmobiliarioConfig
 from pack_inmobiliario.models import Captacion
 from pack_inmobiliario.suprimir import clave_redis
@@ -39,6 +39,7 @@ TOOL_ENTORNO = "inmo_entorno"
 TOOL_DESPLAZAMIENTO = "inmo_desplazamiento"
 TOOL_GUARDAR_DESTINO = "inmo_guardar_destino"
 TOOL_PRECIO_SUGERIDO = "inmo_precio_sugerido"
+TOOL_COMPARAR = "inmo_comparar"
 TEMAS = ("entorno", "seguridad")
 MODOS_TOOL = ("carro", "bici", "pie")
 _AVISO_BLOQUE = (
@@ -208,9 +209,82 @@ async def desplazamiento_a_destino(arguments: dict[str, Any], context: ToolConte
     )
 
 
+# ------------------------------------------------------------------------------------------------ inmo_comparar
+def _indices_a_comparar(arguments: dict[str, Any]) -> list[object] | None:
+    pedidos = arguments.get("indices")
+    return pedidos if isinstance(pedidos, list) else None
+
+
+async def comparar_inmuebles(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """Compara 2 o 3 inmuebles de los que ya se le mostraron al cliente (HU-INMO-36). Todo el contenido es del servidor."""
+    pedidos = _indices_a_comparar(arguments)
+    if pedidos is None or not comparar.MIN_INDICES <= len(pedidos) <= comparar.MAX_INDICES:
+        return {
+            "estado": "indices_invalidos",
+            "mensaje": f"Pide entre {comparar.MIN_INDICES} y {comparar.MAX_INDICES} números de la lista que el cliente ve.",
+        }
+    lista = await desplazamiento.mostrados(context.conversation_id)
+    if not lista:
+        return {
+            "estado": "sin_inmuebles_mostrados",
+            "mensaje": "Aún no le has mostrado inmuebles al cliente. Búscalos primero y vuelve a llamar con el número que ve en la lista.",
+        }
+    ids, invalidos = desplazamiento.elegir_por_indice(pedidos, lista)
+    if invalidos or len(ids) != len(pedidos):
+        return {
+            "estado": "indice_no_mostrado",
+            "mensaje": "Alguno de esos números no corresponde a un inmueble que le hayas mostrado al cliente en esta conversación "
+            "(o está repetido). Búscalo primero y vuelve a llamar.",
+        }
+    cargadas = [(lista.index(i) + 1, await ficha.cargar(i)) for i in ids]
+    fichas = [(n, f) for n, f in cargadas if f is not None]
+    if len(fichas) != len(cargadas):
+        return {
+            "estado": "no_disponible",
+            "mensaje": "Alguno de esos inmuebles ya no está publicado. Díselo al cliente sin dar ningún dato suyo y ofrécele "
+            "comparar los demás o buscar otras opciones.",
+        }
+    categorias = arguments.get("categorias") or []
+    if not isinstance(categorias, list) or any(c not in entorno.ROTULOS for c in categorias):
+        return {"estado": "categoria_invalida", "mensaje": f"Las categorías son: {', '.join(entorno.ROTULOS)}."}
+    modo = str(arguments.get("modo") or "carro")
+    if modo not in MODOS_TOOL:
+        return {"estado": "modo_invalido", "mensaje": f"Los modos son: {', '.join(MODOS_TOOL)}."}
+    config = await cercanias.cargar_config(None)
+    cerca = await cercanias.cercanias_de([f.id for _, f in fichas]) if categorias else {}
+
+    # El tiempo solo entra si el cliente ya confirmó un destino (no se le pregunta aquí: eso lo hace `inmo_desplazamiento`).
+    tiempos: dict[uuid.UUID, int | None] | None = None
+    destino_nombre, ruteo_caido, extra = "", False, {}
+    guardados = await desplazamiento.destinos_guardados(context.conversation_id)
+    if guardados:
+        destino, pendiente = await _destino_pedido(arguments, context)
+        if destino is None:
+            # Varios destinos sin elegir: la comparación sale sin tiempos; el modelo ofrece añadirlos con `destino_indice`.
+            extra = {"destinos": pendiente["destinos"] if pendiente else []}
+        elif not ruteo_disponible(modo):
+            ruteo_caido = True
+        else:
+            destino_nombre = destino.nombre
+            try:
+                basicos = await desplazamiento.inmuebles_basicos([f.id for _, f in fichas])
+                tiempos = await desplazamiento.tiempos_a_destino(
+                    [basicos[f.id] for _, f in fichas if f.id in basicos], destino, modo
+                )
+            except RoutingError as exc:
+                log.warning("inmobiliario_comparar_sin_ruteo", code=exc.code, modo=modo)
+                tiempos, ruteo_caido = None, True
+    operacion = comparar.operacion_comparada([f for _, f in fichas], str(arguments.get("operacion") or "") or None)
+    bloque = comparar.bloque_comparacion(
+        fichas, cerca, categorias, operacion, tiempos, destino_nombre, modo, config,
+        tabla=context.channel == "web", ruteo_caido=ruteo_caido,
+    )
+    return _con_bloque(bloque, estado="ok", inmuebles=[{"n": n, "inmueble": f.titulo} for n, f in fichas], **extra)
+
+
 class EntornoSkill(BaseSkill):
     name = "inmo_entorno"
-    description = "Cuenta qué hay cerca de los inmuebles mostrados y cuánto se tarda al trabajo, al colegio o a otro destino."
+    description = "Cuenta qué hay cerca de los inmuebles mostrados, cuánto se tarda a un destino y los compara lado a lado."
     keywords: ClassVar[list[str]] = []
 
     def get_tools(self) -> list[MCPTool]:
@@ -264,6 +338,42 @@ class EntornoSkill(BaseSkill):
                     },
                 },
                 handler=desplazamiento_a_destino,
+                solo_lectura=True,
+                resumen_de_auditoria=_sin_cifras_ni_lugares,
+                side_effect="read",
+                always_available=False,
+            ),
+            MCPTool(
+                name=TOOL_COMPARAR,
+                description=(
+                    "Compara 2 o 3 inmuebles que ya le mostraste al cliente, lado a lado: precio o canon, precio por m², "
+                    "administración, área, habitaciones, baños, parqueaderos, estrato, lo que pidió que haya cerca y, si ya "
+                    "confirmó un destino, el tiempo hasta él; el servidor calcula las diferencias. El servidor agrega la "
+                    "comparación con todas las cifras: no las repitas, no restes ni elijas por el cliente."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "indices": {**_INDICES, "minItems": 2, "maxItems": 3},
+                        "categorias": {
+                            "type": "array",
+                            "items": {"type": "string", "enum": list(entorno.ROTULOS)},
+                            "description": "Solo los lugares cercanos que el cliente pidió comparar; si no pidió, no lo envíes.",
+                        },
+                        "operacion": {
+                            "type": "string",
+                            "enum": list(comparar.OPERACIONES),
+                            "description": "Solo si algún inmueble está en venta y arriendo y el cliente dijo cuál le interesa.",
+                        },
+                        "modo": {"type": "string", "enum": list(MODOS_TOOL), "description": "Para el tiempo al destino; por defecto, carro."},
+                        "destino_indice": {
+                            "type": "integer",
+                            "description": "Cuál de los destinos ya guardados (1, 2…) cuando hay más de uno.",
+                        },
+                    },
+                    "required": ["indices"],
+                },
+                handler=comparar_inmuebles,
                 solo_lectura=True,
                 resumen_de_auditoria=_sin_cifras_ni_lugares,
                 side_effect="read",

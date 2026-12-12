@@ -102,7 +102,7 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.12.0"
+    version = "0.13.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
@@ -127,6 +127,7 @@ class InmobiliarioModule(BaseModule):
         "inmo_registrar_feedback": "busqueda",
         "inmo_perfil_actual": "busqueda",
         "inmo_ver_ficha": "busqueda",
+        "inmo_comparar": "busqueda",
         "inmo_entorno": "entorno",
         "inmo_desplazamiento": "entorno",
         "inmo_guardar_destino": "entorno",

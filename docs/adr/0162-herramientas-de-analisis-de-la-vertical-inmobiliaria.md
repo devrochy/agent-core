@@ -70,3 +70,15 @@ Las herramientas de análisis son tools **deterministas** del pack (de lectura, 
 - **`cma_calculos` no tiene anonimizador:** `atributos_usados` guarda solo atributos del inmueble (con las características filtradas al vocabulario del negocio), sin dirección, coordenadas ni propietario; `parametros` guarda solo coeficientes.
 - **Pendientes:** informe PDF (`informe_storage_key` ya existe, sin librería de PDF ni perfil `informe` en el core todavía), pantalla del panel y el golden de «el modelo no repite cifras» (deuda compartida con HU-INMO-35).
 
+
+## Adenda — HU-INMO-36, comparar inmuebles (2026-12-12)
+
+- **`inmo_comparar(indices[2..3])` es de solo lectura** (`side_effect="read"`) y entra por el índice de lo mostrado, como `inmo_entorno`: un índice no mostrado (o repetido) rechaza toda la consulta; un inmueble ya no publicado o de otro negocio también (se lee con `ficha.cargar`, bajo RLS).
+- **Todo es del servidor.** La tabla (precio o canon, precio/m², administración, área, habitaciones, baños, parqueaderos, estrato, cercanías pedidas en `categorias`, tiempo al destino) y las diferencias (Δ precio, Δ minutos, Δ área: el mejor frente al peor de cada medida) salen en `_safe_append`; el modelo solo recibe `estado` y los títulos. No emite montos con `MONEY_KEYS`. El verificador compara los montos del borrador con los de toda la conversación, así que un precio repetido de una ficha anterior pasa y los minutos y m² no los verifica nadie: «el modelo no repite cifras» depende de la descripción de la tool y del playbook, y su golden queda como deuda (junto a HU-INMO-33 y HU-INMO-35).
+- **Operación.** Los precios se restan solo en una misma operación (venta si todos tienen precio de venta, si no arriendo; o la que pase el cliente en `operacion`). Con operaciones mezcladas cada uno muestra la suya y no hay Δ precio ni precio/m².
+- **Tiempo.** Solo si el cliente ya confirmó un destino (`inmo_guardar_destino`); reutiliza `desplazamiento.tiempos_a_destino` (origen en la celda gruesa, caché, redondeo a 5 min). Si el ruteo falla se dice con `texto_ruteo_no_disponible`; nunca un tiempo de memoria.
+- **Cercanías.** Un inmueble sin cercanías calculadas (recién publicado, sin ubicación) muestra `texto_entorno_sin_datos`, no «ninguno a menos de X m».
+- **Áreas.** `area_m2` es el área privada o, si falta, la construida (`ficha.py`); la fila «Área», su diferencia y el precio/m² pueden mezclar ambas. Pendiente: comparar solo áreas del mismo tipo.
+- **Varios destinos.** Sin `destino_indice` la comparación sale sin tiempos y devuelve los destinos para que el modelo ofrezca añadirlos; nunca bloquea.
+- **Formato por canal.** Bloques cortos por inmueble (WhatsApp y demás) y tabla markdown en el canal `web`. Sin dirección ni descripción (D-SPEC-28-8); distancias a 100 m.
+- **Textos de las diferencias** en la configuración del negocio (`texto_comparar_dif_*`, canal `whatsapp` en `json_schema_extra`). Sin migración.

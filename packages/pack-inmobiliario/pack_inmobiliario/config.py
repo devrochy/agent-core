@@ -110,6 +110,31 @@ class InmobiliarioConfig(BasePluginConfig):
         max_length=200,
         description="Aviso al final de la ficha mientras la dirección exacta está reservada (ver «Cuándo se revela la dirección»)",
     )
+    # HU-INMO-36 (ADR-0162): textos de las diferencias de la comparación. Las cifras las calcula el servidor.
+    texto_comparar_diferencias: str = Field(
+        default="Diferencias:",
+        max_length=60,
+        description="Encabezado de las diferencias al comparar inmuebles",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
+    texto_comparar_dif_precio: str = Field(
+        default="La {n} cuesta {valor} menos que la {otra}.",
+        max_length=160,
+        description="Diferencia de precio o canon al comparar (variables: n, otra, valor)",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
+    texto_comparar_dif_minutos: str = Field(
+        default="La {n} está {valor} min más cerca de {destino} que la {otra}.",
+        max_length=160,
+        description="Diferencia de tiempo al destino al comparar (variables: n, otra, valor, destino)",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
+    texto_comparar_dif_area: str = Field(
+        default="La {n} tiene {valor} m² más de área que la {otra}.",
+        max_length=160,
+        description="Diferencia de área al comparar (variables: n, otra, valor)",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
     radio_urbano_m: int = Field(
         default=500,
         ge=100,
