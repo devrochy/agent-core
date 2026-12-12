@@ -71,6 +71,9 @@ ON_ALTA_APROBADA = "provisioning.alta_aprobada"
 ON_APPOINTMENT_CONFIRMED = "appointment.confirmed"
 ON_APPOINTMENT_REMINDER = "appointment.reminder"
 ON_APPOINTMENT_NO_SHOW = "appointment.no_show"
+# HU-INMO-21: el equipo marcó que el cliente SÍ asistió a la cita. Sin aviso del core: lo consumen los packs que agendan
+# sobre la agenda (la visita pasa a «realizada»). payload: appointment_id, customer_id.
+ON_APPOINTMENT_ATTENDED = "appointment.attended"
 ON_APPOINTMENT_CHANGED = "appointment.changed"
 ON_SUBSCRIPTION_TRIAL_ENDING = "subscription.trial_ending"
 # HU-CRM-06 (ADR-0150): envío de una plantilla a un segmento de Clientes, por lotes. Cada lote

@@ -307,7 +307,7 @@ def test_el_rectangulo_de_una_ciudad_tiene_tope() -> None:
 
 def test_el_pack_se_suscribe_a_la_escalacion_con_tracking() -> None:
     """HU-INMO-07: `host.subscribe` (se limpia al desactivar), sin registro nuevo en el core."""
-    from pack_inmobiliario import cobro, visitas
+    from pack_inmobiliario import cobro, seguimiento, visitas
     from pack_inmobiliario.afirmaciones import afirmaciones
     from pack_inmobiliario.module import InmobiliarioModule
     from pack_inmobiliario.relevo import al_escalar
@@ -333,6 +333,9 @@ def test_el_pack_se_suscribe_a_la_escalacion_con_tracking() -> None:
     assert host.suscripciones == [
         ("escalation.triggered", al_escalar),
         ("appointment.changed", visitas.al_cambiar_cita),
+        # HU-INMO-21: la asistencia que marca el equipo en la Agenda.
+        ("appointment.attended", seguimiento.al_asistir),
+        ("appointment.no_show", seguimiento.al_no_asistir),
         ("subscription.charge_created", cobro.al_crearse_cargo),
         ("subscription.charge_paid", cobro.al_pagarse_cargo),
         ("subscription.past_due", cobro.al_vencer_cargo),

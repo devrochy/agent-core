@@ -67,11 +67,12 @@ def _tools() -> dict[str, object]:
     return {t.name: t for t in VisitasSkill().get_tools()}
 
 
-def test_las_cuatro_tools_de_visitas() -> None:
+def test_las_tools_de_visitas() -> None:
     assert sorted(_tools()) == [
         "inmo_agendar_visita",
         "inmo_cancelar_visita",
         "inmo_disponibilidad_visita",
+        "inmo_registrar_encuesta",  # HU-INMO-21
         "inmo_reprogramar_visita",
     ]
 

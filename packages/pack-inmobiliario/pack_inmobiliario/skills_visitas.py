@@ -13,13 +13,14 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
-from pack_inmobiliario import visitas
+from pack_inmobiliario import seguimiento, visitas
 from pack_inmobiliario.config import config_del_negocio
 
 TOOL_DISPONIBILIDAD = "inmo_disponibilidad_visita"
 TOOL_AGENDAR = "inmo_agendar_visita"
 TOOL_REPROGRAMAR = "inmo_reprogramar_visita"
 TOOL_CANCELAR = "inmo_cancelar_visita"
+TOOL_ENCUESTA = "inmo_registrar_encuesta"
 
 
 async def disponibilidad(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
@@ -36,6 +37,10 @@ async def reprogramar(arguments: dict[str, Any], context: ToolContext) -> dict[s
 
 async def cancelar(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     return await visitas.cancelar(arguments, context, await config_del_negocio())
+
+
+async def encuesta(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    return await seguimiento.registrar_encuesta(arguments, context, await config_del_negocio())
 
 
 async def simular(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
@@ -55,6 +60,13 @@ def _sin_direccion(resultado: dict[str, Any]) -> dict[str, Any]:
 _NUMERO_HORARIO = {
     "type": "integer",
     "description": "El número del horario en la lista que le ofreciste al cliente (1 es el primero). Nunca una hora.",
+}
+_PERDIDA = {
+    "type": "boolean",
+    "description": (
+        "true SOLO si el cliente responde que quiere reprogramar la visita a la que no pudo asistir (se le ofreció una sola vez). "
+        "En ese caso no mandes `indice`: el servidor sabe cuál inmueble es."
+    ),
 }
 _NUMERO_VISITA = {
     "type": "integer",
@@ -86,6 +98,7 @@ class VisitasSkill(BaseSkill):
                             "description": "El número del inmueble en la lista que ve el cliente.",
                         },
                         "visita": _NUMERO_VISITA,
+                        "perdida": _PERDIDA,
                         "desde": {
                             "type": "string",
                             "description": "Primer día que le sirve, AAAA-MM-DD (opcional).",
@@ -118,9 +131,10 @@ class VisitasSkill(BaseSkill):
                             "type": "integer",
                             "description": "El número del inmueble en la lista que ve el cliente.",
                         },
+                        "perdida": _PERDIDA,
                         "horario": _NUMERO_HORARIO,
                     },
-                    "required": ["indice", "horario"],
+                    "required": ["horario"],
                 },
                 handler=agendar,
                 side_effects=True,
@@ -161,6 +175,33 @@ class VisitasSkill(BaseSkill):
                 sensible=True,
                 # Libera una cita del asesor y avisa: no se puede deshacer desde el chat (ADR-0207 §2).
                 side_effect="irreversible",
+                always_available=False,
+            ),
+            MCPTool(
+                name=TOOL_ENCUESTA,
+                description=(
+                    "Registra lo que el cliente contestó de la encuesta que le mandamos después de visitar un inmueble: la "
+                    "calificación de 1 a 5 y/o si el inmueble le interesa. Úsala SOLO cuando el cliente responde esa encuesta. "
+                    "Manda solo lo que dijo: si dio un número pero no dijo si le interesa, pregúntaselo una vez, sin insistir. El "
+                    "servidor sabe de qué visita es y agrega el cierre; no inventes datos ni prometas nada a nombre del asesor."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "calificacion": {
+                            "type": "integer",
+                            "description": "La calificación que dio el cliente, de 1 (muy mala) a 5 (excelente).",
+                        },
+                        "interesa": {
+                            "type": "boolean",
+                            "description": "true si el cliente dijo que el inmueble le interesa; false si dijo que no.",
+                        },
+                    },
+                },
+                handler=encuesta,
+                side_effects=True,
+                simular=simular,
+                side_effect="write",
                 always_available=False,
             ),
         ]
