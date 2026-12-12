@@ -46726,6 +46726,91 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Create Counter Order",
+        "description": "Pedido de mostrador (HU-MOS-01): precios y totales salen del catálogo en el servidor, el stock se\ndescuenta por la puerta única (`stock.descontar`) y el pedido nace `abierto` con pago `pendiente`.\nCon la misma `Idempotency-Key` y el mismo contenido devuelve el pedido ya creado (200).",
+        "operationId": "create_counter_order_api_v1_pack_commerce_orders_post",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderCreateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/pack/commerce/orders/{order_id}/status": {
@@ -79938,6 +80023,23 @@
             },
             "type": "array",
             "title": "Line Items"
+          },
+          "origin": {
+            "type": "string",
+            "title": "Origin",
+            "default": "agente"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
           }
         },
         "type": "object",
@@ -98356,6 +98458,144 @@
           "fecha_hora"
         ],
         "title": "Payment"
+      },
+      "MostradorClienteIn": {
+        "properties": {
+          "customer_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 254
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MostradorClienteIn",
+        "description": "Cliente del pedido: uno existente, uno nuevo (nombre y teléfono o correo) o ninguno (genérico)."
+      },
+      "MostradorItemIn": {
+        "properties": {
+          "variant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Variant Id"
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Quantity"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "variant_id",
+          "quantity"
+        ],
+        "title": "MostradorItemIn"
+      },
+      "OrderCreateIn": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MostradorItemIn"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Items"
+          },
+          "customer": {
+            "$ref": "#/components/schemas/MostradorClienteIn"
+          },
+          "payment_method": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "datafono",
+              "transferencia"
+            ],
+            "title": "Payment Method",
+            "default": "efectivo"
+          },
+          "delivery_method": {
+            "type": "string",
+            "enum": [
+              "recoger_en_tienda",
+              "domicilio"
+            ],
+            "title": "Delivery Method",
+            "default": "recoger_en_tienda"
+          },
+          "discount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)"
+              }
+            ],
+            "title": "Discount",
+            "default": "0"
+          },
+          "sell_without_stock": {
+            "type": "boolean",
+            "title": "Sell Without Stock",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "OrderCreateIn"
       }
     }
   }

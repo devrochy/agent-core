@@ -26,7 +26,7 @@ class LeadYaTieneDatos(LookupError):
         super().__init__("Este cliente ya tiene un lead con datos.")
 
 
-async def _cliente_por_contacto(
+async def cliente_por_contacto(
     session: Any, tenant_id: uuid.UUID, telefono: str | None, email: str | None
 ) -> Customer | None:
     """El cliente que ya existe con ese teléfono o correo, si lo hay (el más viejo manda)."""
@@ -99,7 +99,7 @@ async def crear_desde_panel(
         raise ValueError("La próxima acción admite hasta 200 caracteres.")
 
     ahora = datetime.now(UTC)
-    cliente = await _cliente_por_contacto(session, tenant_id, telefono, email)
+    cliente = await cliente_por_contacto(session, tenant_id, telefono, email)
     cliente_creado = cliente is None
     if cliente is None:
         cliente = Customer(

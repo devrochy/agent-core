@@ -31,6 +31,7 @@ import pack_commerce.jobs  # noqa: F401
 from core.db.session import get_owned, get_session
 from core.leads import servicio as leads_core
 from core.mcp.types import Afirmacion, BaseModule, config_de_agente
+from core.shared.cliente_mostrador import CLIENTE_MOSTRADOR_EXTERNAL_ID
 from core.shared.dinero import MONEY_IN_TEXT, MONEY_KEYS, parse_money  # noqa: F401 (API del pack)
 from core.shared.events import ON_PROCEDURE_SLOTS_SET
 from core.shared.logger import get_logger
@@ -380,6 +381,7 @@ async def _leads_list() -> list[dict[str, Any]]:
                     Customer.tenant_id == tenant_id,
                     Customer.deleted_at.is_(None),
                     Customer.channel != TEST_CHANNEL,
+                    Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID,
                 )
                 .order_by(Customer.created_at.desc())
                 .limit(200)

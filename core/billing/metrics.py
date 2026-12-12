@@ -33,6 +33,7 @@ from core.db.models import (
     TenantUser,
 )
 from core.db.session import get_session
+from core.shared.cliente_mostrador import CLIENTE_MOSTRADOR_EXTERNAL_ID
 from core.shared.tenant import tenant_scope
 from core.shared.test_mode import TEST_CHANNEL
 
@@ -184,6 +185,7 @@ async def _count_metric_in_session(session, tenant_id: uuid.UUID, key: str, peri
                         # El cliente sintético del playground (channel "test") no
                         # es un cliente del negocio: no consume la métrica.
                         Customer.channel != TEST_CHANNEL,
+                        Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID,
                     )
                 )
             ).scalar()

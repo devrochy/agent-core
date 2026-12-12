@@ -48,6 +48,9 @@ from pack_commerce.models import (
 )
 from pack_commerce.stock import asignar_numero, normalizar_prefijo
 from pack_commerce.stock import descontar as stock_descontar
+from pack_commerce.stock import (
+    normalizar_prefijo as _normalizar_prefijo,  # noqa: F401 (compat: la importan tests)
+)
 
 CUSTOMER_SEGMENTS = ("nuevo", "ocasional", "frecuente", "fiel", "inactivo")
 
