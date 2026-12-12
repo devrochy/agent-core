@@ -4,7 +4,8 @@ HU-INMO-10 trae el inventario geoespacial: inmuebles, medios y asesores con RLS 
 (`inventario.py`) que usan el panel (HU-INMO-11), la geocodificación (HU-INMO-12), las cercanías (HU-INMO-13) y las
 oportunidades (HU-INMO-20). HU-INMO-07 suma el relevo al asesor del caso (`relevo.py`) y HU-INMO-13 los puntos de interés y
 las cercanías precalculadas (dos crons). HU-INMO-12 suma las zonas, la caché de geocodificación y la herramienta `inmo_resolver_ubicacion`; HU-INMO-14 la
-búsqueda `inmo_buscar` (`busqueda.py`, tabla `busquedas`); las fichas llegan con HU-INMO-17. HU-INMO-23 suma los contratos de arriendo y el
+búsqueda `inmo_buscar` (`busqueda.py`, tabla `busquedas`); HU-INMO-17 la ficha `inmo_ver_ficha` (`ficha.py`) y las afirmaciones
+para el verificador del core (`afirmaciones.py`). HU-INMO-23 suma los contratos de arriendo y el
 cobro del canon (`contratos.py`, `cobro.py`). HU-INMO-24 suma la mora (aviso al asesor y al propietario) y el incremento anual
 del canon (`ajustes.py`, avisos declarados `inmobiliario.contrato_en_mora` y `inmobiliario.canon_ajuste_notificado`).
 """
@@ -101,7 +102,7 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.10.0"
+    version = "0.12.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
@@ -124,6 +125,8 @@ class InmobiliarioModule(BaseModule):
         "inmo_resolver_ubicacion": "ubicacion",
         "inmo_buscar": "busqueda",
         "inmo_registrar_feedback": "busqueda",
+        "inmo_perfil_actual": "busqueda",
+        "inmo_ver_ficha": "busqueda",
         "inmo_entorno": "entorno",
         "inmo_desplazamiento": "entorno",
         "inmo_guardar_destino": "entorno",
@@ -197,6 +200,10 @@ class InmobiliarioModule(BaseModule):
         host.register_skill(PrecioSugeridoSkill())
         # HU-INMO-18: el propietario capta su inmueble por conversación (borrador, autorización de datos y envío al asesor).
         host.register_skill(CaptacionSkill())
+        # HU-INMO-17: los montos de la ficha los verifica el core (claves `precio`/`monto`); aquí solo se declaran los cierres.
+        from pack_inmobiliario.afirmaciones import afirmaciones
+
+        host.register_afirmaciones(afirmaciones)
         # HU-INMO-07: el relevo al asesor del caso. Suscripción con tracking (`host.subscribe`): se limpia al desactivar.
         from core.shared.events import ON_ESCALATION_TRIGGERED
         from pack_inmobiliario.relevo import al_escalar

@@ -3,7 +3,7 @@
 `suprimir_titular` anonimiza lo que el pack guarda de una persona y borra su memoria de trabajo en Redis. Es idempotente
 y corre en su propia transacción bajo el `tenant_scope` del negocio. Devuelve tablas y conteos, nunca datos.
 
-Cada HU que agrega datos personales registra su anonimizador en `ANONIMIZADORES` (perfil y búsquedas, captaciones,
+Cada HU que agrega datos personales registra su anonimizador en `ANONIMIZADORES` (perfil de búsqueda y búsquedas, captaciones,
 partes con documento, `oportunidad_eventos`, contratos…); las tablas append-only los habilitan con el
 trigger `pack_inmobiliario_solo_anonimizar` (migración 0002), nunca con una RULE (rompería `purge_tenant`, que apaga los triggers con `session_replication_role`). Lo que la
 ley obliga a conservar (contratos vigentes, por validar con el abogado, HU-GTM-02) se informa en `conservado`.
@@ -32,6 +32,7 @@ from pack_inmobiliario.models import (
     Inmueble,
     Oportunidad,
     OportunidadEvento,
+    PerfilBusqueda,
     Recomendacion,
 )
 
@@ -96,6 +97,41 @@ async def _busquedas(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID)
     return {Busqueda.__tablename__: hechas.rowcount} if hechas.rowcount else {}
 
 
+async def _perfiles(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> dict[str, int]:
+    """El perfil de búsqueda ES de la persona (qué busca, dónde, cuánto paga): se retira con borrado lógico y se anula todo lo
+    que la describe (vínculo, criterios, lugar, preferencias aprendidas, alertas). Sin borrado físico (invariante 8)."""
+    hechas = await session.execute(
+        update(PerfilBusqueda)
+        .where(PerfilBusqueda.tenant_id == tenant_id, PerfilBusqueda.customer_id == customer_id)
+        .values(
+            customer_id=None,
+            deleted_at=func.now(),
+            estado="cerrado",
+            alertas_activas=False,
+            tipos=[],
+            precio_min=None,
+            precio_max=None,
+            habitaciones_min=None,
+            banos_min=None,
+            area_min=None,
+            area_max=None,
+            caracteristicas_req=[],
+            caracteristicas_des=[],
+            indispensables=[],
+            zonas=[],
+            celda_lat=None,
+            celda_lng=None,
+            lugar_nombre=None,
+            lugar_fuente=None,
+            radio_m=None,
+            radio_min_m=None,
+            cercanias={},
+            implicitas={},
+        )
+    )
+    return {PerfilBusqueda.__tablename__: hechas.rowcount} if hechas.rowcount else {}
+
+
 async def _contratos_borradores(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> dict[str, int]:
     """Un borrador no cobra nada ni obliga a conservarlo: se retira (borrado lógico). El vínculo al `Customer` queda seudónimo porque el core lo anonimiza (ADR-0164)."""
     hechas = await session.execute(
@@ -151,6 +187,7 @@ ANONIMIZADORES: list[Anonimizador] = [
     _oportunidades,
     _recomendaciones,  # antes que _busquedas: necesita el vínculo con la persona
     _busquedas,
+    _perfiles,
     _contratos_borradores,
 ]
 

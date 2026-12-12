@@ -308,6 +308,7 @@ def test_el_rectangulo_de_una_ciudad_tiene_tope() -> None:
 def test_el_pack_se_suscribe_a_la_escalacion_con_tracking() -> None:
     """HU-INMO-07: `host.subscribe` (se limpia al desactivar), sin registro nuevo en el core."""
     from pack_inmobiliario import cobro
+    from pack_inmobiliario.afirmaciones import afirmaciones
     from pack_inmobiliario.module import InmobiliarioModule
     from pack_inmobiliario.relevo import al_escalar
 
@@ -321,8 +322,12 @@ def test_el_pack_se_suscribe_a_la_escalacion_con_tracking() -> None:
         def register_skill(self, skill: object) -> None:  # HU-INMO-12: la habilidad de ubicación
             pass
 
+        def register_afirmaciones(self, fn: object) -> None:  # HU-INMO-17: los cierres de la ficha
+            self.afirmaciones = fn
+
     host = _Host()
     InmobiliarioModule().on_activate(host)  # type: ignore[arg-type]
+    assert host.afirmaciones is afirmaciones
     # HU-INMO-23 suma los tres eventos del cobro del canon (espejo de cargos).
     assert host.suscripciones == [
         ("escalation.triggered", al_escalar),

@@ -18,10 +18,21 @@ from typing import Any, ClassVar
 
 from sqlalchemy.exc import IntegrityError
 
+from core.datos_cliente.guardar import guardar as guardar_datos
+from core.gateway.channels.capacidades import soporta_imagenes
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
+from core.memory.facts import HechoInvalido, NamespaceNoConcedido
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
-from pack_inmobiliario import busqueda, cercanias, recomendacion, ubicacion
+from pack_inmobiliario import (
+    busqueda,
+    cercanias,
+    desplazamiento,
+    ficha,
+    perfil,
+    recomendacion,
+    ubicacion,
+)
 from pack_inmobiliario.suprimir import clave_redis
 
 log = get_logger(__name__)
@@ -29,11 +40,18 @@ log = get_logger(__name__)
 TOOL_RESOLVER_UBICACION = "inmo_resolver_ubicacion"
 TOOL_BUSCAR = "inmo_buscar"
 TOOL_FEEDBACK = "inmo_registrar_feedback"
+TOOL_PERFIL = "inmo_perfil_actual"
+TOOL_VER_FICHA = "inmo_ver_ficha"
 PREFIJO_INMUEBLE = "inm:"
 MAX_MOSTRADOS = 100
 TTL_MOSTRADOS_S = 86_400  # igual que la ubicación confirmada y la ventana de WhatsApp
 _MAX_TITULO = 24
 _MAX_DESCRIPCION = 72
+_AVISO_FICHA = (
+    "El servidor agrega al final de tu respuesta la ficha con las cifras. Escribe solo una frase corta de entrada: no repitas "
+    "ni inventes precios, áreas, habitaciones ni distancias, y no des la dirección si no viene en `direccion`. No hay foto."
+)
+_AVISO_FICHA_CON_FOTO = _AVISO_FICHA.replace("No hay foto.", "El servidor también manda la foto de portada.")
 _ROTULO_TIPO = {
     "barrio": "Barrio",
     "localidad": "Localidad",
@@ -330,6 +348,29 @@ async def _es_primera_vez(context: ToolContext) -> bool:
     return bool(await get_redis().set(clave, "1", ex=3600, nx=True))
 
 
+async def _copiar_resumen_al_perfil(context: ToolContext, config: Any, operacion: str) -> None:
+    """Una línea con lo que busca el cliente en su perfil (`customers.attributes`), por la puerta de los agentes: respeta los
+    `writeNamespaces` del agente y el aviso de datos (HU-CRM-16). El perfil de búsqueda del pack ya quedó guardado y es la
+    fuente: si no hay permiso o el dato no se admite, solo se omite la copia."""
+    guardado = await perfil.activo(context.customer_id, config, operacion)
+    if guardado is None:
+        return
+    try:
+        await guardar_datos(
+            context.customer_id,
+            {perfil.CLAVE_RESUMEN_CLIENTE: perfil.resumen(guardado)},
+            source="tool",
+            concedidos=context.write_namespaces,
+            agent_id=context.agent_id,
+        )
+    except NamespaceNoConcedido:
+        log.info("inmo_perfil_resumen_no_concedido")
+    except HechoInvalido:
+        log.warning("inmo_perfil_resumen_no_admitido")
+    except Exception as exc:
+        log.warning("inmo_perfil_resumen_no_guardado", error=type(exc).__name__)
+
+
 async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efectos: bool) -> dict[str, Any]:
     config = await cercanias.cargar_config(None)
     punto: busqueda.Punto | None = None
@@ -359,9 +400,10 @@ async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efecto
             "mensaje": "Ese ajuste no se le ofreció al cliente para esta búsqueda (o cambiaron los filtros). Repite la búsqueda sin `relajar` con los mismos filtros.",
         }
     descartados = await recomendacion.descartados(context.customer_id)
+    implicitas = await perfil.implicitas_de(context.customer_id, filtros.operacion, config)
     try:
         resultado = await recomendacion.recomendar(
-            filtros, punto, config, excluir=descartados, relajar=relajar)
+            filtros, punto, config, excluir=descartados, relajar=relajar, implicitas=implicitas)
     except recomendacion.PasoNoAplicable as exc:
         return {"estado": "relajacion_invalida", "mensaje": str(exc)}
     recomendados = resultado.recomendados
@@ -409,6 +451,9 @@ async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efecto
                 relajaciones=_relajaciones_registrables(resultado),
             )
             await recomendacion.registrar_recomendaciones(busqueda_id, recomendados)
+            # El perfil recuerda lo que PIDIÓ (no lo relajado) para retomarlo cuando vuelva (HU-INMO-16).
+            await perfil.guardar_desde_busqueda(context.customer_id, filtros, punto)
+            await _copiar_resumen_al_perfil(context, config, filtros.operacion)
         if recomendados:
             lista_enviada = await _enviar_lista_inmuebles(context, filas, config)
         elif resultado.sugerencias:
@@ -488,6 +533,8 @@ async def registrar_feedback(arguments: dict[str, Any], context: ToolContext) ->
         return {"estado": "no_mostrado", "mensaje": "Ese número no es de un inmueble que le hayas mostrado. No lo marques."}
     if not await recomendacion.registrar_feedback(context.customer_id, inmueble_id, feedback, arguments.get("motivo")):
         return {"estado": "no_mostrado", "mensaje": "Ese inmueble no está entre las recomendaciones de este cliente."}
+    # El servidor aprende de lo que descarta (solo atributos del inmueble, con tope): pesa más en la próxima búsqueda.
+    await perfil.aprender(context.customer_id, await cercanias.cargar_config(None))
     return {
         "estado": "ok",
         "mensaje": (
@@ -500,6 +547,89 @@ async def registrar_feedback(arguments: dict[str, Any], context: ToolContext) ->
 async def simular_feedback(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     """Prueba del panel: no se anota nada."""
     return {"estado": "ok", "simulado": True, "mensaje": "Prueba: no se guardó la reacción."}
+
+
+async def perfil_actual(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    config = await cercanias.cargar_config(None)
+    guardado = await perfil.activo(context.customer_id, config)
+    if guardado is None:
+        return {
+            "estado": "sin_perfil",
+            "mensaje": "Este cliente no tiene una búsqueda guardada. Pregúntale qué busca (arriendo o venta, tipo, presupuesto, zona).",
+        }
+    args = perfil.a_argumentos(guardado)
+    lugar = perfil.candidato_de(guardado)
+    if await ubicacion.ubicacion_confirmada(context) is not None:
+        pass  # el cliente ya confirmó un lugar en esta conversación: manda ese, no el guardado
+    elif lugar is not None:
+        # El lugar vuelve del servidor (celda gruesa o zona), nunca por el modelo; `inmo_buscar` lo lee como confirmado.
+        await ubicacion.guardar_confirmada(context, lugar)
+    else:
+        args.pop("usar_ubicacion_confirmada", None)
+    return {
+        "estado": "ok",
+        "dias_sin_buscar": guardado.dias_sin_buscar(),
+        "confirmacion": config.texto_confirmar_perfil.replace("{resumen}", perfil.resumen(guardado)),
+        "argumentos_de_busqueda": args,
+        "mensaje": (
+            "Dile al cliente en UNA línea lo que tenías guardado (`confirmacion`) y espera que diga que sí o qué cambia. "
+            "Con su sí, llama `inmo_buscar` con `argumentos_de_busqueda` tal cual; si cambia algo, solo ese dato."
+        ),
+    }
+
+
+async def simular_perfil_actual(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """Prueba del panel: no lee ni siembra nada del cliente sintético."""
+    return {"estado": "sin_perfil", "simulado": True, "mensaje": "Prueba: no hay una búsqueda guardada que retomar."}
+
+
+async def ver_ficha(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """La ficha de un inmueble de los que ya se le mostraron al cliente (HU-INMO-17): portada y bloque del servidor para el
+    cliente; para el modelo, los hechos con los montos bajo las claves que verifica el core. Solo inmuebles PUBLICADOS."""
+    lista = await desplazamiento.mostrados(context.conversation_id)
+    if not lista:
+        return {
+            "estado": "sin_inmuebles_mostrados",
+            "error": "sin_inmuebles_mostrados",  # `_ok` falso: no respalda «te envié la ficha»
+            "mensaje": "Aún no le has mostrado inmuebles al cliente. Búscalos primero y vuelve a llamar con el número que ve en la lista.",
+        }
+    ids, _ = desplazamiento.elegir_por_indice([arguments.get("indice")], lista)
+    if not ids:
+        return {
+            "estado": "indice_no_mostrado",
+            "error": "indice_no_mostrado",
+            "mensaje": "Ese número no corresponde a un inmueble que le hayas mostrado al cliente en esta conversación. "
+            "Búscalo primero y vuelve a llamar.",
+        }
+    n = lista.index(ids[0]) + 1
+    datos = await ficha.cargar(ids[0])
+    if datos is None:
+        return {
+            "estado": "no_disponible",
+            "error": "no_disponible",
+            "mensaje": "Ese inmueble ya no está publicado. Díselo al cliente sin dar ningún dato suyo y ofrécele buscar otras opciones.",
+        }
+    config = await cercanias.cargar_config(None)
+    con_direccion = await ficha.puede_ver_direccion(config, context.customer_id, datos.id)
+    cerca = (await cercanias.cercanias_de([datos.id])).get(datos.id, {})
+    # Web y correo no envían imágenes: adjuntarla haría fallar la burbuja que lleva la ficha.
+    portada = ficha.url_portada(datos) if soporta_imagenes(context.channel) else None
+    resultado: dict[str, Any] = {
+        "estado": "ok",
+        **ficha.para_el_modelo(n, datos, con_direccion=con_direccion, tiene_portada=portada is not None),
+        "bloque_enviado": True,
+        "mensaje": _AVISO_FICHA_CON_FOTO if portada else _AVISO_FICHA,
+        "_safe_append": ficha.bloque_ficha(n, datos, cerca, config, con_direccion=con_direccion),
+    }
+    if portada:
+        resultado["_image_url"] = portada
+    return resultado
+
+
+def _ficha_sin_bloque(resultado: dict[str, Any]) -> dict[str, Any]:
+    """Lo que queda en `audit_log` (tabla de solo inserción que `suprimir_titular` no toca): sin el bloque del servidor, la URL
+    firmada de la portada ni la dirección exacta."""
+    return {k: v for k, v in resultado.items() if k not in ("_safe_append", "_image_url", "direccion")}
 
 
 class BusquedaSkill(BaseSkill):
@@ -571,6 +701,21 @@ class BusquedaSkill(BaseSkill):
                 always_available=False,
             ),
             MCPTool(
+                name=TOOL_PERFIL,
+                description=(
+                    "Lee lo que este cliente buscaba la última vez (su perfil de búsqueda guardado). Úsala cuando vuelve y pregunta "
+                    "«¿tienes algo nuevo?» o «lo mismo de antes», o antes de empezar una búsqueda de un cliente que ya buscó. "
+                    "Devuelve una línea de confirmación y los argumentos para `inmo_buscar`."
+                ),
+                parameters={"type": "object", "properties": {}},
+                handler=perfil_actual,
+                side_effects=True,
+                simular=simular_perfil_actual,
+                # Solo siembra el lugar guardado como ubicación confirmada de la conversación (Redis, con TTL).
+                side_effect="write",
+                always_available=False,
+            ),
+            MCPTool(
                 name=TOOL_FEEDBACK,
                 description=(
                     "Anota que al cliente «le interesa» o «no le interesa» un inmueble de los que le mostraste (por su número). "
@@ -589,6 +734,27 @@ class BusquedaSkill(BaseSkill):
                 side_effects=True,
                 simular=simular_feedback,
                 side_effect="write",
+                always_available=False,
+            ),
+            MCPTool(
+                name=TOOL_VER_FICHA,
+                description=(
+                    "Muestra la ficha de un inmueble de los que ya le mostraste al cliente: portada, precio, área, habitaciones y "
+                    "cercanías. Úsala cuando el cliente elija uno o pida «más información» de uno de la lista. El servidor manda la "
+                    "foto y la ficha con las cifras: no las repitas. Cualquier precio, área o dato que digas después tiene que "
+                    "salir de esta respuesta; si el cliente pide la dirección y no viene en `direccion`, no la des ni la adivines: dile lo que dice el aviso de la ficha."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "indice": {"type": "integer", "description": "El número del inmueble en la lista que ve el cliente (1 es el primero)."},
+                    },
+                    "required": ["indice"],
+                },
+                handler=ver_ficha,
+                solo_lectura=True,
+                resumen_de_auditoria=_ficha_sin_bloque,
+                side_effect="read",
                 always_available=False,
             )
         ]

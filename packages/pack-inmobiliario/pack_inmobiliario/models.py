@@ -448,3 +448,44 @@ class Recomendacion(TenantMixin, Base):
     motivo: Mapped[str | None] = mapped_column(Text, default=None)
     feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+ESTADOS_PERFIL = ("activo", "pausado", "cerrado")
+
+
+class PerfilBusqueda(TenantMixin, Base):
+    """Lo que un cliente busca, persistente entre conversaciones (HU-INMO-16). Un perfil ACTIVO por cliente y operación.
+
+    Nunca guarda la coordenada del cliente: solo la zona o la celda gruesa (2 decimales) y el nombre del lugar si es público.
+    `implicitas` son pesos que el servidor aprendió del feedback (atributo → peso, con tope). La supresión por titular lo retira."""
+
+    __tablename__ = "pack_inmobiliario_perfiles_busqueda"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    operacion: Mapped[str] = mapped_column(Text, nullable=False)  # venta | arriendo
+    tipos: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    precio_min: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
+    precio_max: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
+    habitaciones_min: Mapped[int | None] = mapped_column(SmallInteger, default=None)
+    banos_min: Mapped[Decimal | None] = mapped_column(Numeric(4, 1), default=None)
+    area_min: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), default=None)
+    area_max: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), default=None)
+    caracteristicas_req: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    caracteristicas_des: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    indispensables: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    zonas: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(UUID(as_uuid=True)), default=list)
+    celda_lat: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), default=None)
+    celda_lng: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), default=None)
+    lugar_nombre: Mapped[str | None] = mapped_column(Text, default=None)
+    lugar_fuente: Mapped[str | None] = mapped_column(Text, default=None)
+    radio_m: Mapped[int | None] = mapped_column(Integer, default=None)
+    radio_min_m: Mapped[int | None] = mapped_column(Integer, default=None)
+    cercanias: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    implicitas: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    alertas_activas: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    estado: Mapped[str] = mapped_column(Text, nullable=False, default="activo")
+    ultima_busqueda_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

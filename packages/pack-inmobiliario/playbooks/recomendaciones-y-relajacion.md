@@ -1,6 +1,6 @@
 ---
 name: recomendaciones-y-relajacion
-description: Cómo presentar los inmuebles recomendados con sus razones, qué hacer cuando no hay resultados y cómo anotar lo que le interesa o no al cliente
+description: Cómo presentar los inmuebles recomendados con sus razones, qué hacer cuando no hay resultados, cómo anotar lo que le interesa o no al cliente y cómo retomar lo que buscaba cuando vuelve
 ---
 Aplica cuando buscas inmuebles con `inmo_buscar` y cuando el cliente reacciona a lo que le mostraste.
 
@@ -19,7 +19,16 @@ Aplica cuando buscas inmuebles con `inmo_buscar` y cuando el cliente reacciona a
 - Cuando elija uno, repite la búsqueda con los mismos filtros y el campo `relajar` con el `paso` de ese ajuste.
 - Si no hay sugerencias, dilo sin inventar opciones y pregunta qué quiere ajustar.
 
+## Cuando el cliente vuelve
+- Si vuelve a escribir días después («¿tienes algo nuevo?», «lo mismo de antes») o ya había buscado, llama primero a
+  `inmo_perfil_actual`. Si trae `confirmacion`, dile esa línea tal cual, en una sola frase, antes de buscar, y espera su sí.
+- Con su sí, busca con `argumentos_de_busqueda` sin cambiarlos; si corrige algo, cambia solo ese dato. Si dice que ahora busca
+  otra cosa, ignora el perfil y pregunta lo que falta como en una búsqueda nueva.
+- Si responde `sin_perfil`, no hay nada guardado: pregunta qué busca. No inventes lo que buscaba.
+- El servidor aprende de lo que descarta y lo tiene en cuenta al ordenar: no se lo menciones ni lo prometas.
+
 ## Lo que le interesa o no
 - Cuando diga con claridad que uno no le interesa («ese no», «el 3 no tiene parqueadero»), llama a `inmo_registrar_feedback`
-  con el número que ve en la lista y, si lo dijo, su motivo en pocas palabras. Lo que descarte no se le vuelve a mostrar.
+  con el número que ve en la lista y, si lo dijo, su motivo en pocas palabras (por ejemplo «sin parqueadero»): el motivo es
+  lo que permite aprender qué le importa. Lo que descarte no se le vuelve a mostrar.
 - Lo mismo si dice que uno le interesa. No lo marques si solo pregunta por él.

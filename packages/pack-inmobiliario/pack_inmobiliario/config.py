@@ -105,6 +105,11 @@ class InmobiliarioConfig(BasePluginConfig):
         max_length=40,
         description="Cómo se nombra un punto de interés que OpenStreetMap trae sin nombre",
     )
+    texto_ficha_direccion_reservada: str = Field(
+        default="La dirección exacta te la damos cuando agendes la visita; las distancias son aproximadas.",
+        max_length=200,
+        description="Aviso al final de la ficha mientras la dirección exacta está reservada (ver «Cuándo se revela la dirección»)",
+    )
     radio_urbano_m: int = Field(
         default=500,
         ge=100,
@@ -340,6 +345,40 @@ class InmobiliarioConfig(BasePluginConfig):
         max_length=300,
         description="Mensaje que acompaña el aviso de datos cuando el propietario aún no lo ha aceptado",
         json_schema_extra={"mensaje": "whatsapp", "format": "textarea"},
+    )
+
+    # --- Perfil de búsqueda persistente y preferencias implícitas (HU-INMO-16) ---
+    peso_implicitas: float = Field(
+        default=0.05, ge=0, le=1, description="Peso de las preferencias implícitas (aprendidas del feedback) en el puntaje"
+    )
+    implicitas_umbral: int = Field(
+        default=2, ge=1, le=10, description="«No me interesa» por el mismo motivo desde los que el servidor aprende una preferencia"
+    )
+    implicitas_paso: float = Field(default=0.2, gt=0, le=1, description="Cuánto pesa cada «no me interesa» por el mismo motivo")
+    implicitas_tope: float = Field(default=0.6, gt=0, le=1, description="Tope del peso de cada preferencia implícita")
+    sinonimos_atributos: dict[str, list[str]] = Field(
+        default_factory=lambda: {
+            "parqueadero": ["parqueadero", "parqueaderos", "garaje", "garage", "cochera"],
+            "mascotas": ["mascota", "mascotas", "perro", "perros", "gato", "gatos"],
+            "ascensor": ["ascensor", "elevador"],
+            "balcon": ["balcon", "balcón"],
+            "terraza": ["terraza"],
+            "piscina": ["piscina"],
+            "gimnasio": ["gimnasio", "gym"],
+        },
+        description=(
+            "Palabras con las que el cliente nombra un atributo del inmueble al decir por qué no le interesó (atributo → palabras). "
+            "`parqueadero` se mide por el número de parqueaderos; los demás, por las características del inmueble"
+        ),
+    )
+    perfil_inactivo_meses: int = Field(
+        default=12, ge=1, le=60, description="Meses sin buscar tras los que el perfil de búsqueda de un cliente se cierra"
+    )
+    texto_confirmar_perfil: str = Field(
+        default="Retomo tu búsqueda: {resumen}. ¿Busco con eso?",
+        max_length=200,
+        description="Línea con la que se confirma el perfil guardado antes de buscar con él; usa {resumen}",
+        json_schema_extra={"mensaje": "whatsapp"},
     )
 
     @field_validator("cma_pesos")

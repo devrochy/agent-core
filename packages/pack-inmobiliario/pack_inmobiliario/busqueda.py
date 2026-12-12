@@ -107,6 +107,7 @@ class Inmueble:
     sobre_presupuesto: bool = False  # dentro de la tolerancia pero por encima de lo que dijo el cliente
     publicado_at: datetime | None = None
     largo_descripcion: int = 0
+    parqueaderos: int | None = None
 
 
 @dataclass(frozen=True)
@@ -366,7 +367,7 @@ def construir_consulta(
     sql = (
         f"{previo}SELECT i.id, i.codigo, i.titulo, i.tipo, i.operacion, i.{columna_precio} AS precio, i.habitaciones, i.banos, "
         f"{area} AS area_m2, i.caracteristicas, coalesce(zb.nombre, i.barrio_texto) AS barrio, {distancia} AS dist_m, {sobre} AS sobre, "
-        "i.publicado_at, coalesce(char_length(i.descripcion), 0) AS largo_desc, count(*) OVER () AS total "
+        "i.publicado_at, coalesce(char_length(i.descripcion), 0) AS largo_desc, i.parqueaderos, count(*) OVER () AS total "
         "FROM pack_inmobiliario_inmuebles i "
         "LEFT JOIN pack_inmobiliario_zonas zb ON zb.tenant_id = i.tenant_id AND zb.id = i.zona_id "
         f"WHERE {' AND '.join(donde)} ORDER BY {', '.join([*orden, 'i.publicado_at DESC NULLS LAST', 'i.codigo'])} LIMIT :limite"
@@ -405,6 +406,7 @@ async def buscar(
             sobre_presupuesto=bool(f.sobre),
             publicado_at=f.publicado_at,
             largo_descripcion=int(f.largo_desc or 0),
+            parqueaderos=f.parqueaderos,
         )
         for f in filas
     ]
