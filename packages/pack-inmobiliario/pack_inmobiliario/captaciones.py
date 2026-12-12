@@ -121,8 +121,11 @@ async def _slug(session: Any) -> str:
     return str(slug)
 
 
-async def posibles_duplicados(session: Any, datos: dict[str, Any]) -> list[dict[str, Any]]:
-    """Inmuebles del MISMO negocio a ≤ 30 m del punto de la captación (PostGIS, `ST_DWithin` sobre `geography`)."""
+async def posibles_duplicados(
+    session: Any, datos: dict[str, Any], *, distancia_m: float = DISTANCIA_DUPLICADO_M
+) -> list[dict[str, Any]]:
+    """Inmuebles del MISMO negocio y del mismo tipo (si la captación lo trae) a ≤ `distancia_m` del punto de la captación
+    (PostGIS, `ST_DWithin` sobre `geography`). La distancia sale de la configuración del negocio (`distancia_duplicado_m`)."""
     lat, lng = datos.get("lat"), datos.get("lng")
     if lat is None or lng is None:
         return []
@@ -135,10 +138,11 @@ async def posibles_duplicados(session: Any, datos: dict[str, Any]) -> list[dict[
                 FROM pack_inmobiliario_inmuebles
                 WHERE tenant_id = :t AND deleted_at IS NULL AND geom IS NOT NULL
                   AND ST_DWithin(geom, ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography, :m)
+                  AND (CAST(:tipo AS text) IS NULL OR tipo = CAST(:tipo AS text))
                 ORDER BY metros LIMIT 5
                 """
             ),
-            {"t": _tenant(), "lat": float(lat), "lng": float(lng), "m": DISTANCIA_DUPLICADO_M},
+            {"t": _tenant(), "lat": float(lat), "lng": float(lng), "m": float(distancia_m), "tipo": datos.get("tipo")},
         )
     ).all()
     return [{"inmueble_id": str(f.id), "codigo": f.codigo, "titulo": f.titulo, "metros": round(float(f.metros))} for f in filas]
@@ -146,9 +150,12 @@ async def posibles_duplicados(session: Any, datos: dict[str, Any]) -> list[dict[
 
 async def validaciones_de(captacion_id: uuid.UUID) -> dict[str, Any]:
     """Lo que el asesor revisa antes de aprobar: ubicación, fotos y posibles duplicados."""
+    from pack_inmobiliario.config import config_del_negocio
+
+    distancia_m = (await config_del_negocio()).distancia_duplicado_m
     async with get_session() as session:
         captacion = await _viva(session, captacion_id)
-        duplicados = await posibles_duplicados(session, captacion.datos)
+        duplicados = await posibles_duplicados(session, captacion.datos, distancia_m=distancia_m)
         return {
             "ubicacion": captacion.datos.get("lat") is not None and captacion.datos.get("lng") is not None,
             "fotos": len(captacion.fotos),

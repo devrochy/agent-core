@@ -66,6 +66,17 @@ async def _oportunidades(session: Any, tenant_id: uuid.UUID, customer_id: uuid.U
 
 async def _captaciones(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> dict[str, int]:
     """La captación es del negocio (el inmueble que se ofreció): se conserva, pero deja de apuntar al propietario."""
+    # El borrador abierto (aún sin enviar ni autorizar) no es del negocio: se retira con la baja lógica del titular.
+    await session.execute(
+        update(Captacion)
+        .where(
+            Captacion.tenant_id == tenant_id,
+            Captacion.propietario_customer_id == customer_id,
+            Captacion.estado == "borrador",
+            Captacion.deleted_at.is_(None),
+        )
+        .values(deleted_at=func.now(), datos={}, validaciones={})
+    )
     hechas = await session.execute(
         update(Captacion)
         .where(Captacion.tenant_id == tenant_id, Captacion.propietario_customer_id == customer_id)

@@ -24,6 +24,7 @@ from pack_inmobiliario import cercanias
 from pack_inmobiliario.config import InmobiliarioConfig
 from pack_inmobiliario.skills import ArriendoSkill, BusquedaSkill, UbicacionSkill
 from pack_inmobiliario.skills_analisis import EntornoSkill, PrecioSugeridoSkill
+from pack_inmobiliario.skills_captacion import CaptacionSkill
 
 if TYPE_CHECKING:
     from core.mcp.host import MCPHost
@@ -100,7 +101,7 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.9.0"
+    version = "0.10.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
@@ -117,7 +118,8 @@ class InmobiliarioModule(BaseModule):
         EntornoSkill,
         ArriendoSkill,
         PrecioSugeridoSkill,
-    ]  # catálogo y manifiesto (HU-INMO-12, 14, 23, 35, 33)
+        CaptacionSkill,
+    ]  # catálogo y manifiesto (HU-INMO-12, 14, 23, 35, 33, 18)
     grupos_de_acciones: ClassVar[dict[str, str]] = {
         "inmo_resolver_ubicacion": "ubicacion",
         "inmo_buscar": "busqueda",
@@ -127,6 +129,9 @@ class InmobiliarioModule(BaseModule):
         "inmo_guardar_destino": "entorno",
         "inmo_link_canon": "arriendo",
         "inmo_precio_sugerido": "precio_sugerido",
+        "inmo_iniciar_captacion": "captacion",
+        "inmo_actualizar_captacion": "captacion",
+        "inmo_enviar_captacion": "captacion",
     }
     declared_avisos: ClassVar[list[AvisoDeclarado]] = AVISOS  # HU-INMO-24: mora al propietario y aviso del incremento (ADR-0157)
     requires_config = False  # todos los campos tienen valor por defecto (como payments e invoicing)
@@ -190,6 +195,8 @@ class InmobiliarioModule(BaseModule):
         host.register_skill(EntornoSkill())
         # HU-INMO-33: precio sugerido por comparables (solo si el negocio lo comparte con el propietario).
         host.register_skill(PrecioSugeridoSkill())
+        # HU-INMO-18: el propietario capta su inmueble por conversación (borrador, autorización de datos y envío al asesor).
+        host.register_skill(CaptacionSkill())
         # HU-INMO-07: el relevo al asesor del caso. Suscripción con tracking (`host.subscribe`): se limpia al desactivar.
         from core.shared.events import ON_ESCALATION_TRIGGERED
         from pack_inmobiliario.relevo import al_escalar
