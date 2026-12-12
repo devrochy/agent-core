@@ -13,7 +13,7 @@ from pydantic import Field
 
 from core.mcp.types import BasePluginConfig
 
-TIPOS_INMUEBLE = ["apartamento", "casa", "local", "oficina", "bodega", "lote", "finca"]
+TIPOS_INMUEBLE = ["apartamento", "apartaestudio", "casa", "local", "oficina", "bodega", "lote", "finca"]
 CARACTERISTICAS = [
     "ascensor",
     "balcon",
@@ -139,3 +139,50 @@ class InmobiliarioConfig(BasePluginConfig):
         le=500,
         description="Búsquedas que una conversación puede hacer al día (frena reconstruir una dirección reservada moviendo el radio)",
     )
+
+    # --- Recomendación: puntaje, explicación y relajación de filtros (HU-INMO-15, design.md «Recomendación») ---
+    peso_precio: float = Field(default=0.30, ge=0, le=1, description="Peso del precio en el puntaje de una recomendación")
+    peso_ubicacion: float = Field(default=0.25, ge=0, le=1, description="Peso de la ubicación (zona o radio) en el puntaje")
+    peso_tamano: float = Field(default=0.15, ge=0, le=1, description="Peso del tamaño y las habitaciones en el puntaje")
+    peso_deseables: float = Field(default=0.10, ge=0, le=1, description="Peso de las características deseables en el puntaje")
+    peso_cercanias: float = Field(default=0.10, ge=0, le=1, description="Peso de las cercanías pedidas en el puntaje")
+    peso_calidad: float = Field(default=0.05, ge=0, le=1, description="Peso de la calidad del aviso (fotos, descripción, reciente)")
+    candidatos_max: int = Field(
+        default=200, ge=10, le=500, description="Candidatos que se puntúan por búsqueda (los filtros duros ya los acotaron)"
+    )
+    fotos_calidad: int = Field(default=5, ge=1, le=30, description="Fotos que hacen completo un aviso (factor calidad)")
+    dias_aviso_reciente: int = Field(default=30, ge=1, le=365, description="Días desde la publicación en que un aviso se considera reciente")
+    min_sin_relajar: int = Field(
+        default=3, ge=1, le=10, description="Resultados desde los que una relajación se considera suficiente: la escalera se detiene ahí"
+    )
+    orden_relajacion: list[Literal["presupuesto", "radio", "habitaciones", "cercanias", "tipo"]] = Field(
+        default_factory=lambda: ["presupuesto", "radio", "habitaciones", "cercanias", "tipo"],
+        description="Escalera de relajación cuando no hay resultados (se intenta en este orden; quitar un paso lo apaga)",
+    )
+    relajar_presupuesto_pct: int = Field(default=10, ge=1, le=50, description="Cuánto se sube el presupuesto máximo al relajarlo")
+    relajar_radio_factor: float = Field(default=1.5, ge=1.1, le=3, description="Cuánto se multiplica el radio al relajarlo")
+    tipos_alternativos: dict[str, list[str]] = Field(
+        default_factory=lambda: {"apartamento": ["apartaestudio"], "apartaestudio": ["apartamento"]},
+        description="Tipos de inmueble que sirven de alternativa cuando el pedido no tiene resultados (tipo → tipos)",
+    )
+    texto_razon_precio_dentro: str = Field(default="{valor}, dentro de tu presupuesto", max_length=120, description="Razón: precio dentro del presupuesto", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_precio_sobre: str = Field(default="{valor}, un poco sobre tu presupuesto", max_length=120, description="Razón: precio en la tolerancia", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_precio: str = Field(default="{valor}", max_length=120, description="Razón: precio cuando el cliente no dio presupuesto", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_ubicacion_cerca: str = Field(default="a unos {valor} m de {lugar}", max_length=120, description="Razón: distancia al lugar", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_ubicacion_zona: str = Field(default="en {valor}", max_length=120, description="Razón: está en la zona pedida", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_tamano: str = Field(default="{valor}", max_length=120, description="Razón: habitaciones y área", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_deseable: str = Field(default="tiene {valor}", max_length=120, description="Razón: característica deseable", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_cercania: str = Field(default="{categoria} a unos {valor} m", max_length=120, description="Razón: cercanía pedida", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_calidad: str = Field(default="aviso completo, con {valor} fotos", max_length=120, description="Razón: calidad del aviso", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_tipo: str = Field(default="{valor}", max_length=120, description="Razón de relleno: tipo y barrio", json_schema_extra={"mensaje": "whatsapp"})
+    rotulo_rel_presupuesto: str = Field(default="Hasta {valor}", max_length=24, description="Título de la opción «subir el presupuesto»", json_schema_extra={"mensaje": "whatsapp"})
+    rotulo_rel_radio: str = Field(default="Ampliar a {valor}", max_length=24, description="Título de la opción «ampliar la zona o el radio»", json_schema_extra={"mensaje": "whatsapp"})
+    rotulo_rel_habitaciones: str = Field(default="{valor} hab o más", max_length=24, description="Título de la opción «una habitación menos»", json_schema_extra={"mensaje": "whatsapp"})
+    rotulo_rel_cercanias: str = Field(default="Sin cercanías", max_length=24, description="Título de la opción «quitar las cercanías pedidas»")
+    rotulo_rel_tipo: str = Field(default="Incluir {valor}", max_length=24, description="Título de la opción «tipo alternativo»", json_schema_extra={"mensaje": "whatsapp"})
+    texto_lista_relajaciones: str = Field(
+        default="No encontré con todo lo que pides. Con estos ajustes sí hay opciones:",
+        max_length=200,
+        description="Texto que acompaña la lista de ajustes cuando no hay resultados",
+    )
+    boton_lista_relajaciones: str = Field(default="Ver ajustes", max_length=20, description="Texto del botón que abre la lista de ajustes")
