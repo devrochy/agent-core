@@ -541,7 +541,7 @@ async def _consulta(
         Customer.tenant_id == tenant_id,
         Customer.deleted_at.is_(None),
         Customer.channel != TEST_CHANNEL,
-        Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID,  # el genérico del mostrador no es un cliente
+        or_(Customer.channel != "manual", Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID),  # el genérico del mostrador no es un cliente
     )
     if q:
         like = f"%{q}%"

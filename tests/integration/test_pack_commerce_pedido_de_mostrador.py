@@ -197,3 +197,31 @@ async def test_el_cliente_generico_no_aparece_en_clientes(app_client) -> None:
     assert r.status_code == 200, r.text
     ids = {x["id"] for x in r.json()["items"]}
     assert gen not in ids and real in ids
+
+
+async def test_cliente_de_otro_negocio_se_rechaza(app_client) -> None:
+    a, b = await _negocio(), await _negocio()
+    va, vb = await _variante(a), await _variante(b)
+    ha, hb = await api_headers(app_client, a), await api_headers(app_client, b)
+    ajeno = (await app_client.post(URL, json=_cuerpo(va, 1, customer={"name": "Eva", "phone": "+573001234567"}), headers=_h(ha))).json()["customer_id"]
+    r = await app_client.post(URL, json=_cuerpo(vb, 1, customer={"customer_id": ajeno}), headers=_h(hb))
+    assert r.status_code == 400 and r.json()["error"]["code"] == "cliente_invalido"
+    assert await _stock(b, vb) == 5
+
+
+async def test_misma_clave_en_dos_negocios_crea_un_pedido_en_cada_uno(app_client) -> None:
+    a, b = await _negocio(), await _negocio()
+    va, vb = await _variante(a), await _variante(b)
+    clave = uniq("misma-clave")
+    ra = await app_client.post(URL, json=_cuerpo(va, 1), headers=_h(await api_headers(app_client, a), clave))
+    rb = await app_client.post(URL, json=_cuerpo(vb, 1), headers=_h(await api_headers(app_client, b), clave))
+    assert ra.status_code == 201 and rb.status_code == 201 and ra.json()["id"] != rb.json()["id"]
+
+
+async def test_contacto_que_imita_al_generico_se_rechaza(app_client) -> None:
+    tid = await _negocio()
+    v = await _variante(tid)
+    r = await app_client.post(
+        URL, json=_cuerpo(v, 1, customer={"name": "X", "phone": "mostrador:sin-datos"}), headers=_h(await api_headers(app_client, tid))
+    )
+    assert r.status_code == 400

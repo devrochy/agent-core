@@ -18,6 +18,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 
 from core import almacenamiento
 from core.api.deps import Principal, get_principal, require
@@ -1295,6 +1296,8 @@ async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: Mostrador
                 "cliente_incompleto",
                 {"customer.name": "Obligatorio con teléfono o correo."},
             )
+        if any((x or "").startswith("mostrador:") for x in (telefono, correo)):
+            raise ApiError.bad_request("Teléfono o correo inválido.", "cliente_invalido", {"customer.phone": "Inválido."})
         cliente = await cliente_por_contacto(session, tenant_id, telefono, correo)
         if cliente is not None:
             return cliente.id
@@ -1306,9 +1309,18 @@ async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: Mostrador
             external_id=correo or telefono or f"manual:{uuid.uuid4()}",
             name=nombre,
         )
-        session.add(nuevo)
-        await session.flush()
-        return nuevo.id
+        # Dos cajeros a la vez con el mismo contacto: gana el primero y el otro lo reutiliza.
+        async with session.begin_nested():
+            try:
+                session.add(nuevo)
+                await session.flush()
+                return nuevo.id
+            except IntegrityError:
+                pass
+        existente = await cliente_por_contacto(session, tenant_id, telefono, correo)
+        if existente is None:
+            raise ApiError.bad_request("No se pudo crear el cliente.", "cliente_invalido")
+        return existente.id
     # Genérico «mostrador / sin datos»: uno por negocio, sin carrera entre dos cajeros (ON CONFLICT).
     await session.execute(
         pg_insert(Customer)
@@ -1323,6 +1335,7 @@ async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: Mostrador
                 Customer.tenant_id == tenant_id,
                 Customer.channel == "manual",
                 Customer.external_id == CLIENTE_MOSTRADOR_EXTERNAL_ID,
+                Customer.deleted_at.is_(None),
             )
         )
     ).scalar_one()
@@ -1340,7 +1353,12 @@ async def _pedido_out(session: Any, tenant_id: uuid.UUID, order: Order) -> Order
             select(OrderItem, Product.name)
             .join(ProductVariant, ProductVariant.id == OrderItem.variant_id)
             .join(Product, Product.id == ProductVariant.product_id)
-            .where(OrderItem.order_id == order.id, OrderItem.tenant_id == tenant_id)
+            .where(
+                OrderItem.order_id == order.id,
+                OrderItem.tenant_id == tenant_id,
+                ProductVariant.tenant_id == tenant_id,
+                Product.tenant_id == tenant_id,
+            )
             .order_by(OrderItem.id)
         )
     ).all()
@@ -1386,7 +1404,6 @@ async def create_counter_order(
     descuenta por la puerta única (`stock.descontar`) y el pedido nace `abierto` con pago `pendiente`.
     Con la misma `Idempotency-Key` y el mismo contenido devuelve el pedido ya creado (200)."""
     from sqlalchemy import text
-    from sqlalchemy.exc import IntegrityError
 
     from core.plugin_manager import plugin_manager
 
@@ -1457,6 +1474,11 @@ async def create_counter_order(
                 for vid in sorted(pedidas, key=str):  # orden fijo: sin bloqueos cruzados
                     descontados[vid] = await stock.descontar(session, vid, pedidas[vid], permitir_faltante=vender_sin_stock)
             except stock.SinStock as exc:
+                # Un reintento en paralelo con el original (stock justo) debe recibir el pedido, no un 409.
+                await session.rollback()
+                ya = await _existente(session)
+                if ya is not None:
+                    return ya
                 raise ApiError(
                     409,
                     "sin_stock",

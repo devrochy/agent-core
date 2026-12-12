@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from core.db.models import (
     Admin,
@@ -185,7 +185,7 @@ async def _count_metric_in_session(session, tenant_id: uuid.UUID, key: str, peri
                         # El cliente sintético del playground (channel "test") no
                         # es un cliente del negocio: no consume la métrica.
                         Customer.channel != TEST_CHANNEL,
-                        Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID,
+                        or_(Customer.channel != "manual", Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID),
                     )
                 )
             ).scalar()

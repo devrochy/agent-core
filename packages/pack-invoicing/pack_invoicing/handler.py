@@ -105,6 +105,7 @@ async def _crear(payload: dict[str, Any], *, evento: str) -> tuple[Any, str | No
         mostrador_sin_datos = (
             canal == CANAL_MOSTRADOR
             and cliente is not None
+            and cliente.channel == "manual"
             and cliente.external_id == CLIENTE_MOSTRADOR_EXTERNAL_ID
             and vista.allow_final_consumer
         )
