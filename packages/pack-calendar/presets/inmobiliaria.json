@@ -1,0 +1,15 @@
+{
+  "config": {
+    "source": "interno",
+    "recordatorios_horas": [24, 2]
+  },
+  "seed": {
+    "tipos": [
+      {
+        "name": "Visita a inmueble",
+        "duration_minutes": 45,
+        "description": "Visita acompañada por el asesor al inmueble que le interesó al cliente."
+      }
+    ]
+  }
+}
