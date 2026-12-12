@@ -46790,7 +46790,7 @@
           }
         },
         "responses": {
-          "200": {
+          "201": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -46799,6 +46799,22 @@
                 }
               }
             }
+          },
+          "200": {
+            "description": "Reintento con la misma `Idempotency-Key`: devuelve el pedido ya creado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Producto, cliente o descuento inválidos (`producto_invalido`, `cliente_invalido`, `cliente_incompleto`, `descuento_invalido`)."
+          },
+          "409": {
+            "description": "`sin_stock` o `idempotency_key_en_uso`."
           },
           "422": {
             "description": "Validation Error",

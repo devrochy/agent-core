@@ -1366,7 +1366,16 @@ async def _pedido_out(session: Any, tenant_id: uuid.UUID, order: Order) -> Order
     )
 
 
-@router.post("/orders", response_model=OrderOut, responses={200: {"model": OrderOut}})
+@router.post(
+    "/orders",
+    response_model=OrderOut,
+    status_code=201,
+    responses={
+        200: {"model": OrderOut, "description": "Reintento con la misma `Idempotency-Key`: devuelve el pedido ya creado."},
+        400: {"description": "Producto, cliente o descuento inválidos (`producto_invalido`, `cliente_invalido`, `cliente_incompleto`, `descuento_invalido`)."},
+        409: {"description": "`sin_stock` o `idempotency_key_en_uso`."},
+    },
+)
 async def create_counter_order(
     payload: OrderCreateIn,
     response: Response,
