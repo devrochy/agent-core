@@ -9,7 +9,7 @@ trigger `pack_inmobiliario_solo_anonimizar` (migración 0002), nunca con una RUL
 ley obliga a conservar (contratos vigentes, por validar con el abogado, HU-GTM-02) se informa en `conservado`.
 
 Hoy el pack guarda de una persona el vínculo de propietario de un inmueble y de una captación (`propietario_customer_id`)
-y sus oportunidades con su historia (HU-INMO-20).
+sus oportunidades con su historia (HU-INMO-20) y, como arrendatario, sus contratos (HU-INMO-23): estos se CONSERVAN (el canon cobrado) y se informan.
 """
 
 from __future__ import annotations
@@ -18,14 +18,14 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from core.db.models import Conversation
 from core.db.session import get_session
 from core.mcp.types import ResumenSupresion
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
-from pack_inmobiliario.models import Captacion, Inmueble, Oportunidad, OportunidadEvento
+from pack_inmobiliario.models import Captacion, Contrato, Inmueble, Oportunidad, OportunidadEvento
 
 log = get_logger(__name__)
 
@@ -66,7 +66,39 @@ async def _captaciones(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUI
     return {Captacion.__tablename__: hechas.rowcount}
 
 
-ANONIMIZADORES: list[Anonimizador] = [_inmuebles, _captaciones, _oportunidades]
+async def _contratos_borradores(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> dict[str, int]:
+    """Un borrador no cobra nada ni obliga a conservarlo: se retira (borrado lógico). El vínculo al `Customer` queda seudónimo porque el core lo anonimiza (ADR-0164)."""
+    hechas = await session.execute(
+        update(Contrato)
+        .where(
+            Contrato.tenant_id == tenant_id,
+            Contrato.arrendatario_customer_id == customer_id,
+            Contrato.estado == "borrador",
+            Contrato.deleted_at.is_(None),
+        )
+        .values(deleted_at=func.now())
+    )
+    return {Contrato.__tablename__: hechas.rowcount} if hechas.rowcount else {}
+
+
+ANONIMIZADORES: list[Anonimizador] = [_inmuebles, _captaciones, _oportunidades, _contratos_borradores]
+
+MOTIVO_CONTRATOS = "Contrato de arriendo con cobro vigente: se conserva por obligación contable (validar con el abogado, HU-GTM-02)"
+
+
+async def _contratos_conservados(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> dict[str, str]:
+    """Los contratos con cobro (vigentes o terminados) se conservan: son el soporte del canon cobrado. NO se tocan; se
+    informan para que quien suprime sepa qué quedó. Un borrador (sin cobro) tampoco guarda datos de la persona más allá del vínculo."""
+    cuenta = (
+        await session.execute(
+            select(func.count()).where(
+                Contrato.tenant_id == tenant_id,
+                Contrato.arrendatario_customer_id == customer_id,
+                Contrato.estado.in_(("vigente", "terminado")),
+            )
+        )
+    ).scalar_one()
+    return {Contrato.__tablename__: MOTIVO_CONTRATOS} if cuenta else {}
 
 
 def clave_redis(tenant_id: uuid.UUID, conversation_id: uuid.UUID, nombre: str) -> str:
@@ -90,11 +122,13 @@ async def borrar_claves_redis(tenant_id: uuid.UUID, conversaciones: list[uuid.UU
 
 async def suprimir_titular(tenant_id: uuid.UUID, customer_id: uuid.UUID) -> ResumenSupresion:
     tablas: dict[str, int] = {}
+    conservado: dict[str, str] = {}
     async with tenant_scope(tenant_id):
         async with get_session() as session:
             for anonimizar in ANONIMIZADORES:
                 for tabla, filas in (await anonimizar(session, tenant_id, customer_id)).items():
                     tablas[tabla] = tablas.get(tabla, 0) + filas
+            conservado.update(await _contratos_conservados(session, tenant_id, customer_id))
             conversaciones = list(
                 (
                     await session.execute(
@@ -107,4 +141,4 @@ async def suprimir_titular(tenant_id: uuid.UUID, customer_id: uuid.UUID) -> Resu
         # Después del commit: si Redis falla, la base ya quedó suprimida y el hook se puede reintentar.
         claves = await borrar_claves_redis(tenant_id, conversaciones)
     log.info("supresion_titular_inmobiliario", tenant_id=str(tenant_id), tablas=tablas, claves_redis=claves)
-    return ResumenSupresion(tablas=tablas, claves_redis=claves)
+    return ResumenSupresion(tablas=tablas, claves_redis=claves, conservado=conservado)

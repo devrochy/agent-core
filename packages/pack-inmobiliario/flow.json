@@ -9,6 +9,15 @@
       "tools": [
         "inmo_resolver_ubicacion"
       ]
+    },
+    {
+      "id": "arriendo",
+      "label": "Cobro del canon de arriendo",
+      "purpose": "Cuando un arrendatario con contrato vigente quiere pagar su canon, darle el link de pago con inmo_link_canon; el monto y el link los pone el sistema y solo se consideran los contratos de esa persona.",
+      "pack": "pack_inmobiliario",
+      "tools": [
+        "inmo_link_canon"
+      ]
     }
   ]
 }

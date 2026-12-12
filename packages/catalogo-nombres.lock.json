@@ -35,6 +35,7 @@
     "generar_cotizacion",
     "get_conversation_usage",
     "get_customer_profile",
+    "inmo_link_canon",
     "inmo_resolver_ubicacion",
     "list_appointment_types",
     "list_calendars",

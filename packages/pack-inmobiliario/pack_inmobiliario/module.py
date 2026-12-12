@@ -4,7 +4,7 @@ HU-INMO-10 trae el inventario geoespacial: inmuebles, medios y asesores con RLS 
 (`inventario.py`) que usan el panel (HU-INMO-11), la geocodificación (HU-INMO-12), las cercanías (HU-INMO-13) y las
 oportunidades (HU-INMO-20). HU-INMO-07 suma el relevo al asesor del caso (`relevo.py`) y HU-INMO-13 los puntos de interés y
 las cercanías precalculadas (dos crons). HU-INMO-12 suma las zonas, la caché de geocodificación y la herramienta `inmo_resolver_ubicacion`; la búsqueda llega
-con HU-INMO-14 y las fichas con HU-INMO-17.
+con HU-INMO-14 y las fichas con HU-INMO-17. HU-INMO-23 suma los contratos de arriendo y el cobro del canon (`contratos.py`, `cobro.py`).
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import pack_inmobiliario.providers  # noqa: F401  (registra la contribución a l
 from core.mcp.types import BaseModule, ResumenSupresion
 from pack_inmobiliario import cercanias
 from pack_inmobiliario.config import InmobiliarioConfig
-from pack_inmobiliario.skills import UbicacionSkill
+from pack_inmobiliario.skills import ArriendoSkill, UbicacionSkill
 
 if TYPE_CHECKING:
     from core.mcp.host import MCPHost
@@ -30,7 +30,7 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.3.0"
+    version = "0.4.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
@@ -41,8 +41,8 @@ class InmobiliarioModule(BaseModule):
         "Para que responda por requisitos, políticas o reglamentos, súbelos como documentos en Conocimiento; "
         "no subas contratos firmados ni documentos con datos personales (Ley 1581)."
     )
-    declared_skills: ClassVar[list[type]] = [UbicacionSkill]  # catálogo y manifiesto (HU-INMO-12)
-    grupos_de_acciones: ClassVar[dict[str, str]] = {"inmo_resolver_ubicacion": "ubicacion"}
+    declared_skills: ClassVar[list[type]] = [UbicacionSkill, ArriendoSkill]  # catálogo y manifiesto (HU-INMO-12, 23)
+    grupos_de_acciones: ClassVar[dict[str, str]] = {"inmo_resolver_ubicacion": "ubicacion", "inmo_link_canon": "arriendo"}
     requires_config = False  # todos los campos tienen valor por defecto (como payments e invoicing)
     config_schema = InmobiliarioConfig
     # Única salida a red (ADR-0052): Overpass, para importar los puntos de interés. Igual al manifest del pyproject.
@@ -53,19 +53,22 @@ class InmobiliarioModule(BaseModule):
         {"label": "Inventario", "path": "/inmobiliario/inventario", "section_key": "pack_inmobiliario:inventario"},
         {"label": "Captaciones", "path": "/inmobiliario/captaciones", "section_key": "pack_inmobiliario:captaciones"},
         {"label": "Oportunidades", "path": "/inmobiliario/oportunidades", "section_key": "pack_inmobiliario:oportunidades"},
+        {"label": "Contratos", "path": "/inmobiliario/contratos", "section_key": "pack_inmobiliario:contratos"},
     ]
     section_keys: ClassVar[list[str]] = [
         "pack_inmobiliario:inventario",
         "pack_inmobiliario:captaciones",
         "pack_inmobiliario:oportunidades",
+        "pack_inmobiliario:contratos",
     ]
 
     def admin_api_routes(self) -> list[Any]:
         """API admin del panel: inventario, importación, asesores y captaciones (HU-INMO-11) y oportunidades (HU-INMO-20)."""
         from pack_inmobiliario.admin_api import router
+        from pack_inmobiliario.contratos_api import router as contratos
         from pack_inmobiliario.oportunidades_api import router as oportunidades
 
-        return [router, oportunidades]
+        return [router, oportunidades, contratos]
 
     async def seed_data(self, tenant_id: Any, data: dict[str, Any]) -> list[str]:
         """Datos de ejemplo del piloto (ADR-0083): `{"piloto": "manizales"}` siembra 4 asesores y 250 inmuebles.
@@ -93,8 +96,20 @@ class InmobiliarioModule(BaseModule):
     def on_activate(self, host: MCPHost) -> None:
         # HU-INMO-12: resolver el lugar que nombra el cliente, con confirmación. Sin registrarla en el host la tool no existe.
         host.register_skill(UbicacionSkill())
+        host.register_skill(ArriendoSkill())
         # HU-INMO-07: el relevo al asesor del caso. Suscripción con tracking (`host.subscribe`): se limpia al desactivar.
         from core.shared.events import ON_ESCALATION_TRIGGERED
         from pack_inmobiliario.relevo import al_escalar
 
         host.subscribe(ON_ESCALATION_TRIGGERED, al_escalar)
+        # HU-INMO-23: el espejo de los cargos del contrato. El outbox los entrega en el worker, bajo el negocio del evento.
+        from core.shared.events import (
+            ON_SUBSCRIPTION_CHARGE_CREATED,
+            ON_SUBSCRIPTION_CHARGE_PAID,
+            ON_SUBSCRIPTION_PAST_DUE,
+        )
+        from pack_inmobiliario import cobro
+
+        host.subscribe(ON_SUBSCRIPTION_CHARGE_CREATED, cobro.al_crearse_cargo)
+        host.subscribe(ON_SUBSCRIPTION_CHARGE_PAID, cobro.al_pagarse_cargo)
+        host.subscribe(ON_SUBSCRIPTION_PAST_DUE, cobro.al_vencer_cargo)

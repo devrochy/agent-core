@@ -128,3 +128,32 @@ Precisa §7 frente a ADR-0193 (aceptado después): los leads viven en el core y 
 6. **Visita confirmada.** `registrar_visita` es la única puerta; la llama HU-INMO-21 desde su handler de
    `appointment.confirmed` (la `referencia` de la cita lleva el prefijo del pack, ADR-0158). Aquí no hay suscripción: sin
    la tabla `visitas` nadie emitiría el evento con un cliente real.
+
+## Adenda 2026-12-11 — Contratos de arriendo y cobro del canon (HU-INMO-23)
+
+1. **Dos tablas del pack** (migración 0008, RLS forzada): `contratos` (inmueble, arrendatario, canon, día de pago, fechas,
+   `estado` borrador→vigente→terminado, `estado_cobro`) y `contrato_cargos`, el **espejo** de los cargos. Ninguna FK ni
+   lectura hacia `pack_subscriptions`: `suscripcion_id` y `charge_id` son UUID lógicos (invariante 5).
+2. **El cobro es de pack-subscriptions** (ADR-0160). Marcar vigente llama a `core.subscriptions.crear_contrato` con
+   referencia `contrato:<id>`, `autogestion=false` y `pack_duenio=pack_inmobiliario`; el concepto es `Canon <código>` (sin
+   dirección, D-SPEC-28-8) para que las tools `sub_*` pidan cuál. No hay cobro propio ni recordatorios propios.
+3. **Un contrato vigente por inmueble** lo garantiza el único parcial `(tenant_id, inmueble_id) WHERE estado='vigente'`, no
+   una lectura previa. `marcar_vigente` va en tres pasos (reclamar el único, crear la suscripción —idempotente por su
+   referencia—, guardar `suscripcion_id`); solo un rechazo determinista del proveedor devuelve el contrato a borrador, y
+   cualquier otro fallo lo deja vigente **sin cobro** y reintentable (volver a borrador tras crear la suscripción ataría la
+   referencia a datos que luego se editarían).
+4. **Espejo por eventos.** `subscription.charge_created|charge_paid|past_due` (outbox, bajo el negocio del evento) se resuelven
+   por `subscription_id` dentro del negocio y solo si el cliente del payload es el arrendatario; el handler es idempotente
+   y a prueba de desorden (`pagado` nunca retrocede; cualquiera de los tres puede ser el primer evento de un cargo porque
+   `charge_created` sale en horario legal o no sale). `estado_cobro` se deriva de los cargos: `en_mora` > `pendiente` > `al_dia`.
+   Un fallo del espejo se registra y no se propaga (`emit_strict` repetiría también el aviso del core al cliente).
+5. **`inmo_link_canon`.** El cliente sale de `ToolContext`; solo cuentan los contratos vigentes de ese arrendatario; con
+   varios se pide el código del inmueble, validado contra los suyos. Monto y link salen de `charge_link` (cargo pendiente).
+6. **Fin.** `terminar` cancela la suscripción con `actor=admin:<id>` (el panel puede gestionar una suscripción sin
+   autogestión) y un cron diario pasa a `terminado` los contratos cuyo fin ya pasó y cuya suscripción terminó por fin de
+   plazo (`get` ya no la ve: `suscripcion_no_encontrada`).
+7. **Supresión del titular (ADR-0164).** Los contratos vigentes y terminados se **conservan** (soporte del canon cobrado,
+   por validar con el abogado, HU-GTM-02) y se informan en `conservado`; los borradores se retiran (`deleted_at`). El
+   vínculo `arrendatario_customer_id` se conserva como en las oportunidades. Sin datos personales nuevos: ADR-0161 no aplica
+   hasta que se sumen cédula, codeudor o documentos.
+8. **Fuera de alcance.** Gestión de la mora (HU-INMO-24), incremento anual (HU-INMO-25), PDF y firma, y liquidación al propietario.
