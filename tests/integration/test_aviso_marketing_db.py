@@ -259,3 +259,114 @@ async def test_un_aviso_de_marketing_reciente_deja_al_cliente_fuera_del_envio_a_
         async with get_session() as session:
             recientes = await clientes_con_marketing_reciente(session, tid, [ids["ana"], ids["dani"]])
     assert recientes == {ids["ana"]}
+
+
+# ---- Horario legal de contacto (HU-GTM-02, ADR-0229 adenda) ---------------------------------------------------
+def _reloj(monkeypatch: pytest.MonkeyPatch, instante) -> None:
+    from core import horario_contacto
+
+    monkeypatch.setattr(horario_contacto, "ahora_utc", lambda: instante)
+
+
+async def test_marketing_fuera_de_horario_no_sale_ni_falla_y_dentro_si_sale(monkeypatch) -> None:
+    from datetime import UTC, datetime
+
+    tid = await _negocio()
+    ids = await _escenario(tid)
+    salidas = await _falso_sender(monkeypatch)
+
+    _reloj(monkeypatch, datetime(2026, 12, 16, 2, 0, tzinfo=UTC))  # martes 21:00 en Bogotá (zona por defecto)
+    r = await _avisar(tid, ids["conv_ana"], "h1")
+    assert r.modo == "fuera_de_horario"
+    assert r.detalle == datetime(2026, 12, 16, 12, 0, tzinfo=UTC).isoformat()  # abre el miércoles a las 7:00
+    assert salidas == {"plantillas": [], "textos": []}
+    assert await _fallidos(tid, ids["conv_ana"]) == 0  # no es un fallo: solo espera
+
+    # control positivo: el mismo aviso, ya abierta la ventana, sale (no quedó marcado como enviado ni como fallido)
+    _reloj(monkeypatch, datetime(2026, 12, 16, 12, 0, tzinfo=UTC))
+    assert (await _avisar(tid, ids["conv_ana"], "h1")).modo == "plantilla"
+    assert len(salidas["plantillas"]) == 1
+
+
+async def test_domingo_y_festivo_tampoco_salen(monkeypatch) -> None:
+    from datetime import UTC, datetime
+
+    tid = await _negocio()
+    ids = await _escenario(tid)
+    salidas = await _falso_sender(monkeypatch)
+    _reloj(monkeypatch, datetime(2026, 12, 20, 16, 0, tzinfo=UTC))  # domingo 11:00
+    assert (await _avisar(tid, ids["conv_ana"], "d")).modo == "fuera_de_horario"
+    _reloj(monkeypatch, datetime(2026, 12, 8, 16, 0, tzinfo=UTC))  # martes 8 de diciembre, festivo
+    assert (await _avisar(tid, ids["conv_ana"], "f")).modo == "fuera_de_horario"
+    assert salidas["plantillas"] == []
+
+
+async def test_la_zona_del_negocio_decide_la_ventana(monkeypatch) -> None:
+    from datetime import UTC, datetime
+
+    from sqlalchemy import update
+
+    from core.db.models import AppSettings
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid = await _negocio()
+    ids = await _escenario(tid)
+    salidas = await _falso_sender(monkeypatch)
+    _reloj(monkeypatch, datetime(2026, 12, 15, 15, 0, tzinfo=UTC))  # 10:00 Bogotá = 00:00 del miércoles en Tokio
+    assert (await _avisar(tid, ids["conv_ana"], "z1")).modo == "plantilla"
+    async with tenant_scope(tid):
+        async with get_session() as session:
+            await session.execute(update(AppSettings).where(AppSettings.tenant_id == tid).values(timezone="Asia/Tokyo"))
+    assert (await _avisar(tid, ids["conv_dani"], "z2")).modo == "fuera_de_horario"
+    assert len(salidas["plantillas"]) == 1
+
+
+async def test_sin_consentimiento_manda_el_motivo_aunque_este_fuera_de_horario(monkeypatch) -> None:
+    """Lo que no va a salir nunca (sin consentimiento) no se difiere: el horario se mira después de los frenos."""
+    from datetime import UTC, datetime
+
+    tid = await _negocio()
+    ids = await _escenario(tid)
+    await _falso_sender(monkeypatch)
+    _reloj(monkeypatch, datetime(2026, 12, 20, 16, 0, tzinfo=UTC))
+    assert (await _avisar(tid, ids["conv_beto"], "n")).modo == "sin_consentimiento_marketing"
+
+
+async def test_el_aviso_de_utilidad_no_cambia_fuera_de_horario(monkeypatch) -> None:
+    from datetime import UTC, datetime
+
+    from core.gateway.event_notices import send_event_notice
+    from core.shared.tenant import tenant_scope
+
+    tid = await _negocio()
+    ids = await _escenario(tid)
+    salidas = await _falso_sender(monkeypatch)
+    _reloj(monkeypatch, datetime(2026, 12, 20, 16, 0, tzinfo=UTC))  # domingo
+    async with tenant_scope(tid):
+        r = await send_event_notice(ids["conv_beto"], EVENTO, {"cliente": {"nombre": "Beto"}}, notice_key=f"u:{uuid.uuid4().hex}")
+    assert r.modo == "texto" and len(salidas["textos"]) == 1
+
+
+async def test_el_aviso_diferido_vuelve_al_outbox_para_la_apertura_y_no_se_duplica() -> None:
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select
+
+    from core.db.models import DomainEvent
+    from core.db.session import get_session
+    from core.events.avisos_de_pack import _diferir_a_la_apertura
+    from core.shared.tenant import tenant_scope
+
+    tid = await _negocio()
+    apertura = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    payload = {"customer_id": str(uuid.uuid4()), "inmueble_id": str(uuid.uuid4())}
+    async with tenant_scope(tid):
+        for _ in range(2):  # at-least-once: el mismo evento entregado dos veces
+            await _diferir_a_la_apertura(EVENTO, payload, "evento:abc", apertura.isoformat(), tid)
+        async with get_session() as session:
+            filas = (await session.execute(select(DomainEvent).where(DomainEvent.tenant_id == tid, DomainEvent.topic == EVENTO))).scalars().all()
+    assert len(filas) == 1
+    (evento,) = filas
+    assert evento.status == "pendiente" and evento.next_attempt_at == apertura
+    assert evento.payload["inmueble_id"] == payload["inmueble_id"] and evento.payload["tenant_id"] == str(tid)
