@@ -137,13 +137,13 @@ async def test_los_pasos_respetan_lo_indispensable_y_no_inventan_cambios() -> No
     assert radio is not None and radio.filtros.radio_m == 800 and radio.valor == "800 m"  # 750 → múltiplo de 100 m
     habitaciones = await recomendacion._ajuste("habitaciones", f, p, CONFIG)
     assert habitaciones is not None and habitaciones.filtros.habitaciones_min == 2
-    deseables = await recomendacion._ajuste("deseables", f, p, CONFIG)
-    assert deseables is not None and deseables.filtros.cercanias == {}
+    sin_cercanias = await recomendacion._ajuste("cercanias", f, p, CONFIG)
+    assert sin_cercanias is not None and sin_cercanias.filtros.cercanias == {}
     tipo = await recomendacion._ajuste("tipo", f, p, CONFIG)
     assert tipo is not None and tipo.filtros.tipos == ("apartamento", "apartaestudio")
 
     for paso in recomendacion.PASOS:  # lo indispensable no se ofrece, sea cual sea el paso
-        firme = Filtros(**{**f.__dict__, "indispensables": frozenset({paso if paso != "deseables" else "cercanias"})})
+        firme = Filtros(**{**f.__dict__, "indispensables": frozenset({paso})})
         assert await recomendacion._ajuste(paso, firme, p, CONFIG) is None, paso
 
     sin_nada = Filtros("arriendo")  # nada que relajar

@@ -82,17 +82,6 @@ def upgrade() -> None:
         ["tenant_id", "busqueda_id", "inmueble_id"],
         unique=True,
     )
-    # «Lo que el cliente descartó» (se consulta por inmueble y luego se une con la búsqueda para llegar al cliente).
-    op.create_index(
-        "ix_pack_inmobiliario_recomendaciones_inmueble",
-        RECOMENDACIONES,
-        ["tenant_id", "inmueble_id", "feedback_at"],
-        postgresql_where=sa.text("feedback IS NOT NULL"),
-    )
-    op.create_index(
-        "ix_pack_inmobiliario_recomendaciones_busqueda", RECOMENDACIONES, ["tenant_id", "busqueda_id", "posicion"]
-    )
-
     op.execute(f"ALTER TABLE {RECOMENDACIONES} ENABLE ROW LEVEL SECURITY")
     op.execute(f"ALTER TABLE {RECOMENDACIONES} FORCE ROW LEVEL SECURITY")
     op.execute(

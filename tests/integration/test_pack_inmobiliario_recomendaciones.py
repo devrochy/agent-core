@@ -277,7 +277,7 @@ async def test_tipo_alternativo_y_quitar_cercanias_como_pasos(listas: Any) -> No
 
     # Ningún inmueble tiene un colegio a 300 m: quitar lo deseable (la cercanía) los trae; si es indispensable, no se ofrece.
     quitar = await _buscar(t, _otra_llamada(ctx), {"tipos": ["apartaestudio"], "cercanias": {"colegio": 300}})
-    assert [(s["paso"], s["opcion"], s["opciones"]) for s in quitar["sugerencias"]] == [("deseables", "Sin cercanías", 3)]
+    assert [(s["paso"], s["opcion"], s["opciones"]) for s in quitar["sugerencias"]] == [("cercanias", "Sin cercanías", 3)]
     firme = await _buscar(t, _otra_llamada(ctx), {"tipos": ["apartaestudio"], "cercanias": {"colegio": 300}, "indispensables": ["cercanias"]})
     assert "sugerencias" not in firme
 

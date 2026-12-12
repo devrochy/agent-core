@@ -247,6 +247,37 @@ def _relajaciones_registrables(resultado: recomendacion.Resultado) -> list[dict[
     return ofrecidas
 
 
+def _huella(filtros: busqueda.Filtros, punto: busqueda.Punto | None) -> str:
+    import hashlib
+
+    crudo = json.dumps(busqueda.parametros_registrables(filtros, punto), sort_keys=True, default=str)
+    return hashlib.sha256(crudo.encode()).hexdigest()[:16]
+
+
+async def _guardar_ofrecidas(context: ToolContext, huella: str, pasos: list[str]) -> None:
+    """Los ajustes que el servidor ofreció para ESTA búsqueda (ADR-0165): solo uno de ellos, con los mismos filtros, se puede aplicar."""
+    from core.memory.working import get_redis
+    from core.shared.tenant import get_current_tenant_id
+
+    tenant_id = get_current_tenant_id()
+    if tenant_id is None:
+        raise RuntimeError("tenant_id requerido: usar dentro de tenant_scope()")
+    await get_redis().set(
+        clave_redis(tenant_id, context.conversation_id, "relajaciones_ofrecidas"), json.dumps({huella: pasos}), ex=TTL_MOSTRADOS_S
+    )
+
+
+async def _fue_ofrecido(context: ToolContext, huella: str, paso: str) -> bool:
+    from core.memory.working import get_redis
+    from core.shared.tenant import get_current_tenant_id
+
+    tenant_id = get_current_tenant_id()
+    if tenant_id is None:
+        raise RuntimeError("tenant_id requerido: usar dentro de tenant_scope()")
+    crudo = await get_redis().get(clave_redis(tenant_id, context.conversation_id, "relajaciones_ofrecidas"))
+    return paso in (json.loads(crudo) if crudo else {}).get(huella, [])
+
+
 async def _numerar_mostrados(context: ToolContext, ids: list[uuid.UUID]) -> list[int]:
     """Número (`inm:N`) de cada inmueble mostrado, ACUMULADO en la conversación: la segunda búsqueda sigue en el 6 y un
     inmueble repetido conserva su número. Así el `inm:3` de una lista vieja de WhatsApp sigue apuntando al mismo inmueble.
@@ -320,11 +351,17 @@ async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efecto
             "estado": "tope_diario",
             "mensaje": "Ya hiciste muchas búsquedas hoy en esta conversación. Ofrece pasar con un asesor o retomar mañana.",
         }
+    relajar = str(arguments["relajar"]) if arguments.get("relajar") else None
+    huella = _huella(filtros, punto)
+    if relajar and con_efectos and not await _fue_ofrecido(context, huella, relajar):
+        return {
+            "estado": "relajacion_invalida",
+            "mensaje": "Ese ajuste no se le ofreció al cliente para esta búsqueda (o cambiaron los filtros). Repite la búsqueda sin `relajar` con los mismos filtros.",
+        }
     descartados = await recomendacion.descartados(context.customer_id)
     try:
         resultado = await recomendacion.recomendar(
-            filtros, punto, config, excluir=descartados, relajar=str(arguments["relajar"]) if arguments.get("relajar") else None
-        )
+            filtros, punto, config, excluir=descartados, relajar=relajar)
     except recomendacion.PasoNoAplicable as exc:
         return {"estado": "relajacion_invalida", "mensaje": str(exc)}
     recomendados = resultado.recomendados
@@ -375,6 +412,7 @@ async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efecto
         if recomendados:
             lista_enviada = await _enviar_lista_inmuebles(context, filas, config)
         elif resultado.sugerencias:
+            await _guardar_ofrecidas(context, huella, [s.paso for s in resultado.sugerencias])
             lista_enviada = await _enviar_lista_relajaciones(context, resultado.sugerencias, config)
     if not recomendados:
         sugerencias = [{"paso": s.paso, "opcion": s.rotulo, "opciones": s.conteo} for s in resultado.sugerencias]

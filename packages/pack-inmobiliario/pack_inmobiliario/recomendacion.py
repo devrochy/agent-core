@@ -36,7 +36,7 @@ from pack_inmobiliario import busqueda, cercanias
 from pack_inmobiliario.busqueda import Filtros, Inmueble, Punto
 from pack_inmobiliario.config import InmobiliarioConfig
 
-PASOS = ("presupuesto", "radio", "habitaciones", "deseables", "tipo")
+PASOS = ("presupuesto", "radio", "habitaciones", "cercanias", "tipo")
 PREFIJO_RELAJACION = "rel:"
 MAX_RAZONES = 3
 MIN_RAZONES = 2
@@ -117,11 +117,12 @@ def _legible(clave: str) -> str:
 
 
 def _rellenar(plantilla: str, **valores: Any) -> str:
-    """Plantilla del negocio con `{valor}`/`{lugar}`/`{categoria}`: un hueco que no existe no rompe (texto editable en el panel)."""
-    try:
-        return plantilla.format(**valores)
-    except (KeyError, IndexError, ValueError):
-        return plantilla
+    """Plantilla del negocio con `{valor}`/`{lugar}`/`{categoria}`. Sustitución literal, NO `str.format`: el texto lo edita el
+    negocio y un hueco con atributos o formato (`{valor.x}`, `{valor:>999999999}`) no puede romper ni agotar el proceso."""
+    texto = plantilla
+    for nombre, valor in valores.items():
+        texto = texto.replace("{" + nombre + "}", str(valor))
+    return texto
 
 
 def pesos(config: InmobiliarioConfig) -> dict[str, float]:
@@ -155,8 +156,9 @@ def _factor_ubicacion(
     if punto is None:
         return None
     if original.por_zona:
-        s = 0.7 if relajado == "radio" else 1.0  # con zonas vecinas ya no es «en la zona» que pidió
-        return s, _rellenar(config.texto_razon_ubicacion_zona, valor=punto.zona_nombre or i.barrio or "la zona")
+        if relajado == "radio":  # con zonas vecinas ya no es «en la zona» que pidió: no se afirma que lo está
+            return 0.7, _rellenar(config.texto_razon_ubicacion_zona, valor=i.barrio) if i.barrio else ""
+        return 1.0, _rellenar(config.texto_razon_ubicacion_zona, valor=punto.zona_nombre or i.barrio or "la zona")
     if original.radio_m is None or i.distancia_m is None:
         return None
     radio = float(original.radio_m)
@@ -308,7 +310,7 @@ async def zonas_vecinas(zona_id: uuid.UUID) -> list[uuid.UUID]:
                     "SELECT v.id FROM pack_inmobiliario_zonas z JOIN pack_inmobiliario_zonas v "
                     "ON v.tenant_id = z.tenant_id AND v.id <> z.id AND v.deleted_at IS NULL "
                     "AND v.geom && z.geom AND ST_Touches(v.geom, z.geom) "
-                    "WHERE z.tenant_id = :tenant_id AND z.id = :zona AND z.deleted_at IS NULL AND z.geom IS NOT NULL LIMIT 12"
+                    "WHERE z.tenant_id = :tenant_id AND z.id = :zona AND z.deleted_at IS NULL AND z.geom IS NOT NULL ORDER BY v.id LIMIT 12"
                 ),
                 {"tenant_id": _tenant(), "zona": zona_id},
             )
@@ -344,8 +346,8 @@ async def _ajuste(paso: str, filtros: Filtros, punto: Punto | None, config: Inmo
         if not filtros.habitaciones_min or filtros.habitaciones_min <= 1:
             return None
         return _Ajuste(replace(filtros, habitaciones_min=filtros.habitaciones_min - 1), str(filtros.habitaciones_min - 1))
-    if paso == "deseables":
-        if "cercanias" in filtros.indispensables or not filtros.cercanias:
+    if paso == "cercanias":
+        if not filtros.cercanias:
             return None
         return _Ajuste(replace(filtros, cercanias={}), "")
     if paso == "tipo":
@@ -463,8 +465,6 @@ async def recomendar(
 # ------------------------------------------------------------------------------------------------ persistencia
 async def registrar_recomendaciones(busqueda_id: uuid.UUID, recomendados: Sequence[Recomendado]) -> None:
     """Una fila por inmueble mostrado (con su puntaje y razones). Idempotente por `(busqueda_id, inmueble_id)`."""
-    import json
-
     from pack_inmobiliario.models import Recomendacion
 
     if not recomendados:
@@ -477,7 +477,7 @@ async def registrar_recomendaciones(busqueda_id: uuid.UUID, recomendados: Sequen
                     inmueble_id=r.inmueble.id,
                     posicion=posicion,
                     score=Decimal(str(r.score)),
-                    explicacion=json.loads(json.dumps(r.explicacion())),
+                    explicacion=r.explicacion(),
                 )
             )
 

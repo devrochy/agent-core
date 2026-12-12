@@ -155,8 +155,8 @@ class InmobiliarioConfig(BasePluginConfig):
     min_sin_relajar: int = Field(
         default=3, ge=1, le=10, description="Resultados desde los que una relajación se considera suficiente: la escalera se detiene ahí"
     )
-    orden_relajacion: list[Literal["presupuesto", "radio", "habitaciones", "deseables", "tipo"]] = Field(
-        default_factory=lambda: ["presupuesto", "radio", "habitaciones", "deseables", "tipo"],
+    orden_relajacion: list[Literal["presupuesto", "radio", "habitaciones", "cercanias", "tipo"]] = Field(
+        default_factory=lambda: ["presupuesto", "radio", "habitaciones", "cercanias", "tipo"],
         description="Escalera de relajación cuando no hay resultados (se intenta en este orden; quitar un paso lo apaga)",
     )
     relajar_presupuesto_pct: int = Field(default=10, ge=1, le=50, description="Cuánto se sube el presupuesto máximo al relajarlo")
@@ -178,7 +178,7 @@ class InmobiliarioConfig(BasePluginConfig):
     rotulo_rel_presupuesto: str = Field(default="Hasta {valor}", max_length=24, description="Título de la opción «subir el presupuesto»")
     rotulo_rel_radio: str = Field(default="Ampliar a {valor}", max_length=24, description="Título de la opción «ampliar la zona o el radio»")
     rotulo_rel_habitaciones: str = Field(default="{valor} hab o más", max_length=24, description="Título de la opción «una habitación menos»")
-    rotulo_rel_deseables: str = Field(default="Sin cercanías", max_length=24, description="Título de la opción «quitar lo deseable»")
+    rotulo_rel_cercanias: str = Field(default="Sin cercanías", max_length=24, description="Título de la opción «quitar las cercanías pedidas»")
     rotulo_rel_tipo: str = Field(default="Incluir {valor}", max_length=24, description="Título de la opción «tipo alternativo»")
     texto_lista_relajaciones: str = Field(
         default="No encontré con todo lo que pides. Con estos ajustes sí hay opciones:",
