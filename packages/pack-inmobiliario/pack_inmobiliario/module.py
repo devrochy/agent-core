@@ -32,7 +32,7 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.6.0"
+    version = "0.7.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
@@ -47,6 +47,7 @@ class InmobiliarioModule(BaseModule):
     grupos_de_acciones: ClassVar[dict[str, str]] = {
         "inmo_resolver_ubicacion": "ubicacion",
         "inmo_buscar": "busqueda",
+        "inmo_registrar_feedback": "busqueda",
         "inmo_entorno": "entorno",
         "inmo_desplazamiento": "entorno",
         "inmo_guardar_destino": "entorno",
