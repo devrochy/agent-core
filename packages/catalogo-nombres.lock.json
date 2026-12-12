@@ -37,6 +37,7 @@
     "get_customer_profile",
     "inmo_actualizar_captacion",
     "inmo_buscar",
+    "inmo_comparar",
     "inmo_desplazamiento",
     "inmo_entorno",
     "inmo_enviar_captacion",
