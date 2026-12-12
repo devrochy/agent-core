@@ -18,6 +18,11 @@ Contrato de un aviso (`AvisoDeclarado`):
   reservadas (el core pone `cliente.nombre` desde la base).
 - `clave_idempotencia`: plantilla `{campo}` sobre campos del esquema tipo id (uuid, entero o texto corto).
 - `texto_respaldo`: campo `str` de la configuración del pack con el texto por defecto (ADR-0017).
+- `categoria`: `utilidad` (por defecto) o `marketing` (HU-CHAN-03, ADR-0229). Un aviso de marketing solo sale a quien
+  tiene consentimiento `promociones` vigente, siempre como plantilla `MARKETING` aprobada (nunca texto libre), dentro
+  del plan que incluye campañas completas y sin pasar el tope semanal por cliente.
+- `tope_semanal`: solo en `marketing`; campo `int` (>= 1) de la config del pack con el máximo de plantillas de
+  marketing por cliente en 7 días. Vacío = el tope por defecto del core (1).
 
 Los avisos de pack salen solo por el outbox (`emit_domain_event`): un `event_bus.emit` directo los mandaría en
 línea y sin reintento. Solo por WhatsApp: ni QR ni canales de texto (un aviso de cobro de un pack saldría fuera del
@@ -42,6 +47,9 @@ _EVENTO = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 _RUTA = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
 _RESERVADAS = ("cliente.", "negocio.")
 _TIPOS_DE_ID = (uuid.UUID, int, str)
+CATEGORIA_UTILIDAD = "utilidad"
+CATEGORIA_MARKETING = "marketing"
+CATEGORIAS = (CATEGORIA_UTILIDAD, CATEGORIA_MARKETING)
 
 
 class AvisoInvalido(PluginError):
@@ -55,16 +63,22 @@ class AvisoDeclarado:
     variables: Mapping[str, str]
     clave_idempotencia: str
     texto_respaldo: str
+    categoria: str = "utilidad"
+    tope_semanal: str = ""
 
     def manifiesto(self) -> dict[str, Any]:
         """Forma determinista del aviso para `provides.avisos` (el hash del pack la incluye)."""
-        return {
+        forma: dict[str, Any] = {
             "evento": self.evento,
             "variables": {k: self.variables[k] for k in sorted(self.variables)},
             "clave_idempotencia": self.clave_idempotencia,
             "texto_respaldo": self.texto_respaldo,
             "esquema": self.esquema.model_json_schema(),
         }
+        if self.categoria != CATEGORIA_UTILIDAD:  # solo si no es el valor por defecto: los hashes de los avisos de utilidad no cambian
+            forma["categoria"] = self.categoria
+            forma["tope_semanal"] = self.tope_semanal
+        return forma
 
 
 def campos_de_clave(plantilla: str) -> list[str]:
@@ -113,6 +127,14 @@ def validar(plugin_id: str, aviso: AvisoDeclarado, config_schema: Any | None) ->
     texto = (getattr(config_schema, "model_fields", {}) or {}).get(aviso.texto_respaldo)
     if texto is None or texto.annotation is not str:
         raise falla(f"`texto_respaldo` {aviso.texto_respaldo!r} no es un campo de texto de la config del pack")
+    if aviso.categoria not in CATEGORIAS:
+        raise falla(f"categoría {aviso.categoria!r} desconocida (use {' o '.join(CATEGORIAS)})")
+    if aviso.tope_semanal:
+        if aviso.categoria != CATEGORIA_MARKETING:
+            raise falla("`tope_semanal` solo aplica a los avisos de categoría marketing")
+        tope = (getattr(config_schema, "model_fields", {}) or {}).get(aviso.tope_semanal)
+        if tope is None or tope.annotation is not int:
+            raise falla(f"`tope_semanal` {aviso.tope_semanal!r} no es un campo entero de la config del pack")
 
 
 @dataclass
