@@ -37,10 +37,10 @@ INMUEBLES = "pack_inmobiliario_inmuebles"
 
 def _dia_habil() -> datetime:
     """Un día hábil a las 11:00 de Bogotá, 3 días o más en el futuro: el historial (reloj real) ya cumplió su reposo."""
-    from pack_inmobiliario import horario
+    from core.horario_contacto import en_horario_de_contacto
 
     momento = (datetime.now(BOGOTA) + timedelta(days=3)).replace(hour=11, minute=0, second=0, microsecond=0)
-    while not horario.en_horario(momento.astimezone(UTC), BOGOTA):
+    while not en_horario_de_contacto(momento.astimezone(UTC), BOGOTA):
         momento += timedelta(days=1)
     return momento.astimezone(UTC)
 
@@ -347,12 +347,12 @@ async def test_una_baja_pasadas_24_horas_del_ultimo_aviso_vuelve_a_avisar() -> N
 
 
 async def test_un_cambio_reciente_espera_su_reposo(monkeypatch: pytest.MonkeyPatch) -> None:
-    from pack_inmobiliario import alertas
+    from pack_inmobiliario import precio
 
     async def siempre_en_horario(_: datetime) -> bool:
         return True
 
-    monkeypatch.setattr(alertas, "_en_horario", siempre_en_horario)
+    monkeypatch.setattr(precio, "_en_horario", siempre_en_horario)
     tid = await _negocio()
     inmueble = await _inmueble(tid)
     await _interesado(tid, inmueble)
@@ -427,10 +427,27 @@ async def test_fuera_del_horario_de_contacto_no_hace_nada_y_retoma() -> None:
 async def test_los_avisos_de_un_negocio_no_alcanzan_a_otro() -> None:
     a, b = await _negocio(), await _negocio()
     inmueble_a, inmueble_b = await _inmueble(a), await _inmueble(b)
-    await _interesado(a, inmueble_a)
-    cliente_b = await _interesado(b, inmueble_b)
+    cliente_a, cliente_b = await _interesado(a, inmueble_a), await _interesado(b, inmueble_b)
     await _precio(a, inmueble_a, canon=Decimal("1800000"))
-    assert await _avisar(a) == 1
-    assert await _avisar(b) == 0 and await _eventos(b) == []
-    assert [e.payload["inmueble_id"] for e in await _eventos(a)] == [str(inmueble_a)]
-    assert cliente_b != uuid.UUID(int=0)
+    await _precio(b, inmueble_b, canon=Decimal("1700000"))
+    assert await _avisar(a) == 1 and await _avisar(b) == 1
+    (ev_a,), (ev_b,) = await _eventos(a), await _eventos(b)
+    assert (ev_a.tenant_id, ev_a.payload["customer_id"], ev_a.payload["inmueble_id"]) == (a, str(cliente_a), str(inmueble_a))
+    assert (ev_b.tenant_id, ev_b.payload["customer_id"], ev_b.payload["inmueble_id"]) == (b, str(cliente_b), str(inmueble_b))
+
+
+async def test_la_funcion_del_trigger_es_definer_con_search_path_fijo_y_sin_ejecucion_publica() -> None:
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(await _negocio()), get_session() as s:
+        definer, config, publico = (
+            await s.execute(
+                text(
+                    "select prosecdef, proconfig, has_function_privilege('app_runtime', oid, 'EXECUTE') "
+                    "from pg_proc where proname = 'pack_inmobiliario_registrar_precio'"
+                )
+            )
+        ).one()
+    assert definer is True and config == ["search_path=pg_catalog, pg_temp"]
+    assert publico is False

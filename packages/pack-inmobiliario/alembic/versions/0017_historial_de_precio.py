@@ -6,8 +6,9 @@ cambió (`actualizado_por`). Nadie más escribe ahí:
 
 - El trigger es `SECURITY DEFINER` (decisión del dueño de la integración sobre la HU, que decía INVOKER): `app_runtime` solo
   tiene `SELECT` en la tabla, así que el runtime no puede inventar ni retocar una baja. La función fija `search_path`,
-  califica la tabla con su esquema y toma el `tenant_id` SIEMPRE de `NEW` (la RLS forzada igual rige para el dueño: la fila
-  solo entra si el `tenant_id` coincide con el negocio de la sesión que cambió el inmueble).
+  califica la tabla con su esquema y toma el `tenant_id` SIEMPRE de `NEW`. El dueño de la función (rol de migraciones) tiene
+  BYPASSRLS, así que el WITH CHECK de la policy NO actúa en su INSERT: el aislamiento descansa en que `NEW` ya pasó la RLS de los
+  inmuebles con el rol del runtime, en la FK compuesta `(tenant_id, inmueble_id)` y en una guarda explícita contra el negocio de la sesión.
 - Append-only con el mismo trigger de las demás tablas del pack (`pack_inmobiliario_solo_anonimizar`, sin columnas personales:
   ningún UPDATE ni DELETE) y uno de vaciado por sentencia. El trigger de la tabla no la protege de `session_replication_role =
   replica` (lo usa `purge_tenant`), a propósito: ver 0002.
@@ -120,6 +121,10 @@ def upgrade() -> None:
         CREATE OR REPLACE FUNCTION pack_inmobiliario_registrar_precio() RETURNS trigger
         LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
         BEGIN
+            IF NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL
+               AND NEW.tenant_id IS DISTINCT FROM NULLIF(current_setting('app.tenant_id', true), '')::uuid THEN
+                RAISE EXCEPTION 'el inmueble no es del negocio de la sesión' USING ERRCODE = 'insufficient_privilege';
+            END IF;
             IF NEW.estado_comercial <> 'publicado' THEN
                 RETURN NEW;
             END IF;

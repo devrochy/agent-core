@@ -14,7 +14,7 @@ aviso lo decide este módulo, desde el cron `avisos_baja_precio`.
   oportunidad abierta) que además tengan un perfil con alertas activas de la misma operación. El consentimiento y el tope semanal
   (`alertas_max_por_semana`) se miran aquí (para no emitir en vano) y el core los vuelve a exigir al enviar; quien está al tope no
   recibe nada (la baja no se arrastra: avisarla una semana después sería viejo). Un evento por cliente.
-- **Qué lleva.** Título, barrio y los dos precios con formato; nunca la dirección exacta. Solo emite en horario legal de contacto.
+- **Qué lleva.** Título, barrio y los dos precios con formato; nunca la dirección exacta. Solo emite en horario legal de contacto (`core.horario_contacto`, HU-GTM-02).
 
 Todo lo que viene de fuera es dato (invariante 7): el negocio sale de `tenant_scope`, jamás del payload.
 """
@@ -28,9 +28,11 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 
+from core.db.models import AppSettings
 from core.db.session import get_session
+from core.horario_contacto import en_horario_de_contacto
 from core.shared.logger import get_logger
 from pack_inmobiliario import alertas, recomendacion
 from pack_inmobiliario.config import InmobiliarioConfig, config_del_negocio
@@ -72,6 +74,13 @@ def neto_por_campo(cambios: list[Cambio]) -> dict[str, tuple[Decimal | None, Dec
 
 def debe_avisar(anterior: Decimal | None, nuevo: Decimal | None, umbral_pct: float) -> bool:
     return baja_neta_pct(anterior, nuevo) >= umbral_pct
+
+
+async def _en_horario(ahora: datetime) -> bool:
+    """Horario legal de contacto del core (HU-GTM-02), en la zona del negocio. Es el único punto de horario de este módulo."""
+    async with get_session() as session:
+        zona = (await session.execute(select(AppSettings.timezone).where(AppSettings.tenant_id == alertas._tenant()))).scalar_one_or_none()
+    return en_horario_de_contacto(ahora, zona)
 
 
 async def _destinatarios(session: Any, inmueble_id: uuid.UUID, campo: str) -> list[uuid.UUID]:
@@ -169,7 +178,7 @@ async def avisar_bajas(ahora: datetime | None = None) -> int:
 
     Fuera de la ventana de contacto no hace nada: la siguiente corrida dentro del horario retoma (la marca no avanza)."""
     ahora = ahora or datetime.now(UTC)
-    if not await alertas._en_horario(ahora):
+    if not await _en_horario(ahora):
         return 0
     config = await config_del_negocio()
     corte = ahora - timedelta(minutes=config.espera_baja_precio_min)
