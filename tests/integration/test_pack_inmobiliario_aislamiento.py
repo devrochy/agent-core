@@ -127,6 +127,8 @@ async def test_el_pack_tiene_sus_tablas() -> None:
         "pack_inmobiliario_contratos",
         "pack_inmobiliario_contrato_cargos",
         "pack_inmobiliario_busquedas",
+        "pack_inmobiliario_cma_calculos",
+        "pack_inmobiliario_cma_comparables",
         "pack_inmobiliario_recomendaciones",
     } <= set(await _tablas())
 
@@ -225,6 +227,8 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
         Busqueda,
         Captacion,
         Cercania,
+        CmaCalculo,
+        CmaComparable,
         Contrato,
         ContratoCargo,
         Geocache,
@@ -286,6 +290,12 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
             await s.flush()
             # Una recomendación por negocio (HU-INMO-15).
             s.add(Recomendacion(busqueda_id=busqueda.id, inmueble_id=ids[tid], posicion=1, score=Decimal("0.8")))
+        # Un cálculo de precio sugerido con un comparable por negocio (HU-INMO-33).
+        async with _scope(tid) as s:
+            calculo = CmaCalculo(inmueble_id=ids[tid], operacion="arriendo", n_comparables=1)
+            s.add(calculo)
+            await s.flush()
+            s.add(CmaComparable(cma_id=calculo.id, inmueble_id=ids[tid], puntaje=Decimal("80")))
     inmueble_a = ids[a]
 
     for tid, ajeno in ((a, b), (b, a)):

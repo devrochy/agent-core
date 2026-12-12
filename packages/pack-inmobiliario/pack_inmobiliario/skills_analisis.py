@@ -1,4 +1,5 @@
-"""Herramientas de análisis de la vertical: entorno del barrio y tiempo de desplazamiento (HU-INMO-35, ADR-0162).
+"""Herramientas de análisis de la vertical: entorno del barrio, tiempo de desplazamiento (HU-INMO-35) y precio sugerido
+por comparables (HU-INMO-33), ADR-0162.
 
 `inmo_entorno` e `inmo_desplazamiento` son de solo lectura y deterministas. Entran por el ÍNDICE de los inmuebles que el
 asistente ya le mostró al cliente (el servidor guarda los ids; ver `desplazamiento.mostrados`) y nunca por un id, unas
@@ -8,23 +9,36 @@ lleva distancias, conteos ni minutos.
 El destino lo confirma el cliente con `inmo_resolver_ubicacion` (esa herramienta no cambia); después `inmo_guardar_destino`
 (la única que escribe, y solo estado de la conversación en Redis) toma ese lugar confirmado del SERVIDOR y lo guarda como
 destino. Seguridad, ruido y calidad del aire no se califican (D-44): se ofrece hablar con el asesor.
+
+`inmo_precio_sugerido` (HU-INMO-33) no recibe argumentos: el servidor resuelve la captación en curso del cliente del turno.
+Solo habla de precio si el negocio activó `mostrar_precio_sugerido_al_propietario`, y entonces entrega únicamente el rango, el
+número de comparables y la confianza en el bloque del servidor, con el aviso «orientativo, no es un avalúo»: nunca la lista
+de comparables ni precios de cierre. El detalle es solo del panel.
 """
 
 from __future__ import annotations
 
+import uuid
 from typing import Any, ClassVar
 
+from sqlalchemy import select
+
+from core.db.session import get_session
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
 from core.routing import RoutingError
 from core.routing import disponible as ruteo_disponible
 from core.shared.logger import get_logger
-from pack_inmobiliario import cercanias, desplazamiento, entorno, ubicacion
+from pack_inmobiliario import cercanias, cma, desplazamiento, entorno, ubicacion
+from pack_inmobiliario.config import InmobiliarioConfig
+from pack_inmobiliario.models import Captacion
+from pack_inmobiliario.suprimir import clave_redis
 
 log = get_logger(__name__)
 
 TOOL_ENTORNO = "inmo_entorno"
 TOOL_DESPLAZAMIENTO = "inmo_desplazamiento"
 TOOL_GUARDAR_DESTINO = "inmo_guardar_destino"
+TOOL_PRECIO_SUGERIDO = "inmo_precio_sugerido"
 TEMAS = ("entorno", "seguridad")
 MODOS_TOOL = ("carro", "bici", "pie")
 _AVISO_BLOQUE = (
@@ -268,4 +282,132 @@ class EntornoSkill(BaseSkill):
                 side_effect="write",
                 always_available=False,
             ),
+        ]
+
+
+# ------------------------------------------------------------------------------------------------ inmo_precio_sugerido
+class _Plantilla(dict[str, str]):
+    def __missing__(self, clave: str) -> str:  # un marcador desconocido en el texto del negocio no tumba la respuesta
+        return ""
+
+
+def _linea_rango(r: cma.ResultadoCma, config: InmobiliarioConfig) -> str:
+    from core.events.core_handlers import format_amount
+
+    assert r.rango is not None
+    bajo, medio, alto = r.rango
+    try:
+        return config.texto_cma_rango.format_map(
+            _Plantilla(
+                operacion="arriendo" if r.operacion == "arriendo" else "venta",
+                bajo=format_amount(bajo, config.moneda),
+                medio=format_amount(medio, config.moneda),
+                alto=format_amount(alto, config.moneda),
+                n=str(r.n_comparables),
+                confianza=r.confianza or "",
+            )
+        )
+    except (ValueError, IndexError):  # llaves mal cerradas en el texto del negocio
+        return f"{format_amount(bajo, config.moneda)} a {format_amount(alto, config.moneda)}"
+
+
+def bloque_precio_sugerido(resultados: list[cma.ResultadoCma], config: InmobiliarioConfig) -> str:
+    """El bloque del servidor para el propietario: rango, número de comparables y confianza por operación, y el aviso.
+    Nunca la lista de comparables ni precios de cierre."""
+    lineas = [_linea_rango(r, config) if r.suficiente else config.texto_cma_sin_datos for r in resultados]
+    return "\n".join([*lineas, config.texto_cma_aviso])
+
+
+async def _captacion_del_cliente(customer_id: uuid.UUID) -> Captacion | None:
+    """La captación en `borrador` o `enviada` más reciente del cliente del turno, bajo RLS (nunca por un id del modelo)."""
+    async with get_session() as session:
+        return (
+            await session.execute(
+                select(Captacion)
+                .where(
+                    Captacion.tenant_id == cma._tenant(),
+                    Captacion.propietario_customer_id == customer_id,
+                    Captacion.estado.in_(("borrador", "enviada")),
+                    Captacion.deleted_at.is_(None),
+                )
+                .order_by(Captacion.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+
+async def _primera_vez(context: ToolContext) -> bool:
+    """Un reintento de la misma llamada (misma `idempotency_key`) no registra el cálculo dos veces."""
+    from core.memory.working import get_redis
+
+    clave = clave_redis(cma._tenant(), context.conversation_id, f"cma_{context.idempotency_key}")
+    return bool(await get_redis().set(clave, "1", ex=3600, nx=True))
+
+
+async def _precio_sugerido(context: ToolContext, *, con_efectos: bool) -> dict[str, Any]:
+    config = await cercanias.cargar_config(None)
+    if not config.mostrar_precio_sugerido_al_propietario:
+        return {
+            "estado": "solo_asesor",
+            "mensaje": "El negocio no comparte el precio sugerido por chat: lo revisa el asesor. No des ni insinúes ninguna cifra; "
+            "dile que el asesor conversará el precio con él.",
+        }
+    captacion = await _captacion_del_cliente(context.customer_id)
+    if captacion is None:
+        return {
+            "estado": "sin_captacion",
+            "mensaje": "El cliente no tiene una captación en curso. Primero registra su inmueble; no inventes un precio.",
+        }
+    datos = {k: v for k, v in captacion.datos.items() if k in cma.CAMPOS_SUJETO}
+    try:
+        sujeto = cma.sujeto_de_datos(datos)
+    except cma.CmaError as exc:
+        return {
+            "estado": exc.codigo,
+            "mensaje": f"{exc} Pídeselos al cliente (tipo, área privada y ubicación confirmada); no estimes un precio sin ellos.",
+        }
+    operaciones = ("venta", "arriendo") if datos.get("operacion") == "venta_arriendo" else (str(datos.get("operacion") or ""),)
+    if any(o not in cma.OPERACIONES for o in operaciones):
+        return {"estado": "datos_incompletos", "mensaje": "Falta saber si el inmueble es para venta o para arriendo. Pregúntaselo."}
+    registrar = con_efectos and await _primera_vez(context)
+    resultados = [await cma.calcular(sujeto, o, config, captacion_id=captacion.id, registrar=registrar) for o in operaciones]
+    con_rango = any(r.suficiente for r in resultados)
+    return _con_bloque(
+        bloque_precio_sugerido(resultados, config),
+        estado="ok" if con_rango else "sin_datos_suficientes",
+    )
+
+
+async def precio_sugerido(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    return await _precio_sugerido(context, con_efectos=True)
+
+
+async def simular_precio_sugerido(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """Prueba del panel: calcula de verdad con el inventario del negocio (solo lee), pero no registra el cálculo."""
+    return await _precio_sugerido(context, con_efectos=False)
+
+
+class PrecioSugeridoSkill(BaseSkill):
+    name = "inmo_precio_sugerido"
+    description = "Da al propietario un rango orientativo de precio con inmuebles parecidos del negocio."
+    keywords: ClassVar[list[str]] = []
+
+    def get_tools(self) -> list[MCPTool]:
+        return [
+            MCPTool(
+                name=TOOL_PRECIO_SUGERIDO,
+                description=(
+                    "Cuando el propietario termina de registrar su inmueble, entrega el precio o canon sugerido: un rango "
+                    "orientativo con inmuebles parecidos del negocio, que NO es un avalúo. Sin parámetros: el servidor toma la "
+                    "captación en curso. El servidor agrega el rango con el aviso: no repitas ni inventes cifras. Si responde "
+                    "solo_asesor, no hables de precio."
+                ),
+                parameters={"type": "object", "properties": {}},
+                handler=precio_sugerido,
+                side_effects=True,
+                simular=simular_precio_sugerido,
+                resumen_de_auditoria=_sin_cifras_ni_lugares,
+                side_effect="write",  # registra el cálculo (append-only)
+                always_available=False,
+            )
         ]

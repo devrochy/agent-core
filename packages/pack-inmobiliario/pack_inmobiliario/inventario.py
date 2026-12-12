@@ -56,6 +56,8 @@ _CAMPOS_EDITABLES = frozenset(
         "parqueaderos",
         "piso",
         "antiguedad_anios",
+        "precio_cierre",
+        "cerrado_at",
         "caracteristicas",
         "titulo",
         "descripcion",
