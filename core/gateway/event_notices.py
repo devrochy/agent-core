@@ -64,6 +64,7 @@ class NoticeNotSentError(RuntimeError):
 @dataclass(frozen=True)
 class NoticeResult:
     # "texto" | "plantilla" | "sin_plantilla" | "duplicado" | "no_enviado" | "conexion_pausada" | "omitido_canal" | "opciones"
+    # | "fuera_de_horario" (marketing fuera del horario legal de contacto: se difiere, no sale ni falla)
     # | "negocio_pausado" | "cliente_pausado" (HU-ARCH-37: el aviso no sale y no se reintenta)
     # | "plan_feature_not_included" (HU-BILL-26: el plan no incluye el aviso; tampoco sale ni se reintenta)
     # ("omitido_canal": solo con la bandera `avisos_por_canal`, un canal de texto sin texto definido o con la política en
@@ -317,6 +318,9 @@ async def _pausa_tras_envio(conversation: Conversation) -> NoticeResult | None:
 
 SIN_CONSENTIMIENTO = "sin_consentimiento_marketing"
 TOPE_DE_MARKETING = "tope_de_marketing"
+# Marketing fuera del horario legal de contacto (core.horario_contacto): no sale ni falla; `detalle` es el instante
+# ISO (UTC) en que abre la ventana. Quien tiene el payload (`avisos_de_pack.avisar`) vuelve a emitir el evento al outbox.
+FUERA_DE_HORARIO = "fuera_de_horario"
 
 
 async def _frenos_de_marketing(
@@ -384,6 +388,9 @@ async def send_event_notice(
     en un plan con campañas completas y sin pasar `tope_semanal` plantillas de marketing por cliente en 7 días, y
     SIEMPRE como plantilla `MARKETING` aprobada (nunca texto libre, tampoco con la ventana abierta ni por canal de
     texto). Sin consentimiento o pasado el tope no sale y no se reintenta: queda solo un log, sin mensaje `failed`.
+    Fuera del horario legal de contacto (`core.horario_contacto`: L-V 7-19, sáb 8-15, sin domingos ni festivos, en la
+    zona del negocio) devuelve `fuera_de_horario` con la apertura en `detalle`: no se envía ni se registra un `failed`;
+    el reintento al abrir lo programa quien emitió el aviso (`avisos_de_pack.avisar`). No aplica a avisos de utilidad.
     """
     from core.db.models import utcnow
     from core.gateway.sender import send_template_to_conversation, send_to_conversation
@@ -428,6 +435,14 @@ async def send_event_notice(
 
     if marketing and (freno := await _frenos_de_marketing(conversation, event_key, notice_key, tope_semanal)):
         return freno
+    if marketing:
+        # Horario legal de contacto (HU-GTM-02, ADR-0229 adenda). Después de los frenos: lo que no va a salir por
+        # consentimiento o tope no se difiere. Sin mensaje `failed`: no es un fallo, solo espera la apertura.
+        from core.horario_contacto import diferir_hasta
+
+        if (apertura := await diferir_hasta(conversation.tenant_id)) is not None:
+            log.info("aviso_marketing_fuera_de_horario", event_key=event_key, abre=apertura.isoformat())
+            return NoticeResult(FUERA_DE_HORARIO, apertura.isoformat())
 
     entrada = (await load_templates_map(conversation.tenant_id)).get(event_key) or {}
     fallback = str(entrada.get("fallback_text") or default_fallback_text).strip()

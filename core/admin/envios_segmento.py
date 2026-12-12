@@ -745,6 +745,7 @@ async def procesar_lote(send_id: str, lote: int = 1, **_: Any) -> None:
     from core.gateway.meta_usage import connection_id_for_phone_number, is_paused
     from core.gateway.pausa_automatica import MOTIVO_CLIENTE_PAUSADO, motivo_pausa_negocio
     from core.gateway.sender import send_template_to_conversation
+    from core.horario_contacto import diferir_hasta
     from core.shared.events import ON_SEGMENT_SEND_BATCH
 
     tenant_id = uuid.UUID(str(get_current_tenant_id()))
@@ -770,6 +771,20 @@ async def procesar_lote(send_id: str, lote: int = 1, **_: Any) -> None:
             envio.estado = "terminado"
             envio.finished_at = utcnow()
             log.info("envio_segmento_frenado_por_pausa", send_id=send_id)
+            return
+        # Horario legal de contacto (HU-GTM-02, ADR-0229 adenda): fuera de ventana el lote no sale; se vuelve a emitir
+        # el mismo lote para la apertura y el envío queda como está (`confirmado`/`enviando`, nada omitido ni fallido).
+        # Alcance por confirmar con el abogado. Un lote ya en curso que cruza el cierre termina: son ~50 mensajes.
+        if (apertura := await diferir_hasta(tenant_id)) is not None:
+            await emit_domain(
+                session,
+                tenant_id=tenant_id,
+                topic=ON_SEGMENT_SEND_BATCH,
+                dedupe_key=f"{PREFIJO}:{envio_id}:lote:{lote}:horario:{apertura.isoformat()}",
+                payload={"send_id": send_id, "lote": lote},
+                entregar_desde=apertura,
+            )
+            log.info("envio_segmento_fuera_de_horario", send_id=send_id, lote=lote, abre=apertura.isoformat())
             return
         if envio.estado == "confirmado":
             envio.estado = "enviando"
