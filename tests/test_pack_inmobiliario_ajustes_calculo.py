@@ -110,6 +110,7 @@ def test_los_avisos_declarados_son_validos_con_la_config_real() -> None:
         "inmobiliario.visita_encuesta",  # HU-INMO-21
         "inmobiliario.alerta_coincidencia",  # HU-INMO-22 (marketing)
         "inmobiliario.reenganche_lead",  # HU-INMO-22 (marketing)
+        "inmobiliario.precio_bajo",  # HU-INMO-39 (marketing)
     }
     for evento in eventos:
         assert registro.get(evento) is not None

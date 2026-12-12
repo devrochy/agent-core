@@ -504,6 +504,28 @@ class InmobiliarioConfig(BasePluginConfig):
         description="Mensaje para retomar a un cliente que se enfrió (variable: cliente.nombre)",
         json_schema_extra={"mensaje": "whatsapp", "format": "textarea"},
     )
+    umbral_baja_precio_pct: float = Field(
+        default=5.0, gt=0, le=90, description="Baja neta de precio (en %) desde la cual se avisa a quienes mostraron interés en el inmueble"
+    )
+    espera_baja_precio_min: int = Field(
+        default=60,
+        ge=0,
+        le=1440,
+        description="Minutos que debe reposar un cambio de precio antes de avisarlo (una corrección dentro de ese lapso no avisa)",
+    )
+    texto_precio_bajo: str = Field(
+        default=(
+            "Hola {cliente.nombre}, bajó de precio un inmueble que te interesó: {inmueble.titulo} en {inmueble.barrio}, "
+            "de {inmueble.precio_anterior} a {inmueble.precio}. Escríbeme si quieres retomarlo o agendar una visita. "
+            "Responde BAJA para dejar de recibir avisos."
+        ),
+        max_length=500,
+        description=(
+            "Aviso de baja de precio (marketing; plantilla de Meta `precio_bajo_para_ti`). Variables: cliente.nombre, inmueble.titulo, "
+            "inmueble.barrio, inmueble.precio_anterior, inmueble.precio"
+        ),
+        json_schema_extra={"mensaje": "whatsapp", "format": "textarea"},
+    )
     texto_alertas_activadas: str = Field(
         default="Listo, te aviso por aquí cuando salga un inmueble que encaje con tu búsqueda. Cuando quieras, me dices y lo desactivo.",
         max_length=300,

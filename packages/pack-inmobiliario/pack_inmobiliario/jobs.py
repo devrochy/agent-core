@@ -14,7 +14,8 @@
 
 - `alertas_coincidencias`: cada hora (minuto 20). Cruza los perfiles con alertas con lo publicado desde su última revisión (HU-INMO-22).
 - `reenganche_leads`: diario (10:00 hora de Colombia). Reengancha las oportunidades sin actividad en `dias_reenganche` días (HU-INMO-22).
-  Los dos solo emiten dentro del horario legal de contacto de la zona del negocio; fuera de él no hacen nada y retoman en la siguiente corrida.
+- `avisos_baja_precio`: cada hora (minuto 50). Avisa a quienes mostraron interés en un inmueble cuyo precio bajó (HU-INMO-39).
+  Los tres solo emiten dentro del horario legal de contacto de la zona del negocio; fuera de él no hacen nada y retoman en la siguiente corrida.
 
 Cada uno recorre los negocios activos y un negocio que falla no corta a los demás (ver `cercanias.py`).
 """
@@ -23,7 +24,16 @@ from __future__ import annotations
 
 from core.shared.logger import get_logger
 from core.tasks.decorators import register_cron
-from pack_inmobiliario import ajustes, alertas, cercanias, contratos, seguimiento, ubicacion, zonas
+from pack_inmobiliario import (
+    ajustes,
+    alertas,
+    cercanias,
+    contratos,
+    precio,
+    seguimiento,
+    ubicacion,
+    zonas,
+)
 
 PACK_ID = "pack_inmobiliario"
 log = get_logger(__name__)
@@ -96,3 +106,10 @@ async def reenganche_leads() -> None:
     enviados = await alertas.reenganchar_todos()
     if enviados:
         log.info("inmobiliario_reenganche_leads_completado", reenganches=enviados)
+
+
+@register_cron(PACK_ID, "50 * * * *")
+async def avisos_baja_precio() -> None:
+    avisos = await precio.avisar_todos()
+    if avisos:
+        log.info("inmobiliario_avisos_baja_precio_completado", avisos=avisos)
