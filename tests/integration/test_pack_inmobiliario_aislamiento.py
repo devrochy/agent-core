@@ -124,6 +124,8 @@ async def test_el_pack_tiene_sus_tablas() -> None:
         "pack_inmobiliario_geocache",
         "pack_inmobiliario_oportunidades",
         "pack_inmobiliario_oportunidad_eventos",
+        "pack_inmobiliario_contratos",
+        "pack_inmobiliario_contrato_cargos",
         "pack_inmobiliario_busquedas",
     } <= set(await _tablas())
 
@@ -203,7 +205,13 @@ async def test_pk_unique_e_indices_empiezan_por_tenant_id() -> None:
     for nombre, definicion in definiciones:
         if nombre.startswith("uq_") and not definicion.endswith("(tenant_id, id)"):
             # `oportunidad_eventos` es append-only: sin `deleted_at`, su único es parcial por la clave de idempotencia.
-            assert "deleted_at IS NULL" in definicion or "es_portada" in definicion or "dedupe_key IS NOT NULL" in definicion, nombre
+            # `contrato_cargos` es un espejo sin borrado lógico: su único es por el id del cargo del proveedor (HU-INMO-23).
+            assert (
+                "deleted_at IS NULL" in definicion
+                or "es_portada" in definicion
+                or "dedupe_key IS NOT NULL" in definicion
+                or nombre == "uq_pack_inmobiliario_contrato_cargos_cargo"
+            ), nombre
 
 
 async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla() -> None:
@@ -214,6 +222,8 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
         Busqueda,
         Captacion,
         Cercania,
+        Contrato,
+        ContratoCargo,
         Geocache,
         Inmueble,
         Medio,
@@ -253,6 +263,18 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
             s.add(oportunidad)
             await s.flush()
             s.add(OportunidadEvento(oportunidad_id=oportunidad.id, tipo="creada", actor="sistema"))
+            # Un contrato y un cargo espejo por negocio (HU-INMO-23).
+            contrato = Contrato(
+                inmueble_id=ids[tid],
+                arrendatario_customer_id=cliente.id,
+                canon=Decimal("1500000"),
+                dia_pago=5,
+                fecha_inicio=datetime.now(UTC).date(),
+            )
+            s.add(contrato)
+            await s.flush()
+            s.add(ContratoCargo(contrato_id=contrato.id, charge_id=uuid.uuid4(), periodo="2026-12", monto=Decimal("1500000")))
+
         # Una búsqueda por negocio (HU-INMO-14).
         async with _scope(tid) as s:
             s.add(Busqueda(parametros={"operacion": "arriendo"}, total_resultados=0, latencia_ms=3))

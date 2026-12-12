@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
 from core.shared.logger import get_logger
+from core.shared.tenant import get_current_tenant_id
 from pack_inmobiliario import busqueda, cercanias, ubicacion
 from pack_inmobiliario.suprimir import clave_redis
 
@@ -417,6 +418,101 @@ class BusquedaSkill(BaseSkill):
                 side_effects=True,
                 simular=simular_buscar,
                 side_effect="write",  # registra la búsqueda del cliente (append-only)
+                always_available=False,
+            )
+        ]
+
+
+# ------------------------------------------------------------------------------------------------ canon (HU-INMO-23)
+TOOL_LINK_CANON = "inmo_link_canon"
+
+
+async def link_canon(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """Link de pago del canon del arrendatario que escribe.
+
+    El cliente sale del servidor (`context.customer_id`), nunca de un argumento: solo se consideran los contratos vigentes
+    cuyo arrendatario es esa persona. El monto y el link salen del cargo pendiente del proveedor de suscripciones
+    (`charge_link`), no de lo que diga el modelo. Con varios contratos pide cuál, por el código del inmueble."""
+    from core.events.core_handlers import format_amount
+    from core.subscriptions import SubscriptionError, capability_del_negocio
+    from pack_inmobiliario import contratos
+
+    tenant_id = get_current_tenant_id()
+    if tenant_id is None:
+        return {"estado": "sin_cobro", "mensaje": "No pude identificar el negocio; coordina con el equipo."}
+    propios = await contratos.vigentes_del_cliente(context.customer_id)
+    if not propios:
+        return {"estado": "sin_contrato", "mensaje": "No tienes un contrato de arriendo vigente con nosotros."}
+    codigo = str(arguments.get("codigo_inmueble") or "").strip().lower()
+    elegidos = [(c, cod) for c, cod in propios if codigo and (cod or "").lower() == codigo]
+    if not elegidos:
+        if len(propios) > 1:
+            # Nunca se toma uno por el cliente: se le pide que elija entre SUS inmuebles.
+            return {
+                "estado": "elegir_contrato",
+                "opciones": [cod for _, cod in propios if cod],
+                "mensaje": "Tiene más de un contrato de arriendo: pregúntale por el código del inmueble de cuál quiere pagar.",
+            }
+        elegidos = propios
+    contrato, cod_inmueble = elegidos[0]
+    try:
+        capacidad = await capability_del_negocio(tenant_id)
+        if capacidad is None or contrato.suscripcion_id is None:
+            return {"estado": "sin_cobro", "mensaje": "El cobro del canon no está disponible; coordina con el equipo."}
+        link = await capacidad.charge_link(contrato.suscripcion_id)
+    except SubscriptionError as exc:
+        if exc.code == "ya_pagado":
+            return {"estado": "al_dia", "mensaje": "El canon del período ya está pago: no tiene nada pendiente."}
+        return {"estado": "sin_link", **exc.as_result()}
+    resultado: dict[str, Any] = {
+        "estado": "link",
+        "inmueble": cod_inmueble,
+        "periodo": link.get("periodo"),
+        "monto": link.get("monto"),
+        "url": link.get("url"),
+    }
+    url = link.get("url")
+    if url:
+        monto = format_amount(link.get("monto"), contrato.moneda)
+        # El link exacto lo adjunta el core (SafeRenderer): si el modelo no copia la URL, el cliente igual la recibe.
+        resultado["_safe_append"] = (
+            f"💳 Puedes pagar el canon de {cod_inmueble or 'tu inmueble'} ({link.get('periodo')}, {monto}) aquí: {url}"
+        )
+    return resultado
+
+
+async def simular_link_canon(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """Prueba del panel: no se consulta el cobro ni se genera ningún link."""
+    return {"estado": "sin_cobro", "mensaje": "En la prueba no se generan links de pago.", "simulado": True}
+
+
+class ArriendoSkill(BaseSkill):
+    name = "inmo_arriendo"
+    description = "Cobro del canon de arriendo del arrendatario."
+    keywords: ClassVar[list[str]] = []
+
+    def get_tools(self) -> list[MCPTool]:
+        return [
+            MCPTool(
+                name=TOOL_LINK_CANON,
+                description=(
+                    "Da al arrendatario el link para pagar el canon de su contrato de arriendo vigente. Úsala cuando "
+                    "quiera pagar su arriendo o pida el link del canon. El monto y el link los pone el sistema; solo "
+                    "ve los contratos del propio cliente. Si tiene varios, pregunta por el código del inmueble."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "codigo_inmueble": {
+                            "type": "string",
+                            "description": "Código del inmueble, solo cuando el cliente tiene más de un contrato.",
+                        }
+                    },
+                },
+                handler=link_canon,
+                side_effects=True,
+                simular=simular_link_canon,
+                side_effect="write",
                 always_available=False,
             )
         ]

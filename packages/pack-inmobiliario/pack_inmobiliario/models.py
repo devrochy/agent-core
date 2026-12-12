@@ -10,11 +10,11 @@ una columna generada; se leen con SQL (así el modelo no necesita `geoalchemy2`,
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, Integer, Numeric, SmallInteger, Text
+from sqlalchemy import Boolean, Date, DateTime, Float, Integer, Numeric, SmallInteger, Text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -287,6 +287,56 @@ class OportunidadEvento(TenantMixin, Base):
     dedupe_key: Mapped[str | None] = mapped_column(Text, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
+
+ESTADOS_CONTRATO = ("borrador", "vigente", "terminado")
+ESTADOS_COBRO = ("sin_suscripcion", "al_dia", "pendiente", "en_mora")
+ESTADOS_CARGO = ("pendiente", "pagado", "vencido")
+
+
+class Contrato(TenantMixin, Base):
+    """Contrato de arriendo de un inmueble (HU-INMO-23). Al marcarse vigente nace su suscripción de plazo fijo (ADR-0160).
+
+    `estado` solo lo cambia `contratos.py` (única puerta, vigilada por un test con AST) y `estado_cobro` solo los handlers
+    del espejo. `suscripcion_id` es un UUID lógico a pack_subscriptions: sin FK, el pack no toca sus tablas."""
+
+    __tablename__ = "pack_inmobiliario_contratos"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    inmueble_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    arrendatario_customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    canon: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    moneda: Mapped[str] = mapped_column(Text, default="COP")
+    dia_pago: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    fecha_inicio: Mapped[date] = mapped_column(Date, nullable=False)
+    fecha_fin: Mapped[date | None] = mapped_column(Date, default=None)
+    estado: Mapped[str] = mapped_column(Text, default="borrador")
+    suscripcion_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    referencia: Mapped[str | None] = mapped_column(Text, default=None)
+    estado_cobro: Mapped[str] = mapped_column(Text, default="sin_suscripcion")
+    vigente_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    terminado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    creado_por: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ContratoCargo(TenantMixin, Base):
+    """Espejo de un cargo del contrato, alimentado por los eventos de suscripciones (nunca se leen sus tablas)."""
+
+    __tablename__ = "pack_inmobiliario_contrato_cargos"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    contrato_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    charge_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    periodo: Mapped[str] = mapped_column(Text, nullable=False)
+    monto: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    moneda: Mapped[str] = mapped_column(Text, default="COP")
+    vencimiento: Mapped[date | None] = mapped_column(Date, default=None)
+    estado: Mapped[str] = mapped_column(Text, default="pendiente")
+    pagado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 class Busqueda(TenantMixin, Base):
     """Una búsqueda del cliente (HU-INMO-14), append-only. `parametros` no lleva coordenada cruda ni texto libre.

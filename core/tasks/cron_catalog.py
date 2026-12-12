@@ -261,6 +261,9 @@ CATALOGO: dict[str, CronMeta] = dict(
         _m("pack_inmobiliario.refrescar_pois", "Inmobiliaria", "Refrescar puntos de interés",
            "Actualiza desde OpenStreetMap los puntos de interés de las ciudades con inmuebles (cada 30 días por ciudad).",
            "0 8 * * *", ambito="plataforma", configurable=False, record_success=False),
+        _m("pack_inmobiliario.cerrar_contratos_vencidos", "Inmobiliaria", "Cerrar contratos vencidos",
+           "Pasa a terminado el contrato de arriendo cuyo fin ya pasó y cuyo cobro del canon ya terminó.", "30 10 * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
         # ---- Comercio y CRM (pack)
         _m("pack_invoicing.emitir", "Comercio y CRM", "Emisión de facturas",
            "Emite las facturas y comprobantes listos, reintenta los fallidos y vence el plazo de los datos del cliente.",

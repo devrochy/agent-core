@@ -7,6 +7,8 @@
   «mensual por ciudad» sin depender de una fecha fija y cabe en el límite de tiempo de Celery (retoma al día siguiente).
   Baja OpenStreetMap una vez por ciudad y escribe por negocio.
 
+- `cerrar_contratos_vencidos`: diario (05:30 hora de Colombia). Pasa a `terminado` los contratos cuyo fin ya pasó y cuya suscripción terminó.
+
 Cada uno recorre los negocios activos y un negocio que falla no corta a los demás (ver `cercanias.py`).
 """
 
@@ -14,7 +16,7 @@ from __future__ import annotations
 
 from core.shared.logger import get_logger
 from core.tasks.decorators import register_cron
-from pack_inmobiliario import cercanias, ubicacion, zonas
+from pack_inmobiliario import cercanias, contratos, ubicacion, zonas
 
 PACK_ID = "pack_inmobiliario"
 log = get_logger(__name__)
@@ -46,3 +48,10 @@ async def importar_zonas() -> None:
     escritas = await zonas.importar_zonas_todos()
     if escritas:
         log.info("inmobiliario_importar_zonas_completado", zonas=escritas)
+
+
+@register_cron(PACK_ID, "30 10 * * *")
+async def cerrar_contratos_vencidos() -> None:
+    cerrados = await contratos.cerrar_vencidos_todos()
+    if cerrados:
+        log.info("inmobiliario_cerrar_contratos_completado", contratos=cerrados)
