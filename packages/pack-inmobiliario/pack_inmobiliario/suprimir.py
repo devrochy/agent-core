@@ -25,7 +25,7 @@ from core.db.session import get_session
 from core.mcp.types import ResumenSupresion
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
-from pack_inmobiliario.models import Captacion, Inmueble, Oportunidad, OportunidadEvento
+from pack_inmobiliario.models import Busqueda, Captacion, Inmueble, Oportunidad, OportunidadEvento
 
 log = get_logger(__name__)
 
@@ -66,7 +66,18 @@ async def _captaciones(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUI
     return {Captacion.__tablename__: hechas.rowcount}
 
 
-ANONIMIZADORES: list[Anonimizador] = [_inmuebles, _captaciones, _oportunidades]
+async def _busquedas(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> dict[str, int]:
+    """Las búsquedas son estadística del negocio (KPI de búsquedas sin resultado): se conservan sin el vínculo con la
+    persona ni la conversación ni los criterios (append-only: solo admite esta anonimización, trigger de 0002)."""
+    hechas = await session.execute(
+        update(Busqueda)
+        .where(Busqueda.tenant_id == tenant_id, Busqueda.customer_id == customer_id)
+        .values(customer_id=None, conversation_id=None, parametros={})
+    )
+    return {Busqueda.__tablename__: hechas.rowcount} if hechas.rowcount else {}
+
+
+ANONIMIZADORES: list[Anonimizador] = [_inmuebles, _captaciones, _oportunidades, _busquedas]
 
 
 def clave_redis(tenant_id: uuid.UUID, conversation_id: uuid.UUID, nombre: str) -> str:

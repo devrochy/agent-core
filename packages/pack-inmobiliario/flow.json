@@ -4,10 +4,11 @@
     {
       "id": "inventario",
       "label": "Inventario de inmuebles",
-      "purpose": "Atender consultas sobre los inmuebles del negocio usando solo los datos del inventario; cuando el cliente nombra un lugar (barrio, sitio o «cerca de mí») lo ubica y se lo confirma con inmo_resolver_ubicacion antes de buscar. Las herramientas de búsqueda llegan en HU-INMO-14.",
+      "purpose": "Atender consultas sobre los inmuebles del negocio usando solo los datos del inventario; cuando el cliente nombra un lugar (barrio, sitio o «cerca de mí») lo ubica y se lo confirma con inmo_resolver_ubicacion antes de buscar. Con el lugar confirmado (o sin lugar) busca con inmo_buscar y presenta solo lo que devuelve.",
       "pack": "pack_inmobiliario",
       "tools": [
-        "inmo_resolver_ubicacion"
+        "inmo_resolver_ubicacion",
+        "inmo_buscar"
       ]
     }
   ]

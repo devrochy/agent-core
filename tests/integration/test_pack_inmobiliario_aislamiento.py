@@ -124,6 +124,7 @@ async def test_el_pack_tiene_sus_tablas() -> None:
         "pack_inmobiliario_geocache",
         "pack_inmobiliario_oportunidades",
         "pack_inmobiliario_oportunidad_eventos",
+        "pack_inmobiliario_busquedas",
     } <= set(await _tablas())
 
 
@@ -210,6 +211,7 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
     from pack_inmobiliario import cercanias, zonas
     from pack_inmobiliario.models import (
         Asesor,
+        Busqueda,
         Captacion,
         Cercania,
         Geocache,
@@ -251,6 +253,9 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
             s.add(oportunidad)
             await s.flush()
             s.add(OportunidadEvento(oportunidad_id=oportunidad.id, tipo="creada", actor="sistema"))
+        # Una búsqueda por negocio (HU-INMO-14).
+        async with _scope(tid) as s:
+            s.add(Busqueda(parametros={"operacion": "arriendo"}, total_resultados=0, latencia_ms=3))
     inmueble_a = ids[a]
 
     for tid, ajeno in ((a, b), (b, a)):
