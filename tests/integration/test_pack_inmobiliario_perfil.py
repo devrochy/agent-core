@@ -390,3 +390,21 @@ async def test_la_supresion_del_titular_retira_su_perfil_y_anula_lo_que_lo_descr
     assert anonimo["precio_max"] is None and anonimo["tipos"] == [] and anonimo["caracteristicas_des"] == []
     assert anonimo["celda_lat"] is None and anonimo["lugar_nombre"] is None
     assert anonimo["implicitas"] == {} and anonimo["cercanias"] == {} and anonimo["alertas_activas"] is False
+
+
+async def test_retomar_no_pisa_un_lugar_que_el_cliente_ya_confirmo_en_la_conversacion() -> None:
+    t = await _negocio()
+    await _inmueble(t)
+    cliente = uuid.uuid4()
+    await _confirmar_lugar(t, ctx0 := _contexto(cliente))
+    await _buscar(t, ctx0, {"usar_ubicacion_confirmada": True, "radio_m": 500})
+    nueva = _contexto(cliente)
+    await _confirmar_lugar(t, nueva, fuente="poi", nombre="Mi nueva oficina")
+    from pack_inmobiliario import skills, ubicacion
+
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(t):
+        await skills.perfil_actual({}, nueva)
+        lugar = await ubicacion.ubicacion_confirmada(nueva)
+    assert lugar is not None and lugar.nombre == "Mi nueva oficina" and (lugar.lat, lugar.lng) == (LAT, LNG)

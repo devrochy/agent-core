@@ -352,8 +352,8 @@ async def _copiar_resumen_al_perfil(context: ToolContext, config: Any, operacion
         log.info("inmo_perfil_resumen_no_concedido")
     except HechoInvalido:
         log.warning("inmo_perfil_resumen_no_admitido")
-    except Exception:
-        log.warning("inmo_perfil_resumen_no_guardado", exc_info=True)
+    except Exception as exc:
+        log.warning("inmo_perfil_resumen_no_guardado", error=type(exc).__name__)
 
 
 async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efectos: bool) -> dict[str, Any]:
@@ -385,7 +385,7 @@ async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efecto
             "mensaje": "Ese ajuste no se le ofreció al cliente para esta búsqueda (o cambiaron los filtros). Repite la búsqueda sin `relajar` con los mismos filtros.",
         }
     descartados = await recomendacion.descartados(context.customer_id)
-    implicitas = await perfil.implicitas_de(context.customer_id, filtros.operacion)
+    implicitas = await perfil.implicitas_de(context.customer_id, filtros.operacion, config)
     try:
         resultado = await recomendacion.recomendar(
             filtros, punto, config, excluir=descartados, relajar=relajar, implicitas=implicitas)
@@ -542,20 +542,30 @@ async def perfil_actual(arguments: dict[str, Any], context: ToolContext) -> dict
             "estado": "sin_perfil",
             "mensaje": "Este cliente no tiene una búsqueda guardada. Pregúntale qué busca (arriendo o venta, tipo, presupuesto, zona).",
         }
+    args = perfil.a_argumentos(guardado)
     lugar = perfil.candidato_de(guardado)
-    if lugar is not None:
+    if await ubicacion.ubicacion_confirmada(context) is not None:
+        pass  # el cliente ya confirmó un lugar en esta conversación: manda ese, no el guardado
+    elif lugar is not None:
         # El lugar vuelve del servidor (celda gruesa o zona), nunca por el modelo; `inmo_buscar` lo lee como confirmado.
         await ubicacion.guardar_confirmada(context, lugar)
+    else:
+        args.pop("usar_ubicacion_confirmada", None)
     return {
         "estado": "ok",
         "dias_sin_buscar": guardado.dias_sin_buscar(),
         "confirmacion": config.texto_confirmar_perfil.replace("{resumen}", perfil.resumen(guardado)),
-        "argumentos_de_busqueda": perfil.a_argumentos(guardado),
+        "argumentos_de_busqueda": args,
         "mensaje": (
             "Dile al cliente en UNA línea lo que tenías guardado (`confirmacion`) y espera que diga que sí o qué cambia. "
             "Con su sí, llama `inmo_buscar` con `argumentos_de_busqueda` tal cual; si cambia algo, solo ese dato."
         ),
     }
+
+
+async def simular_perfil_actual(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """Prueba del panel: no lee ni siembra nada del cliente sintético."""
+    return {"estado": "sin_perfil", "simulado": True, "mensaje": "Prueba: no hay una búsqueda guardada que retomar."}
 
 
 class BusquedaSkill(BaseSkill):
@@ -635,6 +645,8 @@ class BusquedaSkill(BaseSkill):
                 ),
                 parameters={"type": "object", "properties": {}},
                 handler=perfil_actual,
+                side_effects=True,
+                simular=simular_perfil_actual,
                 # Solo siembra el lugar guardado como ubicación confirmada de la conversación (Redis, con TTL).
                 side_effect="write",
                 always_available=False,

@@ -221,19 +221,9 @@ async def activo(customer_id: uuid.UUID, config: InmobiliarioConfig, operacion: 
     return _desde_fila(fila)
 
 
-async def implicitas_de(customer_id: uuid.UUID, operacion: str) -> dict[str, float]:
-    """Pesos aprendidos del cliente para esa operación (vacío si no hay perfil o no ha aprendido nada)."""
-    async with get_session() as session:
-        fila = (
-            await session.execute(
-                text(
-                    "SELECT implicitas FROM pack_inmobiliario_perfiles_busqueda WHERE tenant_id = :tenant_id "
-                    "AND customer_id = :customer_id AND operacion = :operacion AND estado = 'activo' AND deleted_at IS NULL"
-                ),
-                {"tenant_id": _tenant(), "customer_id": customer_id, "operacion": operacion},
-            )
-        ).first()
-    return {str(k): float(v) for k, v in (fila.implicitas or {}).items()} if fila else {}
+async def implicitas_de(customer_id: uuid.UUID, operacion: str, config: InmobiliarioConfig) -> dict[str, float]:
+    """Pesos aprendidos del cliente para esa operación, calculados SIEMPRE del historial (no dependen de que exista el perfil)."""
+    return await _calcular(customer_id, operacion, config)
 
 
 # ------------------------------------------------------------------------------------------------ presentar
@@ -344,9 +334,7 @@ def pesos_desde_conteo(cuenta: dict[str, int], config: InmobiliarioConfig) -> di
     }
 
 
-async def aprender(customer_id: uuid.UUID, config: InmobiliarioConfig) -> dict[str, float]:
-    """Recalcula las preferencias implícitas del cliente desde su historial de «no me interesa» (la última reacción de cada
-    inmueble) y las guarda en sus perfiles activos. Devuelve los pesos."""
+async def _calcular(customer_id: uuid.UUID, operacion: str, config: InmobiliarioConfig) -> dict[str, float]:
     async with get_session() as session:
         filas = (
             await session.execute(
@@ -357,23 +345,31 @@ async def aprender(customer_id: uuid.UUID, config: InmobiliarioConfig) -> dict[s
                     "   JOIN pack_inmobiliario_busquedas b ON b.tenant_id = r.tenant_id AND b.id = r.busqueda_id"
                     "   JOIN pack_inmobiliario_inmuebles i ON i.tenant_id = r.tenant_id AND i.id = r.inmueble_id"
                     "  WHERE r.tenant_id = :tenant_id AND b.customer_id = :customer_id AND r.feedback IS NOT NULL"
+                    "    AND (i.operacion = :operacion OR i.operacion = 'venta_arriendo')"
                     "  ORDER BY r.inmueble_id, r.feedback_at DESC) ultimo "
                     "WHERE feedback = 'no_me_interesa' AND motivo IS NOT NULL"
                 ),
-                {"tenant_id": _tenant(), "customer_id": customer_id},
+                {"tenant_id": _tenant(), "customer_id": customer_id, "operacion": operacion},
             )
         ).all()
-        pesos = pesos_desde_conteo(
-            contar_rechazos([(f.motivo, tuple(f.caracteristicas or ()), f.parqueaderos) for f in filas], config), config
-        )
-        await session.execute(
-            text(
-                "UPDATE pack_inmobiliario_perfiles_busqueda SET implicitas = CAST(:pesos AS jsonb), updated_at = now() "
-                "WHERE tenant_id = :tenant_id AND customer_id = :customer_id AND estado = 'activo' AND deleted_at IS NULL"
-            ),
-            {"tenant_id": _tenant(), "customer_id": customer_id, "pesos": json.dumps(pesos)},
-        )
-    return pesos
+    return pesos_desde_conteo(
+        contar_rechazos([(f.motivo, tuple(f.caracteristicas or ()), f.parqueaderos) for f in filas], config), config
+    )
+
+
+async def aprender(customer_id: uuid.UUID, config: InmobiliarioConfig) -> None:
+    """Refleja en cada perfil activo del cliente lo aprendido para SU operación (la fuente es el historial: se recalcula)."""
+    for operacion in ("arriendo", "venta"):
+        pesos = await _calcular(customer_id, operacion, config)
+        async with get_session() as session:
+            await session.execute(
+                text(
+                    "UPDATE pack_inmobiliario_perfiles_busqueda SET implicitas = CAST(:pesos AS jsonb), updated_at = now() "
+                    "WHERE tenant_id = :tenant_id AND customer_id = :customer_id AND operacion = :operacion "
+                    "AND estado = 'activo' AND deleted_at IS NULL"
+                ),
+                {"tenant_id": _tenant(), "customer_id": customer_id, "operacion": operacion, "pesos": json.dumps(pesos)},
+            )
 
 
 __all__ = [
