@@ -35,6 +35,7 @@
     "generar_cotizacion",
     "get_conversation_usage",
     "get_customer_profile",
+    "inmo_buscar",
     "inmo_desplazamiento",
     "inmo_entorno",
     "inmo_guardar_destino",

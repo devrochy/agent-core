@@ -105,3 +105,37 @@ class InmobiliarioConfig(BasePluginConfig):
         max_length=40,
         description="Cómo se nombra un punto de interés que OpenStreetMap trae sin nombre",
     )
+    radio_urbano_m: int = Field(
+        default=500,
+        ge=100,
+        le=10_000,
+        description="Radio de «cerca de» sin cifra cuando el lugar es urbano (la búsqueda por radio, HU-INMO-14)",
+    )
+    radio_suburbano_m: int = Field(
+        default=1_000,
+        ge=100,
+        le=10_000,
+        description="Radio de «cerca de» sin cifra cuando el lugar es suburbano o rural",
+    )
+    radio_max_m: int = Field(
+        default=10_000, ge=500, le=50_000, description="Radio máximo que acepta la búsqueda; lo que pida el cliente se recorta aquí"
+    )
+    tolerancia_presupuesto_pct: int = Field(
+        default=10,
+        ge=0,
+        le=30,
+        description="Cuánto por encima del presupuesto máximo todavía se muestra un inmueble (filtro duro, design.md)",
+    )
+    max_resultados: int = Field(default=5, ge=1, le=10, description="Inmuebles que se muestran por búsqueda")
+    texto_lista_inmuebles: str = Field(
+        default="Estas son las opciones que encontré:",
+        max_length=200,
+        description="Texto que acompaña la lista de inmuebles encontrados",
+    )
+    boton_lista_inmuebles: str = Field(default="Ver opciones", max_length=20, description="Texto del botón que abre la lista de inmuebles")
+    max_busquedas_por_conversacion_dia: int = Field(
+        default=30,
+        ge=1,
+        le=500,
+        description="Búsquedas que una conversación puede hacer al día (frena reconstruir una dirección reservada moviendo el radio)",
+    )
