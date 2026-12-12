@@ -39,6 +39,7 @@
     "inmo_agendar_visita",
     "inmo_buscar",
     "inmo_cancelar_visita",
+    "inmo_comparar",
     "inmo_desplazamiento",
     "inmo_disponibilidad_visita",
     "inmo_entorno",

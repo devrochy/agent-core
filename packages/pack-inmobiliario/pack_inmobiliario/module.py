@@ -103,7 +103,7 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.13.0"
+    version = "0.15.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
@@ -129,6 +129,7 @@ class InmobiliarioModule(BaseModule):
         "inmo_registrar_feedback": "busqueda",
         "inmo_perfil_actual": "busqueda",
         "inmo_ver_ficha": "busqueda",
+        "inmo_comparar": "busqueda",
         "inmo_entorno": "entorno",
         "inmo_desplazamiento": "entorno",
         "inmo_guardar_destino": "entorno",
@@ -161,6 +162,12 @@ class InmobiliarioModule(BaseModule):
         "pack_inmobiliario:oportunidades",
         "pack_inmobiliario:contratos",
     ]
+
+    def public_routes(self) -> list[Any]:
+        """Formulario público de captación (HU-INMO-18): `POST /api/pack/pack_inmobiliario/captaciones/{slug}`."""
+        from pack_inmobiliario.formulario_captacion import router
+
+        return [router]
 
     def admin_api_routes(self) -> list[Any]:
         """API admin del panel: inventario, importación, asesores y captaciones (HU-INMO-11), oportunidades (HU-INMO-20), contratos (HU-INMO-23) y el precio sugerido (HU-INMO-33)."""
