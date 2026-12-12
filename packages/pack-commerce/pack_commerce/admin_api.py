@@ -1301,8 +1301,9 @@ async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: Mostrador
         nuevo = Customer(
             tenant_id=tenant_id,
             channel="manual",
+            # Sin `contact_phone`: ese campo solo lo escribe un canal que verificó el número (ADR-0179 §7);
+            # el teléfono queda como `external_id` y por ahí lo encuentra `cliente_por_contacto`.
             external_id=correo or telefono or f"manual:{uuid.uuid4()}",
-            contact_phone=telefono,
             name=nombre,
         )
         session.add(nuevo)
