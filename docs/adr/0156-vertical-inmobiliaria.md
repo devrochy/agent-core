@@ -128,3 +128,12 @@ Precisa §7 frente a ADR-0193 (aceptado después): los leads viven en el core y 
 6. **Visita confirmada.** `registrar_visita` es la única puerta; la llama HU-INMO-21 desde su handler de
    `appointment.confirmed` (la `referencia` de la cita lleva el prefijo del pack, ADR-0158). Aquí no hay suscripción: sin
    la tabla `visitas` nadie emitiría el evento con un cliente real.
+
+## Adenda 2026-12-11 · HU-INMO-35 (entorno del barrio y desplazamiento)
+
+- **Celda gruesa.** Rejilla fija de 0,005° (~550 m), constante de `pack_inmobiliario.desplazamiento` (`celda_gruesa`, `centro_de_celda`), no configuración del negocio: es un piso de privacidad. Sin visita al inmueble (HU-INMO-19 aún no existe), el origen de la ruta es el centro de la celda del inmueble y el destino se rutea hasta el centro de SU celda; nunca el punto exacto. Con las dos puntas en celda el error puede pasar de 500 m (a pie, hasta un par de pasos de 5 min): el aviso dice que son tiempos estimados.
+- **Destino.** Vive solo en Redis (`inmo:{tenant}:{conversación}:destinos`, 24 h) como nombre y celda; el lugar lo confirma el cliente con `inmo_resolver_ubicacion` (sin cambios) y `inmo_guardar_destino` (única tool que escribe, solo estado de la conversación) lo copia del servidor. Tope `max_destinos_por_conversacion` (3, entre 1 y 5). Guardarlo en el perfil como celda gruesa con consentimiento llega con HU-INMO-16.
+- **Caché de ruta.** `inmo:{tenant}:ruta:{inmueble}:{celda_destino}:{modo}`, 24 h como el destino. No lleva conversación ni cliente (es el tiempo entre dos celdas), por eso `suprimir_titular` no la toca y vence sola; el purge del negocio la cubre.
+- **Inmuebles mostrados.** `inmo_entorno` e `inmo_desplazamiento` leen los ids de `inmuebles_mostrados` (Redis, que escribe la búsqueda de HU-INMO-14); entran por el índice que el cliente ve y la base los revalida con el negocio. Sin HU-INMO-14 las tools responden «aún no has mostrado inmuebles».
+- **El lugar confirmado es único** (`ubicacion_confirmada`): confirmar un destino pisa el lugar de una búsqueda en curso. Contrato con HU-INMO-14: la búsqueda debe guardar su ancla con sus criterios y no releer ese slot en «muéstrame más».
+- **Seguridad.** No se califican barrios: `inmo_entorno(tema=seguridad)` devuelve un texto fijo de configuración y ofrece al asesor.

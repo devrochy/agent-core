@@ -64,3 +64,44 @@ class InmobiliarioConfig(BasePluginConfig):
     boton_lista_lugares: str = Field(
         default="Elegir lugar", max_length=20, description="Texto del botón que abre la lista de lugares"
     )
+    # HU-INMO-35 (ADR-0162, ADR-0017): entorno del barrio y tiempo de desplazamiento. El ruteo es de la plataforma
+    # (`core.routing`, ADR-0163), no del negocio: aquí solo van el tope de destinos y los textos del bloque.
+    max_destinos_por_conversacion: int = Field(
+        default=3,
+        ge=1,
+        le=5,
+        description="Cuántos destinos (trabajo, colegio…) puede confirmar un cliente en una conversación para pedir tiempos",
+    )
+    texto_sin_trafico: str = Field(
+        default="Tiempos estimados, sin tráfico en tiempo real.",
+        max_length=200,
+        description="Aviso que acompaña siempre los tiempos de desplazamiento",
+    )
+    texto_ruteo_no_disponible: str = Field(
+        default="Por ahora no puedo calcular tiempos de desplazamiento. Si quieres, te cuento qué hay cerca del inmueble.",
+        max_length=300,
+        description="Lo que se responde cuando el servicio de rutas no está disponible o no calcula ese modo",
+    )
+    texto_transporte_publico: str = Field(
+        default="No calculo tiempos en transporte público; esta es la estación de transporte masivo más cercana a cada inmueble:",
+        max_length=300,
+        description="Encabezado cuando el cliente pregunta por transporte público (solo se da la distancia a la estación más cercana)",
+    )
+    texto_seguridad: str = Field(
+        default=(
+            "No puedo darte un puntaje ni una opinión sobre la seguridad de un barrio. "
+            "Si quieres, te comunico con un asesor que conoce la zona."
+        ),
+        max_length=400,
+        description="Respuesta fija a las preguntas sobre seguridad, ruido o calidad del aire (no se califican zonas)",
+    )
+    texto_entorno_sin_datos: str = Field(
+        default="Todavía no tengo información de lo que hay alrededor de este inmueble.",
+        max_length=300,
+        description="Lo que se responde cuando el inmueble aún no tiene cercanías calculadas",
+    )
+    texto_poi_sin_nombre: str = Field(
+        default="sin nombre",
+        max_length=40,
+        description="Cómo se nombra un punto de interés que OpenStreetMap trae sin nombre",
+    )

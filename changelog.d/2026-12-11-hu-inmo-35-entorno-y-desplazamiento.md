@@ -1,0 +1,7 @@
+## Pack inmobiliario: entorno del barrio y tiempo de desplazamiento (2026-12-11)
+
+- HU-INMO-35 (SPEC-28, ADR-0162, ADR-0163). Servicio de plataforma `core.routing`: tiempo de viaje con un OSRM propio (un servidor por perfil carro, bici y pie), minutos a 5, sin tráfico en tiempo real. `ROUTING_PROVIDER=none|osrm|fake`; `fake` (determinista, para desarrollo y tests) se ignora en producción. Servicio `osrm` en `docker-compose.yml` bajo el perfil `routing`.
+- Herramientas nuevas del pack (sin tocar ninguna existente): `inmo_entorno` (lo más cercano de cada categoría con su distancia a 100 m y el conteo en el radio; `categoria=transporte_masivo` para transporte público, sin tiempo en bus; `tema=seguridad` sin puntaje ni juicio), `inmo_desplazamiento` (tiempo a 5 min desde los inmuebles mostrados al destino) e `inmo_guardar_destino`. Las cifras salen en un bloque del servidor (`_safe_append`); el modelo no ve distancias ni minutos.
+- Privacidad: el origen de la ruta es el centro de la celda gruesa del inmueble (0,005°), nunca su punto; el destino solo vive en Redis (nombre y celda, 24 h) y lo borra `suprimir_titular`; tope de destinos por conversación; caché `inmo:{negocio}:ruta:…` de 24 h. Sin migración.
+- Textos del bloque en la configuración del negocio (`texto_sin_trafico`, `texto_ruteo_no_disponible`, `texto_seguridad`…). Playbook `entorno-y-desplazamiento`. Pack 0.4.0.
+- Pendiente: golden con el modelo (requiere grabar cassettes); script del extracto de OSRM; las tools dependen de `inmuebles_mostrados` que escribe HU-INMO-14.
