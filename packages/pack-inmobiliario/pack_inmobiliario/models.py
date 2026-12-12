@@ -96,6 +96,9 @@ class Inmueble(TenantMixin, Base):
     captacion_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     publicado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     actualizado_por: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    # HU-INMO-39: estado del aviso de baja de precio (marca de agua sobre el historial y último aviso). Solo `precio.py` los escribe.
+    precio_bajo_revisado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    precio_bajo_avisado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     custom: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -528,3 +531,18 @@ class Visita(TenantMixin, Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class PrecioHistorial(TenantMixin, Base):
+    """Cambio de precio de un inmueble publicado (HU-INMO-39), append-only. Lo escribe SOLO el trigger de los inmuebles
+    (`SECURITY DEFINER`, migración 0017): el runtime únicamente lee."""
+
+    __tablename__ = "pack_inmobiliario_precio_historial"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    inmueble_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    campo: Mapped[str] = mapped_column(Text, nullable=False)  # precio_venta | canon_mensual
+    valor_anterior: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
+    valor_nuevo: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
+    cambiado_por: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

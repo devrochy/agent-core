@@ -279,6 +279,10 @@ CATALOGO: dict[str, CronMeta] = dict(
            "Escribe una vez, con consentimiento y en horario legal de contacto, a los clientes con una oportunidad abierta sin "
            "actividad en los días configurados.", "0 15 * * *",
            ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.avisos_baja_precio", "Inmobiliaria", "Avisos de baja de precio",
+           "Avisa por WhatsApp (plantilla de marketing) a quienes mostraron interés en un inmueble cuyo precio bajó por encima del umbral; "
+           "solo en horario legal de contacto y dentro del tope semanal.", "50 * * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
         # ---- Comercio y CRM (pack)
         _m("pack_invoicing.emitir", "Comercio y CRM", "Emisión de facturas",
            "Emite las facturas y comprobantes listos, reintenta los fallidos y vence el plazo de los datos del cliente.",

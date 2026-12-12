@@ -102,6 +102,9 @@ async def _carpeta(tid: uuid.UUID, inmueble: uuid.UUID) -> str:
     return f"{slug}/inmuebles/{inmueble}/"
 
 
+SOLO_LECTURA = {"pack_inmobiliario_precio_historial"}
+
+
 async def _tablas() -> list[str]:
     async with _scope(None) as s:
         filas = await s.execute(
@@ -133,6 +136,7 @@ async def test_el_pack_tiene_sus_tablas() -> None:
         "pack_inmobiliario_recomendaciones",
         "pack_inmobiliario_perfiles_busqueda",
         "pack_inmobiliario_visitas",
+        "pack_inmobiliario_precio_historial",
     } <= set(await _tablas())
 
 
@@ -177,7 +181,9 @@ async def test_app_runtime_sin_delete_ni_truncate() -> None:
                     {"t": tabla},
                 )
             ).one()
-            assert tuple(permisos) == (True, True, True, False, False), tabla
+            # El historial de precio (HU-INMO-39) solo lo escribe su trigger SECURITY DEFINER: el runtime únicamente lee.
+            esperado = (True, False, False, False, False) if tabla in SOLO_LECTURA else (True, True, True, False, False)
+            assert tuple(permisos) == esperado, tabla
 
 
 async def test_pk_unique_e_indices_empiezan_por_tenant_id() -> None:
@@ -253,6 +259,10 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
     for tid in (a, b):
         admin = await _administrador(tid)
         ids[tid] = await _inmueble(tid)
+        # Un cambio de precio de un inmueble publicado: el trigger deja la fila del historial (HU-INMO-39).
+        async with _scope(tid) as s:
+            await s.execute(text("update pack_inmobiliario_inmuebles set estado_comercial = 'publicado' where id = :i"), {"i": ids[tid]})
+            await s.execute(text("update pack_inmobiliario_inmuebles set canon_mensual = 1400000 where id = :i"), {"i": ids[tid]})
         async with _scope(tid) as s:
             s.add(Medio(inmueble_id=ids[tid], tipo="foto", storage_key="x/1.jpg", es_portada=True))
             s.add(Asesor(admin_id=admin))

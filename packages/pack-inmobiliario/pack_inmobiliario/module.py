@@ -107,6 +107,23 @@ class AvisoReenganche(BaseModel):
     ciclo: str
 
 
+class _InmueblePrecioBajo(BaseModel):
+    titulo: str
+    barrio: str
+    precio_anterior: str
+    precio: str
+
+
+class AvisoPrecioBajo(BaseModel):
+    """Aviso de marketing (HU-INMO-39): un inmueble que le interesó al cliente bajó de precio. `cambio_id` es la última fila del
+    historial que lo causó. Solo título, barrio y precios formateados: nunca la dirección exacta."""
+
+    customer_id: uuid.UUID
+    inmueble_id: uuid.UUID
+    cambio_id: uuid.UUID
+    inmueble: _InmueblePrecioBajo
+
+
 AVISOS: list[AvisoDeclarado] = [
     AvisoDeclarado(
         evento="inmobiliario.contrato_en_mora",
@@ -166,6 +183,22 @@ AVISOS: list[AvisoDeclarado] = [
         categoria="marketing",
         tope_semanal="alertas_max_por_semana",
     ),
+    # HU-INMO-39: marketing. La plantilla de Meta `precio_bajo_para_ti` solo se declara aquí (cada negocio la crea y la mapea).
+    AvisoDeclarado(
+        evento="inmobiliario.precio_bajo",
+        esquema=AvisoPrecioBajo,
+        variables={
+            "cliente.nombre": "Nombre del cliente",
+            "inmueble.titulo": "Título del inmueble",
+            "inmueble.barrio": "Barrio o zona del inmueble",
+            "inmueble.precio_anterior": "Precio o canon anterior, ya con formato",
+            "inmueble.precio": "Precio o canon nuevo, ya con formato",
+        },
+        clave_idempotencia="{customer_id}:{cambio_id}",
+        texto_respaldo="texto_precio_bajo",
+        categoria="marketing",
+        tope_semanal="alertas_max_por_semana",
+    ),
 ]
 
 
@@ -175,7 +208,7 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.20.0"
+    version = "0.21.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
