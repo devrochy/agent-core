@@ -54,7 +54,7 @@ decisión.
 
 ## Requisitos visibles (entrega 2)
 
-6. **Un aviso, no una puerta.** `core/agents/requisitos.py` calcula, para cada plantilla y negocio, lo que falta
+6. **Un aviso, no una puerta** (enmendado el 2026-12-11 para los requisitos bloqueantes: ver «Enmienda 2026-12-11»). `core/agents/requisitos.py` calcula, para cada plantilla y negocio, lo que falta
    configurar. Publicar no se bloquea por esto (lo que bloquea sigue siendo D-35 y el tope del plan).
 7. **Dos hechos, sin lógica por habilidad.** `habilidad_sin_configurar`: una habilidad que el agente necesita y el
    negocio no habilitó (las opcionales de la plantilla, como el cobro en línea de Ventas, y las que otra habilidad
@@ -85,3 +85,40 @@ tiene esas tools (ADR-0139, adenda 2026-10-19), aunque el aviso ya no lo diga.
   dueño está en no ver lo ajeno y, en la entrega 2, en saber qué le falta configurar.
 - Quitar un procedimiento de un agente cambia el desempate de enrutamiento en vivo (ADR-0138).
 - Se agregan al OpenAPI el parámetro `agent_id`, el campo `requirements` y la ruta de requisitos (aditivos).
+
+## Enmienda 2026-12-11 — lo bloqueante sí cierra «Publicar» (SPEC-52, HU-UX-34)
+
+- **Estado de la enmienda:** propuesta (falta que la acepte el dueño). Nace de su decisión del 2026-12-11 (opción B) sobre la
+  preview del recorrido de agentes: un requisito que impide que algo que el dueño encendió funcione desactiva «Publicar»;
+  lo opcional sigue siendo un aviso. Enmienda el §6 de este ADR («Publicar no se bloquea por esto»).
+- **Por qué:** el aviso solo informa y el dueño publica agentes que prometen cobrar en línea y no pueden. La regla vieja
+  evitó que un requisito dudoso frenara la publicación; la nueva solo frena el caso que no admite duda.
+
+### Decisión
+
+10. **`bloqueante` en cada requisito.** `Requisito` y `requirements[]` ganan `bloqueante: bool` (aditivo; `false` por
+    defecto, así que los clientes viejos no cambian). Lo calcula el core: es `true` solo para `habilidad_sin_configurar`
+    de una habilidad que el agente **usa** y sin la cual esa opción no funciona. Primera lista, cerrada: **cobro en línea
+    (`pack_payments`) sin cuenta Wompi cuando el dueño marcó «Pago en línea»** y, para Suscripciones, el cobro en línea que
+    pide en `required_connections`. `sin_contenido` nunca es bloqueante (un catálogo vacío no impide publicar). Cada
+    ampliación de la lista se aprueba aparte y se agrega a este ADR.
+11. **Quién bloquea.** El panel desactiva «Publicar» y dice cuántas cosas obligatorias faltan (HU-UX-34). El backend **no**
+    rechaza `publish` por esto en esta enmienda: la API, el CLI y los clientes viejos siguen publicando como hoy. Si más
+    adelante hace falta imponerlo, sería un `422 requisito_bloqueante` en `publicar_en_conexiones`, decidido en otro ADR
+    junto con su efecto en los agentes ya publicados.
+12. **Lo que no cambia.** D-35 y el tope del plan siguen bloqueando como hasta ahora; los agentes que ya existen no se
+    republican ni se migran; «Publicar» no se bloquea por avisos opcionales (WhatsApp sin conectar, frase del negocio,
+    catálogo vacío).
+
+### Preguntas abiertas para el dueño
+
+- ¿La lista de bloqueantes se limita al cobro en línea o entran más (por ejemplo, Agenda sin tipos de cita)?
+- ¿El rechazo debe vivir también en el backend (`422`) o basta con el panel?
+
+### Consecuencias
+
+- OpenAPI: campo `bloqueante` aditivo en `requirements[]` y `agent-templates`; panel y APK regeneran tipos.
+- Cambia la regla «Habilidad sin configurar: se habilita igual y se avisa (no bloquea)» de `solvershub-docs` (`decisiones.md`):
+  se actualiza en el PR de docs que acompaña esta enmienda.
+- Riesgo: un requisito mal clasificado como bloqueante impide publicar sin salida. Mitigación: lista cerrada, el panel
+  siempre ofrece el botón «Configurar» que lo resuelve y el dueño puede quitar la opción que lo exige.
