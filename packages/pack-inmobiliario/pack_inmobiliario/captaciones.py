@@ -40,7 +40,14 @@ EVENTO_RECHAZADA = "inmobiliario.captacion_rechazada"
 DISTANCIA_DUPLICADO_M = 30.0
 ESTADOS_POR_VALIDAR = ("enviada", "en_validacion")
 # Campos de `datos` que pasan al inmueble (la captación nunca fija estado, publicación ni ids).
-_CAMPOS_DATOS = inventario._CAMPOS_EDITABLES - {"codigo", "propietario_customer_id", "asesor_admin_id", "custom"}
+_CAMPOS_DATOS = inventario._CAMPOS_EDITABLES - {
+    "codigo",
+    "propietario_customer_id",
+    "asesor_admin_id",
+    "custom",
+    "precio_cierre",  # el cierre real es del inmueble, no de lo que el propietario ofrece
+    "cerrado_at",
+}
 
 
 async def _viva(session: Any, captacion_id: uuid.UUID, *, bloquear: bool = False) -> Captacion:

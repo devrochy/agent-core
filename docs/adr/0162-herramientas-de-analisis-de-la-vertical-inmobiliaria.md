@@ -61,3 +61,12 @@ Las herramientas de análisis son tools **deterministas** del pack (de lectura, 
 
 - `packages/pack-inmobiliario/` (tools `inmo_simular_credito`, `inmo_gastos_compra`, `inmo_arrendar_vs_comprar`, `inmo_rentabilidad`, `inmo_precio_sugerido`, `inmo_entorno`, `inmo_desplazamiento`, `inmo_comparar`, `inmo_registrar_oferta`).
 - Sin cambios en el core: el bloque usa `_safe_append` (`core/orchestrator/safe_renderer.py`) tal cual.
+
+## Adenda — HU-INMO-33, precio sugerido por comparables (2026-12-12)
+
+- **`inmo_precio_sugerido` es `side_effect="write"`** (como `inmo_buscar`): registra el cálculo en `cma_calculos` (append-only). Sigue siendo determinista y el modelo solo ve `estado`; el rango, el número de comparables, la confianza y el aviso salen en `_safe_append`.
+- **Parámetros `cma_*` en la raíz de `InmobiliarioConfig`**, no en `analisis`: son coeficientes que se calibran con los cierres del propio negocio, no tasas externas con fuente y fecha. Pisos de privacidad no configurables a la baja: `cma_min_comparables ≥ 3` (con menos se deduciría el precio de otro propietario) y aviso «no es un avalúo» no vacío.
+- **Datos nuevos:** `inmuebles.precio_cierre` y `cerrado_at` (captura manual desde el panel, opcionales). Para arriendos queda abierto leer los cierres de `contratos` (HU-INMO-23) en vez de la captura manual: decisión pendiente del dueño.
+- **`cma_calculos` no tiene anonimizador:** `atributos_usados` guarda solo atributos del inmueble (con las características filtradas al vocabulario del negocio), sin dirección, coordenadas ni propietario; `parametros` guarda solo coeficientes.
+- **Pendientes:** informe PDF (`informe_storage_key` ya existe, sin librería de PDF ni perfil `informe` en el core todavía), pantalla del panel y el golden de «el modelo no repite cifras» (deuda compartida con HU-INMO-35).
+

@@ -100,6 +100,8 @@ class InmuebleOut(InmuebleResumen):
     parqueaderos: int | None
     piso: int | None
     antiguedad_anios: int | None
+    precio_cierre: Decimal | None
+    cerrado_at: datetime | None
     caracteristicas: list[str]
     descripcion: str | None
     direccion: str | None
@@ -134,6 +136,8 @@ class InmuebleIn(BaseModel):
     parqueaderos: int | None = Field(default=None, ge=0)
     piso: int | None = None
     antiguedad_anios: int | None = Field(default=None, ge=0)
+    precio_cierre: Decimal | None = Field(default=None, gt=0)  # al pasar a arrendado o vendido (opcional)
+    cerrado_at: datetime | None = None
     caracteristicas: list[str] | None = None
     titulo: str | None = None
     descripcion: str | None = None
@@ -278,6 +282,8 @@ async def _detalle(inmueble_id: uuid.UUID) -> InmuebleOut:
         parqueaderos=i.parqueaderos,
         piso=i.piso,
         antiguedad_anios=i.antiguedad_anios,
+        precio_cierre=i.precio_cierre,
+        cerrado_at=i.cerrado_at,
         caracteristicas=list(i.caracteristicas or []),
         descripcion=i.descripcion,
         direccion=i.direccion,

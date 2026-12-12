@@ -4,7 +4,7 @@
 y corre en su propia transacción bajo el `tenant_scope` del negocio. Devuelve tablas y conteos, nunca datos.
 
 Cada HU que agrega datos personales registra su anonimizador en `ANONIMIZADORES` (perfil y búsquedas, captaciones,
-partes con documento, `cma_calculos`, `oportunidad_eventos`, contratos…); las tablas append-only los habilitan con el
+partes con documento, `oportunidad_eventos`, contratos…); las tablas append-only los habilitan con el
 trigger `pack_inmobiliario_solo_anonimizar` (migración 0002), nunca con una RULE (rompería `purge_tenant`, que apaga los triggers con `session_replication_role`). Lo que la
 ley obliga a conservar (contratos vigentes, por validar con el abogado, HU-GTM-02) se informa en `conservado`.
 
