@@ -10,6 +10,8 @@
 - `cerrar_contratos_vencidos`: diario (05:30 hora de Colombia). Pasa a `terminado` los contratos cuyo fin ya pasó y cuya suscripción terminó.
 - `procesar_ajustes_canon`: diario (09:00 hora de Colombia: el aviso al arrendatario sale en horario hábil). Propone, notifica y aplica el incremento anual del canon (HU-INMO-24).
 
+- `seguimiento_post_visita`: cada 30 min. Manda la encuesta a las visitas realizadas hace `horas_encuesta_post_visita` o más (HU-INMO-21).
+
 Cada uno recorre los negocios activos y un negocio que falla no corta a los demás (ver `cercanias.py`).
 """
 
@@ -17,7 +19,7 @@ from __future__ import annotations
 
 from core.shared.logger import get_logger
 from core.tasks.decorators import register_cron
-from pack_inmobiliario import ajustes, cercanias, contratos, ubicacion, zonas
+from pack_inmobiliario import ajustes, cercanias, contratos, seguimiento, ubicacion, zonas
 
 PACK_ID = "pack_inmobiliario"
 log = get_logger(__name__)
@@ -69,3 +71,10 @@ async def procesar_ajustes_canon() -> None:
             notificados=resumen.notificados,
             aplicados=resumen.aplicados,
         )
+
+
+@register_cron(PACK_ID, "*/30 * * * *")
+async def seguimiento_post_visita() -> None:
+    enviadas = await seguimiento.enviar_encuestas_todos()
+    if enviadas:
+        log.info("inmobiliario_seguimiento_post_visita_completado", encuestas=enviadas)

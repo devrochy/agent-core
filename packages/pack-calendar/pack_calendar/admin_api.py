@@ -1914,7 +1914,7 @@ async def marcar_asistencia(
     from core.db.models import utcnow
     from core.events.outbox import emit_domain
     from core.plugin_manager import plugin_manager
-    from core.shared.events import ON_APPOINTMENT_NO_SHOW
+    from core.shared.events import ON_APPOINTMENT_ATTENDED, ON_APPOINTMENT_NO_SHOW
     from pack_calendar.admin import PLUGIN_ID
     from pack_calendar.config import CalendarConfig
     from pack_calendar.demo import datos_de_cita, enlace_de
@@ -1954,6 +1954,15 @@ async def marcar_asistencia(
                     **datos_de_cita(row.title, row.start_at, row.timezone, enlace_de(tipo, config)),
                     "texto": config.no_asistio_texto,
                 },
+            )
+        if cambio and nuevo == "asistio" and row.customer_id is not None:
+            # HU-INMO-21: quien agenda sobre la cita (la visita de un inmueble) se entera de que sí asistió.
+            await emit_domain(
+                session,
+                tenant_id=row.tenant_id,
+                topic=ON_APPOINTMENT_ATTENDED,
+                dedupe_key=f"{ON_APPOINTMENT_ATTENDED}:{row.id}",
+                payload={"appointment_id": str(row.id), "customer_id": str(row.customer_id)},
             )
         return AppointmentOut(
             id=row.id, title=row.title, attendee_email=row.attendee_email,

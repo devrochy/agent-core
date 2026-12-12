@@ -270,6 +270,8 @@ async def _inmueble_mostrado(
     arguments: dict[str, Any], context: ToolContext
 ) -> tuple[Inmueble | None, dict[str, Any] | None]:
     """El inmueble PUBLICADO de los que el asistente le mostró al cliente, por su número. Devuelve (inmueble, None) o (None, rechazo)."""
+    if arguments.get("perdida") is True:
+        return await _inmueble_perdido(context)
     lista = await desplazamiento.mostrados(context.conversation_id)
     if not lista:
         return None, _rechazo(
@@ -283,6 +285,66 @@ async def _inmueble_mostrado(
             "Ese número no corresponde a un inmueble que le hayas mostrado al cliente en esta conversación. Búscalo primero.",
         )
     inmueble = await _inmueble(ids[0])
+    if inmueble is None or inmueble.estado_comercial != "publicado":
+        return None, _rechazo(
+            "no_disponible",
+            "Ese inmueble ya no está publicado. Díselo al cliente sin dar ningún dato suyo y ofrécele buscar otras opciones.",
+        )
+    return inmueble, None
+
+
+DIAS_PARA_REPROGRAMAR = 14  # cuánto vale el ofrecimiento de reprogramar tras no asistir (HU-INMO-21)
+
+
+async def _inmueble_perdido(context: ToolContext) -> tuple[Inmueble | None, dict[str, Any] | None]:
+    """El inmueble de la visita a la que el cliente NO asistió, si todavía se le puede reprogramar (HU-INMO-21: «una sola vez»).
+
+    Vale si la visita quedó `no_asistio` con `reprogramacion_ofrecida_at` (solo la primera falta de ese cliente a ese inmueble la
+    marca), dentro de `DIAS_PARA_REPROGRAMAR` y sin otra visita al mismo inmueble creada después. Sale del cliente del
+    `ToolContext`, no de un argumento."""
+    tenant_id = _tenant()
+    desde = datetime.now(UTC) - timedelta(days=DIAS_PARA_REPROGRAMAR)
+    async with get_session() as session:
+        fila = (
+            await session.execute(
+                select(Visita)
+                .where(
+                    Visita.tenant_id == tenant_id,
+                    Visita.customer_id == context.customer_id,
+                    Visita.estado == "no_asistio",
+                    Visita.reprogramacion_ofrecida_at.is_not(None),
+                    Visita.reprogramacion_ofrecida_at >= desde,
+                    Visita.deleted_at.is_(None),
+                )
+                .order_by(Visita.reprogramacion_ofrecida_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if fila is None:
+            return None, _rechazo(
+                "sin_visita_perdida",
+                "El cliente no tiene una visita perdida que se pueda reprogramar (se ofrece una sola vez). Si quiere visitar un "
+                "inmueble, búscalo y usa su número.",
+            )
+        nueva = (
+            await session.execute(
+                select(Visita.id)
+                .where(
+                    Visita.tenant_id == tenant_id,
+                    Visita.customer_id == context.customer_id,
+                    Visita.inmueble_id == fila.inmueble_id,
+                    Visita.created_at > fila.reprogramacion_ofrecida_at,
+                    Visita.deleted_at.is_(None),
+                )
+                .limit(1)
+            )
+        ).first()
+    if nueva is not None:
+        return None, _rechazo(
+            "reprogramacion_usada",
+            "Ese cliente ya reprogramó la visita que perdió. Un asesor puede coordinar otra; escala si la pide.",
+        )
+    inmueble = await _inmueble(fila.inmueble_id)
     if inmueble is None or inmueble.estado_comercial != "publicado":
         return None, _rechazo(
             "no_disponible",
