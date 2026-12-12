@@ -8,6 +8,7 @@
   Baja OpenStreetMap una vez por ciudad y escribe por negocio.
 
 - `cerrar_contratos_vencidos`: diario (05:30 hora de Colombia). Pasa a `terminado` los contratos cuyo fin ya pasó y cuya suscripción terminó.
+- `procesar_ajustes_canon`: diario (06:00 hora de Colombia). Propone, notifica y aplica el incremento anual del canon (HU-INMO-24).
 
 Cada uno recorre los negocios activos y un negocio que falla no corta a los demás (ver `cercanias.py`).
 """
@@ -16,7 +17,7 @@ from __future__ import annotations
 
 from core.shared.logger import get_logger
 from core.tasks.decorators import register_cron
-from pack_inmobiliario import cercanias, contratos, ubicacion, zonas
+from pack_inmobiliario import ajustes, cercanias, contratos, ubicacion, zonas
 
 PACK_ID = "pack_inmobiliario"
 log = get_logger(__name__)
@@ -55,3 +56,16 @@ async def cerrar_contratos_vencidos() -> None:
     cerrados = await contratos.cerrar_vencidos_todos()
     if cerrados:
         log.info("inmobiliario_cerrar_contratos_completado", contratos=cerrados)
+
+
+@register_cron(PACK_ID, "0 11 * * *")
+async def procesar_ajustes_canon() -> None:
+    resumen = await ajustes.procesar_todos()
+    if resumen.propuestos or resumen.notificados or resumen.aplicados:
+        log.info(
+            "inmobiliario_ajustes_canon_completado",
+            propuestos=resumen.propuestos,
+            aprobados=resumen.aprobados,
+            notificados=resumen.notificados,
+            aplicados=resumen.aplicados,
+        )

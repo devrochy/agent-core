@@ -291,6 +291,9 @@ class OportunidadEvento(TenantMixin, Base):
 ESTADOS_CONTRATO = ("borrador", "vigente", "terminado")
 ESTADOS_COBRO = ("sin_suscripcion", "al_dia", "pendiente", "en_mora")
 ESTADOS_CARGO = ("pendiente", "pagado", "vencido")
+USOS_CONTRATO = ("vivienda", "comercial")
+REGLAS_INCREMENTO = ("ipc", "ipc_mas_puntos", "fijo_pct", "ninguno")
+ESTADOS_AJUSTE = ("propuesto", "aprobado", "notificado", "aplicado", "descartado")
 
 
 class Contrato(TenantMixin, Base):
@@ -313,6 +316,11 @@ class Contrato(TenantMixin, Base):
     suscripcion_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     referencia: Mapped[str | None] = mapped_column(Text, default=None)
     estado_cobro: Mapped[str] = mapped_column(Text, default="sin_suscripcion")
+    # HU-INMO-24: uso (el tope legal solo aplica a vivienda), regla de incremento pactada y desde cuándo está en mora el cobro.
+    uso: Mapped[str] = mapped_column(Text, default="vivienda")
+    regla_incremento: Mapped[str] = mapped_column(Text, default="ipc")
+    puntos_adicionales: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0"))
+    en_mora_desde: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     vigente_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     terminado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     creado_por: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
@@ -337,6 +345,28 @@ class ContratoCargo(TenantMixin, Base):
     pagado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+class AjusteCanon(TenantMixin, Base):
+    """Propuesta de incremento anual del canon de un contrato (HU-INMO-24). El canon del contrato solo cambia al aplicarla,
+    tras la aprobación y el aviso escrito al arrendatario (`ajustes.py` es la única puerta, vigilada con AST)."""
+
+    __tablename__ = "pack_inmobiliario_ajustes_canon"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    contrato_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    canon_anterior: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    canon_nuevo: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    ipc_aplicado: Mapped[Decimal | None] = mapped_column(Numeric(6, 3), default=None)
+    tope_calculado: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
+    fecha_efectiva: Mapped[date] = mapped_column(Date, nullable=False)
+    estado: Mapped[str] = mapped_column(Text, default="propuesto")
+    aprobado_por: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    aprobado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    notificado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    aplicado_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
 
 class Busqueda(TenantMixin, Base):
     """Una búsqueda del cliente (HU-INMO-14), append-only. `parametros` no lleva coordenada cruda ni texto libre.

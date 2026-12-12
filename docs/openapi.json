@@ -57027,6 +57027,279 @@
           }
         }
       }
+    },
+    "/api/v1/pack/inmobiliario/contratos/ajustes": {
+      "get": {
+        "tags": [
+          "pack · inmobiliario"
+        ],
+        "summary": "Listar Ajustes",
+        "description": "Los incrementos del canon propuestos, aprobados, notificados y aplicados (el tablero de «por aprobar»).",
+        "operationId": "listar_ajustes_api_v1_pack_inmobiliario_contratos_ajustes_get",
+        "parameters": [
+          {
+            "name": "estado",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Estado"
+            }
+          },
+          {
+            "name": "contrato_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Contrato Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AjusteOut_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/inmobiliario/contratos/ajustes/{ajuste_id}/aprobar": {
+      "post": {
+        "tags": [
+          "pack · inmobiliario"
+        ],
+        "summary": "Aprobar Ajuste",
+        "description": "El asesor aprueba el incremento propuesto. El aviso escrito al arrendatario sale en el cron diario.",
+        "operationId": "aprobar_ajuste_api_v1_pack_inmobiliario_contratos_ajustes__ajuste_id__aprobar_post",
+        "parameters": [
+          {
+            "name": "ajuste_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Ajuste Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AjusteOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/inmobiliario/contratos/ajustes/{ajuste_id}/descartar": {
+      "post": {
+        "tags": [
+          "pack · inmobiliario"
+        ],
+        "summary": "Descartar Ajuste",
+        "operationId": "descartar_ajuste_api_v1_pack_inmobiliario_contratos_ajustes__ajuste_id__descartar_post",
+        "parameters": [
+          {
+            "name": "ajuste_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Ajuste Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AjusteOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -67489,6 +67762,41 @@
             ],
             "title": "Estado Cobro"
           },
+          "uso": {
+            "type": "string",
+            "enum": [
+              "vivienda",
+              "comercial"
+            ],
+            "title": "Uso"
+          },
+          "regla_incremento": {
+            "type": "string",
+            "enum": [
+              "ipc",
+              "ipc_mas_puntos",
+              "fijo_pct",
+              "ninguno"
+            ],
+            "title": "Regla Incremento"
+          },
+          "puntos_adicionales": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Puntos Adicionales"
+          },
+          "en_mora_desde": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "En Mora Desde"
+          },
           "suscripcion_id": {
             "anyOf": [
               {
@@ -67561,6 +67869,10 @@
           "fecha_fin",
           "estado",
           "estado_cobro",
+          "uso",
+          "regla_incremento",
+          "puntos_adicionales",
+          "en_mora_desde",
           "suscripcion_id",
           "referencia",
           "vigente_at",
@@ -67649,6 +67961,55 @@
               }
             ],
             "title": "Moneda"
+          },
+          "uso": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "vivienda",
+                  "comercial"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uso"
+          },
+          "regla_incremento": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ipc",
+                  "ipc_mas_puntos",
+                  "fijo_pct",
+                  "ninguno"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regla Incremento"
+          },
+          "puntos_adicionales": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,6}0*$)\\d{0,3}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Puntos Adicionales"
           }
         },
         "type": "object",
@@ -67708,6 +68069,41 @@
             "minLength": 3,
             "title": "Moneda",
             "default": "COP"
+          },
+          "uso": {
+            "type": "string",
+            "enum": [
+              "vivienda",
+              "comercial"
+            ],
+            "title": "Uso",
+            "default": "vivienda"
+          },
+          "regla_incremento": {
+            "type": "string",
+            "enum": [
+              "ipc",
+              "ipc_mas_puntos",
+              "fijo_pct",
+              "ninguno"
+            ],
+            "title": "Regla Incremento",
+            "default": "ipc"
+          },
+          "puntos_adicionales": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,6}0*$)\\d{0,3}\\.\\d{0,2}0*$)"
+              }
+            ],
+            "title": "Puntos Adicionales",
+            "default": "0"
           }
         },
         "type": "object",
@@ -67786,6 +68182,41 @@
             ],
             "title": "Estado Cobro"
           },
+          "uso": {
+            "type": "string",
+            "enum": [
+              "vivienda",
+              "comercial"
+            ],
+            "title": "Uso"
+          },
+          "regla_incremento": {
+            "type": "string",
+            "enum": [
+              "ipc",
+              "ipc_mas_puntos",
+              "fijo_pct",
+              "ninguno"
+            ],
+            "title": "Regla Incremento"
+          },
+          "puntos_adicionales": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Puntos Adicionales"
+          },
+          "en_mora_desde": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "En Mora Desde"
+          },
           "suscripcion_id": {
             "anyOf": [
               {
@@ -67851,6 +68282,10 @@
           "fecha_fin",
           "estado",
           "estado_cobro",
+          "uso",
+          "regla_incremento",
+          "puntos_adicionales",
+          "en_mora_desde",
           "suscripcion_id",
           "referencia",
           "vigente_at",
@@ -104163,6 +104598,176 @@
           "sin_asesor"
         ],
         "title": "ResumenOut"
+      },
+      "AjusteOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "contrato_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Contrato Id"
+          },
+          "canon_anterior": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Canon Anterior"
+          },
+          "canon_nuevo": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Canon Nuevo"
+          },
+          "ipc_aplicado": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ipc Aplicado"
+          },
+          "tope_calculado": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tope Calculado"
+          },
+          "fecha_efectiva": {
+            "type": "string",
+            "format": "date",
+            "title": "Fecha Efectiva"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "propuesto",
+              "aprobado",
+              "notificado",
+              "aplicado",
+              "descartado"
+            ],
+            "title": "Estado"
+          },
+          "aprobado_por": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aprobado Por"
+          },
+          "aprobado_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aprobado At"
+          },
+          "notificado_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notificado At"
+          },
+          "aplicado_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aplicado At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "contrato_id",
+          "canon_anterior",
+          "canon_nuevo",
+          "ipc_aplicado",
+          "tope_calculado",
+          "fecha_efectiva",
+          "estado",
+          "aprobado_por",
+          "aprobado_at",
+          "notificado_at",
+          "aplicado_at",
+          "created_at"
+        ],
+        "title": "AjusteOut"
+      },
+      "Page_AjusteOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AjusteOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size",
+          "has_more"
+        ],
+        "title": "Page[AjusteOut]"
       }
     }
   }

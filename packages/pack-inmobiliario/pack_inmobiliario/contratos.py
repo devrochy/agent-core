@@ -34,7 +34,13 @@ from core.db.session import get_owned, get_session
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id, tenant_scope
 from core.subscriptions import SubscriptionError, capability_del_negocio, crear_contrato
-from pack_inmobiliario.models import Contrato, ContratoCargo, Inmueble
+from pack_inmobiliario.models import (
+    REGLAS_INCREMENTO,
+    USOS_CONTRATO,
+    Contrato,
+    ContratoCargo,
+    Inmueble,
+)
 
 log = get_logger(__name__)
 
@@ -66,6 +72,10 @@ class ContratoVista:
     fecha_fin: date | None
     estado: str
     estado_cobro: str
+    uso: str
+    regla_incremento: str
+    puntos_adicionales: Decimal
+    en_mora_desde: datetime | None
     suscripcion_id: uuid.UUID | None
     referencia: str | None
     vigente_at: datetime | None
@@ -86,6 +96,10 @@ def _vista(c: Contrato) -> ContratoVista:
         fecha_fin=c.fecha_fin,
         estado=c.estado,
         estado_cobro=c.estado_cobro,
+        uso=c.uso,
+        regla_incremento=c.regla_incremento,
+        puntos_adicionales=c.puntos_adicionales,
+        en_mora_desde=c.en_mora_desde,
         suscripcion_id=c.suscripcion_id,
         referencia=c.referencia,
         vigente_at=c.vigente_at,
@@ -122,6 +136,25 @@ def _validar_fechas(dia_pago: Any, inicio: date, fin: date | None) -> int:
     if fin is not None and fin < inicio:
         raise ContratoError("fechas_invalidas", "El fin del contrato es anterior a su inicio.")
     return dia_pago
+
+
+def _incremento(uso: Any, regla: Any, puntos: Any) -> tuple[str, str, Decimal]:
+    """Uso y regla de incremento pactada. `puntos` son puntos sobre el IPC (`ipc_mas_puntos`) o el porcentaje fijo (`fijo_pct`)."""
+    if uso not in USOS_CONTRATO:
+        raise ContratoError("uso_invalido", f"El uso debe ser uno de {list(USOS_CONTRATO)}.")
+    if regla not in REGLAS_INCREMENTO:
+        raise ContratoError(
+            "regla_incremento_invalida", f"La regla de incremento debe ser una de {list(REGLAS_INCREMENTO)}."
+        )
+    try:
+        valor = Decimal(str(puntos))
+    except (InvalidOperation, ValueError):
+        raise ContratoError("puntos_invalidos", "Los puntos del incremento no son válidos.") from None
+    if not valor.is_finite() or not Decimal(0) <= valor <= Decimal(100):
+        raise ContratoError("puntos_invalidos", "Los puntos del incremento deben estar entre 0 y 100.")
+    if regla == "fijo_pct" and valor <= 0:
+        raise ContratoError("puntos_invalidos", "El porcentaje fijo debe ser mayor que cero.")
+    return str(uso), str(regla), valor.quantize(Decimal("0.01"))
 
 
 async def _arrendable(session: Any, tenant_id: uuid.UUID, inmueble_id: uuid.UUID) -> Inmueble:
@@ -163,11 +196,15 @@ async def crear_borrador(
     fecha_inicio: date,
     fecha_fin: date | None = None,
     moneda: str = "COP",
+    uso: str = "vivienda",
+    regla_incremento: str = "ipc",
+    puntos_adicionales: Any = 0,
     creado_por: uuid.UUID | None = None,
 ) -> ContratoVista:
     """Registra el contrato en `borrador`: todavía no cobra nada."""
     tenant_id = _tenant()
     valor = _canon(canon)
+    uso_, regla, puntos = _incremento(uso, regla_incremento, puntos_adicionales)
     dia = _validar_fechas(dia_pago, fecha_inicio, fecha_fin)
     divisa = str(moneda or "").strip().upper()
     if len(divisa) != 3 or not divisa.isalpha():
@@ -184,6 +221,9 @@ async def crear_borrador(
             dia_pago=dia,
             fecha_inicio=fecha_inicio,
             fecha_fin=fecha_fin,
+            uso=uso_,
+            regla_incremento=regla,
+            puntos_adicionales=puntos,
             creado_por=creado_por,
         )
         session.add(contrato)
@@ -193,7 +233,7 @@ async def crear_borrador(
 
 async def editar_borrador(contrato_id: uuid.UUID, cambios: dict[str, Any]) -> ContratoVista:
     """Solo un borrador se edita: el vigente ya cobra y sus condiciones no se reescriben a mano (el cambio de canon es el
-    incremento anual, HU-INMO-25)."""
+    incremento anual, HU-INMO-24 `ajustes.py`)."""
     tenant_id = _tenant()
     permitidos = {
         "canon",
@@ -202,6 +242,9 @@ async def editar_borrador(contrato_id: uuid.UUID, cambios: dict[str, Any]) -> Co
         "fecha_fin",
         "moneda",
         "arrendatario_customer_id",
+        "uso",
+        "regla_incremento",
+        "puntos_adicionales",
     }
     sobrantes = set(cambios) - permitidos
     if sobrantes:
@@ -220,6 +263,12 @@ async def editar_borrador(contrato_id: uuid.UUID, cambios: dict[str, Any]) -> Co
             if len(divisa) != 3 or not divisa.isalpha():
                 raise ContratoError("moneda_invalida", "La moneda no es válida.")
             c.moneda = divisa
+        if {"uso", "regla_incremento", "puntos_adicionales"} & set(cambios):
+            c.uso, c.regla_incremento, c.puntos_adicionales = _incremento(
+                cambios.get("uso", c.uso),
+                cambios.get("regla_incremento", c.regla_incremento),
+                cambios.get("puntos_adicionales", c.puntos_adicionales),
+            )
         inicio = cambios.get("fecha_inicio", c.fecha_inicio)
         fin = cambios["fecha_fin"] if "fecha_fin" in cambios else c.fecha_fin
         c.dia_pago = _validar_fechas(cambios.get("dia_pago", c.dia_pago), inicio, fin)

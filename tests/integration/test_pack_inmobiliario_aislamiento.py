@@ -127,6 +127,7 @@ async def test_el_pack_tiene_sus_tablas() -> None:
         "pack_inmobiliario_contratos",
         "pack_inmobiliario_contrato_cargos",
         "pack_inmobiliario_busquedas",
+        "pack_inmobiliario_ajustes_canon",
     } <= set(await _tablas())
 
 
@@ -211,6 +212,8 @@ async def test_pk_unique_e_indices_empiezan_por_tenant_id() -> None:
                 or "es_portada" in definicion
                 or "dedupe_key IS NOT NULL" in definicion
                 or nombre == "uq_pack_inmobiliario_contrato_cargos_cargo"
+                # `ajustes_canon` no tiene borrado lógico: su único exime a los descartados (HU-INMO-24).
+                or nombre == "uq_pack_inmobiliario_ajustes_canon_aniversario"
             ), nombre
 
 
@@ -218,6 +221,7 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
     a, b = await _negocio(), await _negocio()
     from pack_inmobiliario import cercanias, zonas
     from pack_inmobiliario.models import (
+        AjusteCanon,
         Asesor,
         Busqueda,
         Captacion,
@@ -274,6 +278,16 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
             s.add(contrato)
             await s.flush()
             s.add(ContratoCargo(contrato_id=contrato.id, charge_id=uuid.uuid4(), periodo="2026-12", monto=Decimal("1500000")))
+            # Un ajuste de canon por negocio (HU-INMO-24).
+            s.add(
+                AjusteCanon(
+                    contrato_id=contrato.id,
+                    canon_anterior=Decimal("1500000"),
+                    canon_nuevo=Decimal("1578000"),
+                    tope_calculado=Decimal("1578000"),
+                    fecha_efectiva=datetime.now(UTC).date(),
+                )
+            )
 
         # Una búsqueda por negocio (HU-INMO-14).
         async with _scope(tid) as s:

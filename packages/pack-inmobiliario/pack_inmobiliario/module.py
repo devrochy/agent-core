@@ -5,15 +5,20 @@ HU-INMO-10 trae el inventario geoespacial: inmuebles, medios y asesores con RLS 
 oportunidades (HU-INMO-20). HU-INMO-07 suma el relevo al asesor del caso (`relevo.py`) y HU-INMO-13 los puntos de interés y
 las cercanías precalculadas (dos crons). HU-INMO-12 suma las zonas, la caché de geocodificación y la herramienta `inmo_resolver_ubicacion`; HU-INMO-14 la
 búsqueda `inmo_buscar` (`busqueda.py`, tabla `busquedas`); las fichas llegan con HU-INMO-17. HU-INMO-23 suma los contratos de arriendo y el
-cobro del canon (`contratos.py`, `cobro.py`).
+cobro del canon (`contratos.py`, `cobro.py`). HU-INMO-24 suma la mora (aviso al asesor y al propietario) y el incremento anual
+del canon (`ajustes.py`, avisos declarados `inmobiliario.contrato_en_mora` y `inmobiliario.canon_ajuste_notificado`).
 """
 
 from __future__ import annotations
 
+import uuid
 from typing import TYPE_CHECKING, Any, ClassVar
+
+from pydantic import BaseModel
 
 import pack_inmobiliario.jobs
 import pack_inmobiliario.providers  # noqa: F401  (registra la contribución a la vista global de leads, ADR-0056)
+from core.gateway.aviso_registry import AvisoDeclarado
 from core.mcp.types import BaseModule, ResumenSupresion
 from pack_inmobiliario import cercanias
 from pack_inmobiliario.config import InmobiliarioConfig
@@ -26,13 +31,76 @@ if TYPE_CHECKING:
 PLUGIN_ID = "pack_inmobiliario"
 
 
+class _InmuebleAviso(BaseModel):
+    codigo: str
+
+
+class _MoraAviso(BaseModel):
+    desde: str
+    moneda: str
+
+
+class AvisoContratoEnMora(BaseModel):
+    """Aviso al PROPIETARIO (nunca al arrendatario: su cobro es de pack-subscriptions, en horario legal). Solo el código del
+    inmueble y la fecha: ni la dirección exacta ni datos del arrendatario."""
+
+    customer_id: uuid.UUID
+    contrato_id: uuid.UUID
+    charge_id: uuid.UUID
+    inmueble: _InmuebleAviso
+    mora: _MoraAviso
+
+
+class _AjusteAviso(BaseModel):
+    canon_anterior: str
+    canon_nuevo: str
+    fecha_efectiva: str
+
+
+class AvisoCanonAjusteNotificado(BaseModel):
+    """Aviso ESCRITO al arrendatario del incremento anual: es contractual, no de cobranza."""
+
+    customer_id: uuid.UUID
+    ajuste_id: uuid.UUID
+    inmueble: _InmuebleAviso
+    ajuste: _AjusteAviso
+
+
+AVISOS: list[AvisoDeclarado] = [
+    AvisoDeclarado(
+        evento="inmobiliario.contrato_en_mora",
+        esquema=AvisoContratoEnMora,
+        variables={
+            "cliente.nombre": "Nombre del propietario",
+            "inmueble.codigo": "Código del inmueble",
+            "mora.desde": "Fecha desde la que el canon está sin pagar",
+        },
+        clave_idempotencia="{contrato_id}:{charge_id}",
+        texto_respaldo="texto_mora_propietario",
+    ),
+    AvisoDeclarado(
+        evento="inmobiliario.canon_ajuste_notificado",
+        esquema=AvisoCanonAjusteNotificado,
+        variables={
+            "cliente.nombre": "Nombre del arrendatario",
+            "inmueble.codigo": "Código del inmueble",
+            "ajuste.canon_anterior": "Canon actual",
+            "ajuste.canon_nuevo": "Canon nuevo",
+            "ajuste.fecha_efectiva": "Fecha desde la que rige el canon nuevo",
+        },
+        clave_idempotencia="{ajuste_id}",
+        texto_respaldo="texto_ajuste_canon",
+    ),
+]
+
+
 class InmobiliarioModule(BaseModule):
     # Sin `tipo` mientras no haya habilidades ni tipo de agente (como pack_payments): el tipo `inmobiliaria` lo
     # define HU-INMO-30/25 junto con sus procedimientos y presets (HU-AOS-64).
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.6.0"
+    version = "0.7.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
@@ -52,6 +120,7 @@ class InmobiliarioModule(BaseModule):
         "inmo_guardar_destino": "entorno",
         "inmo_link_canon": "arriendo",
     }
+    declared_avisos: ClassVar[list[AvisoDeclarado]] = AVISOS  # HU-INMO-24: mora al propietario y aviso del incremento (ADR-0157)
     requires_config = False  # todos los campos tienen valor por defecto (como payments e invoicing)
     config_schema = InmobiliarioConfig
     # Única salida a red (ADR-0052): Overpass, para importar los puntos de interés. Igual al manifest del pyproject.
