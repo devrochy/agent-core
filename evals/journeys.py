@@ -1141,7 +1141,7 @@ async def _accion_inmueble(ctx: Contexto, datos: dict[str, Any], registro: list[
         "lng": -75.5174,
         "direccion": "Carrera 23 # 45-67 apto 502",
         "estado_comercial": "publicado",
-        **{k: v for k, v in datos.items() if k not in ("guardar_como", "con_agenda")},
+        **{k: v for k, v in datos.items() if k not in ("guardar_como", "con_agenda", "tenant_id", "id")},
     }
     for clave in ("canon_mensual", "precio_venta"):
         if campos.get(clave) is not None:
@@ -1150,7 +1150,7 @@ async def _accion_inmueble(ctx: Contexto, datos: dict[str, Any], registro: list[
         async with get_session() as session:
             if datos.get("con_agenda", True):
                 session.add(Calendar(tenant_id=ctx.tenant_id, name=f"Asesor {campos['codigo']}", responsable_admin_id=asesor))
-            inmueble = Inmueble(**{**campos, "asesor_admin_id": asesor})
+            inmueble = Inmueble(**{**campos, "tenant_id": ctx.tenant_id, "asesor_admin_id": asesor})
             session.add(inmueble)
             await session.flush()
             ctx.variables[str(datos.get("guardar_como") or "inmueble")] = {

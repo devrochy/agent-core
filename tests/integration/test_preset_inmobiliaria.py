@@ -46,7 +46,7 @@ async def test_el_preset_deja_la_configuracion_de_los_packs_y_los_pendientes(pla
         async with get_session() as session:
             tenant = await session.get(Tenant, tid)
             ajustes = (await session.execute(select(AppSettings).where(AppSettings.tenant_id == tid))).scalar_one()
-            tipos = list((await session.execute(select(AppointmentType.name, AppointmentType.duration_minutes))).all())
+            tipos = list((await session.execute(select(AppointmentType.name, AppointmentType.duration_minutes).where(AppointmentType.tenant_id == tid))).all())
     preset = tenant.settings["preset"]
     assert preset["id"] == "inmobiliaria"
     # Pagos pide las llaves de Wompi del negocio: queda como paso pendiente, no como error de alta.
@@ -70,5 +70,5 @@ async def test_aplicar_el_preset_dos_veces_no_duplica_ni_pisa() -> None:
     tid, _ = await _alta("premium")
     await apply_preset(tid, "inmobiliaria")
     async with tenant_scope(tid), get_session() as session:
-        tipos = (await session.execute(select(AppointmentType.name).where(AppointmentType.name == "Visita a inmueble"))).scalars().all()
+        tipos = (await session.execute(select(AppointmentType.name).where(AppointmentType.tenant_id == tid, AppointmentType.name == "Visita a inmueble"))).scalars().all()
     assert len(tipos) == 1
