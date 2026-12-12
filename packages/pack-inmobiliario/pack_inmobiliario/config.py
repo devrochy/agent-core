@@ -105,6 +105,11 @@ class InmobiliarioConfig(BasePluginConfig):
         max_length=40,
         description="Cómo se nombra un punto de interés que OpenStreetMap trae sin nombre",
     )
+    texto_ficha_direccion_reservada: str = Field(
+        default="La dirección exacta te la damos cuando agendes la visita; las distancias son aproximadas.",
+        max_length=200,
+        description="Aviso al final de la ficha mientras la dirección exacta está reservada (ver «Cuándo se revela la dirección»)",
+    )
     radio_urbano_m: int = Field(
         default=500,
         ge=100,

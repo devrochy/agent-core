@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
-from pack_inmobiliario import busqueda, cercanias, recomendacion, ubicacion
+from pack_inmobiliario import busqueda, cercanias, desplazamiento, ficha, recomendacion, ubicacion
 from pack_inmobiliario.suprimir import clave_redis
 
 log = get_logger(__name__)
@@ -29,11 +29,16 @@ log = get_logger(__name__)
 TOOL_RESOLVER_UBICACION = "inmo_resolver_ubicacion"
 TOOL_BUSCAR = "inmo_buscar"
 TOOL_FEEDBACK = "inmo_registrar_feedback"
+TOOL_VER_FICHA = "inmo_ver_ficha"
 PREFIJO_INMUEBLE = "inm:"
 MAX_MOSTRADOS = 100
 TTL_MOSTRADOS_S = 86_400  # igual que la ubicación confirmada y la ventana de WhatsApp
 _MAX_TITULO = 24
 _MAX_DESCRIPCION = 72
+_AVISO_FICHA = (
+    "El servidor ya manda la foto y agrega al final de tu respuesta la ficha con las cifras. Escribe solo una frase corta de "
+    "entrada: no repitas ni inventes precios, áreas, habitaciones ni distancias, y no des la dirección si no viene en `direccion`."
+)
 _ROTULO_TIPO = {
     "barrio": "Barrio",
     "localidad": "Localidad",
@@ -502,6 +507,51 @@ async def simular_feedback(arguments: dict[str, Any], context: ToolContext) -> d
     return {"estado": "ok", "simulado": True, "mensaje": "Prueba: no se guardó la reacción."}
 
 
+async def ver_ficha(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """La ficha de un inmueble de los que ya se le mostraron al cliente (HU-INMO-17): portada y bloque del servidor para el
+    cliente; para el modelo, los hechos con los montos bajo las claves que verifica el core. Solo inmuebles PUBLICADOS."""
+    lista = await desplazamiento.mostrados(context.conversation_id)
+    if not lista:
+        return {
+            "estado": "sin_inmuebles_mostrados",
+            "mensaje": "Aún no le has mostrado inmuebles al cliente. Búscalos primero y vuelve a llamar con el número que ve en la lista.",
+        }
+    ids, _ = desplazamiento.elegir_por_indice([arguments.get("indice")], lista)
+    if not ids:
+        return {
+            "estado": "indice_no_mostrado",
+            "mensaje": "Ese número no corresponde a un inmueble que le hayas mostrado al cliente en esta conversación. "
+            "Búscalo primero y vuelve a llamar.",
+        }
+    n = lista.index(ids[0]) + 1
+    datos = await ficha.cargar(ids[0])
+    if datos is None:
+        return {
+            "estado": "no_disponible",
+            "mensaje": "Ese inmueble ya no está publicado. Díselo al cliente sin dar ningún dato suyo y ofrécele buscar otras opciones.",
+        }
+    config = await cercanias.cargar_config(None)
+    con_direccion = await ficha.puede_ver_direccion(config, context.customer_id, datos.id)
+    cerca = (await cercanias.cercanias_de([datos.id])).get(datos.id, {})
+    portada = ficha.url_portada(datos)
+    resultado: dict[str, Any] = {
+        "estado": "ok",
+        **ficha.para_el_modelo(n, datos, con_direccion=con_direccion, tiene_portada=portada is not None),
+        "bloque_enviado": True,
+        "mensaje": _AVISO_FICHA,
+        "_safe_append": ficha.bloque_ficha(n, datos, cerca, config, con_direccion=con_direccion),
+    }
+    if portada:
+        resultado["_image_url"] = portada
+    return resultado
+
+
+def _ficha_sin_bloque(resultado: dict[str, Any]) -> dict[str, Any]:
+    """Lo que queda en `audit_log` (tabla de solo inserción que `suprimir_titular` no toca): sin el bloque del servidor, la URL
+    firmada de la portada ni la dirección exacta."""
+    return {k: v for k, v in resultado.items() if k not in ("_safe_append", "_image_url", "direccion")}
+
+
 class BusquedaSkill(BaseSkill):
     name = "inmo_busqueda"
     description = "Busca inmuebles publicados por operación, precio, tipo, características y cercanía."
@@ -589,6 +639,27 @@ class BusquedaSkill(BaseSkill):
                 side_effects=True,
                 simular=simular_feedback,
                 side_effect="write",
+                always_available=False,
+            ),
+            MCPTool(
+                name=TOOL_VER_FICHA,
+                description=(
+                    "Muestra la ficha de un inmueble de los que ya le mostraste al cliente: portada, precio, área, habitaciones y "
+                    "cercanías. Úsala cuando el cliente elija uno o pida «más información» de uno de la lista. El servidor manda la "
+                    "foto y la ficha con las cifras: no las repitas. Cualquier precio, área o dato que digas después tiene que "
+                    "salir de esta respuesta; si el cliente pide la dirección y no viene en `direccion`, dile que se la darán al agendar la visita."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "indice": {"type": "integer", "description": "El número del inmueble en la lista que ve el cliente (1 es el primero)."},
+                    },
+                    "required": ["indice"],
+                },
+                handler=ver_ficha,
+                solo_lectura=True,
+                resumen_de_auditoria=_ficha_sin_bloque,
+                side_effect="read",
                 always_available=False,
             )
         ]
