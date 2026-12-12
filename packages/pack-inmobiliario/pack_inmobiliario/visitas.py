@@ -600,6 +600,7 @@ async def _crear_fila(
                     select(Visita).where(
                         Visita.tenant_id == tenant_id,
                         Visita.reserva_ref == referencia,
+                        Visita.customer_id == context.customer_id,
                         Visita.deleted_at.is_(None),
                     )
                 )
@@ -644,7 +645,10 @@ async def _crear_fila(
                 return (
                     await session.execute(
                         select(Visita).where(
-                            Visita.tenant_id == tenant_id, Visita.reserva_ref == referencia
+                            Visita.tenant_id == tenant_id,
+                            Visita.reserva_ref == referencia,
+                            Visita.customer_id == context.customer_id,
+                            Visita.deleted_at.is_(None),
                         )
                     )
                 ).scalar_one_or_none()
@@ -866,6 +870,21 @@ async def reprogramar(
     }
 
 
+async def _ya_cancelada(visita_id: uuid.UUID, customer_id: uuid.UUID) -> bool:
+    """El evento de la cancelación llegó antes que la fila: `al_cambiar_cita` ya la cerró, y es lo que el cliente pidió."""
+    async with get_session() as session:
+        return (
+            await session.execute(
+                select(Visita.id).where(
+                    Visita.tenant_id == _tenant(),
+                    Visita.id == visita_id,
+                    Visita.customer_id == customer_id,
+                    Visita.estado == "cancelada",
+                )
+            )
+        ).first() is not None
+
+
 async def cancelar(
     arguments: dict[str, Any], context: ToolContext, config: InmobiliarioConfig
 ) -> dict[str, Any]:
@@ -890,7 +909,7 @@ async def cancelar(
         topic=EVENTO_CANCELADA,
         dedupe=f"{EVENTO_CANCELADA}:{visita.id}",
     )
-    if not hecho:
+    if not hecho and not await _ya_cancelada(visita.id, context.customer_id):
         return _rechazo("sin_visitas", "Esa visita ya no está vigente.")
     return {
         "estado": "cancelada",
