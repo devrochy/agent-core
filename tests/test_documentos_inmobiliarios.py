@@ -62,3 +62,38 @@ def test_el_eval_de_conocimiento_sigue_apuntando_al_cafe_por_defecto() -> None:
     spec.loader.exec_module(modulo)
     assert modulo.DIR == modulo.DIR_CAFE == RAIZ / "evals" / "conocimiento"
     assert [t for t, *_ in modulo.documentos()] == ["Preguntas frecuentes", "Política de cambios", "Catálogo"]
+
+
+def test_el_playbook_manda_las_reglas_del_inmueble_a_sus_caracteristicas_y_no_a_los_documentos() -> None:
+    texto = PLAYBOOK.read_text(encoding="utf-8")
+    assert "`inmo_ver_ficha`" in texto and "`caracteristicas`" in texto
+    assert "no consta" in texto and "asesor" in texto
+
+
+def test_la_regla_del_inmueble_sale_de_sus_caracteristicas_estructuradas() -> None:
+    """HU-INMO-38 · lo del inmueble, estructurado: el modelo recibe `caracteristicas` como lista verificable, de modo que
+    «mascotas» solo está si el inmueble la declara; sin ella la regla no consta (y se ofrece al asesor)."""
+    import uuid
+    from decimal import Decimal
+
+    from pack_inmobiliario import ficha
+
+    def datos(caracteristicas: tuple[str, ...]) -> dict:
+        f = ficha.Ficha(
+            id=uuid.uuid4(), codigo="A-001", titulo="Apto", tipo="apartamento", operacion="arriendo", precio_venta=None,
+            canon_mensual=Decimal("1500000"), valor_administracion=None, habitaciones=2, banos=Decimal("1"),
+            area_m2=Decimal("50"), estrato=3, parqueaderos=0, caracteristicas=caracteristicas, barrio="Centro",
+            ciudad="Manizales", descripcion="Se aceptan mascotas", direccion=None, portada_key=None,
+        )
+        return ficha.para_el_modelo(1, f, con_direccion=False, tiene_portada=False)
+
+    assert "mascotas" in datos(("mascotas", "ascensor"))["caracteristicas"]
+    sin = datos(("ascensor",))
+    assert "mascotas" not in sin["caracteristicas"]
+    assert "mascota" not in str(sin).lower()  # la descripción libre del negocio no llega al modelo (invariante 7)
+
+
+def test_el_pack_inmobiliario_no_importa_pack_knowledge() -> None:
+    """Invariante 5: la vertical no se acopla al pack de conocimiento; solo lo nombra el tipo de agente."""
+    codigo = "\n".join(p.read_text(encoding="utf-8") for p in (RAIZ / "packages" / "pack-inmobiliario" / "pack_inmobiliario").glob("*.py"))
+    assert not re.search(r"^\s*(from|import)\s+pack_knowledge", codigo, re.M)
