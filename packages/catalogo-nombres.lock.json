@@ -44,6 +44,7 @@
     "inmo_precio_sugerido",
     "inmo_registrar_feedback",
     "inmo_resolver_ubicacion",
+    "inmo_ver_ficha",
     "list_appointment_types",
     "list_calendars",
     "list_client_appointments",
