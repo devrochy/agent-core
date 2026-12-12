@@ -35,6 +35,7 @@
     "generar_cotizacion",
     "get_conversation_usage",
     "get_customer_profile",
+    "inmo_activar_alertas",
     "inmo_actualizar_captacion",
     "inmo_agendar_visita",
     "inmo_buscar",
