@@ -54,25 +54,11 @@ def test_elegir_horario_solo_acepta_el_numero_de_uno_ofrecido() -> None:
     assert visitas.elegir_horario([], 1) is None
 
 
-def test_las_alternativas_de_un_choque_pasan_a_ser_lo_ofrecido() -> None:
-    ahora = datetime(2026, 12, 14, 8, 0, tzinfo=UTC)  # 03:00 en Bogotá
-    alternativas = {
-        "fecha": "2026-12-14",
-        "horarios_libres": ["09:00", "11:00", "basura"],
-        "proximos_dias": [{"fecha": "2026-12-15", "horarios_libres": ["10:00"]}, {"fecha": "no-es-fecha", "horarios_libres": ["10:00"]}],
-    }
-    assert visitas.desde_alternativas(alternativas, BOGOTA, ahora) == [_h(14, 9), _h(14, 11), _h(15, 10)]
-    # Lo que ya pasó no se ofrece.
-    tarde = datetime(2026, 12, 14, 17, 0, tzinfo=UTC)  # 12:00 en Bogotá
-    assert visitas.desde_alternativas(alternativas, BOGOTA, tarde) == [_h(15, 10)]
-    assert visitas.desde_alternativas({}, BOGOTA, ahora) == []
-
-
 def test_el_rango_se_recorta_a_la_ventana_configurada() -> None:
     config = InmobiliarioConfig(dias_ventana_visitas=7)
-    desde, hasta = visitas._rango(config, "2000-01-01", "2999-01-01")
+    desde, hasta = visitas._rango(config, BOGOTA, "2000-01-01", "2999-01-01")
     assert desde <= hasta and (hasta - desde).days <= 7
-    desde2, hasta2 = visitas._rango(config, "basura", None)
+    desde2, hasta2 = visitas._rango(config, BOGOTA, "basura", None)
     assert desde2 <= hasta2
 
 
@@ -128,5 +114,5 @@ def test_los_textos_al_cliente_declaran_sus_variables_y_son_de_whatsapp() -> Non
 def test_la_confirmacion_pone_la_fecha_la_hora_y_la_direccion_en_la_zona_del_negocio() -> None:
     config = InmobiliarioConfig()
     utc = datetime(2026, 12, 12, 15, 0, tzinfo=UTC)  # 10:00 en Bogotá
-    texto = visitas._confirmacion(config, config.texto_visita_confirmada, "Apto 2H", utc, direccion="Cl. 72 #10-34")
+    texto = visitas._confirmacion(BOGOTA, config.texto_visita_confirmada, "Apto 2H", utc, direccion="Cl. 72 #10-34")
     assert "sábado 12 de diciembre a las 10:00 a. m." in texto and "Cl. 72 #10-34" in texto and "{" not in texto

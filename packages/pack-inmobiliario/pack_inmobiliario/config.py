@@ -391,11 +391,6 @@ class InmobiliarioConfig(BasePluginConfig):
     max_horarios_visita: int = Field(
         default=8, ge=1, le=10, description="Horarios que se le ofrecen al cliente en la lista (WhatsApp admite hasta 10 filas)"
     )
-    zona_horaria_visitas: str = Field(
-        default="America/Bogota",
-        max_length=64,
-        description="Zona horaria con la que se entienden las fechas del cliente; debe ser la de la agenda de los asesores",
-    )
     texto_lista_horarios: str = Field(
         default="Estos son los horarios disponibles para visitarlo:",
         max_length=200,
