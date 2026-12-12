@@ -90,11 +90,35 @@ async def _tope_semanal(plugin_id: str, campo: str, esquema_config: Any) -> int:
     return max(int(valor), 1)
 
 
+async def _diferir_a_la_apertura(
+    evento: str, payload: dict[str, Any], notice_key: str, apertura_iso: str, tenant_id: uuid.UUID
+) -> None:
+    """Vuelve a emitir el mismo evento al outbox con `entregar_desde` = apertura del horario legal de contacto
+    (`core.horario_contacto`). El evento original termina entregado; el nuevo se evalúa de cero al abrir (consentimiento,
+    tope y pausas con el estado de ese momento). La `dedupe_key` incluye la apertura: una entrega repetida del original
+    no duplica el diferido, y al abrir el aviso ya está dentro de la ventana, así que no vuelve a diferirse."""
+    from datetime import datetime
+
+    from core.db.session import get_session
+    from core.events.outbox import emit_domain
+
+    apertura = datetime.fromisoformat(apertura_iso)
+    async with get_session() as session:
+        await emit_domain(
+            session,
+            tenant_id=tenant_id,
+            topic=evento,
+            dedupe_key=f"{notice_key}:horario:{apertura_iso}",
+            payload=payload,
+            entregar_desde=apertura,
+        )
+
+
 async def avisar(evento: str, payload: dict[str, Any]) -> None:
     """Avisa al cliente de un evento de pack: plantilla o texto según la ventana (ADR-0108)."""
     from core.agents.instalaciones_agente import packs_del_negocio
     from core.events.core_handlers import _whatsapp_conversation_for
-    from core.gateway.event_notices import clean_param, send_event_notice
+    from core.gateway.event_notices import FUERA_DE_HORARIO, clean_param, send_event_notice
     from core.plugin_manager import plugin_manager
 
     registrado = aviso_registry.get(evento)
@@ -153,6 +177,8 @@ async def avisar(evento: str, payload: dict[str, Any]) -> None:
         marketing=marketing,
         tope_semanal=await _tope_semanal(plugin_id, aviso.tope_semanal, esquema_config) if marketing else None,
     )
+    if marketing and result.modo == FUERA_DE_HORARIO:
+        await _diferir_a_la_apertura(evento, payload, notice_key, result.detalle, tenant_id)
     log.info(
         "event_notice_resultado",
         topic=evento,

@@ -164,3 +164,42 @@ async def test_un_aviso_de_utilidad_no_pasa_marketing(entorno) -> None:
     async with tenant_scope(TENANT):
         await handler_mod.avisar(EVENTO, _payload())
     assert estado["enviados"][0]["marketing"] is False and estado["enviados"][0]["tope_semanal"] is None
+
+
+@pytest.mark.asyncio
+async def test_fuera_de_horario_el_handler_reemite_el_evento_para_la_apertura(entorno, monkeypatch) -> None:
+    """HU-GTM-02: `fuera_de_horario` no se pierde ni falla: el mismo payload vuelve al outbox con `entregar_desde`."""
+    _estado, handler_mod = entorno
+    emitidos = []
+
+    async def _enviar(conversation_id, event_key, context, **kw):
+        return notices.NoticeResult(notices.FUERA_DE_HORARIO, "2026-12-16T12:00:00+00:00")
+
+    async def _emit(session, **kw):
+        emitidos.append(kw)
+        return True
+
+    monkeypatch.setattr(notices, "send_event_notice", _enviar)
+    monkeypatch.setattr("core.events.outbox.emit_domain", _emit)
+    payload = _payload()
+    async with tenant_scope(TENANT):
+        await handler_mod.avisar(EVENTO, payload)
+    (kw,) = emitidos
+    assert kw["topic"] == EVENTO and kw["tenant_id"] == TENANT
+    assert kw["payload"] == payload and kw["entregar_desde"].isoformat() == "2026-12-16T12:00:00+00:00"
+    assert kw["dedupe_key"].startswith(f"{EVENTO}:{payload['inmueble_id']}:horario:")
+
+
+@pytest.mark.asyncio
+async def test_dentro_de_horario_el_handler_no_reemite(entorno, monkeypatch) -> None:
+    estado, handler_mod = entorno
+    emitidos = []
+
+    async def _emit(session, **kw):
+        emitidos.append(kw)
+        return True
+
+    monkeypatch.setattr("core.events.outbox.emit_domain", _emit)
+    async with tenant_scope(TENANT):
+        await handler_mod.avisar(EVENTO, _payload())
+    assert emitidos == [] and len(estado["enviados"]) == 1
