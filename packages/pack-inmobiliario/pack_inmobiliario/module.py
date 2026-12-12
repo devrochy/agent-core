@@ -3,8 +3,8 @@
 HU-INMO-10 trae el inventario geoespacial: inmuebles, medios y asesores con RLS forzada, y el servicio
 (`inventario.py`) que usan el panel (HU-INMO-11), la geocodificación (HU-INMO-12), las cercanías (HU-INMO-13) y las
 oportunidades (HU-INMO-20). HU-INMO-07 suma el relevo al asesor del caso (`relevo.py`) y HU-INMO-13 los puntos de interés y
-las cercanías precalculadas (dos crons). HU-INMO-12 suma las zonas, la caché de geocodificación y la herramienta `inmo_resolver_ubicacion`; la búsqueda llega
-con HU-INMO-14 y las fichas con HU-INMO-17.
+las cercanías precalculadas (dos crons). HU-INMO-12 suma las zonas, la caché de geocodificación y la herramienta `inmo_resolver_ubicacion`; HU-INMO-14 la
+búsqueda `inmo_buscar` (`busqueda.py`, tabla `busquedas`); las fichas llegan con HU-INMO-17.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import pack_inmobiliario.providers  # noqa: F401  (registra la contribución a l
 from core.mcp.types import BaseModule, ResumenSupresion
 from pack_inmobiliario import cercanias
 from pack_inmobiliario.config import InmobiliarioConfig
-from pack_inmobiliario.skills import UbicacionSkill
+from pack_inmobiliario.skills import BusquedaSkill, UbicacionSkill
 
 if TYPE_CHECKING:
     from core.mcp.host import MCPHost
@@ -30,7 +30,7 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.3.0"
+    version = "0.4.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
@@ -41,8 +41,8 @@ class InmobiliarioModule(BaseModule):
         "Para que responda por requisitos, políticas o reglamentos, súbelos como documentos en Conocimiento; "
         "no subas contratos firmados ni documentos con datos personales (Ley 1581)."
     )
-    declared_skills: ClassVar[list[type]] = [UbicacionSkill]  # catálogo y manifiesto (HU-INMO-12)
-    grupos_de_acciones: ClassVar[dict[str, str]] = {"inmo_resolver_ubicacion": "ubicacion"}
+    declared_skills: ClassVar[list[type]] = [UbicacionSkill, BusquedaSkill]  # catálogo y manifiesto (HU-INMO-12, 14)
+    grupos_de_acciones: ClassVar[dict[str, str]] = {"inmo_resolver_ubicacion": "ubicacion", "inmo_buscar": "busqueda"}
     requires_config = False  # todos los campos tienen valor por defecto (como payments e invoicing)
     config_schema = InmobiliarioConfig
     # Única salida a red (ADR-0052): Overpass, para importar los puntos de interés. Igual al manifest del pyproject.
@@ -93,6 +93,8 @@ class InmobiliarioModule(BaseModule):
     def on_activate(self, host: MCPHost) -> None:
         # HU-INMO-12: resolver el lugar que nombra el cliente, con confirmación. Sin registrarla en el host la tool no existe.
         host.register_skill(UbicacionSkill())
+        # HU-INMO-14: búsqueda con filtros y geo sobre el inventario publicado.
+        host.register_skill(BusquedaSkill())
         # HU-INMO-07: el relevo al asesor del caso. Suscripción con tracking (`host.subscribe`): se limpia al desactivar.
         from core.shared.events import ON_ESCALATION_TRIGGERED
         from pack_inmobiliario.relevo import al_escalar

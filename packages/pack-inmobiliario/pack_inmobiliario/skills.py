@@ -1,5 +1,9 @@
 """Habilidades del asistente de la vertical inmobiliaria.
 
+HU-INMO-14 trae `inmo_buscar`: busca inmuebles publicados con filtros duros y consultas geoespaciales (`busqueda.py`) y
+manda los resultados como lista (ids opacos `inm:N`; los ids reales quedan en Redis, `inmuebles_mostrados`, para la ficha
+de HU-INMO-17).
+
 HU-INMO-12 trae `inmo_resolver_ubicacion`: convierte lo que el cliente dice («cerca de Unicentro», «en Chapinero») en un
 lugar CONFIRMADO por él. La búsqueda (HU-INMO-14) y la captación (HU-INMO-18) leen ese lugar del servidor con
 `ubicacion.ubicacion_confirmada`; nunca pasa por el modelo.
@@ -7,17 +11,25 @@ lugar CONFIRMADO por él. La búsqueda (HU-INMO-14) y la captación (HU-INMO-18)
 
 from __future__ import annotations
 
+import json
+import uuid
+from decimal import Decimal
 from typing import Any, ClassVar
 
 from sqlalchemy.exc import IntegrityError
 
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
 from core.shared.logger import get_logger
-from pack_inmobiliario import cercanias, ubicacion
+from pack_inmobiliario import busqueda, cercanias, ubicacion
+from pack_inmobiliario.suprimir import clave_redis
 
 log = get_logger(__name__)
 
 TOOL_RESOLVER_UBICACION = "inmo_resolver_ubicacion"
+TOOL_BUSCAR = "inmo_buscar"
+PREFIJO_INMUEBLE = "inm:"
+MAX_MOSTRADOS = 100
+TTL_MOSTRADOS_S = 86_400  # igual que la ubicación confirmada y la ventana de WhatsApp
 _MAX_TITULO = 24
 _MAX_DESCRIPCION = 72
 _ROTULO_TIPO = {
@@ -155,6 +167,256 @@ class UbicacionSkill(BaseSkill):
                 simular=simular_resolver,
                 side_effect="write",
                 # Solo lee el inventario y la geocodificación; el estado queda en Redis del servidor.
+                always_available=False,
+            )
+        ]
+
+
+# ------------------------------------------------------------------------------------------------ búsqueda (HU-INMO-14)
+def _moneda(valor: Decimal | None) -> str:
+    if valor is None:
+        return ""
+    return "$" + f"{int(valor):,}".replace(",", ".")
+
+
+def _precio_para_el_modelo(valor: Decimal | None) -> int | float | None:
+    if valor is None:
+        return None
+    return int(valor) if valor == valor.to_integral_value() else float(valor)
+
+
+def _fila_de_lista(n: int, i: busqueda.Inmueble, distancia: int | None) -> dict[str, str]:
+    detalle = [_moneda(i.precio)]
+    if i.habitaciones:
+        detalle.append(f"{i.habitaciones} hab")
+    if distancia is not None:
+        detalle.append(f"~{distancia} m")
+    titulo = i.titulo or (f"{i.tipo.capitalize()} en {i.barrio}" if i.barrio else i.tipo.capitalize())
+    # El número va en el título: el cliente responde con el título de la fila y los títulos truncados se repiten.
+    return {
+        "id": f"{PREFIJO_INMUEBLE}{n}",
+        "title": f"{n}. {titulo}"[:_MAX_TITULO],
+        "description": " · ".join(d for d in detalle if d)[:_MAX_DESCRIPCION],
+    }
+
+
+async def _enviar_lista_inmuebles(context: ToolContext, filas: list[dict[str, str]], config: Any) -> bool:
+    from core.gateway.sender import send_interactive_to_conversation
+
+    texto = config.texto_lista_inmuebles + "\n" + "\n".join(f"{n}. {f['title']} ({f['description']})" for n, f in enumerate(filas, 1))
+    try:
+        return await send_interactive_to_conversation(
+            context.conversation_id,
+            {"type": "list", "body": config.texto_lista_inmuebles, "button": config.boton_lista_inmuebles, "rows": filas},
+            fallback_text=texto,
+            client_message_id=f"busqueda:{context.idempotency_key}",
+        )
+    except IntegrityError as exc:
+        if "uq_messages_tenant_client_message_id" not in str(exc.orig):
+            raise
+        return True  # otra llamada con la misma clave ya encoló la lista
+
+
+async def _numerar_mostrados(context: ToolContext, ids: list[uuid.UUID]) -> list[int]:
+    """Número (`inm:N`) de cada inmueble mostrado, ACUMULADO en la conversación: la segunda búsqueda sigue en el 6 y un
+    inmueble repetido conserva su número. Así el `inm:3` de una lista vieja de WhatsApp sigue apuntando al mismo inmueble.
+    Los ids reales viven solo en Redis (HU-INMO-17 los lee de ahí); al llegar a `MAX_MOSTRADOS` se empieza de cero."""
+    from core.memory.working import get_redis
+    from core.shared.tenant import get_current_tenant_id
+
+    tenant_id = get_current_tenant_id()
+    if tenant_id is None:
+        raise RuntimeError("tenant_id requerido: usar dentro de tenant_scope()")
+    redis = get_redis()
+    clave = clave_redis(tenant_id, context.conversation_id, "inmuebles_mostrados")
+    crudo = await redis.get(clave)
+    previos: list[str] = json.loads(crudo) if crudo else []
+    if len(previos) + len(ids) > MAX_MOSTRADOS:
+        previos = []
+    for i in ids:
+        if str(i) not in previos:
+            previos.append(str(i))
+    await redis.set(clave, json.dumps(previos), ex=TTL_MOSTRADOS_S)
+    return [previos.index(str(i)) + 1 for i in ids]
+
+
+async def _dentro_del_tope(context: ToolContext, config: Any) -> bool:
+    """Tope diario de búsquedas por conversación: moviendo el radio o el pin de a poco se podría reconstruir la dirección
+    reservada de un inmueble (D-SPEC-28-8)."""
+    from core.memory.working import get_redis
+    from core.shared.tenant import get_current_tenant_id
+
+    tenant_id = get_current_tenant_id()
+    if tenant_id is None:
+        raise RuntimeError("tenant_id requerido: usar dentro de tenant_scope()")
+    redis = get_redis()
+    clave = clave_redis(tenant_id, context.conversation_id, "busquedas_dia")
+    n = await redis.incr(clave)
+    if n == 1:
+        await redis.expire(clave, 86_400)
+    return int(n) <= config.max_busquedas_por_conversacion_dia
+
+
+async def _es_primera_vez(context: ToolContext) -> bool:
+    """Reintentos de la misma llamada (misma `idempotency_key`) no registran la búsqueda dos veces."""
+    from core.memory.working import get_redis
+    from core.shared.tenant import get_current_tenant_id
+
+    tenant_id = get_current_tenant_id()
+    if tenant_id is None:
+        raise RuntimeError("tenant_id requerido: usar dentro de tenant_scope()")
+    clave = clave_redis(tenant_id, context.conversation_id, f"busqueda_{context.idempotency_key}")
+    return bool(await get_redis().set(clave, "1", ex=3600, nx=True))
+
+
+async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efectos: bool) -> dict[str, Any]:
+    config = await cercanias.cargar_config(None)
+    punto: busqueda.Punto | None = None
+    if arguments.get("usar_ubicacion_confirmada") is True:
+        lugar = await ubicacion.ubicacion_confirmada(context)
+        if lugar is None:
+            return {
+                "estado": "ubicacion_pendiente",
+                "mensaje": "El cliente aún no confirmó un lugar. Llama `inmo_resolver_ubicacion` y espera su elección antes de buscar.",
+            }
+        punto = busqueda.Punto(lugar.lat, lugar.lng, lugar.zona_id, lugar.zona_nombre, lugar.contexto, lugar.fuente)
+    try:
+        filtros = busqueda.filtros_desde_argumentos(arguments, config, punto)
+    except busqueda.FiltroInvalido as exc:
+        return {"estado": "filtro_invalido", "mensaje": str(exc)}
+
+    if con_efectos and not await _dentro_del_tope(context, config):
+        return {
+            "estado": "tope_diario",
+            "mensaje": "Ya hiciste muchas búsquedas hoy en esta conversación. Ofrece pasar con un asesor o retomar mañana.",
+        }
+    resultado = await busqueda.buscar(filtros, punto, config)
+    numeros = (
+        await _numerar_mostrados(context, [i.id for i in resultado.inmuebles])
+        if con_efectos and resultado.inmuebles
+        else list(range(1, len(resultado.inmuebles) + 1))
+    )
+    cercanas = await cercanias.cercanias_de([i.id for i in resultado.inmuebles]) if filtros.cercanias else {}
+    vistos: list[dict[str, Any]] = []
+    filas: list[dict[str, str]] = []
+    for n, i in zip(numeros, resultado.inmuebles, strict=True):
+        distancia = cercanias.redondear_distancia(i.distancia_m)  # la exacta no sale de aquí
+        vistos.append(
+            {
+                "n": n,
+                "titulo": i.titulo,
+                "tipo": i.tipo,
+                "operacion": i.operacion,
+                "precio": _precio_para_el_modelo(i.precio),
+                "habitaciones": i.habitaciones,
+                "banos": float(i.banos) if i.banos is not None else None,
+                "area_m2": float(i.area_m2) if i.area_m2 is not None else None,
+                "barrio": i.barrio,
+                "caracteristicas": list(i.caracteristicas),
+                "distancia_m": distancia,
+                "sobre_presupuesto": True if i.sobre_presupuesto else None,
+                "cercanias": {
+                    c: cercanias.redondear_distancia(d["distancia_m"])
+                    for c, d in cercanas.get(i.id, {}).items()
+                    if c in filtros.cercanias
+                }
+                or None,
+            }
+        )
+        filas.append(_fila_de_lista(n, i, distancia))
+    vistos = [{k: v for k, v in d.items() if v is not None} for d in vistos]
+
+    lista_enviada = False
+    if con_efectos:
+        if await _es_primera_vez(context):
+            await busqueda.registrar_busqueda(
+                customer_id=context.customer_id,
+                conversation_id=context.conversation_id,
+                filtros=filtros,
+                punto=punto,
+                total=resultado.total,
+                latencia_ms=resultado.latencia_ms,
+            )
+        if resultado.inmuebles:
+            lista_enviada = await _enviar_lista_inmuebles(context, filas, config)
+    if not resultado.inmuebles:
+        return {
+            "estado": "sin_resultados",
+            "cantidad_encontrados": 0,
+            "mensaje": "Ningún inmueble publicado cumple todos los filtros. Dilo sin inventar opciones y pregunta qué quiere ajustar.",
+        }
+    return {
+        "estado": "ok",
+        "cantidad_encontrados": resultado.total,
+        "mostrados": vistos,
+        "radio_aplicado_m": filtros.radio_m if punto is not None and not filtros.por_zona else None,
+        "lista_enviada": lista_enviada,
+        "mensaje": (
+            "Presenta estas opciones usando SOLO estos datos (precio, distancias aproximadas); no inventes otros inmuebles ni "
+            "direcciones. Si alguna trae `sobre_presupuesto`, dile al cliente que pasa un poco de su presupuesto. " + ("Ya le mandé la lista para que elija una." if lista_enviada else "Menciónalas por su número.")
+        ),
+    }
+
+
+async def buscar_inmuebles(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    return await _buscar(arguments, context, con_efectos=True)
+
+
+async def simular_buscar(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """Prueba del panel: busca de verdad en el inventario del negocio (solo lee), pero no registra ni manda la lista."""
+    return await _buscar(arguments, context, con_efectos=False)
+
+
+class BusquedaSkill(BaseSkill):
+    name = "inmo_busqueda"
+    description = "Busca inmuebles publicados por operación, precio, tipo, características y cercanía."
+    keywords: ClassVar[list[str]] = []
+
+    def get_tools(self) -> list[MCPTool]:
+        return [
+            MCPTool(
+                name=TOOL_BUSCAR,
+                description=(
+                    "Busca inmuebles PUBLICADOS del negocio. Exige la operación (arriendo o venta). Todos los filtros que mandes se "
+                    "cumplen. Para «cerca de X», «en el barrio Y» o «entre 1 y 3 km de mi oficina» primero ubica el lugar con "
+                    "`inmo_resolver_ubicacion` y, cuando el cliente lo confirme, manda `usar_ubicacion_confirmada` en true; nunca "
+                    "inventes coordenadas. Las distancias salen aproximadas y los precios del servidor: no calcules ni redondees tú."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "operacion": {"type": "string", "enum": ["arriendo", "venta"]},
+                        "tipos": {"type": "array", "items": {"type": "string"}, "description": "Tipos de inmueble (apartamento, casa…)."},
+                        "precio_min": {"type": "number", "description": "Canon mensual o precio de venta mínimo, en pesos."},
+                        "precio_max": {"type": "number", "description": "Presupuesto máximo en pesos (canon mensual o precio de venta)."},
+                        "habitaciones_min": {"type": "integer"},
+                        "banos_min": {"type": "number"},
+                        "area_min": {"type": "number", "description": "Área mínima en m²."},
+                        "area_max": {"type": "number", "description": "Área máxima en m²."},
+                        "caracteristicas": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Comodidades indispensables (por ejemplo mascotas, balcon, ascensor).",
+                        },
+                        "texto": {"type": "string", "description": "Palabras libres del título o la descripción (por ejemplo «vista a la montaña»)."},
+                        "cercanias": {
+                            "type": "object",
+                            "description": "Distancia máxima en metros a cada categoría: colegio, universidad, transporte_masivo, supermercado, parque, hospital, centro_comercial.",
+                            "additionalProperties": {"type": "integer"},
+                        },
+                        "usar_ubicacion_confirmada": {
+                            "type": "boolean",
+                            "description": "true para buscar en/alrededor del lugar que el cliente ya confirmó.",
+                        },
+                        "radio_m": {"type": "integer", "description": "Radio en metros alrededor del lugar confirmado («a menos de 1 km» = 1000)."},
+                        "radio_min_m": {"type": "integer", "description": "Distancia mínima en metros («entre 1 y 3 km»: radio_min_m 1000, radio_m 3000)."},
+                    },
+                    "required": ["operacion"],
+                },
+                handler=buscar_inmuebles,
+                side_effects=True,
+                simular=simular_buscar,
+                side_effect="write",  # registra la búsqueda del cliente (append-only)
                 always_available=False,
             )
         ]
