@@ -486,7 +486,7 @@ async def send_event_notice(
         detalle = f"la plantilla {nombre} ({idioma}) no está aprobada en esta conexión"
         await _registrar_sin_plantilla(conversation_id, notice_key, event_key, detalle)
         return NoticeResult(SIN_PLANTILLA, detalle)
-    if marketing and plantilla.category != CATEGORIA_MARKETING:
+    if marketing and (plantilla.category or "").upper() != CATEGORIA_MARKETING:
         detalle = f"la plantilla {nombre} ({idioma}) no es de categoría MARKETING"
         await _registrar_sin_plantilla(conversation_id, notice_key, event_key, detalle)
         return NoticeResult(SIN_PLANTILLA, detalle)

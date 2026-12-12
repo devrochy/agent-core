@@ -55,6 +55,7 @@ from core.db.models import (
 from core.db.session import get_session
 from core.marketing import (
     PROPOSITO,
+    clientes_con_marketing_reciente,
     estados_de_consentimiento,
     lista_permitida,
 )
@@ -544,6 +545,7 @@ async def vista_previa(
                 )
             ).scalars().all()
         ) if ids else set()
+        recientes |= await clientes_con_marketing_reciente(session, tenant_id, ids, dias=DIAS_ENTRE_PROMOCIONES)
         en_curso = (
             await session.execute(
                 select(SegmentSend.id).where(

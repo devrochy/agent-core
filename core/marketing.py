@@ -78,7 +78,7 @@ async def plantillas_de_marketing_recibidas(
     del cliente, sean de un envío a segmento o de un aviso de pack: el tope es por cliente, no por origen."""
     desde = utcnow() - timedelta(days=dias)
     nombres = select(MessageTemplate.name).where(
-        MessageTemplate.tenant_id == tenant_id, MessageTemplate.category == CATEGORIA_MARKETING
+        MessageTemplate.tenant_id == tenant_id, func.upper(MessageTemplate.category) == CATEGORIA_MARKETING
     )
     return int(
         (
@@ -97,3 +97,30 @@ async def plantillas_de_marketing_recibidas(
             )
         ).scalar_one()
     )
+
+
+async def clientes_con_marketing_reciente(
+    session: Any, tenant_id: uuid.UUID, customer_ids: list[uuid.UUID], *, dias: int = 7
+) -> set[uuid.UUID]:
+    """Clientes (de `customer_ids`) que recibieron una plantilla de marketing en los últimos `dias`, sea de un aviso de
+    pack o de otro origen: el envío a un segmento los deja fuera por `promocion_reciente`."""
+    if not customer_ids:
+        return set()
+    nombres = select(MessageTemplate.name).where(
+        MessageTemplate.tenant_id == tenant_id, func.upper(MessageTemplate.category) == CATEGORIA_MARKETING
+    )
+    filas = await session.execute(
+        select(Conversation.customer_id)
+        .join(Message, Message.conversation_id == Conversation.id)
+        .where(
+            Message.tenant_id == tenant_id,
+            Conversation.tenant_id == tenant_id,
+            Conversation.customer_id.in_(customer_ids),
+            Message.direction == "outbound",
+            Message.status != "failed",
+            Message.created_at >= utcnow() - timedelta(days=dias),
+            Message.template_name.in_(nombres),
+        )
+        .distinct()
+    )
+    return set(filas.scalars().all())

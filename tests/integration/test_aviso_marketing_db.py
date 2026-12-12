@@ -244,3 +244,18 @@ async def test_el_consentimiento_de_un_negocio_no_vale_en_otro(monkeypatch) -> N
     assert (await _avisar(a, ids_a["conv_ana"], "x")).modo == "plantilla"
     assert (await _avisar(b, ids_b["conv_beto"], "x")).modo == "sin_consentimiento_marketing"
     assert len(salidas["plantillas"]) == 1
+
+
+async def test_un_aviso_de_marketing_reciente_deja_al_cliente_fuera_del_envio_a_segmento(monkeypatch) -> None:
+    from core.db.session import get_session
+    from core.marketing import clientes_con_marketing_reciente
+    from core.shared.tenant import tenant_scope
+
+    tid = await _negocio()
+    ids = await _escenario(tid)
+    await _falso_sender(monkeypatch)
+    assert (await _avisar(tid, ids["conv_ana"], uuid.uuid4().hex)).modo == "plantilla"
+    async with tenant_scope(tid):
+        async with get_session() as session:
+            recientes = await clientes_con_marketing_reciente(session, tid, [ids["ana"], ids["dani"]])
+    assert recientes == {ids["ana"]}
