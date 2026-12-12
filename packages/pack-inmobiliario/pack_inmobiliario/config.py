@@ -319,6 +319,40 @@ class InmobiliarioConfig(BasePluginConfig):
     )
     boton_lista_relajaciones: str = Field(default="Ver ajustes", max_length=20, description="Texto del botón que abre la lista de ajustes")
 
+    # --- Perfil de búsqueda persistente y preferencias implícitas (HU-INMO-16) ---
+    peso_implicitas: float = Field(
+        default=0.05, ge=0, le=1, description="Peso de las preferencias implícitas (aprendidas del feedback) en el puntaje"
+    )
+    implicitas_umbral: int = Field(
+        default=2, ge=1, le=10, description="«No me interesa» por el mismo motivo desde los que el servidor aprende una preferencia"
+    )
+    implicitas_paso: float = Field(default=0.2, gt=0, le=1, description="Cuánto pesa cada «no me interesa» por el mismo motivo")
+    implicitas_tope: float = Field(default=0.6, gt=0, le=1, description="Tope del peso de cada preferencia implícita")
+    sinonimos_atributos: dict[str, list[str]] = Field(
+        default_factory=lambda: {
+            "parqueadero": ["parqueadero", "parqueaderos", "garaje", "garage", "cochera"],
+            "mascotas": ["mascota", "mascotas", "perro", "perros", "gato", "gatos"],
+            "ascensor": ["ascensor", "elevador"],
+            "balcon": ["balcon", "balcón"],
+            "terraza": ["terraza"],
+            "piscina": ["piscina"],
+            "gimnasio": ["gimnasio", "gym"],
+        },
+        description=(
+            "Palabras con las que el cliente nombra un atributo del inmueble al decir por qué no le interesó (atributo → palabras). "
+            "`parqueadero` se mide por el número de parqueaderos; los demás, por las características del inmueble"
+        ),
+    )
+    perfil_inactivo_meses: int = Field(
+        default=12, ge=1, le=60, description="Meses sin buscar tras los que el perfil de búsqueda de un cliente se cierra"
+    )
+    texto_confirmar_perfil: str = Field(
+        default="Retomo tu búsqueda: {resumen}. ¿Busco con eso?",
+        max_length=200,
+        description="Línea con la que se confirma el perfil guardado antes de buscar con él; usa {resumen}",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
+
     @field_validator("cma_pesos")
     @classmethod
     def _factores_conocidos(cls, pesos: dict[str, int]) -> dict[str, int]:

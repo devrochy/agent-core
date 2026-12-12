@@ -18,10 +18,12 @@ from typing import Any, ClassVar
 
 from sqlalchemy.exc import IntegrityError
 
+from core.datos_cliente.guardar import guardar as guardar_datos
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
+from core.memory.facts import HechoInvalido, NamespaceNoConcedido
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
-from pack_inmobiliario import busqueda, cercanias, recomendacion, ubicacion
+from pack_inmobiliario import busqueda, cercanias, perfil, recomendacion, ubicacion
 from pack_inmobiliario.suprimir import clave_redis
 
 log = get_logger(__name__)
@@ -29,6 +31,7 @@ log = get_logger(__name__)
 TOOL_RESOLVER_UBICACION = "inmo_resolver_ubicacion"
 TOOL_BUSCAR = "inmo_buscar"
 TOOL_FEEDBACK = "inmo_registrar_feedback"
+TOOL_PERFIL = "inmo_perfil_actual"
 PREFIJO_INMUEBLE = "inm:"
 MAX_MOSTRADOS = 100
 TTL_MOSTRADOS_S = 86_400  # igual que la ubicación confirmada y la ventana de WhatsApp
@@ -330,6 +333,29 @@ async def _es_primera_vez(context: ToolContext) -> bool:
     return bool(await get_redis().set(clave, "1", ex=3600, nx=True))
 
 
+async def _copiar_resumen_al_perfil(context: ToolContext, config: Any, operacion: str) -> None:
+    """Una línea con lo que busca el cliente en su perfil (`customers.attributes`), por la puerta de los agentes: respeta los
+    `writeNamespaces` del agente y el aviso de datos (HU-CRM-16). El perfil de búsqueda del pack ya quedó guardado y es la
+    fuente: si no hay permiso o el dato no se admite, solo se omite la copia."""
+    guardado = await perfil.activo(context.customer_id, config, operacion)
+    if guardado is None:
+        return
+    try:
+        await guardar_datos(
+            context.customer_id,
+            {perfil.CLAVE_RESUMEN_CLIENTE: perfil.resumen(guardado)},
+            source="tool",
+            concedidos=context.write_namespaces,
+            agent_id=context.agent_id,
+        )
+    except NamespaceNoConcedido:
+        log.info("inmo_perfil_resumen_no_concedido")
+    except HechoInvalido:
+        log.warning("inmo_perfil_resumen_no_admitido")
+    except Exception:
+        log.warning("inmo_perfil_resumen_no_guardado", exc_info=True)
+
+
 async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efectos: bool) -> dict[str, Any]:
     config = await cercanias.cargar_config(None)
     punto: busqueda.Punto | None = None
@@ -359,9 +385,10 @@ async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efecto
             "mensaje": "Ese ajuste no se le ofreció al cliente para esta búsqueda (o cambiaron los filtros). Repite la búsqueda sin `relajar` con los mismos filtros.",
         }
     descartados = await recomendacion.descartados(context.customer_id)
+    implicitas = await perfil.implicitas_de(context.customer_id, filtros.operacion)
     try:
         resultado = await recomendacion.recomendar(
-            filtros, punto, config, excluir=descartados, relajar=relajar)
+            filtros, punto, config, excluir=descartados, relajar=relajar, implicitas=implicitas)
     except recomendacion.PasoNoAplicable as exc:
         return {"estado": "relajacion_invalida", "mensaje": str(exc)}
     recomendados = resultado.recomendados
@@ -409,6 +436,9 @@ async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efecto
                 relajaciones=_relajaciones_registrables(resultado),
             )
             await recomendacion.registrar_recomendaciones(busqueda_id, recomendados)
+            # El perfil recuerda lo que PIDIÓ (no lo relajado) para retomarlo cuando vuelva (HU-INMO-16).
+            await perfil.guardar_desde_busqueda(context.customer_id, filtros, punto)
+            await _copiar_resumen_al_perfil(context, config, filtros.operacion)
         if recomendados:
             lista_enviada = await _enviar_lista_inmuebles(context, filas, config)
         elif resultado.sugerencias:
@@ -488,6 +518,8 @@ async def registrar_feedback(arguments: dict[str, Any], context: ToolContext) ->
         return {"estado": "no_mostrado", "mensaje": "Ese número no es de un inmueble que le hayas mostrado. No lo marques."}
     if not await recomendacion.registrar_feedback(context.customer_id, inmueble_id, feedback, arguments.get("motivo")):
         return {"estado": "no_mostrado", "mensaje": "Ese inmueble no está entre las recomendaciones de este cliente."}
+    # El servidor aprende de lo que descarta (solo atributos del inmueble, con tope): pesa más en la próxima búsqueda.
+    await perfil.aprender(context.customer_id, await cercanias.cargar_config(None))
     return {
         "estado": "ok",
         "mensaje": (
@@ -500,6 +532,30 @@ async def registrar_feedback(arguments: dict[str, Any], context: ToolContext) ->
 async def simular_feedback(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     """Prueba del panel: no se anota nada."""
     return {"estado": "ok", "simulado": True, "mensaje": "Prueba: no se guardó la reacción."}
+
+
+async def perfil_actual(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    config = await cercanias.cargar_config(None)
+    guardado = await perfil.activo(context.customer_id, config)
+    if guardado is None:
+        return {
+            "estado": "sin_perfil",
+            "mensaje": "Este cliente no tiene una búsqueda guardada. Pregúntale qué busca (arriendo o venta, tipo, presupuesto, zona).",
+        }
+    lugar = perfil.candidato_de(guardado)
+    if lugar is not None:
+        # El lugar vuelve del servidor (celda gruesa o zona), nunca por el modelo; `inmo_buscar` lo lee como confirmado.
+        await ubicacion.guardar_confirmada(context, lugar)
+    return {
+        "estado": "ok",
+        "dias_sin_buscar": guardado.dias_sin_buscar(),
+        "confirmacion": config.texto_confirmar_perfil.replace("{resumen}", perfil.resumen(guardado)),
+        "argumentos_de_busqueda": perfil.a_argumentos(guardado),
+        "mensaje": (
+            "Dile al cliente en UNA línea lo que tenías guardado (`confirmacion`) y espera que diga que sí o qué cambia. "
+            "Con su sí, llama `inmo_buscar` con `argumentos_de_busqueda` tal cual; si cambia algo, solo ese dato."
+        ),
+    }
 
 
 class BusquedaSkill(BaseSkill):
@@ -568,6 +624,19 @@ class BusquedaSkill(BaseSkill):
                 side_effects=True,
                 simular=simular_buscar,
                 side_effect="write",  # registra la búsqueda del cliente (append-only)
+                always_available=False,
+            ),
+            MCPTool(
+                name=TOOL_PERFIL,
+                description=(
+                    "Lee lo que este cliente buscaba la última vez (su perfil de búsqueda guardado). Úsala cuando vuelve y pregunta "
+                    "«¿tienes algo nuevo?» o «lo mismo de antes», o antes de empezar una búsqueda de un cliente que ya buscó. "
+                    "Devuelve una línea de confirmación y los argumentos para `inmo_buscar`."
+                ),
+                parameters={"type": "object", "properties": {}},
+                handler=perfil_actual,
+                # Solo siembra el lugar guardado como ubicación confirmada de la conversación (Redis, con TTL).
+                side_effect="write",
                 always_available=False,
             ),
             MCPTool(

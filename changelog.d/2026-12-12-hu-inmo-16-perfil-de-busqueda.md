@@ -1,0 +1,7 @@
+## Pack inmobiliario: perfil de búsqueda persistente y preferencias implícitas (2026-12-12)
+
+- HU-INMO-16 (SPEC-28, ADR-0156). Migración 0013 `pack_inmobiliario_perfiles_busqueda` (RLS forzada, un perfil activo por cliente y operación, borrado lógico, sin DELETE). El servidor lo actualiza en cada `inmo_buscar` con lo que el cliente pidió; no guarda el pin del cliente: solo la zona o una celda de ~1 km (más el nombre del lugar si es público).
+- Herramienta nueva `inmo_perfil_actual` (sin parámetros): devuelve la línea de confirmación («Retomo tu búsqueda: …») y los argumentos para `inmo_buscar`, y re-siembra el lugar confirmado desde la celda. `inmo_buscar` y `inmo_registrar_feedback` no cambian de firma. Playbook `recomendaciones-y-relajacion` con la regla de retomar.
+- Preferencias implícitas: varios «no me interesa» cuyo motivo nombra un atributo que el inmueble no tiene (parqueadero o una característica del vocabulario) suben su peso en el puntaje (factor `implicitas`, 0,05), con tope por atributo. Configuración nueva: `peso_implicitas`, `implicitas_umbral`, `implicitas_paso`, `implicitas_tope`, `sinonimos_atributos`, `perfil_inactivo_meses`, `texto_confirmar_perfil`.
+- El resumen corto de la búsqueda va al perfil del cliente (`busqueda_inmuebles`) por `guardar_datos`. La supresión por titular retira el perfil. Pack 0.10.0.
+- Pendiente: `inmo_guardar_perfil` y las alertas (`alertas_activas`) llegan con HU-INMO-22 y el consentimiento de HU-CHAN-03. No hay cassettes de replay que referencien las herramientas del pack: nada que regrabar.
