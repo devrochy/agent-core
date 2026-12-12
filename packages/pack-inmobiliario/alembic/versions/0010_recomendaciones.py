@@ -7,10 +7,11 @@ razones con los valores del servidor) y, cuando el cliente reacciona, `feedback`
 
 - Casi append-only: después de crearla solo cambian `feedback`, `motivo` y `feedback_at` (trigger por fila); DELETE y vaciado
   nunca (invariante 8). Nunca una RULE: `purge_tenant` apaga los triggers con `session_replication_role`.
-- `motivo` es texto libre del cliente: la supresión por titular lo anula (`suprimir._recomendaciones`). El resto no es dato
-  personal: el vínculo con la persona está en `busquedas.customer_id`, que la supresión ya anula.
+- `motivo` es texto libre del cliente: la supresión por titular lo anula (`suprimir._recomendaciones`). `explicacion` solo lleva
+  valores del servidor y nombres públicos (POI, zona), nunca lo que el cliente escribió; el vínculo con la persona está en
+  `busquedas.customer_id`, que la supresión ya anula.
 - FK compuestas `(tenant_id, busqueda_id)` y `(tenant_id, inmueble_id)`: una recomendación de otro negocio la impide el esquema.
-- Grants `SELECT, INSERT, UPDATE` (sin DELETE ni vaciado).
+- Grants `SELECT, INSERT, UPDATE` (sin DELETE ni vaciado); el trigger deja cambiar solo la reacción.
 
 Tabla nueva y vacía: sin reescritura. El downgrade se niega si ya hay recomendaciones.
 

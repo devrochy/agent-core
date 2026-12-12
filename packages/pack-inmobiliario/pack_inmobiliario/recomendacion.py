@@ -160,8 +160,12 @@ def _factor_ubicacion(
     if original.radio_m is None or i.distancia_m is None:
         return None
     radio = float(original.radio_m)
-    s = 1.0 if i.distancia_m <= radio else max(0.0, 1.0 - (i.distancia_m - radio) / (0.5 * radio))
-    lugar = punto.nombre or punto.zona_nombre or "el lugar que elegiste"
+    d = float(cercanias.redondear_distancia(i.distancia_m) or 100)  # el puntaje usa la distancia redondeada: no delata el orden
+    s = 1.0 if d <= radio else max(0.0, 1.0 - (d - radio) / (0.5 * radio))
+    # La razón se guarda en `recomendaciones.explicacion`: nunca el texto que escribió el cliente (una dirección), solo un
+    # lugar público (POI o zona) o una etiqueta genérica.
+    publico = punto.nombre if punto.fuente in ("poi", "zona") else None
+    lugar = publico or punto.zona_nombre or "el lugar que elegiste"
     return s, _rellenar(config.texto_razon_ubicacion_cerca, valor=cercanias.redondear_distancia(i.distancia_m), lugar=lugar)
 
 
@@ -204,6 +208,7 @@ def _factor_cercanias(
     distancias: dict[str, int] = {}
     for categoria, pedida in original.cercanias.items():
         d = cercanas.get(categoria, {}).get("distancia_m")
+        d = None if d is None else cercanias.redondear_distancia(d)
         s = 0.0 if d is None else 1.0 if d <= pedida else max(0.0, 1.0 - (d - pedida) / pedida)
         parciales.append(s)
         if d is not None:
