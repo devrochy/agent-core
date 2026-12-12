@@ -276,11 +276,13 @@ def construir_consulta(
     *,
     limite: int | None = None,
     excluir: Sequence[uuid.UUID] = (),
+    publicados_desde: datetime | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """SQL y parámetros de la búsqueda. Todo valor va como parámetro; el SQL solo cambia de forma por qué filtros hay.
 
     `limite` (por defecto `max_resultados`) permite traer los candidatos que se puntúan; `excluir` son los inmuebles que el
-    cliente descartó (HU-INMO-15): nunca vuelven a salir."""
+    cliente descartó (HU-INMO-15): nunca vuelven a salir. `publicados_desde` (HU-INMO-22) deja solo lo publicado después de esa
+    marca: las alertas cruzan cada perfil con lo nuevo usando EXACTAMENTE los mismos filtros duros de la búsqueda."""
     columna_precio = "canon_mensual" if filtros.operacion == "arriendo" else "precio_venta"
     donde = [
         "i.tenant_id = :tenant_id",
@@ -292,6 +294,9 @@ def construir_consulta(
     if excluir:
         donde.append("i.id <> ALL(:excluir)")
         p["excluir"] = list(excluir)
+    if publicados_desde is not None:
+        donde.append("i.publicado_at > :publicados_desde")
+        p["publicados_desde"] = publicados_desde
     if filtros.tipos:
         donde.append("i.tipo = ANY(:tipos)")
         p["tipos"] = list(filtros.tipos)
@@ -382,11 +387,14 @@ async def buscar(
     *,
     limite: int | None = None,
     excluir: Sequence[uuid.UUID] = (),
+    publicados_desde: datetime | None = None,
 ) -> Resultado:
     """Corre la búsqueda en el negocio actual (bajo RLS) y devuelve hasta `limite` (por defecto `max_resultados`) inmuebles
     con el total que cumple los filtros, sin contar los `excluir`."""
     inicio = time.perf_counter()
-    sql, parametros = construir_consulta(filtros, config, punto, limite=limite, excluir=excluir)
+    sql, parametros = construir_consulta(
+        filtros, config, punto, limite=limite, excluir=excluir, publicados_desde=publicados_desde
+    )
     async with get_session() as session:
         filas = (await session.execute(text(sql), parametros)).all()
     inmuebles = [

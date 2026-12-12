@@ -474,6 +474,55 @@ class InmobiliarioConfig(BasePluginConfig):
         json_schema_extra={"mensaje": "whatsapp"},
     )
 
+    # HU-INMO-22: alertas de coincidencias y reenganche de leads. Son avisos de MARKETING: el core exige consentimiento
+    # `promociones` vigente, plan con campañas, el tope semanal de aquí y una plantilla MARKETING aprobada (HU-CHAN-03). El pack
+    # no guarda consentimiento propio; solo declara los avisos y decide a quién y cuándo emitirlos.
+    alertas_max_por_semana: int = Field(
+        default=2,
+        ge=1,
+        le=7,
+        description="Máximo de mensajes de marketing por cliente en 7 días (alertas de coincidencias y reenganche comparten el cupo)",
+    )
+    dias_reenganche: int = Field(
+        default=14, ge=7, le=180, description="Días sin actividad de una oportunidad abierta para intentar recuperar al lead"
+    )
+    texto_alerta_coincidencia: str = Field(
+        default=(
+            "Hola {cliente.nombre}, salió un inmueble que encaja con lo que buscas: {inmueble.titulo} en {inmueble.barrio}, "
+            "por {inmueble.precio}. Escríbeme si quieres verlo o agendar una visita. Responde BAJA para dejar de recibir avisos."
+        ),
+        max_length=500,
+        description="Alerta al cliente cuando se publica un inmueble que cumple su búsqueda (variables: cliente.nombre, inmueble.titulo, inmueble.barrio, inmueble.precio)",
+        json_schema_extra={"mensaje": "whatsapp", "format": "textarea"},
+    )
+    texto_reenganche: str = Field(
+        default=(
+            "Hola {cliente.nombre}, ¿sigues buscando inmueble? Cuéntame si cambió algo de lo que necesitas y retomamos donde "
+            "quedamos. Responde BAJA para dejar de recibir mensajes."
+        ),
+        max_length=400,
+        description="Mensaje para retomar a un cliente que se enfrió (variable: cliente.nombre)",
+        json_schema_extra={"mensaje": "whatsapp", "format": "textarea"},
+    )
+    texto_alertas_activadas: str = Field(
+        default="Listo, te aviso por aquí cuando salga un inmueble que encaje con tu búsqueda. Cuando quieras, me dices y lo desactivo.",
+        max_length=300,
+        description="Confirmación cuando el cliente activa las alertas y ya autorizó recibir mensajes",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
+    texto_alertas_sin_autorizacion: str = Field(
+        default="Anoté que quieres alertas. Para escribirte avisos necesito que el equipo registre tu autorización; en cuanto esté, te aviso cuando salga algo para ti.",
+        max_length=300,
+        description="Cuando activa las alertas pero aún no autoriza recibir mensajes de promoción",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
+    texto_alertas_desactivadas: str = Field(
+        default="Listo, desactivé las alertas. No te escribiré más avisos de inmuebles nuevos.",
+        max_length=200,
+        description="Confirmación cuando el cliente desactiva las alertas",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
+
     @field_validator("cma_pesos")
     @classmethod
     def _factores_conocidos(cls, pesos: dict[str, int]) -> dict[str, int]:

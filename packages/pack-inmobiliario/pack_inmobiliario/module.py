@@ -7,7 +7,8 @@ las cercanías precalculadas (dos crons). HU-INMO-12 suma las zonas, la caché d
 búsqueda `inmo_buscar` (`busqueda.py`, tabla `busquedas`); HU-INMO-17 la ficha `inmo_ver_ficha` (`ficha.py`) y las afirmaciones
 para el verificador del core (`afirmaciones.py`). HU-INMO-23 suma los contratos de arriendo y el
 cobro del canon (`contratos.py`, `cobro.py`). HU-INMO-19 suma las visitas con el asesor del inmueble (`visitas.py`, tabla `visitas`, sobre la agenda del core). HU-INMO-21 suma el seguimiento tras la visita y la encuesta (`seguimiento.py`, aviso declarado `inmobiliario.visita_encuesta`, cron `seguimiento_post_visita`). HU-INMO-24 suma la mora (aviso al asesor y al propietario) y el incremento anual
-del canon (`ajustes.py`, avisos declarados `inmobiliario.contrato_en_mora` y `inmobiliario.canon_ajuste_notificado`).
+del canon (`ajustes.py`, avisos declarados `inmobiliario.contrato_en_mora` y `inmobiliario.canon_ajuste_notificado`). HU-INMO-22 suma las alertas de coincidencias y el reenganche de leads
+(`alertas.py`, avisos de marketing `inmobiliario.alerta_coincidencia` e `inmobiliario.reenganche_lead`, crons `alertas_coincidencias` y `reenganche_leads`, tool `inmo_activar_alertas`).
 """
 
 from __future__ import annotations
@@ -81,6 +82,31 @@ class AvisoVisitaEncuesta(BaseModel):
     inmueble: _InmuebleTitulo
 
 
+class _InmuebleAlerta(BaseModel):
+    titulo: str
+    barrio: str
+    precio: str
+
+
+class AvisoAlertaCoincidencia(BaseModel):
+    """Alerta de marketing (HU-INMO-22): un inmueble nuevo que cumple la búsqueda guardada del cliente. Solo título, barrio y
+    precio: ni la dirección exacta ni coordenadas."""
+
+    customer_id: uuid.UUID
+    perfil_id: uuid.UUID
+    inmueble_id: uuid.UUID
+    inmueble: _InmuebleAlerta
+
+
+class AvisoReenganche(BaseModel):
+    """Reenganche de marketing (HU-INMO-22) de una oportunidad sin actividad. `ciclo` identifica el enfriamiento (la última
+    actividad): cada uno se reengancha una vez."""
+
+    customer_id: uuid.UUID
+    oportunidad_id: uuid.UUID
+    ciclo: str
+
+
 AVISOS: list[AvisoDeclarado] = [
     AvisoDeclarado(
         evento="inmobiliario.contrato_en_mora",
@@ -116,6 +142,30 @@ AVISOS: list[AvisoDeclarado] = [
         clave_idempotencia="{visita_id}",
         texto_respaldo="texto_encuesta_post_visita",
     ),
+    # HU-INMO-22: marketing con opt-in (HU-CHAN-03). El core pide consentimiento, plan, tope semanal y plantilla MARKETING.
+    AvisoDeclarado(
+        evento="inmobiliario.alerta_coincidencia",
+        esquema=AvisoAlertaCoincidencia,
+        variables={
+            "cliente.nombre": "Nombre del cliente",
+            "inmueble.titulo": "Título del inmueble nuevo",
+            "inmueble.barrio": "Barrio o zona del inmueble",
+            "inmueble.precio": "Precio o canon, ya con formato",
+        },
+        clave_idempotencia="{perfil_id}:{inmueble_id}",
+        texto_respaldo="texto_alerta_coincidencia",
+        categoria="marketing",
+        tope_semanal="alertas_max_por_semana",
+    ),
+    AvisoDeclarado(
+        evento="inmobiliario.reenganche_lead",
+        esquema=AvisoReenganche,
+        variables={"cliente.nombre": "Nombre del cliente que se enfrió"},
+        clave_idempotencia="{oportunidad_id}:{ciclo}",
+        texto_respaldo="texto_reenganche",
+        categoria="marketing",
+        tope_semanal="alertas_max_por_semana",
+    ),
 ]
 
 
@@ -125,7 +175,7 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.19.0"
+    version = "0.20.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
@@ -152,6 +202,7 @@ class InmobiliarioModule(BaseModule):
         "inmo_perfil_actual": "busqueda",
         "inmo_ver_ficha": "busqueda",
         "inmo_comparar": "busqueda",
+        "inmo_activar_alertas": "busqueda",
         "inmo_entorno": "entorno",
         "inmo_desplazamiento": "entorno",
         "inmo_guardar_destino": "entorno",

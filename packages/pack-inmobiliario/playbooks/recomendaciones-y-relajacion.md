@@ -32,3 +32,11 @@ Aplica cuando buscas inmuebles con `inmo_buscar` y cuando el cliente reacciona a
   con el número que ve en la lista y, si lo dijo, su motivo en pocas palabras (por ejemplo «sin parqueadero»): el motivo es
   lo que permite aprender qué le importa. Lo que descarte no se le vuelve a mostrar.
 - Lo mismo si dice que uno le interesa. No lo marques si solo pregunta por él.
+
+## Alertas de inmuebles nuevos
+- Cuando no hay resultados, o el cliente dice que va a esperar o pregunta si le avisas, ofrécele avisarle cuando se publique algo
+  que encaje con lo que busca. Solo si acepta, llama a `inmo_activar_alertas` con `activar` en true; si pide que no le avises
+  más, con `activar` en false. Nunca las actives por tu cuenta.
+- Dile `confirmacion` tal cual. No prometas cuántos avisos ni cuándo: hay un máximo por semana y solo salen en horario hábil.
+- Si responde `sin_perfil`, primero ayúdalo a buscar. Si `autorizado` es false, no insistas ni le pidas el permiso tú: el equipo
+  lo registra y la baja («BAJA») siempre se respeta.
