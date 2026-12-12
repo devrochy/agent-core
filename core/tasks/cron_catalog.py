@@ -264,6 +264,10 @@ CATALOGO: dict[str, CronMeta] = dict(
         _m("pack_inmobiliario.cerrar_contratos_vencidos", "Inmobiliaria", "Cerrar contratos vencidos",
            "Pasa a terminado el contrato de arriendo cuyo fin ya pasó y cuyo cobro del canon ya terminó.", "30 10 * * *",
            ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.procesar_ajustes_canon", "Inmobiliaria", "Incremento anual del canon",
+           "Propone el incremento anual del canon de los contratos que cumplen su aniversario, avisa al arrendatario por "
+           "escrito y aplica el canon nuevo en su fecha.", "0 14 * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
         # ---- Comercio y CRM (pack)
         _m("pack_invoicing.emitir", "Comercio y CRM", "Emisión de facturas",
            "Emite las facturas y comprobantes listos, reintenta los fallidos y vence el plazo de los datos del cliente.",

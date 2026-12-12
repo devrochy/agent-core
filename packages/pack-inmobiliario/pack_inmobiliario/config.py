@@ -140,6 +140,56 @@ class InmobiliarioConfig(BasePluginConfig):
         description="Búsquedas que una conversación puede hacer al día (frena reconstruir una dirección reservada moviendo el radio)",
     )
 
+    # HU-INMO-24 (ADR-0156 §8): mora e incremento anual del canon. Quién carga el IPC y quién aprueba se decide en P-28:
+    # mientras tanto lo carga el negocio aquí y lo aprueba un asesor desde el panel.
+    notificar_propietario_mora: bool = Field(
+        default=False,
+        description="Avisar también al propietario del inmueble cuando el canon de su arriendo entra en mora",
+    )
+    incremento_requiere_aprobacion: bool = Field(
+        default=True,
+        description="Si es verdadero, un asesor debe aprobar cada incremento propuesto antes de avisar al arrendatario",
+    )
+    aviso_incremento_dias: int = Field(
+        default=30,
+        ge=5,  # pack-subscriptions genera el cargo unos días antes del cobro: el valor nuevo debe quedar programado antes
+        le=180,
+        description="Días de anticipación con que se propone el incremento y con que debe avisarse por escrito al arrendatario",
+    )
+    ipc_por_anio: dict[str, float] = Field(
+        default_factory=dict,
+        description=(
+            "IPC anual de Colombia en porcentaje, por año calendario (por ejemplo {\"2025\": 5.2}). "
+            "El incremento de un contrato de vivienda usa el IPC del año calendario anterior a su fecha efectiva (Ley 820 de 2003, art. 20)"
+        ),
+    )
+    @field_validator("ipc_por_anio")
+    @classmethod
+    def _ipc_en_rango(cls, valor: dict[str, float]) -> dict[str, float]:
+        """Un error de tecleo (52 por 5.2) volvería «legal» un aumento del 52 %: el IPC anual se acota."""
+        for anio, pct in valor.items():
+            if not (anio.isdigit() and len(anio) == 4 and 2000 <= int(anio) <= 2100):
+                raise ValueError(f"«{anio}» no es un año válido")
+            if not 0 <= pct <= 30:
+                raise ValueError(f"El IPC de {anio} debe estar entre 0 y 30 %")
+        return valor
+
+    texto_mora_propietario: str = Field(
+        default="El canon del inmueble {inmueble.codigo} sigue sin pagarse (desde {mora.desde}). Tu asesor ya está al tanto.",
+        max_length=400,
+        description="Aviso al propietario cuando el canon de su inmueble entra en mora",
+        json_schema_extra={"mensaje": "whatsapp", "format": "textarea"},
+    )
+    texto_ajuste_canon: str = Field(
+        default=(
+            "Te informamos que el canon del inmueble {inmueble.codigo} pasará de {ajuste.canon_anterior} "
+            "a {ajuste.canon_nuevo} desde el {ajuste.fecha_efectiva}, según lo pactado en tu contrato."
+        ),
+        max_length=500,
+        description="Aviso escrito al arrendatario del incremento anual del canon",
+        json_schema_extra={"mensaje": "whatsapp", "format": "textarea"},
+    )
+
     # --- Precio sugerido por comparables (HU-INMO-33, ADR-0162). Los coeficientes son iniciales y se calibran con los cierres del piloto.
     cma_min_comparables: int = Field(
         default=3,
@@ -278,3 +328,11 @@ class InmobiliarioConfig(BasePluginConfig):
         if desconocidos:
             raise ValueError(f"Factores desconocidos en cma_pesos: {sorted(desconocidos)}")
         return pesos
+
+
+async def config_del_negocio() -> InmobiliarioConfig:
+    """La configuración del pack para el negocio actual (la de `tenant_scope`), o la de fábrica si aún no tiene fila."""
+    from core.plugin_manager import plugin_manager
+
+    cargada = await plugin_manager.load_config("pack_inmobiliario")
+    return cargada if isinstance(cargada, InmobiliarioConfig) else InmobiliarioConfig()
