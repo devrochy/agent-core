@@ -5,7 +5,7 @@ puntaje, redacta las razones y, si no hay nada, propone ajustes con conteos real
 
 - **Puntaje.** `score = Σ wₖ·sₖ / Σ wₖ` sobre los factores que aplican a esta búsqueda (sin presupuesto, el precio no puntúa):
   precio, ubicación, tamaño y habitaciones, características deseables, cercanías pedidas y calidad del aviso. Los pesos son
-  de la configuración del negocio. Las preferencias implícitas aprendidas del feedback llegan con HU-INMO-16.
+  de la configuración del negocio. Las preferencias implícitas aprendidas del feedback (HU-INMO-16) entran como un factor más, con tope por atributo.
 - **Explicación.** De los factores que más aportaron salen 2 o 3 razones con los valores del servidor (precio, distancia
   redondeada a 100 m, características). El texto de cada razón es de la configuración (ADR-0017), no del modelo.
 - **Relajación.** Con 0 resultados se prueba la escalera configurable (presupuesto, radio o zonas vecinas, una habitación
@@ -42,6 +42,7 @@ MAX_RAZONES = 3
 MIN_RAZONES = 2
 LARGO_DESCRIPCION_COMPLETA = 80
 MAX_MOTIVO = 200
+ATRIBUTO_PARQUEADERO = "parqueadero"
 FEEDBACKS_CLIENTE = ("me_interesa", "no_me_interesa")
 _NOMBRE_CATEGORIA = {
     "transporte_masivo": "transporte masivo",
@@ -133,6 +134,7 @@ def pesos(config: InmobiliarioConfig) -> dict[str, float]:
         "deseables": config.peso_deseables,
         "cercanias": config.peso_cercanias,
         "calidad": config.peso_calidad,
+        "implicitas": config.peso_implicitas,
     }
 
 
@@ -235,6 +237,24 @@ def _factor_calidad(i: Inmueble, fotos: int, config: InmobiliarioConfig, ahora: 
     return s, _rellenar(config.texto_razon_calidad, valor=fotos) if s >= 0.7 else ""
 
 
+def tiene_atributo(i: Inmueble, atributo: str) -> bool:
+    """Si el inmueble tiene ese atributo: `parqueadero` por su número de parqueaderos, los demás por sus características."""
+    if atributo == ATRIBUTO_PARQUEADERO:
+        return bool(i.parqueaderos)
+    return atributo in i.caracteristicas
+
+
+def _factor_implicitas(i: Inmueble, implicitas: dict[str, float], config: InmobiliarioConfig) -> tuple[float, str] | None:
+    """Preferencias aprendidas del feedback (HU-INMO-16), SOLO sobre atributos del inmueble. Cada peso ya viene con su tope;
+    el factor es la suma de los pesos de lo que el inmueble SÍ tiene, sin pasar de 1."""
+    pesos_ = {a: min(max(float(w), 0.0), config.implicitas_tope) for a, w in implicitas.items() if w}
+    if not pesos_:
+        return None
+    tiene = [a for a in pesos_ if tiene_atributo(i, a)]
+    s = min(1.0, sum(pesos_[a] for a in tiene))
+    return s, _rellenar(config.texto_razon_deseable, valor=" y ".join(_legible(a) for a in tiene)) if tiene else ""
+
+
 def puntuar(
     i: Inmueble,
     original: Filtros,
@@ -245,6 +265,7 @@ def puntuar(
     fotos: int = 0,
     relajado: str | None = None,
     ahora: datetime | None = None,
+    implicitas: dict[str, float] | None = None,
 ) -> Recomendado:
     """Puntaje (0 a 1) y 2 o 3 razones de un candidato frente a lo que el cliente pidió ORIGINALMENTE (`original`, no los
     filtros relajados): así lo que entra por una relajación puntúa más bajo que lo que cumplía todo."""
@@ -260,6 +281,9 @@ def puntuar(
     ):
         if calculo is not None:
             calculados[nombre] = calculo
+    implicito = _factor_implicitas(i, implicitas, config) if implicitas else None
+    if implicito is not None:
+        calculados["implicitas"] = implicito
     cerca = _factor_cercanias(original, cercanas or {}, config)
     if cerca is not None:
         calculados["cercanias"] = (cerca[0], cerca[1])
@@ -432,6 +456,7 @@ async def recomendar(
     excluir: Sequence[uuid.UUID] = (),
     relajar: str | None = None,
     ahora: datetime | None = None,
+    implicitas: dict[str, float] | None = None,
 ) -> Resultado:
     """Busca, puntúa y explica. Con `relajar` aplica ese ajuste (el que el cliente eligió de las sugerencias); sin resultados y
     sin `relajar`, devuelve las sugerencias con sus conteos."""
@@ -455,7 +480,7 @@ async def recomendar(
     cercanas = await cercanias.cercanias_de(ids) if filtros.cercanias else {}
     fotos = await _fotos(ids)
     puntuados = [
-        puntuar(i, filtros, punto, config, cercanas=cercanas.get(i.id, {}), fotos=fotos.get(i.id, 0), relajado=relajar, ahora=ahora)
+        puntuar(i, filtros, punto, config, cercanas=cercanas.get(i.id, {}), fotos=fotos.get(i.id, 0), relajado=relajar, ahora=ahora, implicitas=implicitas)
         for i in res.inmuebles
     ]
     elegido = replace(elegido, conteo=res.total) if elegido else None
@@ -523,4 +548,5 @@ __all__ = [
     "registrar_feedback",
     "registrar_recomendaciones",
     "sugerir",
+    "tiene_atributo",
 ]

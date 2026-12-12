@@ -131,6 +131,7 @@ async def test_el_pack_tiene_sus_tablas() -> None:
         "pack_inmobiliario_cma_calculos",
         "pack_inmobiliario_cma_comparables",
         "pack_inmobiliario_recomendaciones",
+        "pack_inmobiliario_perfiles_busqueda",
     } <= set(await _tablas())
 
 
@@ -240,6 +241,7 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
         Medio,
         Oportunidad,
         OportunidadEvento,
+        PerfilBusqueda,
         Recomendacion,
     )
 
@@ -305,6 +307,9 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
             await s.flush()
             # Una recomendación por negocio (HU-INMO-15).
             s.add(Recomendacion(busqueda_id=busqueda.id, inmueble_id=ids[tid], posicion=1, score=Decimal("0.8")))
+        # Un perfil de búsqueda por negocio (HU-INMO-16).
+        async with _scope(tid) as s:
+            s.add(PerfilBusqueda(customer_id=uuid.uuid4(), operacion="arriendo"))
         # Un cálculo de precio sugerido con un comparable por negocio (HU-INMO-33).
         async with _scope(tid) as s:
             calculo = CmaCalculo(inmueble_id=ids[tid], operacion="arriendo", n_comparables=1)
