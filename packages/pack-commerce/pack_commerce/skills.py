@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import or_, select
 
 from core.datos_cliente.guardar import guardar as guardar_datos
 from core.datos_cliente.legado import base_desde_lista, requeridos_efectivos
@@ -46,6 +46,8 @@ from pack_commerce.models import (
     Quote,
     QuoteItem,
 )
+from pack_commerce.stock import asignar_numero, normalizar_prefijo
+from pack_commerce.stock import descontar as stock_descontar
 
 CUSTOMER_SEGMENTS = ("nuevo", "ocasional", "frecuente", "fiel", "inactivo")
 
@@ -629,12 +631,6 @@ async def _motor_activo_seguro() -> bool:
     return await motor_activo() is True
 
 
-def _normalizar_prefijo(prefijo: str) -> str:
-    """Prefijo del número público: mayúsculas, 1-8 alfanuméricos; fallback OC."""
-    texto = str(prefijo or "").strip().upper()
-    if not re.fullmatch(r"[A-Z0-9]{1,8}", texto):
-        return "OC"
-    return texto
 
 
 def _campos_requeridos(config, delivery_method: str) -> list[str]:
@@ -1661,12 +1657,12 @@ class OrderSkill(BaseSkill):
             return faltan
         async with get_session() as session:
             quote = await _quote_del_cliente(session, quote_id, context.customer_id)
-            # Numeración por tenant (ADR-0018): contador atómico por tenant.
-            order_seq = (
-                await session.execute(
-                    text("select pack_commerce_next_order_seq(:t)"), {"t": get_current_tenant_id()}
-                )
-            ).scalar()
+            # Primero el stock (en orden de variante, sin bloqueos cruzados) y después el consecutivo
+            # (ADR-0230 §3): así la fila del contador queda bloqueada lo menos posible.
+            descontados: dict[int, int] = {}
+            for pos in sorted(range(len(items)), key=lambda n: str(items[n].variant_id)):
+                descontados[pos] = await self._decrement_stock(session, items[pos].variant_id, items[pos].quantity)
+            order_seq, public_order_number_nuevo = await asignar_numero(session, config)
             order = Order(
                 quote_id=quote.id,
                 conversation_id=context.conversation_id,
@@ -1676,7 +1672,7 @@ class OrderSkill(BaseSkill):
                 total=quote.total,
                 idempotency_key=f"quote:{quote.id}",
                 order_seq=order_seq,
-                public_order_number=f"{_normalizar_prefijo(getattr(config, 'order_prefix', None))}-{order_seq:04d}",
+                public_order_number=public_order_number_nuevo,
                 delivery_full_name=customer_data.get("full_name"),
                 delivery_id_document=customer_data.get("id_document"),
                 delivery_address=customer_data.get("address"),
@@ -1690,7 +1686,7 @@ class OrderSkill(BaseSkill):
             session.add(order)
             await session.flush()
             await _avisar_pedido_nuevo(session, order)
-            for item in items:
+            for pos, item in enumerate(items):
                 session.add(
                     OrderItem(
                         order_id=order.id,
@@ -1698,9 +1694,9 @@ class OrderSkill(BaseSkill):
                         quantity=item.quantity,
                         unit_price=item.unit_price,
                         description=await descripcion_de_variante(session, item.variant_id, get_current_tenant_id()),
+                        stock_descontado=descontados[pos],
                     )
                 )
-                await self._decrement_stock(session, item.variant_id, item.quantity)
             quote.status = "convertida"
             # El lead del cliente queda con los datos del pedido (sin crear otro): el lead es del core (ADR-0193).
             await leads_core.completar_contacto(
@@ -2021,7 +2017,7 @@ class OrderSkill(BaseSkill):
     async def consultar_estado_pedido(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
         raw = str(arguments.get("public_order_number", "")).strip()
         config = await _plugin_config()
-        prefijo = _normalizar_prefijo(getattr(config, "order_prefix", None))
+        prefijo = normalizar_prefijo(getattr(config, "order_prefix", None))
         match = re.match(rf"^{re.escape(prefijo)}[-\s]?(\d{{1,9}})$", raw, re.IGNORECASE)
         if not match:
             return {
@@ -2086,27 +2082,6 @@ class OrderSkill(BaseSkill):
         }
 
     @staticmethod
-    async def _decrement_stock(session, variant_id, quantity: int) -> None:  # type: ignore[no-untyped-def]
-        variant = (
-            await session.execute(
-                select(ProductVariant).where(
-                    ProductVariant.id == variant_id,
-                    ProductVariant.tenant_id == get_current_tenant_id(),
-                )
-            )
-        ).scalar_one_or_none()
-        if variant is None:
-            return  # variante ajena al negocio: no se toca inventario
-        inventory = (
-            await session.execute(
-                select(Inventory).where(
-                    Inventory.variant_id == variant_id,
-                    Inventory.tenant_id == get_current_tenant_id(),
-                )
-            )
-        ).scalar_one_or_none()
-        if inventory is None:
-            session.add(Inventory(variant_id=variant_id, stock_quantity=max(0, -quantity)))
-            return
-        inventory.stock_quantity = max(inventory.stock_quantity - quantity, 0)
-        inventory.last_synced_at = _now()
+    async def _decrement_stock(session, variant_id, quantity: int) -> int:  # type: ignore[no-untyped-def]
+        """El agente descuenta con piso en 0 (como siempre) por la puerta única del pack (ADR-0230)."""
+        return await stock_descontar(session, variant_id, quantity, permitir_faltante=True)
