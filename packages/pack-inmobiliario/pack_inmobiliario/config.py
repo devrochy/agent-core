@@ -324,6 +324,29 @@ class InmobiliarioConfig(BasePluginConfig):
     )
     boton_lista_relajaciones: str = Field(default="Ver ajustes", max_length=20, description="Texto del botón que abre la lista de ajustes")
 
+    # HU-INMO-18: captación de propietarios (por chat y por formulario).
+    fotos_minimas: int = Field(default=3, ge=0, le=20, description="Fotos que debe traer una captación para poder enviarse")
+    fotos_maximas: int = Field(default=12, ge=1, le=30, description="Fotos máximas por captación (las que sobran se ignoran)")
+    distancia_duplicado_m: int = Field(
+        default=30,
+        ge=0,
+        le=500,
+        description="Un inmueble publicado del mismo tipo a esta distancia o menos marca la captación como posible duplicado",
+    )
+    formulario_activo: bool = Field(
+        default=False, description="Recibir captaciones desde el formulario público del negocio (exige Turnstile configurado)"
+    )
+    formulario_origenes: list[str] = Field(
+        default_factory=list,
+        description="Dominios de las páginas donde está el formulario (solo se aceptan envíos validados desde ellos)",
+    )
+    texto_captacion_aviso_datos: str = Field(
+        default="Antes de enviar tu inmueble necesito tu autorización para tratar tus datos. Lee el aviso y responde «acepto» o «no».",
+        max_length=300,
+        description="Mensaje que acompaña el aviso de datos cuando el propietario aún no lo ha aceptado",
+        json_schema_extra={"mensaje": "whatsapp", "format": "textarea"},
+    )
+
     # --- Perfil de búsqueda persistente y preferencias implícitas (HU-INMO-16) ---
     peso_implicitas: float = Field(
         default=0.05, ge=0, le=1, description="Peso de las preferencias implícitas (aprendidas del feedback) en el puntaje"

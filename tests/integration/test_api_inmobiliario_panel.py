@@ -217,15 +217,24 @@ async def test_rechazar_exige_motivo_y_avisa_el_duplicado_cercano(app_client) ->
     r = await app_client.post(
         f"{BASE}/captaciones",
         headers=h,
-        json={"datos": {"operacion": "venta", "tipo": "casa", "precio_venta": "300000000"}, "lat": 5.05001, "lng": -75.49001},
+        json={"datos": {"operacion": "venta", "tipo": "apartamento", "precio_venta": "300000000"}, "lat": 5.05001, "lng": -75.49001},
     )
     cid = r.json()["id"]
+    # Un inmueble de OTRO tipo en el mismo punto no es duplicado (HU-INMO-18: «del mismo tipo»).
+    otro = await app_client.post(
+        f"{BASE}/captaciones",
+        headers=h,
+        json={"datos": {"operacion": "venta", "tipo": "casa", "precio_venta": "300000000"}, "lat": 5.05001, "lng": -75.49001},
+    )
+    assert (await app_client.get(f"{BASE}/captaciones/{otro.json()['id']}", headers=h)).json()["validaciones"]["duplicados"] == []
     dup = (await app_client.get(f"{BASE}/captaciones/{cid}", headers=h)).json()["validaciones"]["duplicados"]
     assert [d["codigo"] for d in dup] == ["IMP-0001"] and dup[0]["metros"] <= 30
     assert (await app_client.post(f"{BASE}/captaciones/{cid}/rechazar", headers=h, json={"motivo": ""})).status_code == 422
     ok = await app_client.post(f"{BASE}/captaciones/{cid}/rechazar", headers=h, json={"motivo": "Ya lo tenemos"})
     assert ok.status_code == 200 and ok.json()["estado"] == "rechazada" and ok.json()["motivo_rechazo"] == "Ya lo tenemos"
-    assert (await app_client.get(f"{BASE}/captaciones", headers=h)).json()["total"] == 0  # ya no está por validar
+    por_validar = (await app_client.get(f"{BASE}/captaciones", headers=h)).json()
+    # La rechazada ya no está por validar; queda solo la de otro tipo.
+    assert por_validar["total"] == 1 and [c["id"] for c in por_validar["items"]] == [otro.json()["id"]]
 
 
 async def test_un_negocio_no_ve_ni_toca_lo_de_otro(app_client) -> None:
