@@ -32,6 +32,7 @@ from pack_inmobiliario.models import (
     Inmueble,
     Oportunidad,
     OportunidadEvento,
+    Recomendacion,
 )
 
 log = get_logger(__name__)
@@ -117,7 +118,30 @@ async def _contratos_conservados(session: Any, tenant_id: uuid.UUID, customer_id
     return {Contrato.__tablename__: MOTIVO_CONTRATOS} if cuenta else {}
 
 
-ANONIMIZADORES: list[Anonimizador] = [_inmuebles, _captaciones, _oportunidades, _busquedas, _contratos_borradores]
+async def _recomendaciones(session: Any, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> dict[str, int]:
+    """La recomendación (puntaje y razones del inmueble) es estadística del negocio y se conserva; lo personal es el `motivo`
+    que el cliente escribió. Debe correr ANTES de `_busquedas`, que corta el vínculo con la persona."""
+    propias = select(Busqueda.id).where(Busqueda.tenant_id == tenant_id, Busqueda.customer_id == customer_id)
+    hechas = await session.execute(
+        update(Recomendacion)
+        .where(
+            Recomendacion.tenant_id == tenant_id,
+            Recomendacion.busqueda_id.in_(propias),
+            Recomendacion.motivo.is_not(None),
+        )
+        .values(motivo=None)
+    )
+    return {Recomendacion.__tablename__: hechas.rowcount} if hechas.rowcount else {}
+
+
+ANONIMIZADORES: list[Anonimizador] = [
+    _inmuebles,
+    _captaciones,
+    _oportunidades,
+    _recomendaciones,  # antes que _busquedas: necesita el vínculo con la persona
+    _busquedas,
+    _contratos_borradores,
+]
 
 
 def clave_redis(tenant_id: uuid.UUID, conversation_id: uuid.UUID, nombre: str) -> str:

@@ -395,3 +395,26 @@ class CmaComparable(TenantMixin, Base):
     puntaje: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
     ajustes: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+FEEDBACKS = ("me_interesa", "no_me_interesa", "visita")
+
+
+class Recomendacion(TenantMixin, Base):
+    """Un inmueble mostrado en una búsqueda (HU-INMO-15), con su puntaje, las razones del servidor y la reacción del cliente.
+
+    Solo `feedback`, `motivo` y `feedback_at` cambian después de crearla (trigger de 0010); nunca se borra. `motivo` es texto
+    libre del cliente: la supresión por titular lo anula."""
+
+    __tablename__ = "pack_inmobiliario_recomendaciones"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    busqueda_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    inmueble_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    posicion: Mapped[int] = mapped_column(Integer, nullable=False)
+    score: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False)
+    explicacion: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    feedback: Mapped[str | None] = mapped_column(Text, default=None)  # me_interesa | no_me_interesa | visita
+    motivo: Mapped[str | None] = mapped_column(Text, default=None)
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

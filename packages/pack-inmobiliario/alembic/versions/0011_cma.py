@@ -18,8 +18,8 @@ RULE: `purge_tenant` apaga triggers con `session_replication_role`. Tablas nueva
 
 El downgrade se niega si ya hay cálculos o cierres registrados.
 
-Revision ID: pack_inmobiliario_0010
-Revises: pack_inmobiliario_0009
+Revision ID: pack_inmobiliario_0011
+Revises: pack_inmobiliario_0010
 Create Date: 2026-12-12
 """
 
@@ -30,10 +30,10 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from alembic import op
 
-revision = "pack_inmobiliario_0010"
-# Cuelga de la cabeza vigente de feat/inmoagent al abrir el PR (0009, contratos de HU-INMO-23); si otra HU aterriza antes,
+revision = "pack_inmobiliario_0011"
+# Cuelga de la cabeza vigente de feat/inmoagent al abrir el PR (0010, recomendaciones de HU-INMO-15); si otra HU aterriza antes,
 # quien llegue después se re-encadena (test_un_solo_head).
-down_revision = "pack_inmobiliario_0009"
+down_revision = "pack_inmobiliario_0010"
 branch_labels = None
 depends_on = None
 
@@ -211,7 +211,7 @@ def downgrade() -> None:
         BEGIN
             IF EXISTS (SELECT 1 FROM {CALCULOS})
                OR EXISTS (SELECT 1 FROM {INMUEBLES} WHERE precio_cierre IS NOT NULL OR cerrado_at IS NOT NULL) THEN
-                RAISE EXCEPTION 'pack_inmobiliario_0010: hay cálculos de precio sugerido o cierres; no se revierte sin respaldo';
+                RAISE EXCEPTION 'pack_inmobiliario_0011: hay cálculos de precio sugerido o cierres; no se revierte sin respaldo';
             END IF;
         END $do$;
         """

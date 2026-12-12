@@ -21,13 +21,14 @@ from sqlalchemy.exc import IntegrityError
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
-from pack_inmobiliario import busqueda, cercanias, ubicacion
+from pack_inmobiliario import busqueda, cercanias, recomendacion, ubicacion
 from pack_inmobiliario.suprimir import clave_redis
 
 log = get_logger(__name__)
 
 TOOL_RESOLVER_UBICACION = "inmo_resolver_ubicacion"
 TOOL_BUSCAR = "inmo_buscar"
+TOOL_FEEDBACK = "inmo_registrar_feedback"
 PREFIJO_INMUEBLE = "inm:"
 MAX_MOSTRADOS = 100
 TTL_MOSTRADOS_S = 86_400  # igual que la ubicación confirmada y la ventana de WhatsApp
@@ -175,9 +176,7 @@ class UbicacionSkill(BaseSkill):
 
 # ------------------------------------------------------------------------------------------------ búsqueda (HU-INMO-14)
 def _moneda(valor: Decimal | None) -> str:
-    if valor is None:
-        return ""
-    return "$" + f"{int(valor):,}".replace(",", ".")
+    return recomendacion.moneda(valor)
 
 
 def _precio_para_el_modelo(valor: Decimal | None) -> int | float | None:
@@ -216,6 +215,67 @@ async def _enviar_lista_inmuebles(context: ToolContext, filas: list[dict[str, st
         if "uq_messages_tenant_client_message_id" not in str(exc.orig):
             raise
         return True  # otra llamada con la misma clave ya encoló la lista
+
+
+async def _enviar_lista_relajaciones(context: ToolContext, sugerencias: list[recomendacion.Sugerencia], config: Any) -> bool:
+    """Los ajustes posibles cuando no hay resultados, con su conteo real (ids opacos `rel:<paso>`)."""
+    from core.gateway.sender import send_interactive_to_conversation
+
+    filas = [
+        {"id": f"{recomendacion.PREFIJO_RELAJACION}{s.paso}", "title": s.rotulo[:_MAX_TITULO], "description": f"{s.conteo} opciones" if s.conteo != 1 else "1 opción"}
+        for s in sugerencias
+    ]
+    texto = config.texto_lista_relajaciones + "\n" + "\n".join(f"{n}. {f['title']} ({f['description']})" for n, f in enumerate(filas, 1))
+    try:
+        return await send_interactive_to_conversation(
+            context.conversation_id,
+            {"type": "list", "body": config.texto_lista_relajaciones, "button": config.boton_lista_relajaciones, "rows": filas},
+            fallback_text=texto,
+            client_message_id=f"relajacion:{context.idempotency_key}",
+        )
+    except IntegrityError as exc:
+        if "uq_messages_tenant_client_message_id" not in str(exc.orig):
+            raise
+        return True
+
+
+def _relajaciones_registrables(resultado: recomendacion.Resultado) -> list[dict[str, Any]]:
+    """Lo que queda en `busquedas.relajaciones`: los ajustes ofrecidos con su conteo y, si el cliente eligió uno, cuál."""
+    ofrecidas = [{"paso": s.paso, "conteo": s.conteo} for s in resultado.sugerencias]
+    if resultado.relajado is not None:
+        ofrecidas.append({"paso": resultado.relajado.paso, "aplicada": True, "conteo": resultado.relajado.conteo})
+    return ofrecidas
+
+
+def _huella(filtros: busqueda.Filtros, punto: busqueda.Punto | None) -> str:
+    import hashlib
+
+    crudo = json.dumps(busqueda.parametros_registrables(filtros, punto), sort_keys=True, default=str)
+    return hashlib.sha256(crudo.encode()).hexdigest()[:16]
+
+
+async def _guardar_ofrecidas(context: ToolContext, huella: str, pasos: list[str]) -> None:
+    """Los ajustes que el servidor ofreció para ESTA búsqueda (ADR-0165): solo uno de ellos, con los mismos filtros, se puede aplicar."""
+    from core.memory.working import get_redis
+    from core.shared.tenant import get_current_tenant_id
+
+    tenant_id = get_current_tenant_id()
+    if tenant_id is None:
+        raise RuntimeError("tenant_id requerido: usar dentro de tenant_scope()")
+    await get_redis().set(
+        clave_redis(tenant_id, context.conversation_id, "relajaciones_ofrecidas"), json.dumps({huella: pasos}), ex=TTL_MOSTRADOS_S
+    )
+
+
+async def _fue_ofrecido(context: ToolContext, huella: str, paso: str) -> bool:
+    from core.memory.working import get_redis
+    from core.shared.tenant import get_current_tenant_id
+
+    tenant_id = get_current_tenant_id()
+    if tenant_id is None:
+        raise RuntimeError("tenant_id requerido: usar dentro de tenant_scope()")
+    crudo = await get_redis().get(clave_redis(tenant_id, context.conversation_id, "relajaciones_ofrecidas"))
+    return paso in (json.loads(crudo) if crudo else {}).get(huella, [])
 
 
 async def _numerar_mostrados(context: ToolContext, ids: list[uuid.UUID]) -> list[int]:
@@ -280,7 +340,7 @@ async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efecto
                 "estado": "ubicacion_pendiente",
                 "mensaje": "El cliente aún no confirmó un lugar. Llama `inmo_resolver_ubicacion` y espera su elección antes de buscar.",
             }
-        punto = busqueda.Punto(lugar.lat, lugar.lng, lugar.zona_id, lugar.zona_nombre, lugar.contexto, lugar.fuente)
+        punto = busqueda.Punto(lugar.lat, lugar.lng, lugar.zona_id, lugar.zona_nombre, lugar.contexto, lugar.fuente, lugar.nombre)
     try:
         filtros = busqueda.filtros_desde_argumentos(arguments, config, punto)
     except busqueda.FiltroInvalido as exc:
@@ -291,16 +351,29 @@ async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efecto
             "estado": "tope_diario",
             "mensaje": "Ya hiciste muchas búsquedas hoy en esta conversación. Ofrece pasar con un asesor o retomar mañana.",
         }
-    resultado = await busqueda.buscar(filtros, punto, config)
+    relajar = str(arguments["relajar"]) if arguments.get("relajar") else None
+    huella = _huella(filtros, punto)
+    if relajar and con_efectos and not await _fue_ofrecido(context, huella, relajar):
+        return {
+            "estado": "relajacion_invalida",
+            "mensaje": "Ese ajuste no se le ofreció al cliente para esta búsqueda (o cambiaron los filtros). Repite la búsqueda sin `relajar` con los mismos filtros.",
+        }
+    descartados = await recomendacion.descartados(context.customer_id)
+    try:
+        resultado = await recomendacion.recomendar(
+            filtros, punto, config, excluir=descartados, relajar=relajar)
+    except recomendacion.PasoNoAplicable as exc:
+        return {"estado": "relajacion_invalida", "mensaje": str(exc)}
+    recomendados = resultado.recomendados
     numeros = (
-        await _numerar_mostrados(context, [i.id for i in resultado.inmuebles])
-        if con_efectos and resultado.inmuebles
-        else list(range(1, len(resultado.inmuebles) + 1))
+        await _numerar_mostrados(context, [r.inmueble.id for r in recomendados])
+        if con_efectos and recomendados
+        else list(range(1, len(recomendados) + 1))
     )
-    cercanas = await cercanias.cercanias_de([i.id for i in resultado.inmuebles]) if filtros.cercanias else {}
     vistos: list[dict[str, Any]] = []
     filas: list[dict[str, str]] = []
-    for n, i in zip(numeros, resultado.inmuebles, strict=True):
+    for n, r in zip(numeros, recomendados, strict=True):
+        i = r.inmueble
         distancia = cercanias.redondear_distancia(i.distancia_m)  # la exacta no sale de aquí
         vistos.append(
             {
@@ -315,13 +388,9 @@ async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efecto
                 "barrio": i.barrio,
                 "caracteristicas": list(i.caracteristicas),
                 "distancia_m": distancia,
-                "sobre_presupuesto": True if i.sobre_presupuesto else None,
-                "cercanias": {
-                    c: cercanias.redondear_distancia(d["distancia_m"])
-                    for c, d in cercanas.get(i.id, {}).items()
-                    if c in filtros.cercanias
-                }
-                or None,
+                "sobre_presupuesto": True if r.sobre_presupuesto else None,
+                "cercanias": r.cercanias or None,
+                "razones": [x.texto for x in r.razones],
             }
         )
         filas.append(_fila_de_lista(n, i, distancia))
@@ -330,33 +399,58 @@ async def _buscar(arguments: dict[str, Any], context: ToolContext, *, con_efecto
     lista_enviada = False
     if con_efectos:
         if await _es_primera_vez(context):
-            await busqueda.registrar_busqueda(
+            busqueda_id = await busqueda.registrar_busqueda(
                 customer_id=context.customer_id,
                 conversation_id=context.conversation_id,
                 filtros=filtros,
                 punto=punto,
                 total=resultado.total,
                 latencia_ms=resultado.latencia_ms,
+                relajaciones=_relajaciones_registrables(resultado),
             )
-        if resultado.inmuebles:
+            await recomendacion.registrar_recomendaciones(busqueda_id, recomendados)
+        if recomendados:
             lista_enviada = await _enviar_lista_inmuebles(context, filas, config)
-    if not resultado.inmuebles:
+        elif resultado.sugerencias:
+            await _guardar_ofrecidas(context, huella, [s.paso for s in resultado.sugerencias])
+            lista_enviada = await _enviar_lista_relajaciones(context, resultado.sugerencias, config)
+    if not recomendados:
+        sugerencias = [{"paso": s.paso, "opcion": s.rotulo, "opciones": s.conteo} for s in resultado.sugerencias]
+        if not sugerencias:
+            return {
+                "estado": "sin_resultados",
+                "cantidad_encontrados": 0,
+                "mensaje": "Ningún inmueble publicado cumple todos los filtros y ningún ajuste da resultados. Dilo sin inventar opciones y pregunta qué quiere ajustar.",
+            }
         return {
             "estado": "sin_resultados",
             "cantidad_encontrados": 0,
-            "mensaje": "Ningún inmueble publicado cumple todos los filtros. Dilo sin inventar opciones y pregunta qué quiere ajustar.",
+            "sugerencias": sugerencias,
+            "lista_enviada": lista_enviada,
+            "mensaje": (
+                "Ningún inmueble cumple todo lo que pide. Dile los ajustes con SOLO estas cifras (cada uno con su cantidad de "
+                "opciones) y que elija uno; nunca ofrezcas relajar lo que dijo que es indispensable. Cuando elija, llama otra "
+                "vez con los mismos filtros y `relajar` con el `paso` de ese ajuste. "
+                + ("Ya le mandé la lista de ajustes." if lista_enviada else "Menciónalos por su nombre.")
+            ),
         }
-    return {
+    respuesta: dict[str, Any] = {
         "estado": "ok",
         "cantidad_encontrados": resultado.total,
         "mostrados": vistos,
         "radio_aplicado_m": filtros.radio_m if punto is not None and not filtros.por_zona else None,
         "lista_enviada": lista_enviada,
         "mensaje": (
-            "Presenta estas opciones usando SOLO estos datos (precio, distancias aproximadas); no inventes otros inmuebles ni "
-            "direcciones. Si alguna trae `sobre_presupuesto`, dile al cliente que pasa un poco de su presupuesto. " + ("Ya le mandé la lista para que elija una." if lista_enviada else "Menciónalas por su número.")
+            "Presenta estas opciones usando SOLO estos datos (precio, distancias aproximadas y las `razones`, que ya vienen "
+            "redactadas por el servidor: di 2 o 3 por inmueble, sin añadir otras); no inventes otros inmuebles ni direcciones. "
+            "Si alguna trae `sobre_presupuesto`, dile al cliente que pasa un poco de su presupuesto. "
+            + ("Ya le mandé la lista para que elija una." if lista_enviada else "Menciónalas por su número.")
         ),
     }
+    if resultado.relajado is not None:
+        respuesta["ajuste_aplicado"] = {"paso": resultado.relajado.paso, "opcion": resultado.relajado.rotulo}
+        respuesta["mensaje"] += " Antes de presentarlas dile qué ajuste se aplicó (`ajuste_aplicado.opcion`), porque no es exactamente lo que pidió."
+    return respuesta
 
 
 async def buscar_inmuebles(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
@@ -366,6 +460,46 @@ async def buscar_inmuebles(arguments: dict[str, Any], context: ToolContext) -> d
 async def simular_buscar(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     """Prueba del panel: busca de verdad en el inventario del negocio (solo lee), pero no registra ni manda la lista."""
     return await _buscar(arguments, context, con_efectos=False)
+
+
+async def _inmueble_mostrado(context: ToolContext, indice: int) -> uuid.UUID | None:
+    """Inmueble real del número que el cliente ve (`inm:N`), de lo que el servidor le mostró en esta conversación."""
+    from core.memory.working import get_redis
+    from core.shared.tenant import get_current_tenant_id
+
+    tenant_id = get_current_tenant_id()
+    if tenant_id is None:
+        raise RuntimeError("tenant_id requerido: usar dentro de tenant_scope()")
+    crudo = await get_redis().get(clave_redis(tenant_id, context.conversation_id, "inmuebles_mostrados"))
+    mostrados: list[str] = json.loads(crudo) if crudo else []
+    return uuid.UUID(mostrados[indice - 1]) if 1 <= indice <= len(mostrados) else None
+
+
+async def registrar_feedback(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    feedback = str(arguments.get("feedback") or "")
+    if feedback not in recomendacion.FEEDBACKS_CLIENTE:
+        return {"estado": "feedback_invalido", "mensaje": "`feedback` es me_interesa o no_me_interesa."}
+    try:
+        indice = int(arguments.get("indice"))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return {"estado": "indice_invalido", "mensaje": "Falta el número del inmueble que ve el cliente."}
+    inmueble_id = await _inmueble_mostrado(context, indice)
+    if inmueble_id is None:
+        return {"estado": "no_mostrado", "mensaje": "Ese número no es de un inmueble que le hayas mostrado. No lo marques."}
+    if not await recomendacion.registrar_feedback(context.customer_id, inmueble_id, feedback, arguments.get("motivo")):
+        return {"estado": "no_mostrado", "mensaje": "Ese inmueble no está entre las recomendaciones de este cliente."}
+    return {
+        "estado": "ok",
+        "mensaje": (
+            "Anotado. Confírmaselo en una línea"
+            + ("; no se lo volverás a mostrar." if feedback == "no_me_interesa" else ".")
+        ),
+    }
+
+
+async def simular_feedback(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """Prueba del panel: no se anota nada."""
+    return {"estado": "ok", "simulado": True, "mensaje": "Prueba: no se guardó la reacción."}
 
 
 class BusquedaSkill(BaseSkill):
@@ -379,9 +513,10 @@ class BusquedaSkill(BaseSkill):
                 name=TOOL_BUSCAR,
                 description=(
                     "Busca inmuebles PUBLICADOS del negocio. Exige la operación (arriendo o venta). Todos los filtros que mandes se "
-                    "cumplen. Para «cerca de X», «en el barrio Y» o «entre 1 y 3 km de mi oficina» primero ubica el lugar con "
+                    "cumplen; lo que sea deseable (no obligatorio) va en `caracteristicas_deseables`. Para «cerca de X», «en el barrio Y» o «entre 1 y 3 km de mi oficina» primero ubica el lugar con "
                     "`inmo_resolver_ubicacion` y, cuando el cliente lo confirme, manda `usar_ubicacion_confirmada` en true; nunca "
-                    "inventes coordenadas. Las distancias salen aproximadas y los precios del servidor: no calcules ni redondees tú."
+                    "inventes coordenadas. Las distancias salen aproximadas y los precios y las razones de cada opción del servidor: no calcules "
+                    "ni redondees tú. Si no hay resultados devuelve ajustes posibles con su conteo real."
                 ),
                 parameters={
                     "type": "object",
@@ -405,6 +540,21 @@ class BusquedaSkill(BaseSkill):
                             "description": "Distancia máxima en metros a cada categoría: colegio, universidad, transporte_masivo, supermercado, parque, hospital, centro_comercial.",
                             "additionalProperties": {"type": "integer"},
                         },
+                        "caracteristicas_deseables": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Comodidades que le gustaría tener pero no son obligatorias: solo mejoran el orden, no descartan.",
+                        },
+                        "indispensables": {
+                            "type": "array",
+                            "items": {"type": "string", "enum": list(busqueda.INDISPENSABLES_VALIDOS)},
+                            "description": "Lo que el cliente dijo que NO puede cambiar (por ejemplo habitaciones o presupuesto): nunca se ofrece relajarlo.",
+                        },
+                        "relajar": {
+                            "type": "string",
+                            "enum": list(recomendacion.PASOS),
+                            "description": "Solo cuando el cliente eligió uno de los ajustes que te ofrecí tras una búsqueda sin resultados: el `paso` de ese ajuste.",
+                        },
                         "usar_ubicacion_confirmada": {
                             "type": "boolean",
                             "description": "true para buscar en/alrededor del lugar que el cliente ya confirmó.",
@@ -418,6 +568,27 @@ class BusquedaSkill(BaseSkill):
                 side_effects=True,
                 simular=simular_buscar,
                 side_effect="write",  # registra la búsqueda del cliente (append-only)
+                always_available=False,
+            ),
+            MCPTool(
+                name=TOOL_FEEDBACK,
+                description=(
+                    "Anota que al cliente «le interesa» o «no le interesa» un inmueble de los que le mostraste (por su número). "
+                    "Úsala cuando lo diga con claridad («ese no», «me gusta el 2»). Lo que no le interesa no se le vuelve a mostrar."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "indice": {"type": "integer", "description": "El número del inmueble en la lista que ve el cliente."},
+                        "feedback": {"type": "string", "enum": list(recomendacion.FEEDBACKS_CLIENTE)},
+                        "motivo": {"type": "string", "description": "Por qué, en pocas palabras, solo si lo dijo («sin parqueadero»)."},
+                    },
+                    "required": ["indice", "feedback"],
+                },
+                handler=registrar_feedback,
+                side_effects=True,
+                simular=simular_feedback,
+                side_effect="write",
                 always_available=False,
             )
         ]
