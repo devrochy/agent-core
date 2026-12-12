@@ -32,6 +32,7 @@ PROPOSITO = "tratamiento_datos"
 SIN_AVISO, INFORMADO, OTORGADO, REVOCADO = "sin_aviso", "informado", "otorgado", "revocado"
 ORIGEN_CHAT = "aviso_en_chat"
 ORIGEN_FICHA = "ficha"
+ORIGEN_FORMULARIO = "formulario"  # el propietario marcó la autorización en un formulario público (HU-INMO-18, ADR-0161)
 
 
 async def ultima_fila(session: AsyncSession, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> CustomerConsent | None:
@@ -107,6 +108,6 @@ def como_dict(fila: CustomerConsent) -> dict[str, Any]:
         "origen": fila.origen,
         "version_aviso": fila.version_aviso,
         "evidencia": fila.evidencia,
-        "quien": fila.actor_label or ("el cliente" if fila.origen == ORIGEN_CHAT else "el equipo"),
+        "quien": fila.actor_label or ("el cliente" if fila.origen in (ORIGEN_CHAT, ORIGEN_FORMULARIO) else "el equipo"),
         "created_at": fila.created_at,
     }
