@@ -47,3 +47,11 @@ El ruteo es un **servicio del core** que habla con un contenedor OSRM propio con
 - `core/routing/config.py` (settings).
 - `docker-compose` y despliegue (contenedor OSRM).
 - Pack inmobiliario (caché y llamada).
+
+## Adenda 2026-12-11 · HU-INMO-35 (implementación)
+
+- `core/routing/` (`config.py`, `service.py`): `tiempo_de_viaje(origen, destinos, modo)` con la tabla de OSRM (`/table/v1/{perfil}/lng,lat;…`), minutos a 5 (mínimo 5). Settings `ROUTING_PROVIDER` (`none|osrm|fake`), `ROUTING_BASE_URL`, `ROUTING_BASE_URL_BICI`, `ROUTING_BASE_URL_PIE` y `ROUTING_TIMEOUT_SECONDS`.
+- **Un servidor por perfil** (§1): `carro`, `bici` y `pie` tienen cada uno su URL; un modo sin URL no está disponible y NUNCA se deriva del tiempo de otro modo.
+- **`fake`** (tiempos deterministas por distancia en línea recta) solo para desarrollo, tests y el seed de ejemplo: con `APP_ENV=production` se trata como `none` (molde de `core/llm/embeddings.py`). Un entorno de test desplegado corre con `APP_ENV=production`, así que ahí el camino feliz exige un OSRM real.
+- Los logs llevan modo, conteos y duración, nunca coordenadas.
+- `docker-compose.yml` trae el servicio `osrm` bajo el perfil `routing` (2 GB). **Pendiente operativo (§5):** el script que construye el extracto de Colombia fuera del VPS y el recurso en Coolify; y la muestra de 30 rutas del piloto en hora pico, que debe medir también el error de rutear entre celdas gruesas.

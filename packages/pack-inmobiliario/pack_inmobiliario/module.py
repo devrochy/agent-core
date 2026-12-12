@@ -17,6 +17,7 @@ from core.mcp.types import BaseModule, ResumenSupresion
 from pack_inmobiliario import cercanias
 from pack_inmobiliario.config import InmobiliarioConfig
 from pack_inmobiliario.skills import BusquedaSkill, UbicacionSkill
+from pack_inmobiliario.skills_analisis import EntornoSkill
 
 if TYPE_CHECKING:
     from core.mcp.host import MCPHost
@@ -30,7 +31,7 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.4.0"
+    version = "0.5.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
@@ -41,8 +42,14 @@ class InmobiliarioModule(BaseModule):
         "Para que responda por requisitos, políticas o reglamentos, súbelos como documentos en Conocimiento; "
         "no subas contratos firmados ni documentos con datos personales (Ley 1581)."
     )
-    declared_skills: ClassVar[list[type]] = [UbicacionSkill, BusquedaSkill]  # catálogo y manifiesto (HU-INMO-12, 14)
-    grupos_de_acciones: ClassVar[dict[str, str]] = {"inmo_resolver_ubicacion": "ubicacion", "inmo_buscar": "busqueda"}
+    declared_skills: ClassVar[list[type]] = [UbicacionSkill, BusquedaSkill, EntornoSkill]  # catálogo y manifiesto (HU-INMO-12, 14, 35)
+    grupos_de_acciones: ClassVar[dict[str, str]] = {
+        "inmo_resolver_ubicacion": "ubicacion",
+        "inmo_buscar": "busqueda",
+        "inmo_entorno": "entorno",
+        "inmo_desplazamiento": "entorno",
+        "inmo_guardar_destino": "entorno",
+    }
     requires_config = False  # todos los campos tienen valor por defecto (como payments e invoicing)
     config_schema = InmobiliarioConfig
     # Única salida a red (ADR-0052): Overpass, para importar los puntos de interés. Igual al manifest del pyproject.
@@ -95,6 +102,8 @@ class InmobiliarioModule(BaseModule):
         host.register_skill(UbicacionSkill())
         # HU-INMO-14: búsqueda con filtros y geo sobre el inventario publicado.
         host.register_skill(BusquedaSkill())
+        # HU-INMO-35: qué hay cerca de los inmuebles mostrados y cuánto se tarda a un destino del cliente.
+        host.register_skill(EntornoSkill())
         # HU-INMO-07: el relevo al asesor del caso. Suscripción con tracking (`host.subscribe`): se limpia al desactivar.
         from core.shared.events import ON_ESCALATION_TRIGGERED
         from pack_inmobiliario.relevo import al_escalar
