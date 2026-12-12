@@ -17,6 +17,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from core.gateway.aviso_registry import (
+    CATEGORIA_MARKETING,
     AvisoDeclarado,
     AvisoInvalido,
     aviso_registry,
@@ -67,6 +68,26 @@ async def _texto_de_respaldo(plugin_id: str, campo: str, esquema_config: Any) ->
         info = (getattr(esquema_config, "model_fields", {}) or {}).get(campo)
         valor = info.default if info is not None and isinstance(info.default, str) else ""
     return valor
+
+
+async def _tope_semanal(plugin_id: str, campo: str, esquema_config: Any) -> int:
+    """Tope de plantillas de marketing por cliente en 7 días: el de la config del negocio, el del esquema o el del core.
+    Nunca lanza ni baja de 1."""
+    from core.marketing import TOPE_SEMANAL_POR_DEFECTO
+    from core.plugin_manager import plugin_manager
+
+    if not campo:
+        return TOPE_SEMANAL_POR_DEFECTO
+    try:
+        config = await plugin_manager.load_config(plugin_id)
+        valor = getattr(config, campo, None) if config is not None else None
+    except Exception:
+        log.warning("aviso_de_pack_config_ilegible", plugin_id=plugin_id)
+        valor = None
+    if not isinstance(valor, int) or isinstance(valor, bool):
+        info = (getattr(esquema_config, "model_fields", {}) or {}).get(campo)
+        valor = info.default if info is not None and isinstance(info.default, int) else TOPE_SEMANAL_POR_DEFECTO
+    return max(int(valor), 1)
 
 
 async def avisar(evento: str, payload: dict[str, Any]) -> None:
@@ -120,9 +141,17 @@ async def avisar(evento: str, payload: dict[str, Any]) -> None:
     # `customer.name` lo puede escribir el LLM: el core lo limpia y pisa cualquier `cliente` del payload.
     contexto = {k: v for k, v in valores.items() if k != "customer_id"}
     contexto["cliente"] = {"nombre": clean_param((customer.name if customer else None) or "", 60) or "cliente"}
-    texto = await _texto_de_respaldo(plugin_id, aviso.texto_respaldo, plugin_manager._require(plugin_id).config_schema)
+    esquema_config = plugin_manager._require(plugin_id).config_schema
+    texto = await _texto_de_respaldo(plugin_id, aviso.texto_respaldo, esquema_config)
+    marketing = aviso.categoria == CATEGORIA_MARKETING
     result = await send_event_notice(
-        conversation.id, evento, contexto, notice_key=notice_key, default_fallback_text=texto
+        conversation.id,
+        evento,
+        contexto,
+        notice_key=notice_key,
+        default_fallback_text=texto,
+        marketing=marketing,
+        tope_semanal=await _tope_semanal(plugin_id, aviso.tope_semanal, esquema_config) if marketing else None,
     )
     log.info(
         "event_notice_resultado",

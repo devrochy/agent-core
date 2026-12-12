@@ -53,6 +53,13 @@ from core.db.models import (
     utcnow,
 )
 from core.db.session import get_session
+from core.marketing import (
+    PROPOSITO,
+    clientes_con_marketing_reciente,
+    estados_de_consentimiento,
+    lista_permitida,
+)
+from core.marketing import digitos as _digitos
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 from core.shared.test_mode import TEST_CHANNEL
@@ -67,7 +74,6 @@ VIGENCIA_VISTA_PREVIA = timedelta(minutes=10)
 MAX_CANDIDATOS = 5000
 LOTE = 25
 PREFIJO = "segmento"
-PROPOSITO = "promociones"
 # Bajas que no se deshacen desde la ficha (D-SPEC-33-9): la pidió el cliente o la impuso el proveedor.
 ORIGENES_DE_BAJA_DEL_CLIENTE = frozenset({"palabra_de_baja", "meta_131050", "twilio_21610"})
 MAX_NOMBRE = 60  # el nombre lo puede escribir el agente: se acota como en ADR-0108
@@ -119,22 +125,6 @@ def es_de_un_envio(client_message_id_: str | None) -> bool:
     return bool(client_message_id_) and str(client_message_id_).startswith(f"{PREFIJO}:")
 
 
-def _digitos(texto: str | None) -> str:
-    return re.sub(r"\D", "", texto or "")
-
-
-def lista_permitida() -> set[str] | None:
-    """Números permitidos fuera de producción real, o `None` si no hay guarda (producción).
-
-    Hay guarda en desarrollo y en test (`QA_TESTERS_ENABLED`); con la lista vacía no sale nada."""
-    from core.config import get_settings
-
-    settings = get_settings()
-    if settings.app_env == "production" and not settings.qa_testers_enabled:
-        return None
-    return {d for d in (_digitos(n) for n in settings.segment_send_allowlist.split(",")) if d}
-
-
 def normalizar(texto: str) -> str:
     sin_tildes = unicodedata.normalize("NFD", texto or "")
     sin_tildes = "".join(c for c in sin_tildes if unicodedata.category(c) != "Mn")
@@ -166,25 +156,6 @@ def es_palabra_de_baja(texto: str, palabras: list[str] | tuple[str, ...] | None 
 
 
 # ---------------------------------------------------------------- consentimiento
-
-
-async def estados_de_consentimiento(session: Any, tenant_id: uuid.UUID, customer_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
-    """Último estado (`otorgado`/`revocado`) por cliente; sin fila = sin consentimiento."""
-    if not customer_ids:
-        return {}
-    filas = (
-        await session.execute(
-            select(CustomerConsent.customer_id, CustomerConsent.estado)
-            .where(
-                CustomerConsent.tenant_id == tenant_id,
-                CustomerConsent.proposito == PROPOSITO,
-                CustomerConsent.customer_id.in_(customer_ids),
-            )
-            .distinct(CustomerConsent.customer_id)
-            .order_by(CustomerConsent.customer_id, CustomerConsent.created_at.desc(), CustomerConsent.id.desc())
-        )
-    ).all()
-    return {cid: estado for cid, estado in filas}
 
 
 async def registrar_consentimiento(
@@ -574,6 +545,7 @@ async def vista_previa(
                 )
             ).scalars().all()
         ) if ids else set()
+        recientes |= await clientes_con_marketing_reciente(session, tenant_id, ids, dias=DIAS_ENTRE_PROMOCIONES)
         en_curso = (
             await session.execute(
                 select(SegmentSend.id).where(
