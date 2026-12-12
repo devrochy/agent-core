@@ -38,6 +38,12 @@ _INDICES = {
 }
 
 
+def _sin_cifras_ni_lugares(resultado: dict[str, Any]) -> dict[str, Any]:
+    """Lo que se guarda en `audit_log` (tabla de solo inserción que `suprimir_titular` no toca): sin el bloque del servidor
+    (minutos, distancias y lugares) ni los nombres de los destinos del cliente."""
+    return {k: v for k, v in resultado.items() if k not in ("_safe_append", "destino", "destinos")}
+
+
 def _con_bloque(texto: str, **resultado: Any) -> dict[str, Any]:
     return {**resultado, "bloque_enviado": True, "mensaje": _AVISO_BLOQUE, "_safe_append": texto}
 
@@ -221,6 +227,7 @@ class EntornoSkill(BaseSkill):
                 },
                 handler=entorno_del_barrio,
                 solo_lectura=True,
+                resumen_de_auditoria=_sin_cifras_ni_lugares,
                 side_effect="read",
                 always_available=False,
             ),
@@ -244,6 +251,7 @@ class EntornoSkill(BaseSkill):
                 },
                 handler=desplazamiento_a_destino,
                 solo_lectura=True,
+                resumen_de_auditoria=_sin_cifras_ni_lugares,
                 side_effect="read",
                 always_available=False,
             ),
@@ -256,6 +264,7 @@ class EntornoSkill(BaseSkill):
                 parameters={"type": "object", "properties": {}},
                 handler=guardar_destino,
                 # Solo guarda el destino en el estado de la conversación (Redis, con TTL); no escribe tablas del negocio.
+                resumen_de_auditoria=_sin_cifras_ni_lugares,
                 side_effect="write",
                 always_available=False,
             ),

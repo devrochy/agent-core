@@ -277,11 +277,12 @@ async def test_la_segunda_consulta_sale_de_la_cache_por_negocio_y_vence(monkeypa
         clave = desplazamiento.clave_ruta(inmueble, desplazamiento.celda_gruesa(*DESTINO), "carro")
     assert clave.startswith(f"inmo:{tid}:ruta:{inmueble}:")
     assert 0 < await get_redis().ttl(clave) <= desplazamiento.TTL_DESTINOS_S
-    # Otro negocio con la misma conversación nunca comparte la caché: su clave lleva su propio negocio.
+    # Otro negocio: la misma celda e inmueble dan una clave con SU negocio y no encuentra lo guardado por el primero.
     otro = await _negocio()
     async with tenant_scope(otro):
-        assert desplazamiento.clave_ruta(inmueble, (1, 1), "carro") != clave.replace(str(tid), str(otro))
-        assert str(otro) in desplazamiento.clave_ruta(inmueble, (1, 1), "carro")
+        clave_otro = desplazamiento.clave_ruta(inmueble, desplazamiento.celda_gruesa(*DESTINO), "carro")
+    assert clave_otro != clave and f"inmo:{otro}:ruta:" in clave_otro
+    assert await get_redis().get(clave_otro) is None
 
 
 async def test_si_el_proveedor_cae_se_dice_que_no_esta_disponible_y_no_se_cachea(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -369,3 +370,18 @@ async def test_el_destino_solo_vive_en_redis_como_celda_y_lo_borra_la_supresion(
     async with _scope(tid) as s:  # y nunca en tablas del negocio
         tablas = (await s.execute(text("select count(*) from pack_inmobiliario_oportunidad_eventos where tenant_id = :t"), {"t": tid})).scalar()
     assert tablas == 0
+
+
+async def test_la_auditoria_no_guarda_cifras_ni_el_nombre_del_destino() -> None:
+    from pack_inmobiliario import skills_analisis as sk
+
+    tid = await _negocio()
+    inmueble = await _inmueble(tid)
+    ctx = _contexto()
+    await _mostrar(tid, ctx, inmueble)
+    await _con_destino(tid, ctx)
+    r = await _llamar(tid, "inmo_desplazamiento", ctx, indices=[1])
+    tools = {t.name: t for t in sk.EntornoSkill().get_tools()}
+    assert all(t.resumen_de_auditoria is not None for t in tools.values())
+    guardado = tools["inmo_desplazamiento"].resumen_de_auditoria(r)
+    assert "Calle 100" not in str(guardado) and not re.search(r"\d+ min", str(guardado)) and "_safe_append" not in guardado

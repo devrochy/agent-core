@@ -7,7 +7,7 @@ El ruteo es un servicio de plataforma (`core.routing`): el pack no tiene HTTP pr
   dirección reservada (D-SPEC-28-8). El destino también se rutea hasta el centroide de SU celda: es lo que hace correcta la
   caché por celda y evita guardar el punto exacto del trabajo o del colegio del cliente.
 - **El destino vive solo en el estado de la conversación** (Redis `destinos`, con TTL), como celda gruesa y con su nombre;
-  nunca en una tabla. `suprimir_titular` lo borra con el resto de las claves de la conversación.
+  nunca en una tabla. `suprimir_titular` lo borra con el resto de las claves de la conversación. Las respuestas de las tools tampoco lo guardan en `audit_log` (`resumen_de_auditoria`).
 - **Tope de destinos por conversación** (`max_destinos_por_conversacion`): pedir tiempos a muchos puntos cercanos es otra forma de
   triangular.
 - **El modelo no aporta coordenadas**: confirma el lugar con `inmo_resolver_ubicacion`, el servidor copia ese lugar y el modelo
