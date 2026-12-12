@@ -409,7 +409,7 @@ async def enviar(context: ToolContext, config: InmobiliarioConfig) -> dict[str, 
         captacion.estado = "enviada"
         captacion_id = captacion.id
         zona = validaciones.get("zona_id")
-    asesor = await _asignar_asesor(context.customer_id, captacion_id, uuid.UUID(zona) if zona else None)
+    asesor = await asignar_asesor(context.customer_id, captacion_id, uuid.UUID(zona) if zona else None)
     return {
         "estado": "enviada",
         "posible_duplicado": bool(duplicados),
@@ -418,7 +418,7 @@ async def enviar(context: ToolContext, config: InmobiliarioConfig) -> dict[str, 
     }
 
 
-async def _asignar_asesor(customer_id: uuid.UUID, captacion_id: uuid.UUID, zona_id: uuid.UUID | None) -> uuid.UUID | None:
+async def asignar_asesor(customer_id: uuid.UUID, captacion_id: uuid.UUID, zona_id: uuid.UUID | None) -> uuid.UUID | None:
     """Abre la oportunidad de captación (elige al asesor de la zona), lo deja en la captación y le manda el push.
 
     Fuera de la transacción del envío: la captación ya quedó enviada y no se deshace si esto falla."""

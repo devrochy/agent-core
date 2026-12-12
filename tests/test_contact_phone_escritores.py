@@ -31,6 +31,9 @@ ESCRITORES_REVISADOS = {
     "core/leads/alta.py": 2,
     # Alta pública de la landing (ADR-0215): el cliente nace `channel == "web"` con el teléfono que tecleó, sin verificar.
     "core/provisioning/landing.py": 1,
+    # Alta pública de captación (HU-INMO-18), channel "web", teléfono sin verificar: el enlace de cobranza solo acepta
+    # whatsapp y telegram (`pack_cobranza.enlazar.CANALES_VERIFICADOS`).
+    "packages/pack-inmobiliario/pack_inmobiliario/formulario_captacion.py": 1,
 }
 
 

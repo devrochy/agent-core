@@ -165,3 +165,76 @@ async def test_mostrar_el_aviso_deja_una_sola_fila_informado_por_conversacion(mo
     # Otra conversación necesita su propia fila: `responder` exige que la evidencia sea la de la conversación en curso.
     await aviso_chat.mostrar_aviso_pendiente(sesion, tenant, uuid.uuid4(), cliente, aviso)
     assert len(sesion.filas) == 2
+
+
+# ------------------------------------------------------------------------------------------------ formulario público
+def _jpeg(*segmentos: bytes) -> bytes:
+    return b"\xff\xd8" + b"".join(segmentos) + b"\xff\xda\x00\x02" + b"\x01\x02\x03" + b"\xff\xd9"
+
+
+def _seg(marcador: int, cuerpo: bytes) -> bytes:
+    return bytes([0xFF, marcador]) + (len(cuerpo) + 2).to_bytes(2, "big") + cuerpo
+
+
+def test_el_exif_con_el_gps_se_quita_del_jpeg() -> None:
+    from pack_inmobiliario.formulario_captacion import quitar_exif_jpeg
+
+    exif = _seg(0xE1, b"Exif\x00\x00GPS-LAT-5.07")
+    jfif = _seg(0xE0, b"JFIF\x00\x01")
+    limpio = quitar_exif_jpeg(_jpeg(jfif, exif))
+    assert b"GPS" not in limpio and b"Exif" not in limpio
+    assert jfif in limpio and limpio.endswith(b"\xff\xd9")
+    # XMP (otro APP1) e IPTC (APP13) también se quitan; lo que no es JPEG pasa igual.
+    xmp = _seg(0xE1, b"http://ns.adobe.com/xap/1.0/\x00")
+    iptc = _seg(0xED, b"Photoshop 3.0\x00")
+    assert quitar_exif_jpeg(_jpeg(xmp, iptc)) == _jpeg()
+    assert quitar_exif_jpeg(b"\x89PNG\r\n") == b"\x89PNG\r\n"
+
+
+def test_un_jpeg_mal_formado_no_se_guarda() -> None:
+    from pack_inmobiliario.formulario_captacion import quitar_exif_jpeg
+
+    with pytest.raises(ValueError):
+        quitar_exif_jpeg(b"\xff\xd8\xff\xe1\x00\xff" + b"x" * 4)
+    with pytest.raises(ValueError):
+        quitar_exif_jpeg(b"\xff\xd8basura")
+
+
+def test_los_campos_del_formulario_pasan_por_los_mismos_esquemas_del_chat() -> None:
+    from pack_inmobiliario.formulario_captacion import (
+        datos_del_formulario,
+        ubicacion_del_formulario,
+    )
+
+    datos, invalidos = datos_del_formulario(
+        {"operacion": "arriendo", "tipo": "Apartamento", "canon_mensual": "1.500000", "habitaciones": "3",
+         "caracteristicas": "ascensor, balcon", "area_privada_m2": "60,5", "lat": "5.0", "nombre": "x"},
+        InmobiliarioConfig(),
+    )
+    assert invalidos == {}
+    assert datos["tipo"] == "apartamento" and datos["habitaciones"] == 3 and datos["caracteristicas"] == ["ascensor", "balcon"]
+    assert datos["area_privada_m2"] == 60.5
+    assert "lat" not in datos and "nombre" not in datos  # la ubicación y el contacto no entran a `datos`
+    _, malos = datos_del_formulario({"operacion": "permuta", "canon_mensual": "mucho"}, InmobiliarioConfig())
+    assert set(malos) == {"operacion", "canon_mensual"}
+    assert ubicacion_del_formulario({"lat": "5.07", "lng": "-75.52"}) == (5.07, -75.52)
+    assert ubicacion_del_formulario({"lat": "95", "lng": "0"}) is None
+    assert ubicacion_del_formulario({"lat": "x", "lng": "0"}) is None
+    assert ubicacion_del_formulario({}) is None
+
+
+def test_la_clave_de_idempotencia_la_deriva_el_servidor_del_contacto_y_del_inmueble() -> None:
+    from pack_inmobiliario.formulario_captacion import clave_idempotencia
+
+    base = {"operacion": "venta", "tipo": "casa", "lat": 5.0700001, "lng": -75.52}
+    assert clave_idempotencia("A@x.com", base) == clave_idempotencia("a@x.com", base)
+    assert clave_idempotencia("a@x.com", base) != clave_idempotencia("b@x.com", base)
+    assert clave_idempotencia("a@x.com", base).startswith("form:")
+
+
+def test_la_ruta_publica_cuelga_de_api_pack() -> None:
+    from pack_inmobiliario.module import InmobiliarioModule
+
+    [router] = InmobiliarioModule().public_routes()
+    assert router.prefix.startswith("/api/pack/pack_inmobiliario")
+    assert [r.path for r in router.routes] == ["/api/pack/pack_inmobiliario/captaciones/{slug}"]
