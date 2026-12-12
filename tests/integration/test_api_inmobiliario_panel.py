@@ -232,7 +232,9 @@ async def test_rechazar_exige_motivo_y_avisa_el_duplicado_cercano(app_client) ->
     assert (await app_client.post(f"{BASE}/captaciones/{cid}/rechazar", headers=h, json={"motivo": ""})).status_code == 422
     ok = await app_client.post(f"{BASE}/captaciones/{cid}/rechazar", headers=h, json={"motivo": "Ya lo tenemos"})
     assert ok.status_code == 200 and ok.json()["estado"] == "rechazada" and ok.json()["motivo_rechazo"] == "Ya lo tenemos"
-    assert (await app_client.get(f"{BASE}/captaciones", headers=h)).json()["total"] == 0  # ya no está por validar
+    por_validar = (await app_client.get(f"{BASE}/captaciones", headers=h)).json()
+    # La rechazada ya no está por validar; queda solo la de otro tipo.
+    assert por_validar["total"] == 1 and [c["id"] for c in por_validar["items"]] == [otro.json()["id"]]
 
 
 async def test_un_negocio_no_ve_ni_toca_lo_de_otro(app_client) -> None:
