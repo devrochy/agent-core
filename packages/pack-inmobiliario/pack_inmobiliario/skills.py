@@ -25,6 +25,7 @@ from core.memory.facts import HechoInvalido, NamespaceNoConcedido
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 from pack_inmobiliario import (
+    alertas,
     busqueda,
     cercanias,
     desplazamiento,
@@ -41,6 +42,7 @@ TOOL_RESOLVER_UBICACION = "inmo_resolver_ubicacion"
 TOOL_BUSCAR = "inmo_buscar"
 TOOL_FEEDBACK = "inmo_registrar_feedback"
 TOOL_PERFIL = "inmo_perfil_actual"
+TOOL_ALERTAS = "inmo_activar_alertas"
 TOOL_VER_FICHA = "inmo_ver_ficha"
 PREFIJO_INMUEBLE = "inm:"
 MAX_MOSTRADOS = 100
@@ -583,6 +585,20 @@ async def simular_perfil_actual(arguments: dict[str, Any], context: ToolContext)
     return {"estado": "sin_perfil", "simulado": True, "mensaje": "Prueba: no hay una búsqueda guardada que retomar."}
 
 
+async def activar_alertas(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """Prende o apaga las alertas del cliente (HU-INMO-22). La autorización para escribirle promociones NO se otorga aquí: es el
+    consentimiento del core (`customer_consents`), que registra el equipo en la ficha del cliente o se revoca con «BAJA»."""
+    activar = arguments.get("activar")
+    if not isinstance(activar, bool):
+        return {"estado": "argumento_invalido", "mensaje": "`activar` es true para prenderlas o false para apagarlas."}
+    return await alertas.activar(context, await cercanias.cargar_config(None), activar=activar)
+
+
+async def simular_activar_alertas(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """Prueba del panel: no cambia el perfil del cliente sintético."""
+    return {"estado": "desactivadas" if arguments.get("activar") is False else "activadas", "simulado": True, "mensaje": "Prueba: no se cambió nada."}
+
+
 async def ver_ficha(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     """La ficha de un inmueble de los que ya se le mostraron al cliente (HU-INMO-17): portada y bloque del servidor para el
     cliente; para el modelo, los hechos con los montos bajo las claves que verifica el core. Solo inmuebles PUBLICADOS."""
@@ -713,6 +729,25 @@ class BusquedaSkill(BaseSkill):
                 simular=simular_perfil_actual,
                 # Solo siembra el lugar guardado como ubicación confirmada de la conversación (Redis, con TTL).
                 side_effect="write",
+                always_available=False,
+            ),
+            MCPTool(
+                name=TOOL_ALERTAS,
+                description=(
+                    "Activa o desactiva las alertas del cliente: avisarle por WhatsApp cuando se publique un inmueble que cumpla su "
+                    "búsqueda guardada. Úsala SOLO cuando el cliente lo pida o acepte tu ofrecimiento (por ejemplo, tras una búsqueda "
+                    "sin resultados), nunca por tu cuenta. Necesita una búsqueda guardada. Dile `confirmacion` tal cual; no prometas "
+                    "frecuencia ni cantidad."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {"activar": {"type": "boolean", "description": "true para activar las alertas; false para desactivarlas."}},
+                    "required": ["activar"],
+                },
+                handler=activar_alertas,
+                side_effects=True,
+                simular=simular_activar_alertas,
+                side_effect="write",  # prende o apaga `alertas_activas` del perfil del cliente
                 always_available=False,
             ),
             MCPTool(

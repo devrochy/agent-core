@@ -253,6 +253,8 @@ class Oportunidad(TenantMixin, Base):
     valor_estimado: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
     motivo_perdida: Mapped[str | None] = mapped_column(Text, default=None)
     ultima_actividad_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # HU-INMO-22: cuándo se emitió el reenganche. Vale solo si es posterior a `ultima_actividad_at` (cada enfriamiento, una vez).
+    reenganche_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     cerrada_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -484,6 +486,8 @@ class PerfilBusqueda(TenantMixin, Base):
     cercanias: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     implicitas: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     alertas_activas: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # HU-INMO-22: hasta cuándo se cruzó este perfil con los inmuebles publicados (marca de agua de la alerta); NULL = nunca.
+    alertas_revisadas_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     estado: Mapped[str] = mapped_column(Text, nullable=False, default="activo")
     ultima_busqueda_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
