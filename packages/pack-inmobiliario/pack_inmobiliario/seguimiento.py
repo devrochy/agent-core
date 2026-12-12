@@ -333,5 +333,5 @@ async def _avisar_interes(
                 CUERPO_INTERES.format(codigo=codigo),
                 {"type": "pack_inmobiliario.visita_interes", "visitaId": str(visita_id)},
             )
-    except Exception:
-        log.warning("inmobiliario_encuesta_interes_fallo", visita_id=str(visita_id), exc_info=True)
+    except Exception as exc:
+        log.warning("inmobiliario_encuesta_interes_fallo", visita_id=str(visita_id), error=type(exc).__name__)
