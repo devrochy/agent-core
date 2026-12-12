@@ -106,6 +106,13 @@ class CRMConfig(BasePluginConfig):
         default="OC",
         description="Prefijo del número público de pedido de este negocio (1-8 letras/números).",
     )
+    vender_sin_stock: bool = Field(
+        default=False,
+        description=(
+            "Permite que el mostrador venda con stock insuficiente (el stock queda en 0, nunca negativo). "
+            "Solo afecta al mostrador: el agente sigue bloqueando al cotizar (ADR-0230)."
+        ),
+    )
     checkout_fields: dict[str, list[str]] = Field(
         default_factory=lambda: {
             "domicilio": ["full_name", "id_document", "address", "municipality", "city", "phone"],

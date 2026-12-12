@@ -98,7 +98,10 @@ async def construir_foto(session, order: Order) -> dict[str, Any]:  # type: igno
             }
         )
     descuento = Decimal("0.00")
-    if order.quote_id is not None:
+    if order.discount is not None:
+        # Pedido de mostrador (ADR-0231): no tiene cotización, el descuento vive en el pedido.
+        descuento = _dec(order.discount)
+    elif order.quote_id is not None:
         quote = (
             await session.execute(
                 select(Quote).where(Quote.id == order.quote_id, Quote.tenant_id == order.tenant_id)
@@ -106,19 +109,23 @@ async def construir_foto(session, order: Order) -> dict[str, Any]:  # type: igno
         ).scalar_one_or_none()
         if quote is not None:
             descuento = _dec(quote.discount)
-    canal = (
-        await session.execute(
-            select(Conversation.channel).where(
-                Conversation.id == order.conversation_id, Conversation.tenant_id == order.tenant_id
+    canal = None
+    if order.conversation_id is not None:
+        canal = (
+            await session.execute(
+                select(Conversation.channel).where(
+                    Conversation.id == order.conversation_id, Conversation.tenant_id == order.tenant_id
+                )
             )
-        )
-    ).scalar_one_or_none()
+        ).scalar_one_or_none()
+    elif order.origin == "mostrador":
+        canal = "mostrador"  # ADR-0231: sin conversación, el canal es el mostrador
     return {
         "snapshot": SNAPSHOT,
         "order_id": str(order.id),
         "public_order_number": order.public_order_number,
         "customer_id": str(order.customer_id),
-        "conversation_id": str(order.conversation_id),
+        "conversation_id": str(order.conversation_id) if order.conversation_id is not None else "",
         "channel": canal or "",
         "payment_method": order.payment_method,
         "currency": await _moneda(),

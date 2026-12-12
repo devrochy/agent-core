@@ -57,6 +57,7 @@ from core.geocoding import disponible as geocoding_disponible
 from core.geocoding import geocodificar as geocodificar_direccion
 from core.memory import facts
 from core.memory import perfil as perfil_cliente
+from core.shared.cliente_mostrador import CLIENTE_MOSTRADOR_EXTERNAL_ID
 from core.shared.csv_seguro import celda as _celda
 from core.shared.logger import get_logger
 from core.shared.telefono import normalizar_telefono
@@ -540,6 +541,7 @@ async def _consulta(
         Customer.tenant_id == tenant_id,
         Customer.deleted_at.is_(None),
         Customer.channel != TEST_CHANNEL,
+        or_(Customer.channel != "manual", Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID),  # el genérico del mostrador no es un cliente
     )
     if q:
         like = f"%{q}%"

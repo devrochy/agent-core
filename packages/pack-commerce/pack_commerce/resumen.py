@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from core.admin.resumen_registry import (
     Destino,
@@ -19,6 +19,7 @@ from core.admin.resumen_registry import (
 )
 from core.db.models import Customer
 from core.db.session import get_session
+from core.shared.cliente_mostrador import CLIENTE_MOSTRADOR_EXTERNAL_ID
 from core.shared.test_mode import TEST_CHANNEL
 from pack_commerce.models import Order
 
@@ -73,6 +74,7 @@ async def kpis(tenant_id: uuid.UUID, p: PeriodoResumen) -> list[Kpi]:
                         Customer.created_at < hasta,
                         # El cliente sintético de la prueba del panel no es un cliente nuevo.
                         Customer.channel != TEST_CHANNEL,
+                        or_(Customer.channel != "manual", Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID),
                     )
                 )
             ).scalar()
