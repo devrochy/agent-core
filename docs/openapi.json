@@ -57028,6 +57028,176 @@
         }
       }
     },
+    "/api/v1/pack/inmobiliario/captaciones/{captacion_id}/cma": {
+      "post": {
+        "tags": [
+          "pack · inmobiliario"
+        ],
+        "summary": "Cma De Captacion",
+        "operationId": "cma_de_captacion_api_v1_pack_inmobiliario_captaciones__captacion_id__cma_post",
+        "parameters": [
+          {
+            "name": "captacion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Captacion Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CmaIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CmaOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/inmobiliario/inmuebles/{inmueble_id}/cma": {
+      "post": {
+        "tags": [
+          "pack · inmobiliario"
+        ],
+        "summary": "Cma De Inmueble",
+        "operationId": "cma_de_inmueble_api_v1_pack_inmobiliario_inmuebles__inmueble_id__cma_post",
+        "parameters": [
+          {
+            "name": "inmueble_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Inmueble Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CmaIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CmaOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pack/inmobiliario/contratos/ajustes": {
       "get": {
         "tags": [
@@ -102984,6 +103154,30 @@
             ],
             "title": "Antiguedad Anios"
           },
+          "precio_cierre": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precio Cierre"
+          },
+          "cerrado_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cerrado At"
+          },
           "caracteristicas": {
             "items": {
               "type": "string"
@@ -103145,6 +103339,8 @@
           "parqueaderos",
           "piso",
           "antiguedad_anios",
+          "precio_cierre",
+          "cerrado_at",
           "caracteristicas",
           "descripcion",
           "direccion",
@@ -103616,6 +103812,34 @@
               }
             ],
             "title": "Antiguedad Anios"
+          },
+          "precio_cierre": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precio Cierre"
+          },
+          "cerrado_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cerrado At"
           },
           "caracteristicas": {
             "anyOf": [
@@ -104598,6 +104822,257 @@
           "sin_asesor"
         ],
         "title": "ResumenOut"
+      },
+      "CmaComparableOut": {
+        "properties": {
+          "codigo": {
+            "type": "string",
+            "title": "Codigo"
+          },
+          "tipo": {
+            "type": "string",
+            "title": "Tipo"
+          },
+          "barrio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Barrio"
+          },
+          "area_m2": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Area M2"
+          },
+          "distancia_m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distancia M"
+          },
+          "es_cierre": {
+            "type": "boolean",
+            "title": "Es Cierre"
+          },
+          "puntaje": {
+            "type": "number",
+            "title": "Puntaje"
+          },
+          "desglose": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Desglose"
+          },
+          "ajustes_pct": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Ajustes Pct"
+          },
+          "ajuste_total_pct": {
+            "type": "number",
+            "title": "Ajuste Total Pct"
+          },
+          "precio_m2": {
+            "type": "integer",
+            "title": "Precio M2"
+          },
+          "precio_m2_ajustado": {
+            "type": "integer",
+            "title": "Precio M2 Ajustado"
+          }
+        },
+        "type": "object",
+        "required": [
+          "codigo",
+          "tipo",
+          "barrio",
+          "area_m2",
+          "distancia_m",
+          "es_cierre",
+          "puntaje",
+          "desglose",
+          "ajustes_pct",
+          "ajuste_total_pct",
+          "precio_m2",
+          "precio_m2_ajustado"
+        ],
+        "title": "CmaComparableOut"
+      },
+      "CmaIn": {
+        "properties": {
+          "operacion": {
+            "type": "string",
+            "enum": [
+              "venta",
+              "arriendo"
+            ],
+            "title": "Operacion"
+          },
+          "radio_m": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20000.0,
+                "minimum": 100.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Radio M",
+            "description": "Amplía (o reduce) el radio de búsqueda de comparables"
+          }
+        },
+        "type": "object",
+        "required": [
+          "operacion"
+        ],
+        "title": "CmaIn"
+      },
+      "CmaOut": {
+        "properties": {
+          "cma_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cma Id"
+          },
+          "operacion": {
+            "type": "string",
+            "enum": [
+              "venta",
+              "arriendo"
+            ],
+            "title": "Operacion"
+          },
+          "suficiente": {
+            "type": "boolean",
+            "title": "Suficiente"
+          },
+          "n_comparables": {
+            "type": "integer",
+            "title": "N Comparables"
+          },
+          "rango": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CmaRangoOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dispersion": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispersion"
+          },
+          "confianza": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "alta",
+                  "media",
+                  "baja"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confianza"
+          },
+          "comparables": {
+            "items": {
+              "$ref": "#/components/schemas/CmaComparableOut"
+            },
+            "type": "array",
+            "title": "Comparables"
+          },
+          "aviso": {
+            "type": "string",
+            "title": "Aviso"
+          },
+          "mensaje": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mensaje"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cma_id",
+          "operacion",
+          "suficiente",
+          "n_comparables",
+          "rango",
+          "dispersion",
+          "confianza",
+          "comparables",
+          "aviso",
+          "mensaje"
+        ],
+        "title": "CmaOut"
+      },
+      "CmaRangoOut": {
+        "properties": {
+          "bajo": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Bajo"
+          },
+          "medio": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Medio"
+          },
+          "alto": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Alto"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bajo",
+          "medio",
+          "alto"
+        ],
+        "title": "CmaRangoOut"
       },
       "AjusteOut": {
         "properties": {

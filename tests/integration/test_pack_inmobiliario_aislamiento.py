@@ -128,6 +128,9 @@ async def test_el_pack_tiene_sus_tablas() -> None:
         "pack_inmobiliario_contrato_cargos",
         "pack_inmobiliario_busquedas",
         "pack_inmobiliario_ajustes_canon",
+        "pack_inmobiliario_cma_calculos",
+        "pack_inmobiliario_cma_comparables",
+        "pack_inmobiliario_recomendaciones",
     } <= set(await _tablas())
 
 
@@ -207,6 +210,7 @@ async def test_pk_unique_e_indices_empiezan_por_tenant_id() -> None:
         if nombre.startswith("uq_") and not definicion.endswith("(tenant_id, id)"):
             # `oportunidad_eventos` es append-only: sin `deleted_at`, su único es parcial por la clave de idempotencia.
             # `contrato_cargos` es un espejo sin borrado lógico: su único es por el id del cargo del proveedor (HU-INMO-23).
+            # `recomendaciones` no se borra: su único es por (búsqueda, inmueble), una fila por inmueble mostrado (HU-INMO-15).
             assert (
                 "deleted_at IS NULL" in definicion
                 or "es_portada" in definicion
@@ -214,6 +218,7 @@ async def test_pk_unique_e_indices_empiezan_por_tenant_id() -> None:
                 or nombre == "uq_pack_inmobiliario_contrato_cargos_cargo"
                 # `ajustes_canon` no tiene borrado lógico: su único exime a los descartados (HU-INMO-24).
                 or nombre == "uq_pack_inmobiliario_ajustes_canon_aniversario"
+                or nombre == "uq_pack_inmobiliario_recomendaciones_busqueda_inmueble"
             ), nombre
 
 
@@ -226,6 +231,8 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
         Busqueda,
         Captacion,
         Cercania,
+        CmaCalculo,
+        CmaComparable,
         Contrato,
         ContratoCargo,
         Geocache,
@@ -233,6 +240,7 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
         Medio,
         Oportunidad,
         OportunidadEvento,
+        Recomendacion,
     )
 
     from core.db.models import Customer
@@ -292,7 +300,17 @@ async def test_aislamiento_dos_negocios_nunca_ven_lo_del_otro_en_ninguna_tabla()
 
         # Una búsqueda por negocio (HU-INMO-14).
         async with _scope(tid) as s:
-            s.add(Busqueda(parametros={"operacion": "arriendo"}, total_resultados=0, latencia_ms=3))
+            busqueda = Busqueda(parametros={"operacion": "arriendo"}, total_resultados=0, latencia_ms=3)
+            s.add(busqueda)
+            await s.flush()
+            # Una recomendación por negocio (HU-INMO-15).
+            s.add(Recomendacion(busqueda_id=busqueda.id, inmueble_id=ids[tid], posicion=1, score=Decimal("0.8")))
+        # Un cálculo de precio sugerido con un comparable por negocio (HU-INMO-33).
+        async with _scope(tid) as s:
+            calculo = CmaCalculo(inmueble_id=ids[tid], operacion="arriendo", n_comparables=1)
+            s.add(calculo)
+            await s.flush()
+            s.add(CmaComparable(cma_id=calculo.id, inmueble_id=ids[tid], puntaje=Decimal("80")))
     inmueble_a = ids[a]
 
     for tid, ajeno in ((a, b), (b, a)):

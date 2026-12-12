@@ -256,3 +256,89 @@ async def test_un_negocio_no_ve_ni_toca_lo_de_otro(app_client) -> None:
 
 async def test_sin_sesion_no_hay_acceso(app_client) -> None:
     assert (await app_client.get(f"{BASE}/inmuebles")).status_code == 401
+
+
+# ------------------------------------------------------------------------------------------------ precio sugerido (HU-INMO-33)
+async def _arriendo_publicado(app_client, h, n: int, *, norte_m: float = 0.0) -> str:
+    cuerpo = {
+        "codigo": f"CMA-{n:03d}-{uuid.uuid4().hex[:4]}", "operacion": "arriendo", "tipo": "apartamento",
+        "canon_mensual": 1_800_000 + 50_000 * n, "area_privada_m2": 60, "estrato": 4, "habitaciones": 2,
+    }
+    r = await app_client.post(f"{BASE}/inmuebles", headers=h, json=cuerpo)
+    assert r.status_code == 201, r.text
+    inmueble = r.json()["id"]
+    pin = await app_client.put(f"{BASE}/inmuebles/{inmueble}/ubicacion", headers=h, json={"lat": 5.0689 + norte_m / 111_320, "lng": -75.5174})
+    assert pin.status_code == 200, pin.text
+    pub = await app_client.put(f"{BASE}/inmuebles/{inmueble}/estado", headers=h, json={"estado": "publicado"})
+    assert pub.status_code == 200, pub.text
+    return inmueble
+
+
+async def _captacion_con_datos(tid, datos) -> str:
+    from pack_inmobiliario import captaciones
+
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tid):
+        return str(await captaciones.crear_captacion(datos))
+
+
+async def test_el_asesor_pide_el_precio_sugerido_de_una_captacion_y_de_un_inmueble(app_client) -> None:
+    tid, _ = await _negocio()
+    h = await api_headers(app_client, tid)
+    for n in range(5):
+        await _arriendo_publicado(app_client, h, n, norte_m=50 * n)
+    # La ubicación de una captación la trae el chat (HU-INMO-18) o el asesor; el cuerpo del panel no la acepta: se crea por el servicio.
+    captacion_id = await _captacion_con_datos(tid, {"operacion": "arriendo", "tipo": "apartamento", "area_privada_m2": 60, "estrato": 4, "lat": 5.0689, "lng": -75.5174})
+
+    r = await app_client.post(f"{BASE}/captaciones/{captacion_id}/cma", headers=h, json={"operacion": "arriendo"})
+
+    assert r.status_code == 200, r.text
+    c = r.json()
+    assert c["suficiente"] is True and c["n_comparables"] == 5 and c["cma_id"]
+    assert c["rango"]["bajo"] <= c["rango"]["medio"] <= c["rango"]["alto"]
+    assert "no es un avalúo" in c["aviso"] and c["confianza"] in ("alta", "media", "baja") and c["dispersion"] is not None
+    primero = c["comparables"][0]
+    assert {"codigo", "puntaje", "ajustes_pct", "desglose", "precio_m2", "precio_m2_ajustado"} <= set(primero)
+    # El detalle del comparable no filtra dirección, coordenadas ni propietario.
+    assert not ({"direccion", "lat", "lng", "propietario_customer_id"} & set(primero))
+
+    # Desde un inmueble: el propio inmueble no es su comparable.
+    yo = await _arriendo_publicado(app_client, h, 9, norte_m=10)
+    r = await app_client.post(f"{BASE}/inmuebles/{yo}/cma", headers=h, json={"operacion": "arriendo"})
+    assert r.status_code == 200, r.text
+    assert r.json()["n_comparables"] == 5
+
+
+async def test_precio_sugerido_sin_datos_suficientes_lo_dice_y_sugiere_ampliar_el_radio(app_client) -> None:
+    tid, _ = await _negocio()
+    h = await api_headers(app_client, tid)
+    await _arriendo_publicado(app_client, h, 0)
+    await _arriendo_publicado(app_client, h, 1, norte_m=3000)  # fuera del radio de 2 km
+    yo = await _arriendo_publicado(app_client, h, 2, norte_m=10)
+
+    r = await app_client.post(f"{BASE}/inmuebles/{yo}/cma", headers=h, json={"operacion": "arriendo"})
+    assert r.status_code == 200, r.text
+    assert r.json()["suficiente"] is False and r.json()["rango"] is None and r.json()["n_comparables"] == 1
+    assert "amplía el radio" in r.json()["mensaje"]
+
+    ampliado = await app_client.post(f"{BASE}/inmuebles/{yo}/cma", headers=h, json={"operacion": "arriendo", "radio_m": 5000})
+    assert ampliado.json()["n_comparables"] == 2  # sigue sin alcanzar el mínimo de 3
+    assert (await app_client.post(f"{BASE}/inmuebles/{yo}/cma", headers=h, json={"operacion": "arriendo", "radio_m": 90_000})).status_code == 422
+
+
+async def test_precio_sugerido_pide_los_datos_y_no_cruza_negocios(app_client) -> None:
+    tid, _ = await _negocio()
+    otro, _ = await _negocio()
+    h, h_otro = await api_headers(app_client, tid), await api_headers(app_client, otro)
+    sin_ubicacion = await app_client.post(f"{BASE}/captaciones", headers=h, json={"datos": {"operacion": "arriendo", "tipo": "apartamento", "area_privada_m2": 60}})
+    r = await app_client.post(f"{BASE}/captaciones/{sin_ubicacion.json()['id']}/cma", headers=h, json={"operacion": "arriendo"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "sujeto_sin_ubicacion"
+    sin_area = await app_client.post(f"{BASE}/captaciones", headers=h, json={"datos": {"operacion": "arriendo", "tipo": "apartamento", "lat": 5.0, "lng": -75.5}})
+    r = await app_client.post(f"{BASE}/captaciones/{sin_area.json()['id']}/cma", headers=h, json={"operacion": "arriendo"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "datos_incompletos"
+    # El id de un negocio no se resuelve desde otro.
+    assert (await app_client.post(f"{BASE}/captaciones/{sin_area.json()['id']}/cma", headers=h_otro, json={"operacion": "arriendo"})).status_code == 404
+    yo = await _arriendo_publicado(app_client, h, 0)
+    assert (await app_client.post(f"{BASE}/inmuebles/{yo}/cma", headers=h_otro, json={"operacion": "arriendo"})).status_code == 404
+    assert (await app_client.post(f"{BASE}/inmuebles/{yo}/cma", headers=h, json={"operacion": "permuta"})).status_code == 422

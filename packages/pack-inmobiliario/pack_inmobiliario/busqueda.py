@@ -13,8 +13,8 @@ coordenadas que escriba el modelo.
   SECURITY DEFINER ni BYPASSRLS (ADR-0156).
 - **Privacidad.** La distancia exacta no sale de este módulo hacia el cliente: quien la muestre la pasa por
   `cercanias.redondear_distancia` (100 m, D-SPEC-28-8), para que no se pueda triangular la dirección reservada.
-- **Sin puntaje.** El orden es por distancia (con punto) o por antigüedad de publicación; el puntaje, la explicación y la
-  relajación de filtros son de HU-INMO-15.
+- **Sin puntaje aquí.** El orden es por distancia (con punto) o por antigüedad de publicación; el puntaje, la explicación y
+  la relajación de filtros viven en `recomendacion.py` (HU-INMO-15), que usa este módulo para traer los candidatos.
 """
 
 from __future__ import annotations
@@ -23,7 +23,9 @@ import math
 import re
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -35,6 +37,9 @@ from pack_inmobiliario.config import InmobiliarioConfig
 from pack_inmobiliario.models import CATEGORIAS_POI
 
 OPERACIONES_BUSQUEDA = ("venta", "arriendo")
+# Filtros que el cliente puede declarar indispensables: la relajación (HU-INMO-15) nunca los toca. La operación y las
+# características indispensables (`caracteristicas`) no son relajables nunca, con o sin esta marca.
+INDISPENSABLES_VALIDOS = ("presupuesto", "radio", "habitaciones", "cercanias", "tipo")
 MAX_TEXTO = 200
 MAX_TIPOS = 5
 MAX_CARACTERISTICAS = 10
@@ -57,6 +62,7 @@ class Punto:
     zona_nombre: str | None = None
     contexto: str | None = None  # urbano | suburbano | rural
     fuente: str = "pin"  # pin | zona | poi | geocodificador (de `ubicacion.Candidato`)
+    nombre: str | None = None  # cómo llamó el cliente al lugar («Unicentro»): para las razones, nunca coordenadas
 
 
 @dataclass(frozen=True)
@@ -76,6 +82,10 @@ class Filtros:
     por_zona: bool = False
     radio_m: int | None = None
     radio_min_m: int | None = None
+    # HU-INMO-15: lo deseable solo puntúa (no filtra); lo indispensable no se relaja; las zonas vecinas amplían la zona.
+    deseables: tuple[str, ...] = ()
+    indispensables: frozenset[str] = frozenset()
+    zonas_extra: tuple[uuid.UUID, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -95,6 +105,8 @@ class Inmueble:
     barrio: str | None
     distancia_m: float | None
     sobre_presupuesto: bool = False  # dentro de la tolerancia pero por encima de lo que dijo el cliente
+    publicado_at: datetime | None = None
+    largo_descripcion: int = 0
 
 
 @dataclass(frozen=True)
@@ -129,8 +141,11 @@ def _numero(valor: Any, nombre: str, *, maximo: Decimal = MAX_PRECIO) -> Decimal
 PASO_M = 100
 
 
-def _a_paso(metros: int) -> int:
+def a_paso(metros: int) -> int:
     return int(metros / PASO_M + 0.5) * PASO_M
+
+
+_a_paso = a_paso
 
 
 def _entero(valor: Any, nombre: str, *, maximo: int) -> int | None:
@@ -179,6 +194,16 @@ def filtros_desde_argumentos(args: dict[str, Any], config: InmobiliarioConfig, p
     if texto and not re.search(r"\w", texto):
         texto = None
 
+    deseables = _lista(args.get("caracteristicas_deseables"), "caracteristicas_deseables", maximo=MAX_CARACTERISTICAS)
+    desconocidas = [c for c in deseables if c not in vocabulario]
+    if desconocidas:
+        raise FiltroInvalido(f"Característica desconocida: {', '.join(desconocidas)}. Las que maneja el negocio: {', '.join(sorted(vocabulario))}.")
+    deseables = [c for c in deseables if c not in caracteristicas]  # lo indispensable ya filtra
+    indispensables = _lista(args.get("indispensables"), "indispensables", maximo=len(INDISPENSABLES_VALIDOS))
+    invalidos = [i for i in indispensables if i not in INDISPENSABLES_VALIDOS]
+    if invalidos:
+        raise FiltroInvalido(f"`indispensables` admite: {', '.join(INDISPENSABLES_VALIDOS)}.")
+
     cercanias: dict[str, int] = {}
     crudas = args.get("cercanias") or {}
     if not isinstance(crudas, dict):
@@ -226,6 +251,8 @@ def filtros_desde_argumentos(args: dict[str, Any], config: InmobiliarioConfig, p
         por_zona=por_zona,
         radio_m=radio_m,
         radio_min_m=radio_min_m,
+        deseables=tuple(dict.fromkeys(deseables)),
+        indispensables=frozenset(indispensables),
     )
 
 
@@ -241,8 +268,18 @@ def _escapar_like(valor: str) -> str:
     return valor.replace("\\", "").replace("%", "").replace("_", "")
 
 
-def construir_consulta(filtros: Filtros, config: InmobiliarioConfig, punto: Punto | None) -> tuple[str, dict[str, Any]]:
-    """SQL y parámetros de la búsqueda. Todo valor va como parámetro; el SQL solo cambia de forma por qué filtros hay."""
+def construir_consulta(
+    filtros: Filtros,
+    config: InmobiliarioConfig,
+    punto: Punto | None,
+    *,
+    limite: int | None = None,
+    excluir: Sequence[uuid.UUID] = (),
+) -> tuple[str, dict[str, Any]]:
+    """SQL y parámetros de la búsqueda. Todo valor va como parámetro; el SQL solo cambia de forma por qué filtros hay.
+
+    `limite` (por defecto `max_resultados`) permite traer los candidatos que se puntúan; `excluir` son los inmuebles que el
+    cliente descartó (HU-INMO-15): nunca vuelven a salir."""
     columna_precio = "canon_mensual" if filtros.operacion == "arriendo" else "precio_venta"
     donde = [
         "i.tenant_id = :tenant_id",
@@ -250,7 +287,10 @@ def construir_consulta(filtros: Filtros, config: InmobiliarioConfig, punto: Punt
         "i.estado_comercial = 'publicado'",
         "(i.operacion = :operacion OR i.operacion = 'venta_arriendo')",
     ]
-    p: dict[str, Any] = {"tenant_id": _tenant(), "operacion": filtros.operacion, "limite": config.max_resultados}
+    p: dict[str, Any] = {"tenant_id": _tenant(), "operacion": filtros.operacion, "limite": limite or config.max_resultados}
+    if excluir:
+        donde.append("i.id <> ALL(:excluir)")
+        p["excluir"] = list(excluir)
     if filtros.tipos:
         donde.append("i.tipo = ANY(:tipos)")
         p["tipos"] = list(filtros.tipos)
@@ -298,13 +338,13 @@ def construir_consulta(filtros: Filtros, config: InmobiliarioConfig, punto: Punt
     if punto is not None and filtros.por_zona and punto.zona_id is not None:
         previo = (
             "WITH RECURSIVE zs AS ("
-            " SELECT z.id, 0 AS prof FROM pack_inmobiliario_zonas z WHERE z.tenant_id = :tenant_id AND z.id = :zona_id AND z.deleted_at IS NULL"
+            " SELECT z.id, 0 AS prof FROM pack_inmobiliario_zonas z WHERE z.tenant_id = :tenant_id AND z.id = ANY(:zona_ids) AND z.deleted_at IS NULL"
             " UNION"
             " SELECT h.id, zs.prof + 1 FROM pack_inmobiliario_zonas h JOIN zs ON h.padre_id = zs.id"
             " WHERE h.tenant_id = :tenant_id AND h.deleted_at IS NULL AND zs.prof < 5) "
         )
         donde.append("i.zona_id IN (SELECT id FROM zs)")
-        p["zona_id"] = punto.zona_id
+        p["zona_ids"] = [punto.zona_id, *filtros.zonas_extra]
     elif punto is not None and filtros.radio_m is not None:
         lat_min, lat_max, lng_min, lng_max = _caja(punto.lat, punto.lng, filtros.radio_m)
         centro = "CAST(ST_SetSRID(ST_MakePoint(:lng, :lat), 4326) AS geography)"
@@ -326,7 +366,7 @@ def construir_consulta(filtros: Filtros, config: InmobiliarioConfig, punto: Punt
     sql = (
         f"{previo}SELECT i.id, i.codigo, i.titulo, i.tipo, i.operacion, i.{columna_precio} AS precio, i.habitaciones, i.banos, "
         f"{area} AS area_m2, i.caracteristicas, coalesce(zb.nombre, i.barrio_texto) AS barrio, {distancia} AS dist_m, {sobre} AS sobre, "
-        "count(*) OVER () AS total "
+        "i.publicado_at, coalesce(char_length(i.descripcion), 0) AS largo_desc, count(*) OVER () AS total "
         "FROM pack_inmobiliario_inmuebles i "
         "LEFT JOIN pack_inmobiliario_zonas zb ON zb.tenant_id = i.tenant_id AND zb.id = i.zona_id "
         f"WHERE {' AND '.join(donde)} ORDER BY {', '.join([*orden, 'i.publicado_at DESC NULLS LAST', 'i.codigo'])} LIMIT :limite"
@@ -334,10 +374,18 @@ def construir_consulta(filtros: Filtros, config: InmobiliarioConfig, punto: Punt
     return sql, p
 
 
-async def buscar(filtros: Filtros, punto: Punto | None, config: InmobiliarioConfig) -> Resultado:
-    """Corre la búsqueda en el negocio actual (bajo RLS) y devuelve hasta `max_resultados` inmuebles con su total."""
+async def buscar(
+    filtros: Filtros,
+    punto: Punto | None,
+    config: InmobiliarioConfig,
+    *,
+    limite: int | None = None,
+    excluir: Sequence[uuid.UUID] = (),
+) -> Resultado:
+    """Corre la búsqueda en el negocio actual (bajo RLS) y devuelve hasta `limite` (por defecto `max_resultados`) inmuebles
+    con el total que cumple los filtros, sin contar los `excluir`."""
     inicio = time.perf_counter()
-    sql, parametros = construir_consulta(filtros, config, punto)
+    sql, parametros = construir_consulta(filtros, config, punto, limite=limite, excluir=excluir)
     async with get_session() as session:
         filas = (await session.execute(text(sql), parametros)).all()
     inmuebles = [
@@ -355,6 +403,8 @@ async def buscar(filtros: Filtros, punto: Punto | None, config: InmobiliarioConf
             barrio=f.barrio,
             distancia_m=float(f.dist_m) if f.dist_m is not None else None,
             sobre_presupuesto=bool(f.sobre),
+            publicado_at=f.publicado_at,
+            largo_descripcion=int(f.largo_desc or 0),
         )
         for f in filas
     ]
@@ -381,6 +431,8 @@ def parametros_registrables(filtros: Filtros, punto: Punto | None) -> dict[str, 
         "cercanias": dict(filtros.cercanias),
         "radio_m": filtros.radio_m,
         "radio_min_m": filtros.radio_min_m,
+        "deseables": list(filtros.deseables),
+        "indispensables": sorted(filtros.indispensables),
     }
     if filtros.texto:
         datos["texto"] = {"presente": True, "hash": hashlib.sha256(filtros.texto.lower().encode()).hexdigest()[:12]}
@@ -403,6 +455,7 @@ async def registrar_busqueda(
     punto: Punto | None,
     total: int,
     latencia_ms: int,
+    relajaciones: list[dict[str, Any]] | None = None,
 ) -> uuid.UUID:
     """Una fila de `busquedas` (append-only) en el negocio actual."""
     import json
@@ -416,6 +469,7 @@ async def registrar_busqueda(
             parametros=json.loads(json.dumps(parametros_registrables(filtros, punto))),
             total_resultados=total,
             latencia_ms=latencia_ms,
+            relajaciones=json.loads(json.dumps(relajaciones or [])),
         )
         session.add(fila)
         await session.flush()
@@ -428,6 +482,7 @@ __all__ = [
     "Inmueble",
     "Punto",
     "Resultado",
+    "a_paso",
     "buscar",
     "construir_consulta",
     "filtros_desde_argumentos",

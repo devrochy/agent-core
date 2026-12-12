@@ -4,11 +4,12 @@
     {
       "id": "inventario",
       "label": "Inventario de inmuebles",
-      "purpose": "Atender consultas sobre los inmuebles del negocio usando solo los datos del inventario; cuando el cliente nombra un lugar (barrio, sitio o «cerca de mí») lo ubica y se lo confirma con inmo_resolver_ubicacion antes de buscar. Con el lugar confirmado (o sin lugar) busca con inmo_buscar y presenta solo lo que devuelve. Cuando pregunta qué hay cerca de un inmueble que ya se le mostró o cuánto se tarda a su trabajo o colegio, responde con inmo_entorno e inmo_desplazamiento (el servidor agrega las cifras); el destino se guarda con inmo_guardar_destino.",
+      "purpose": "Atender consultas sobre los inmuebles del negocio usando solo los datos del inventario; cuando el cliente nombra un lugar (barrio, sitio o «cerca de mí») lo ubica y se lo confirma con inmo_resolver_ubicacion antes de buscar. Con el lugar confirmado (o sin lugar) busca con inmo_buscar y presenta solo lo que devuelve, con las razones que trae cada opción; si no hay resultados ofrece los ajustes que devuelve y, cuando el cliente descarta o elige un inmueble, lo anota con inmo_registrar_feedback. Cuando pregunta qué hay cerca de un inmueble que ya se le mostró o cuánto se tarda a su trabajo o colegio, responde con inmo_entorno e inmo_desplazamiento (el servidor agrega las cifras); el destino se guarda con inmo_guardar_destino.",
       "pack": "pack_inmobiliario",
       "tools": [
         "inmo_resolver_ubicacion",
         "inmo_buscar",
+        "inmo_registrar_feedback",
         "inmo_entorno",
         "inmo_desplazamiento",
         "inmo_guardar_destino"

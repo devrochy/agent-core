@@ -7,8 +7,8 @@
   Único `(tenant_id, contrato_id, fecha_efectiva)` mientras no esté descartado: el cron diario no propone dos veces.
   Tabla de NEGOCIO con RLS forzada; sin DELETE (invariante 8), grants `SELECT, INSERT, UPDATE`. El downgrade se niega si hay ajustes.
 
-Revision ID: pack_inmobiliario_0010
-Revises: pack_inmobiliario_0009
+Revision ID: pack_inmobiliario_0012
+Revises: pack_inmobiliario_0011
 Create Date: 2026-12-12
 """
 
@@ -19,9 +19,9 @@ from sqlalchemy.dialects.postgresql import UUID
 
 from alembic import op
 
-revision = "pack_inmobiliario_0010"
-# Cuelga de la cabeza vigente (0009, contratos); si otra HU aterriza antes, se re-apunta al rebasar.
-down_revision = "pack_inmobiliario_0009"
+revision = "pack_inmobiliario_0012"
+# Cuelga de la cabeza vigente (0011, CMA); si otra HU aterriza antes, se re-apunta al rebasar.
+down_revision = "pack_inmobiliario_0011"
 branch_labels = None
 depends_on = None
 
@@ -154,7 +154,7 @@ def downgrade() -> None:
         DO $do$
         BEGIN
             IF EXISTS (SELECT 1 FROM {AJUSTES}) THEN
-                RAISE EXCEPTION 'pack_inmobiliario_0010: hay ajustes de canon; no se revierte sin respaldo';
+                RAISE EXCEPTION 'pack_inmobiliario_0012: hay ajustes de canon; no se revierte sin respaldo';
             END IF;
         END $do$;
         """

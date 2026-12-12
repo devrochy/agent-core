@@ -4,7 +4,7 @@
 - Comercial: se aplica la regla pactada sin el tope de vivienda.
 - Sin IPC (o regla `ninguno`) no se propone nada: nunca se inventa un tope.
 - Los avisos declarados son válidos contra la configuración REAL del pack (el registro los valida al activar).
-- Solo `ajustes.py` asigna el estado de un ajuste y el canon de un contrato; la migración 0010 cumple las reglas de aislamiento.
+- Solo `ajustes.py` asigna el estado de un ajuste y el canon de un contrato; la migración 0012 cumple las reglas de aislamiento.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from pack_inmobiliario.config import InmobiliarioConfig
 
 RAIZ = Path(__file__).resolve().parents[1] / "packages" / "pack-inmobiliario"
 PACK = RAIZ / "pack_inmobiliario"
-MIGRACION = RAIZ / "alembic" / "versions" / "0010_mora_e_incremento.py"
+MIGRACION = RAIZ / "alembic" / "versions" / "0012_mora_e_incremento.py"
 D = Decimal
 
 
@@ -144,13 +144,13 @@ def test_el_cron_de_ajustes_no_asigna_el_estado_de_un_contrato() -> None:
     assert not [x for x in _asignaciones("estado", {"c", "contrato"}) if x[0] == "ajustes.py"]
 
 
-def test_migracion_0010_cumple_las_reglas_de_aislamiento() -> None:
+def test_migracion_0012_cumple_las_reglas_de_aislamiento() -> None:
     texto = MIGRACION.read_text(encoding="utf-8")
     assert "FORCE ROW LEVEL SECURITY" in texto
     assert "nullif(current_setting('app.tenant_id', true), '')::uuid" in texto
     codigo = re.sub(r"#.*", "", texto.split('"""', 2)[2])
     assert "GRANT SELECT, INSERT, UPDATE" in codigo and "DELETE" not in codigo.replace("NO DELETE", "")
-    assert 'down_revision = "pack_inmobiliario_0009"' in texto
+    assert 'down_revision = "pack_inmobiliario_0011"' in texto
     assert "pack_subscriptions" not in codigo
     assert "uq_pack_inmobiliario_ajustes_canon_aniversario" in texto
     assert "estado <> 'descartado'" in texto

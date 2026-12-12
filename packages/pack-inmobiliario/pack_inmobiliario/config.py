@@ -13,7 +13,7 @@ from pydantic import Field, field_validator
 
 from core.mcp.types import BasePluginConfig
 
-TIPOS_INMUEBLE = ["apartamento", "casa", "local", "oficina", "bodega", "lote", "finca"]
+TIPOS_INMUEBLE = ["apartamento", "apartaestudio", "casa", "local", "oficina", "bodega", "lote", "finca"]
 CARACTERISTICAS = [
     "ascensor",
     "balcon",
@@ -189,6 +189,145 @@ class InmobiliarioConfig(BasePluginConfig):
         description="Aviso escrito al arrendatario del incremento anual del canon",
         json_schema_extra={"mensaje": "whatsapp", "format": "textarea"},
     )
+
+    # --- Precio sugerido por comparables (HU-INMO-33, ADR-0162). Los coeficientes son iniciales y se calibran con los cierres del piloto.
+    cma_min_comparables: int = Field(
+        default=3,
+        ge=3,
+        le=20,
+        description="Comparables mínimos para mostrar un rango (nunca menos de 3: con uno solo se deduciría el precio de otro propietario); con menos, «sin datos suficientes»",
+    )
+    cma_puntaje_min: int = Field(default=50, ge=0, le=100, description="Puntaje mínimo (de 100) para que un inmueble cuente como comparable")
+    cma_radio_max_m: int = Field(default=2000, ge=100, le=20_000, description="Distancia máxima a la que se buscan comparables del inmueble")
+    cma_meses_cierre: int = Field(default=18, ge=1, le=60, description="Antigüedad máxima de un cierre real (precio de cierre) para usarlo como comparable")
+    cma_max_comparables: int = Field(default=20, ge=3, le=50, description="Comparables que se conservan por cálculo (los de mayor puntaje)")
+    cma_pesos: dict[str, int] = Field(
+        default_factory=lambda: {
+            "ubicacion": 25,
+            "estrato": 15,
+            "area": 15,
+            "tipo": 10,
+            "habitaciones_banos": 10,
+            "antiguedad": 10,
+            "parqueaderos": 5,
+            "frescura": 10,
+        },
+        description="Puntos de cada factor del puntaje de similitud; el puntaje se normaliza a 100 con su suma",
+    )
+    cma_tipos_alternativos: dict[str, list[str]] = Field(
+        default_factory=lambda: {
+            "apartamento": ["casa"],
+            "casa": ["apartamento"],
+            "local": ["oficina"],
+            "oficina": ["local"],
+        },
+        description="Tipos que cuentan como comparables de un tipo cuando no hay del mismo (puntúan la mitad)",
+    )
+    cma_ajuste_area_pct_por_pct: float = Field(default=0.3, ge=0, le=2, description="% de ajuste del precio por m² por cada 1 % de diferencia de área")
+    cma_tope_area_pct: float = Field(default=10, ge=0, le=50, description="Tope (±%) del ajuste por área")
+    cma_ajuste_antiguedad_pct_por_anio: float = Field(default=0.5, ge=0, le=5, description="% de ajuste por cada año de diferencia de antigüedad")
+    cma_tope_antiguedad_pct: float = Field(default=15, ge=0, le=50, description="Tope (±%) del ajuste por antigüedad")
+    cma_ajuste_estrato_pct_por_nivel: float = Field(default=3, ge=0, le=20, description="% de ajuste por cada nivel de estrato de diferencia (por calibrar con el piloto)")
+    cma_tope_estrato_pct: float = Field(default=10, ge=0, le=50, description="Tope (±%) del ajuste por estrato")
+    cma_ajuste_parqueadero_pct: float = Field(default=3, ge=0, le=20, description="% de ajuste por cada parqueadero de diferencia")
+    cma_ajuste_caracteristicas_pct: dict[str, float] = Field(
+        default_factory=dict,
+        description="% de ajuste por cada característica valorada (del vocabulario del negocio) que difiere entre el inmueble y el comparable",
+    )
+    cma_tope_otros_pct: float = Field(default=10, ge=0, le=50, description="Tope (±%) de los ajustes por parqueadero y por características")
+    cma_descuento_negociacion_pct: float = Field(default=5, ge=0, le=30, description="Descuento que se aplica al precio de un comparable publicado (no cerrado) por el margen de negociación")
+    cma_tope_total_pct: float = Field(default=30, ge=0, le=60, description="Tope (±%) de la suma de ajustes de un comparable")
+    cma_frescura_dias_cierre: int = Field(default=180, ge=1, description="Un cierre de hasta estos días puntúa la frescura completa")
+    cma_frescura_dias_publicado: int = Field(default=90, ge=1, description="Un comparable publicado hace hasta estos días puntúa la frescura completa")
+    cma_confianza_alta_n: int = Field(default=8, ge=1, description="Comparables mínimos de la confianza alta")
+    cma_confianza_alta_dispersion: float = Field(default=0.15, gt=0, description="Dispersión (coeficiente de variación) máxima de la confianza alta")
+    cma_confianza_media_n: int = Field(default=5, ge=1, description="Comparables mínimos de la confianza media")
+    cma_confianza_media_dispersion: float = Field(default=0.25, gt=0, description="Dispersión (coeficiente de variación) máxima de la confianza media")
+    cma_redondeo_arriendo: int = Field(default=10_000, ge=1, description="El rango de un canon se redondea a este múltiplo en pesos")
+    cma_redondeo_venta: int = Field(default=1_000_000, ge=1, description="El rango de un precio de venta se redondea a este múltiplo en pesos")
+    mostrar_precio_sugerido_al_propietario: bool = Field(
+        default=False,
+        description="Si es true, al terminar la captación por chat el propietario recibe el rango, el número de comparables y la confianza",
+    )
+    texto_cma_aviso: str = Field(
+        default="Es una estimación orientativa con inmuebles parecidos del negocio; no es un avalúo.",
+        min_length=10,  # obligatorio (ADR-0162 §1): no se puede dejar vacío
+        max_length=300,
+        description="Aviso que acompaña siempre el precio sugerido",
+    )
+    texto_cma_sin_datos: str = Field(
+        default="Todavía no hay inmuebles parecidos suficientes para sugerir un precio; un asesor lo revisará contigo.",
+        max_length=300,
+        description="Lo que se le dice al propietario cuando no hay comparables suficientes",
+    )
+    texto_cma_rango: str = Field(
+        default="Rango sugerido ({operacion}): entre {bajo} y {alto}, con un valor central de {medio}. Comparables: {n}. Confianza: {confianza}.",
+        max_length=300,
+        description="Línea del precio sugerido; usa {operacion}, {bajo}, {medio}, {alto}, {n} y {confianza}",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
+    texto_cma_sin_datos_asesor: str = Field(
+        default="Sin datos suficientes para sugerir un precio: amplía el radio de búsqueda o fija el precio tú mismo.",
+        max_length=300,
+        description="Lo que ve el asesor cuando no hay comparables suficientes",
+    )
+
+    # --- Recomendación: puntaje, explicación y relajación de filtros (HU-INMO-15, design.md «Recomendación») ---
+    peso_precio: float = Field(default=0.30, ge=0, le=1, description="Peso del precio en el puntaje de una recomendación")
+    peso_ubicacion: float = Field(default=0.25, ge=0, le=1, description="Peso de la ubicación (zona o radio) en el puntaje")
+    peso_tamano: float = Field(default=0.15, ge=0, le=1, description="Peso del tamaño y las habitaciones en el puntaje")
+    peso_deseables: float = Field(default=0.10, ge=0, le=1, description="Peso de las características deseables en el puntaje")
+    peso_cercanias: float = Field(default=0.10, ge=0, le=1, description="Peso de las cercanías pedidas en el puntaje")
+    peso_calidad: float = Field(default=0.05, ge=0, le=1, description="Peso de la calidad del aviso (fotos, descripción, reciente)")
+    candidatos_max: int = Field(
+        default=200, ge=10, le=500, description="Candidatos que se puntúan por búsqueda (los filtros duros ya los acotaron)"
+    )
+    fotos_calidad: int = Field(default=5, ge=1, le=30, description="Fotos que hacen completo un aviso (factor calidad)")
+    dias_aviso_reciente: int = Field(default=30, ge=1, le=365, description="Días desde la publicación en que un aviso se considera reciente")
+    min_sin_relajar: int = Field(
+        default=3, ge=1, le=10, description="Resultados desde los que una relajación se considera suficiente: la escalera se detiene ahí"
+    )
+    orden_relajacion: list[Literal["presupuesto", "radio", "habitaciones", "cercanias", "tipo"]] = Field(
+        default_factory=lambda: ["presupuesto", "radio", "habitaciones", "cercanias", "tipo"],
+        description="Escalera de relajación cuando no hay resultados (se intenta en este orden; quitar un paso lo apaga)",
+    )
+    relajar_presupuesto_pct: int = Field(default=10, ge=1, le=50, description="Cuánto se sube el presupuesto máximo al relajarlo")
+    relajar_radio_factor: float = Field(default=1.5, ge=1.1, le=3, description="Cuánto se multiplica el radio al relajarlo")
+    tipos_alternativos: dict[str, list[str]] = Field(
+        default_factory=lambda: {"apartamento": ["apartaestudio"], "apartaestudio": ["apartamento"]},
+        description="Tipos de inmueble que sirven de alternativa cuando el pedido no tiene resultados (tipo → tipos)",
+    )
+    texto_razon_precio_dentro: str = Field(default="{valor}, dentro de tu presupuesto", max_length=120, description="Razón: precio dentro del presupuesto", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_precio_sobre: str = Field(default="{valor}, un poco sobre tu presupuesto", max_length=120, description="Razón: precio en la tolerancia", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_precio: str = Field(default="{valor}", max_length=120, description="Razón: precio cuando el cliente no dio presupuesto", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_ubicacion_cerca: str = Field(default="a unos {valor} m de {lugar}", max_length=120, description="Razón: distancia al lugar", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_ubicacion_zona: str = Field(default="en {valor}", max_length=120, description="Razón: está en la zona pedida", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_tamano: str = Field(default="{valor}", max_length=120, description="Razón: habitaciones y área", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_deseable: str = Field(default="tiene {valor}", max_length=120, description="Razón: característica deseable", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_cercania: str = Field(default="{categoria} a unos {valor} m", max_length=120, description="Razón: cercanía pedida", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_calidad: str = Field(default="aviso completo, con {valor} fotos", max_length=120, description="Razón: calidad del aviso", json_schema_extra={"mensaje": "whatsapp"})
+    texto_razon_tipo: str = Field(default="{valor}", max_length=120, description="Razón de relleno: tipo y barrio", json_schema_extra={"mensaje": "whatsapp"})
+    rotulo_rel_presupuesto: str = Field(default="Hasta {valor}", max_length=24, description="Título de la opción «subir el presupuesto»", json_schema_extra={"mensaje": "whatsapp"})
+    rotulo_rel_radio: str = Field(default="Ampliar a {valor}", max_length=24, description="Título de la opción «ampliar la zona o el radio»", json_schema_extra={"mensaje": "whatsapp"})
+    rotulo_rel_habitaciones: str = Field(default="{valor} hab o más", max_length=24, description="Título de la opción «una habitación menos»", json_schema_extra={"mensaje": "whatsapp"})
+    rotulo_rel_cercanias: str = Field(default="Sin cercanías", max_length=24, description="Título de la opción «quitar las cercanías pedidas»")
+    rotulo_rel_tipo: str = Field(default="Incluir {valor}", max_length=24, description="Título de la opción «tipo alternativo»", json_schema_extra={"mensaje": "whatsapp"})
+    texto_lista_relajaciones: str = Field(
+        default="No encontré con todo lo que pides. Con estos ajustes sí hay opciones:",
+        max_length=200,
+        description="Texto que acompaña la lista de ajustes cuando no hay resultados",
+    )
+    boton_lista_relajaciones: str = Field(default="Ver ajustes", max_length=20, description="Texto del botón que abre la lista de ajustes")
+
+    @field_validator("cma_pesos")
+    @classmethod
+    def _factores_conocidos(cls, pesos: dict[str, int]) -> dict[str, int]:
+        """Un factor mal escrito sumaría peso sin aportar puntos y bajaría el máximo por debajo de 100 sin avisar."""
+        conocidos = {"ubicacion", "estrato", "area", "tipo", "habitaciones_banos", "antiguedad", "parqueaderos", "frescura"}
+        desconocidos = set(pesos) - conocidos
+        if desconocidos:
+            raise ValueError(f"Factores desconocidos en cma_pesos: {sorted(desconocidos)}")
+        return pesos
 
 
 async def config_del_negocio() -> InmobiliarioConfig:
