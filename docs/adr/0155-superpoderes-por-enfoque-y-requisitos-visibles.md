@@ -88,7 +88,8 @@ tiene esas tools (ADR-0139, adenda 2026-10-19), aunque el aviso ya no lo diga.
 
 ## Enmienda 2026-12-11 — lo bloqueante sí cierra «Publicar» (SPEC-52, HU-UX-34)
 
-- **Estado de la enmienda:** propuesta (falta que la acepte el dueño). Nace de su decisión del 2026-12-11 (opción B) sobre la
+- **Estado de la enmienda:** aceptada por el dueño el 2026-12-11 (respuestas a las dos preguntas, abajo); el resto del
+  ADR sigue «propuesto». Nace de su decisión del 2026-12-11 (opción B) sobre la
   preview del recorrido de agentes: un requisito que impide que algo que el dueño encendió funcione desactiva «Publicar»;
   lo opcional sigue siendo un aviso. Enmienda el §6 de este ADR («Publicar no se bloquea por esto»).
 - **Por qué:** el aviso solo informa y el dueño publica agentes que prometen cobrar en línea y no pueden. La regla vieja
@@ -110,10 +111,12 @@ tiene esas tools (ADR-0139, adenda 2026-10-19), aunque el aviso ya no lo diga.
     republican ni se migran; «Publicar» no se bloquea por avisos opcionales (WhatsApp sin conectar, frase del negocio,
     catálogo vacío).
 
-### Preguntas abiertas para el dueño
+### Respuestas del dueño (2026-12-11)
 
-- ¿La lista de bloqueantes se limita al cobro en línea o entran más (por ejemplo, Agenda sin tipos de cita)?
-- ¿El rechazo debe vivir también en el backend (`422`) o basta con el panel?
+- **¿Qué es bloqueante?** El cobro en línea, **solo si esa opción está encendida** y no hay cuenta Wompi que lo respalde.
+  Se mantiene la lista cerrada del §10: Agenda sin tipos de cita y los demás `sin_contenido` siguen siendo aviso.
+- **¿Dónde bloquea?** **Solo en el panel.** El backend no rechaza `publish` (sin `422 requisito_bloqueante`); si algún día
+  se quiere imponer en la API, será otro ADR (§11).
 
 ### Consecuencias
 
