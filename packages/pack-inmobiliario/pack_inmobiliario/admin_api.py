@@ -188,6 +188,15 @@ class ErrorFilaOut(BaseModel):
     mensaje: str
 
 
+class AdvertenciaFilaOut(BaseModel):
+    fila: int
+    codigo: str
+    operacion: str
+    precio_m2: int
+    mediana_m2: int
+    mensaje: str
+
+
 class ReporteImportacionOut(BaseModel):
     total: int
     nuevos: int
@@ -196,6 +205,7 @@ class ReporteImportacionOut(BaseModel):
     invalidas: int
     errores: list[ErrorFilaOut]
     errores_omitidos: int
+    advertencias: list[AdvertenciaFilaOut] = []  # precios por m² atípicos (HU-INMO-41): no bloquean la fila
     columnas_ignoradas: list[str]
     aplicado: bool
 
@@ -551,6 +561,7 @@ def _reporte(r: importacion.ReporteImportacion) -> ReporteImportacionOut:
         invalidas=r.invalidas,
         errores=[ErrorFilaOut(**e.__dict__) for e in r.errores[: importacion.TOPE_ERRORES_MOSTRADOS]],
         errores_omitidos=max(0, len(r.errores) - importacion.TOPE_ERRORES_MOSTRADOS),
+        advertencias=[AdvertenciaFilaOut(**a.__dict__) for a in r.advertencias[: importacion.TOPE_ERRORES_MOSTRADOS]],
         columnas_ignoradas=r.ignoradas,
         aplicado=r.aplicado,
     )

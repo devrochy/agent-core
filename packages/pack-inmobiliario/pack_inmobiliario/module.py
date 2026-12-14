@@ -208,7 +208,7 @@ class InmobiliarioModule(BaseModule):
     tipo = ""
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.21.0"
+    version = "0.22.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
@@ -263,6 +263,7 @@ class InmobiliarioModule(BaseModule):
         {"label": "Oportunidades", "path": "/inmobiliario/oportunidades", "section_key": "pack_inmobiliario:oportunidades"},
         {"label": "Contratos", "path": "/inmobiliario/contratos", "section_key": "pack_inmobiliario:contratos"},
         {"label": "KPIs", "path": "/inmobiliario/kpis", "section_key": "pack_inmobiliario:kpis"},
+        {"label": "Mercado", "path": "/inmobiliario/mercado", "section_key": "pack_inmobiliario:mercado"},
     ]
     section_keys: ClassVar[list[str]] = [
         "pack_inmobiliario:inventario",
@@ -270,6 +271,7 @@ class InmobiliarioModule(BaseModule):
         "pack_inmobiliario:oportunidades",
         "pack_inmobiliario:contratos",
         "pack_inmobiliario:kpis",
+        "pack_inmobiliario:mercado",
     ]
 
     def public_routes(self) -> list[Any]:
@@ -279,14 +281,15 @@ class InmobiliarioModule(BaseModule):
         return [router]
 
     def admin_api_routes(self) -> list[Any]:
-        """API admin del panel: inventario, importación, asesores y captaciones (HU-INMO-11), oportunidades (HU-INMO-20), contratos (HU-INMO-23) el precio sugerido (HU-INMO-33) y los KPIs (HU-INMO-26)."""
+        """API admin del panel: inventario, importación, asesores y captaciones (HU-INMO-11), oportunidades (HU-INMO-20), contratos (HU-INMO-23) el precio sugerido (HU-INMO-33) los KPIs (HU-INMO-26) y el mercado (HU-INMO-41)."""
         from pack_inmobiliario.admin_api import router
         from pack_inmobiliario.cma_api import router as cma
         from pack_inmobiliario.contratos_api import router as contratos
         from pack_inmobiliario.kpis_api import router as kpis
+        from pack_inmobiliario.mercado_api import router as mercado
         from pack_inmobiliario.oportunidades_api import router as oportunidades
 
-        return [router, oportunidades, contratos, cma, kpis]
+        return [router, oportunidades, contratos, cma, kpis, mercado]
 
     async def seed_data(self, tenant_id: Any, data: dict[str, Any]) -> list[str]:
         """Datos de ejemplo del piloto (ADR-0083): `{"piloto": "manizales"}` siembra 4 asesores y 250 inmuebles.
