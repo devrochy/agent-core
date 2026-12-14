@@ -74,6 +74,15 @@ async def _materializar_media(
     return descriptores
 
 
+def _external_id(sender: str) -> str:
+    """Identidad del cliente: `whatsapp:+<teléfono>`; un LID sin teléfono va como `whatsapp:<id>@lid`.
+
+    El servidor viaja en el id porque la respuesta lo necesita: sin él saldría a `@s.whatsapp.net`, que no
+    existe para un LID (HU-CONN-34). No lleva `+`: no es un teléfono.
+    """
+    return f"whatsapp:{sender}" if "@" in sender else f"whatsapp:+{sender.lstrip('+')}"
+
+
 async def publish_inbound(
     *,
     tenant_id: uuid.UUID,
@@ -84,6 +93,7 @@ async def publish_inbound(
     customer_name: str | None = None,
     media: list[dict[str, Any]] | None = None,
     media_context: str = "",
+    connection_id: uuid.UUID | None = None,
 ) -> bool:
     """Encola un mensaje entrante. `False` si era duplicado o no había contenido. La media
     entra siempre: el crédito del mes la cobra (ADR-0208 §1, sin tope de audios ni imágenes).
@@ -105,12 +115,15 @@ async def publish_inbound(
         "provider": "waweb",
         "channel": "whatsapp",
         "external_message_id": wamid,
-        "customer_external_id": f"whatsapp:+{sender.lstrip('+')}",
+        "customer_external_id": _external_id(sender),
         "customer_name": customer_name or "",
         "content": text,
         "connection_external_id": connection_external_id,
         "media": json.dumps(descriptores),
         "media_context": media_context,
     }
+    if connection_id is not None:
+        # La conexión que recibió el mensaje: el consumer aplica su acceso (ADR-0228) sin buscarla por número.
+        fields["connection_id"] = str(connection_id)
     await get_redis().xadd(_inbound_stream(), fields)
     return True

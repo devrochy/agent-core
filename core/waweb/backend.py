@@ -28,7 +28,7 @@ class InboundEvent:
     de Meta, pero los bytes viajan por Redis (ver `core/waweb/inbound.py`).
     """
 
-    sender: str  # solo dígitos, sin @s.whatsapp.net ni +
+    sender: str  # dígitos, sin @s.whatsapp.net ni +; un LID sin teléfono va como `<dígitos>@lid`
     text: str
     wamid: str
     customer_name: str | None = None

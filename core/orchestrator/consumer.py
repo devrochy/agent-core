@@ -39,7 +39,8 @@ from core.db.models import (
     utcnow,
 )
 from core.db.session import get_session
-from core.gateway import ubicacion_bandera
+from core.gateway import acceso, ubicacion_bandera
+from core.gateway.acceso import InboundRestringido
 from core.gateway.channels.base import ubicacion_valida
 from core.gateway.conexion_canonica import asegurar_conexion_en_vuelo
 from core.gateway.webhooks import INBOUND_STREAM
@@ -58,6 +59,7 @@ from core.orchestrator.ruta_de_conversacion import (
 from core.orchestrator.turn_gate import TurnQueueTimeout, run_turn
 from core.shared.events import ON_CONVERSATION_STARTED, ON_MESSAGE_RECEIVED, event_bus
 from core.shared.logger import get_logger
+from core.shared.telefono import telefono_de_whatsapp
 from core.shared.tenant import get_current_tenant_id, tenant_scope
 
 log = get_logger(__name__)
@@ -491,6 +493,15 @@ async def _handle_inbound_scoped(
     except InboundSinConexion as exc:
         log.warning("inbound_sin_conexion_descartado", tenant_id=get_current_tenant_id(), provider=str(exc))
         return
+    except InboundRestringido as exc:
+        # Conexión restringida (ADR-0228): silencio hacia el remitente, rastro acotado y sin media viva en Redis.
+        await acceso.rechazar(
+            exc.connection_id,
+            fields.get("channel", "whatsapp"),
+            fields.get("customer_external_id", ""),
+            fields,
+        )
+        return
     except QuotaExceeded as exc:
         # Bloqueo duro de cuota (ADR-0045): se descarta el inbound sin procesar.
         log.warning(
@@ -689,6 +700,33 @@ async def _resolve_conversation(
             )
         ).scalar_one_or_none()
 
+        connection = await _conexion_validada(session, tenant_id, fields)
+        if connection is None and fields.get("provider") in ("twilio", "telegram"):
+            # Twilio y Telegram no tienen ruta sin su conexión (ADR-0186, ADR-0199): una conversación sin conexión
+            # respondería por la primaria o por el número de la plataforma. No se crea.
+            raise InboundSinConexion(fields.get("provider", ""))
+        if connection is None:
+            connection = (
+                await session.execute(
+                    select(ChannelConnection)
+                    .where(
+                        ChannelConnection.tenant_id == tenant_id,
+                        ChannelConnection.external_id == connection_external_id,
+                        ChannelConnection.deleted_at.is_(None),
+                    )
+                    .order_by(ChannelConnection.created_at)
+                    .limit(1)
+                )
+            ).scalars().first()
+
+        # Acceso restringido (ADR-0228): el corte va ANTES de crear cliente, cuota o conversación.
+        if (
+            connection is not None
+            and connection.acceso == acceso.ACCESO_RESTRINGIDO
+            and not await acceso.esta_autorizado(session, tenant_id, connection.id, channel, external_id)
+        ):
+            raise InboundRestringido(connection.id)
+
         customer = (
             await session.execute(
                 select(Customer).where(
@@ -704,7 +742,7 @@ async def _resolve_conversation(
             # nuevo; los clientes existentes se siguen atendiendo. Se pasa la
             # sesión abierta para no anidar otra (RLS es transaction-scoped).
             await enforce_metric(tenant_id, "clientes", session=session)
-            contact_phone = external_id.removeprefix("whatsapp:") if channel == "whatsapp" else None
+            contact_phone = telefono_de_whatsapp(external_id) if channel == "whatsapp" else None
             try:
                 async with session.begin_nested():
                     customer = Customer(
@@ -751,25 +789,6 @@ async def _resolve_conversation(
                 source="import",
             )
 
-        connection = await _conexion_validada(session, tenant_id, fields)
-        if connection is None and fields.get("provider") in ("twilio", "telegram"):
-            # Twilio y Telegram no tienen ruta sin su conexión (ADR-0186, ADR-0199): una conversación sin conexión
-            # respondería por la primaria o por el número de la plataforma. No se crea.
-            raise InboundSinConexion(fields.get("provider", ""))
-        if connection is None:
-            connection = (
-                await session.execute(
-                    select(ChannelConnection)
-                    .where(
-                        ChannelConnection.tenant_id == tenant_id,
-                        ChannelConnection.external_id == connection_external_id,
-                        ChannelConnection.deleted_at.is_(None),
-                    )
-                    .order_by(ChannelConnection.created_at)
-                    .limit(1)
-                )
-            ).scalars().first()
-
         # Puente para conexiones del wizard de Embedded Signup (ADR-0030):
         # no tienen fila en channel_connections, pero sí una en phone_numbers.
         # Corre EN PARALELO al lookup de arriba, nunca lo reemplaza.
@@ -796,6 +815,14 @@ async def _resolve_conversation(
             connection = await asegurar_conexion_en_vuelo(
                 session, tenant_id, connection_external_id, meta_phone.connection_id
             )
+            # Esa fila pudo nacer restringida (otra alta la acaba de enlazar): se comprueba también aquí; la excepción
+            # revierte la sesión y el cliente no queda creado.
+            if (
+                connection is not None
+                and connection.acceso == acceso.ACCESO_RESTRINGIDO
+                and not await acceso.esta_autorizado(session, tenant_id, connection.id, channel, external_id)
+            ):
+                raise InboundRestringido(connection.id)
 
         # Ráfaga del mismo cliente procesada en paralelo (una tarea por entrada del
         # batch): sin candado, cada tarea que no ve conversación abierta crearía la suya

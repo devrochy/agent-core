@@ -54,7 +54,7 @@ decisión.
 
 ## Requisitos visibles (entrega 2)
 
-6. **Un aviso, no una puerta.** `core/agents/requisitos.py` calcula, para cada plantilla y negocio, lo que falta
+6. **Un aviso, no una puerta** (enmendado el 2026-12-11 para los requisitos bloqueantes: ver «Enmienda 2026-12-11»). `core/agents/requisitos.py` calcula, para cada plantilla y negocio, lo que falta
    configurar. Publicar no se bloquea por esto (lo que bloquea sigue siendo D-35 y el tope del plan).
 7. **Dos hechos, sin lógica por habilidad.** `habilidad_sin_configurar`: una habilidad que el agente necesita y el
    negocio no habilitó (las opcionales de la plantilla, como el cobro en línea de Ventas, y las que otra habilidad
@@ -85,3 +85,49 @@ tiene esas tools (ADR-0139, adenda 2026-10-19), aunque el aviso ya no lo diga.
   dueño está en no ver lo ajeno y, en la entrega 2, en saber qué le falta configurar.
 - Quitar un procedimiento de un agente cambia el desempate de enrutamiento en vivo (ADR-0138).
 - Se agregan al OpenAPI el parámetro `agent_id`, el campo `requirements` y la ruta de requisitos (aditivos).
+
+## Enmienda 2026-12-11 — lo obligatorio cierra «Publicar» en el panel (SPEC-52, HU-UX-34)
+
+- **Estado de la enmienda:** aceptada por el dueño el 2026-12-11 (opción B y respuestas a dos preguntas, abajo); el resto
+  del ADR sigue «propuesto». Corregida el mismo día tras revisar el código (ver «Corrección»). Enmienda el §6 de este ADR
+  («Publicar no se bloquea por esto»).
+- **Por qué:** el aviso solo informa y el dueño podía publicar un agente que ofrece cobrar en línea sin poder hacerlo. La regla
+  vieja evitó que un requisito dudoso frenara la publicación; la nueva solo frena el caso que no admite duda.
+
+### Decisión
+
+10. **Lo obligatorio se calcula en el panel, sin campo nuevo en la API.** Desde ADR-0220 el cobro en línea es un tipo de
+    pago del negocio (`payment_types`), no una habilidad opcional: Ventas declara `habilidades_opcionales: []` y
+    Suscripciones `required_connections = []`, así que `requisitos.py` no emite ningún requisito de cobro en línea al que
+    marcar `bloqueante`. El panel ya conoce el hecho (tipos de pago del negocio y selección del agente). Es **obligatorio**
+    solo esto: el agente ofrece «Pago en línea» (su selección incluye un tipo `pago_en_linea`) y el negocio ya no tiene un
+    tipo de pago en línea encendido (p. ej. se quitó la cuenta Wompi después). `habilidad_sin_configurar` y `sin_contenido`
+    siguen siendo avisos. Cada ampliación de la lista se aprueba aparte y se agrega a este ADR.
+11. **Quién bloquea.** El panel desactiva «Publicar» y dice cuántas cosas obligatorias faltan (HU-UX-34). El backend **no**
+    rechaza `publish` por esto (sin `422 requisito_bloqueante`): la API, el CLI y los clientes viejos siguen publicando como
+    hoy. Imponerlo en la API, si algún día hace falta, sería otro ADR junto con su efecto en los agentes ya publicados.
+12. **Lo que no cambia.** D-35 y el tope del plan siguen bloqueando como hasta ahora; los agentes que ya existen no se
+    republican ni se migran; «Publicar» no se bloquea por avisos (WhatsApp sin conectar, frase del negocio, catálogo vacío,
+    «Conectar Wompi» cuando el agente aún no ofrece pago en línea).
+
+### Respuestas del dueño (2026-12-11)
+
+- **¿Qué es bloqueante?** El cobro en línea, **solo si esa opción está encendida** y no hay con qué cobrar. Lista cerrada
+  (§10): Agenda sin tipos de cita y los demás `sin_contenido` siguen siendo aviso.
+- **¿Dónde bloquea?** **Solo en el panel.** El backend no rechaza `publish`; si se quiere imponer en la API, será otro ADR (§11).
+
+### Corrección (2026-12-11, mismo día)
+
+La versión inicial de esta enmienda (agent-core#1069) proponía `bloqueante: bool` aditivo en `Requisito` y `requirements[]`.
+Era un error: no hay requisito de cobro en línea que marcar (ver §10). En el panel, «Pago en línea» no se puede encender sin
+un tipo de pago en línea del negocio (la tarjeta queda deshabilitada con «Necesita Wompi»), así que en el recorrido normal
+«Conectar Wompi» es una acción **opcional** y lo obligatorio solo aparece si el estado cambia después de elegirlo. No se
+toca la API ni el OpenAPI.
+
+### Consecuencias
+
+- Sin cambios de API, de OpenAPI ni de migraciones; la regla vive en el panel (HU-UX-34).
+- Cambia la regla «Habilidad sin configurar: se habilita igual y se avisa (no bloquea)» de `solvershub-docs`
+  (`decisiones.md`), ya actualizada en solvershub-docs#417; solo se aclara que lo obligatorio se calcula en el panel.
+- Riesgo: una regla mal clasificada como obligatoria impediría publicar sin salida. Mitigación: lista cerrada, «Configurar»
+  siempre abre en el panel lateral lo que lo resuelve y el dueño puede quitar la opción que lo exige.

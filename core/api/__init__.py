@@ -22,6 +22,7 @@ from core.api.routers import (
     automatizaciones,
     captar_leads,
     collaborators,
+    connection_access,
     connection_agents,
     connection_releases,
     connections,
@@ -127,6 +128,7 @@ api_router.include_router(twilio_connections.router)
 # ADR-0199: antes que `connections` (su `/{connection_id}` capturaría `/telegram`).
 api_router.include_router(telegram_connections.router)
 api_router.include_router(connections.router)
+api_router.include_router(connection_access.router)
 api_router.include_router(connection_agents.router)
 api_router.include_router(connection_releases.router)
 api_router.include_router(a2a.router)

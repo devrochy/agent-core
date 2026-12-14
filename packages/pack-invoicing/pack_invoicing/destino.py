@@ -14,7 +14,7 @@ MODO_AUTOMATICO = "automatico"
 
 # Solo estos métodos pueden emitirse sin aprobación: una transferencia, un método desconocido o uno mal escrito siempre
 # esperan al dueño (fail-closed). Los valores son los de `pack_commerce.formas_de_pago` (un pack no importa de otro).
-AUTOMATICOS = frozenset({"pago_en_linea", "efectivo_contraentrega"})
+AUTOMATICOS = frozenset({"pago_en_linea", "efectivo_contraentrega", "efectivo", "datafono"})  # ADR-0231: presenciales del mostrador
 
 
 def estado_al_completar(modo: str, payment_method: str) -> str:

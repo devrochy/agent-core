@@ -6,6 +6,8 @@ Regla: el core NUNCA lee os.environ directamente; siempre a través de `settings
 
 from __future__ import annotations
 
+import base64
+import json
 import re
 from collections.abc import Iterator
 from datetime import date
@@ -516,3 +518,40 @@ def verificar_clave_secreta(settings: Settings | None = None) -> None:
             f"APP_SECRET_KEY insegura en producción (de ejemplo o de menos de {LARGO_MINIMO_CLAVE} caracteres); "
             "genérala con `openssl rand -hex 32`"
         )
+
+
+class ClavesDeCifradoInvalidas(RuntimeError):
+    """`TOKEN_MASTER_KEYS`/`TOKEN_ACTIVE_KEY_ID` (ADR-0027) mal configuradas: sin una clave activa
+    válida nada se puede cifrar, y se descubriría recién al guardar el primer secreto."""
+
+
+def verificar_claves_de_cifrado(settings: Settings | None = None) -> None:
+    """En producción (también test) la API, el worker y el beat no arrancan si `TOKEN_ACTIVE_KEY_ID`
+    no está entre las claves de `TOKEN_MASTER_KEYS`, o si estas están vacías o mal formadas
+    (JSON inválido, no es un objeto, o una clave que no es base64 de 32 bytes). Los mensajes nombran
+    la variable y el `key_id` pero nunca el valor de una clave. Fuera de producción no se exige nada."""
+    settings = settings or get_settings()
+    if settings.app_env != "production":
+        return
+    try:
+        crudo = json.loads(settings.token_master_keys or "{}")
+    except json.JSONDecodeError:
+        raise ClavesDeCifradoInvalidas("TOKEN_MASTER_KEYS no es JSON válido en producción") from None
+    if not isinstance(crudo, dict) or not crudo:
+        raise ClavesDeCifradoInvalidas(
+            'TOKEN_MASTER_KEYS debe ser un objeto JSON no vacío {"<key_id>": "<32 bytes en base64>"} en producción'
+        )
+    for key_id, valor in crudo.items():
+        try:
+            largo = len(base64.b64decode(valor, validate=True)) if isinstance(valor, str) else -1
+        except ValueError:
+            largo = -1
+        if largo != 32:
+            raise ClavesDeCifradoInvalidas(
+                f"TOKEN_MASTER_KEYS: la clave {key_id!r} no es base64 de 32 bytes (`openssl rand -base64 32`)"
+            )
+    activa = settings.token_active_key_id.strip()
+    if not activa:
+        raise ClavesDeCifradoInvalidas("TOKEN_ACTIVE_KEY_ID no configurada en producción")
+    if activa not in crudo:
+        raise ClavesDeCifradoInvalidas(f"TOKEN_ACTIVE_KEY_ID={activa!r} no está entre las claves de TOKEN_MASTER_KEYS")

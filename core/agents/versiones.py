@@ -6,8 +6,8 @@
   otro lo cambió antes, `Conflicto` (409). Se valida con el mismo validador del CLI y de CI
   (`revisar_spec`) más las referencias a secretos: un spec inválido no se guarda.
 - **Publicar:** congela el borrador en una versión con `content_hash` = sha256 del JSON
-  canónico (claves ordenadas, sin espacios) del contenido ya normalizado. Mismo hash que una
-  versión existente → se devuelve esa (idempotente). El número es `max + 1` con la fila del
+  canónico (claves ordenadas, sin espacios) del contenido ya normalizado. Mismo hash que la
+  versión MÁS RECIENTE → se devuelve esa (idempotente); igual a una anterior → versión nueva (0169). El número es `max + 1` con la fila del
   agente bloqueada (`FOR UPDATE`), así dos publicaciones a la vez no chocan. Publicar no
   activa nada: la release por conexión llega con HU-AOS-14.
 - `publicar(..., contenido=...)` es también el camino del backfill
@@ -580,7 +580,7 @@ async def publicar(
     modelo: str | None = None,
 ) -> tuple[AgentVersionRecord, bool]:
     """Congela el borrador (o `contenido`, para el backfill) en una versión inmutable.
-    Devuelve `(versión, creada)`; con el mismo hash que una existente, `creada = False`.
+    Devuelve `(versión, creada)`; con el mismo hash que la versión más reciente, `creada = False`.
 
     `modelo` reemplaza `model.primary` solo en la versión (HU-AOS-79): el borrador no cambia. Con la llave de la
     plataforma lo ignora: el nivel de IA del agente fija `model.primary` y `model.router` (ADR-0210 §3)."""
@@ -665,19 +665,24 @@ async def publicar(
             raise AgenteNoEncontrado(str(agent_id))
         if estado != "active":
             raise Conflicto("El agente está archivado.")
-        existente = (
+        # Idempotencia solo contra la versión MÁS RECIENTE (la vigente: todo lo que lee «la última» usa
+        # `max(version)`). Si el contenido coincide con una anterior (apagar y volver a encender una acción) es
+        # una versión nueva: devolver la vieja dejaría vigente la última, con el cambio sin deshacer.
+        reciente = (
             await session.execute(
-                select(AgentVersionRecord).where(
-                    AgentVersionRecord.tenant_id == tenant_id,
-                    AgentVersionRecord.agent_id == agent_id,
-                    AgentVersionRecord.content_hash == huella,
-                    AgentVersionRecord.flow_hash.is_not_distinct_from(huella_flujo),
-                    AgentVersionRecord.schedule_hash.is_not_distinct_from(huella_horario),
-                )
+                select(AgentVersionRecord)
+                .where(AgentVersionRecord.tenant_id == tenant_id, AgentVersionRecord.agent_id == agent_id)
+                .order_by(AgentVersionRecord.version.desc())
+                .limit(1)
             )
         ).scalar_one_or_none()
-        if existente is not None:
-            return existente, False
+        if (
+            reciente is not None
+            and reciente.content_hash == huella
+            and reciente.flow_hash == huella_flujo
+            and reciente.schedule_hash == huella_horario
+        ):
+            return reciente, False
         ultimo = (
             await session.execute(
                 select(func.max(AgentVersionRecord.version)).where(

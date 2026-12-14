@@ -40,7 +40,7 @@ Detalle:
    ver la adenda) y Telegram, donde la plataforma del canal autentica al remitente. El chat web no se admite: su identidad es un `visitor_id` sin verificar. Una
    conexión web no puede pasar a `restringido`.
 5. **Datos.** Tabla nueva `connection_authorized_contacts`: `tenant_id`, `connection_id`, `canal`,
-   `external_id` normalizado (E.164 en WhatsApp, identificador de usuario en Telegram), `etiqueta`, `creado_por`,
+   `external_id` normalizado (E.164 en WhatsApp; en QR, el id que entregue el conector, que puede ser `whatsapp:<id>@lid`, ver la adenda del ADR-0074; identificador de usuario en Telegram), `etiqueta`, `creado_por`,
    `created_at`, `deleted_at`. RLS forzada con política de aislamiento y clave foránea compuesta
    `(tenant_id, connection_id)`; índice único parcial por `(tenant_id, connection_id, canal, external_id)` sobre las
    filas vivas. Sin borrado físico (invariante 8).
@@ -126,6 +126,6 @@ segundo caso de uso que necesite roles dentro de la lista (dueño frente a equip
 
 **Consecuencias:**
 - Quien se vincula por QR depende de que su identificador no cambie. Si WhatsApp pasa a entregarla con otro (por ejemplo, ahora con `SenderAlt`), el corte la rechaza y el rechazo aparece en los rechazos recientes del panel; basta repetir el código. Cuenta para la condición de revisión del 5 %.
-- **Fuera de este ADR:** la respuesta a un cliente que llegó como LID se envía a `<dígitos>@s.whatsapp.net`; no se sabe si WhatsApp la entrega. Es un hallazgo de canales, no de acceso.
+- **Resuelto fuera de este ADR:** la respuesta a un cliente que llegó como LID fallaba (se enviaba a `<dígitos>@s.whatsapp.net`). Lo corrige la adenda del ADR-0074 (HU-CONN-34): el id del cliente conserva `@lid`. El corte de acceso compara con ese mismo id, y la normalización de un contacto autorizado por QR no debe convertirlo a E.164.
 
 **Impacto en el código:** el de la sección anterior más el comando de vínculo en el conector QR y el rechazo del alta por número en conexiones QR. Sin cambios en `agentspec/3` ni `kernelspec/1`.

@@ -691,6 +691,7 @@ class WaWebConnector:
             wamid=event.wamid,
             customer_name=event.customer_name,
             media=event.media,
+            connection_id=ctx.connection_id,
         )
         if accepted:
             log.info(

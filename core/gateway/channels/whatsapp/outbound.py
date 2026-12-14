@@ -6,11 +6,25 @@ from typing import Any
 
 import httpx
 
-from core.gateway.channels.base import OutboundAdapter
+from core.gateway.channels.base import OutboundAdapter, ProviderError
 from core.gateway.meta_errors import classify_and_build_error
 from core.shared.exceptions import ChannelError
 
 GRAPH_API = "https://graph.facebook.com/v21.0"
+
+
+def _destino(to_external_id: str) -> str:
+    """Dígitos del teléfono de un id `whatsapp:+<dígitos>`. Meta solo entrega a teléfonos: un cliente de QR
+    con id `whatsapp:<id>@lid` no tiene uno, y mandarlo a la API fallaría tarde y con un error confuso
+    (HU-CONN-34). Falla antes, como destinatario inválido y permanente."""
+    digitos = to_external_id.removeprefix("whatsapp:").lstrip("+")
+    if not digitos.isdigit():
+        raise ProviderError(
+            "El cliente no tiene un teléfono de WhatsApp (llegó por QR con un identificador interno)",
+            provider="meta",
+            category="RECIPIENT",
+        )
+    return digitos
 
 
 class WhatsAppMetaOutbound(OutboundAdapter):
@@ -18,7 +32,7 @@ class WhatsAppMetaOutbound(OutboundAdapter):
 
     async def send_text(self, credentials: dict[str, str], to_external_id: str, text: str) -> str:
         # external_id canónico: "whatsapp:+573001234567" -> Meta espera dígitos
-        to = to_external_id.removeprefix("whatsapp:").lstrip("+")
+        to = _destino(to_external_id)
         payload = {
             "messaging_product": "whatsapp",
             "to": to,
@@ -30,7 +44,7 @@ class WhatsAppMetaOutbound(OutboundAdapter):
     async def send_image(
         self, credentials: dict[str, str], to_external_id: str, image_url: str, caption: str = ""
     ) -> str:
-        to = to_external_id.removeprefix("whatsapp:").lstrip("+")
+        to = _destino(to_external_id)
         payload = {
             "messaging_product": "whatsapp",
             "to": to,
@@ -49,7 +63,7 @@ class WhatsAppMetaOutbound(OutboundAdapter):
     ) -> str:
         """Plantilla aprobada fuera de la ventana de 24 h (HU-ARCH-13, ADR-0108).
         `components` llega ya resuelto (parámetros del evento o de la BD)."""
-        to = to_external_id.removeprefix("whatsapp:").lstrip("+")
+        to = _destino(to_external_id)
         template: dict[str, Any] = {"name": name, "language": {"code": language}}
         if components:
             template["components"] = components
@@ -67,7 +81,7 @@ class WhatsAppMetaOutbound(OutboundAdapter):
         """Botones de respuesta o lista dentro de la ventana de 24 h (HU-AOS-09, HU-INMO-03). El id
         de cada botón es el payload que vuelve en `interactive.button_reply.id` (p. ej. el
         `confirmar:` firmado); el de cada fila de lista, en `interactive.list_reply.id`."""
-        to = to_external_id.removeprefix("whatsapp:").lstrip("+")
+        to = _destino(to_external_id)
         if interactive.get("type") == "list":
             return await self._post(credentials, self._payload_lista(to, interactive))
         botones = [

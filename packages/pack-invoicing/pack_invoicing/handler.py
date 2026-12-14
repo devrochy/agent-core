@@ -39,6 +39,9 @@ log = get_logger(__name__)
 
 CONTRA_ENTREGA = "efectivo_contraentrega"
 CANAL_DE_PRUEBA = "test"
+CANAL_MOSTRADOR = "mostrador"
+# Mismo valor que `pack_commerce.admin_api.CLIENTE_MOSTRADOR_EXTERNAL_ID` (un pack no importa de otro).
+CLIENTE_MOSTRADOR_EXTERNAL_ID = "mostrador:sin-datos"
 PROVEEDOR_SIMULADO = "simulado"
 
 
@@ -97,8 +100,20 @@ async def _crear(payload: dict[str, Any], *, evento: str) -> tuple[Any, str | No
         )
         ahora = utcnow()
         datos_hasta = None
+        # ADR-0231 §4: la venta de mostrador al cliente genérico («sin datos») sale a consumidor final de
+        # inmediato si el negocio lo permite; con el cliente enfrente no se esperan las 72 h.
+        mostrador_sin_datos = (
+            canal == CANAL_MOSTRADOR
+            and cliente is not None
+            and cliente.channel == "manual"
+            and cliente.external_id == CLIENTE_MOSTRADOR_EXTERNAL_ID
+            and vista.allow_final_consumer
+        )
         if estado_foto is not None:
             estado, motivo = REQUIERE_REVISION, estado_foto
+        elif mostrador_sin_datos:
+            datos = dict(datos_cliente.CONSUMIDOR_FINAL)
+            estado, motivo = destino.estado_al_completar(vista.mode, metodo), None
         elif datos_cliente.faltantes(datos, tipo):
             # Con `permitir_consumidor_final` también se piden los datos primero (ADR-0221 §9).
             estado, motivo = ESPERANDO_DATOS, None
