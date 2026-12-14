@@ -33173,208 +33173,6 @@
         }
       }
     },
-    "/api/v1/admin/platform/tenants/{tenant_id}/ubicacion-entrante": {
-      "get": {
-        "tags": [
-          "api",
-          "admin · plataforma"
-        ],
-        "summary": "Get Ubicacion Entrante",
-        "description": "Bandera de la ubicación entrante del negocio (apagada por defecto). Solo el master.",
-        "operationId": "get_ubicacion_entrante_api_v1_admin_platform_tenants__tenant_id__ubicacion_entrante_get",
-        "parameters": [
-          {
-            "name": "tenant_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Tenant Id"
-            }
-          },
-          {
-            "name": "X-Tenant-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Tenant-Id"
-            }
-          },
-          {
-            "name": "X-Device-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Device-Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UbicacionEntranteBandera"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "No es el admin master (tampoco el tester ni un colaborador).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OpcionesErrorOut"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "El negocio no existe o está borrado.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OpcionesErrorOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "api",
-          "admin · plataforma"
-        ],
-        "summary": "Put Ubicacion Entrante",
-        "description": "Enciende o apaga la ubicación entrante del negocio (auditado como `ubicacion_entrante_bandera`). Idempotente.\nSolo el master; es por negocio y no toca ningún otro.",
-        "operationId": "put_ubicacion_entrante_api_v1_admin_platform_tenants__tenant_id__ubicacion_entrante_put",
-        "parameters": [
-          {
-            "name": "tenant_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Tenant Id"
-            }
-          },
-          {
-            "name": "X-Tenant-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Tenant-Id"
-            }
-          },
-          {
-            "name": "X-Device-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Device-Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UbicacionEntranteBanderaIn"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UbicacionEntranteBandera"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "No es el admin master (tampoco el tester ni un colaborador).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OpcionesErrorOut"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "El negocio no existe o está borrado.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OpcionesErrorOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/admin/platform/altas-automaticas": {
       "get": {
         "tags": [
@@ -54284,6 +54082,369 @@
         }
       }
     },
+    "/api/v1/admin/connections/{connection_id}/access": {
+      "get": {
+        "tags": [
+          "api",
+          "admin · conexiones"
+        ],
+        "summary": "Leer Acceso",
+        "operationId": "leer_acceso_api_v1_admin_connections__connection_id__access_get",
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccesoConexion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "api",
+          "admin · conexiones"
+        ],
+        "summary": "Cambiar Acceso",
+        "description": "Pasa la conexión a `publico` o `restringido`. Lo anterior no se borra: las conversaciones siguen.",
+        "operationId": "cambiar_acceso_api_v1_admin_connections__connection_id__access_put",
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CambiarAcceso"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccesoConexion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/platform/tenants/{tenant_id}/ubicacion-entrante": {
+      "get": {
+        "tags": [
+          "api",
+          "admin · plataforma"
+        ],
+        "summary": "Get Ubicacion Entrante",
+        "description": "Bandera de la ubicación entrante del negocio (apagada por defecto). Solo el master.",
+        "operationId": "get_ubicacion_entrante_api_v1_admin_platform_tenants__tenant_id__ubicacion_entrante_get",
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tenant Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UbicacionEntranteBandera"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No es el admin master (tampoco el tester ni un colaborador).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpcionesErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "El negocio no existe o está borrado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpcionesErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "api",
+          "admin · plataforma"
+        ],
+        "summary": "Put Ubicacion Entrante",
+        "description": "Enciende o apaga la ubicación entrante del negocio (auditado como `ubicacion_entrante_bandera`). Idempotente.\nSolo el master; es por negocio y no toca ningún otro.",
+        "operationId": "put_ubicacion_entrante_api_v1_admin_platform_tenants__tenant_id__ubicacion_entrante_put",
+        "parameters": [
+          {
+            "name": "tenant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Tenant Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UbicacionEntranteBanderaIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UbicacionEntranteBandera"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No es el admin master (tampoco el tester ni un colaborador).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpcionesErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "El negocio no existe o está borrado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpcionesErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pack/inmobiliario/inmuebles": {
       "get": {
         "tags": [
@@ -57915,167 +58076,6 @@
           }
         }
       }
-    },
-    "/api/v1/admin/connections/{connection_id}/access": {
-      "get": {
-        "tags": [
-          "api",
-          "admin · conexiones"
-        ],
-        "summary": "Leer Acceso",
-        "operationId": "leer_acceso_api_v1_admin_connections__connection_id__access_get",
-        "parameters": [
-          {
-            "name": "connection_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Connection Id"
-            }
-          },
-          {
-            "name": "X-Tenant-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Tenant-Id"
-            }
-          },
-          {
-            "name": "X-Device-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Device-Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AccesoConexion"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "api",
-          "admin · conexiones"
-        ],
-        "summary": "Cambiar Acceso",
-        "description": "Pasa la conexión a `publico` o `restringido`. Lo anterior no se borra: las conversaciones siguen.",
-        "operationId": "cambiar_acceso_api_v1_admin_connections__connection_id__access_put",
-        "parameters": [
-          {
-            "name": "connection_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Connection Id"
-            }
-          },
-          {
-            "name": "X-Tenant-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Tenant-Id"
-            }
-          },
-          {
-            "name": "X-Device-Id",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Device-Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CambiarAcceso"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AccesoConexion"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
     }
   },
   "components": {
@@ -59399,44 +59399,6 @@
           "eval_runs"
         ],
         "title": "AdvancedResponse"
-      },
-      "AdvertenciaFilaOut": {
-        "properties": {
-          "fila": {
-            "type": "integer",
-            "title": "Fila"
-          },
-          "codigo": {
-            "type": "string",
-            "title": "Codigo"
-          },
-          "operacion": {
-            "type": "string",
-            "title": "Operacion"
-          },
-          "precio_m2": {
-            "type": "integer",
-            "title": "Precio M2"
-          },
-          "mediana_m2": {
-            "type": "integer",
-            "title": "Mediana M2"
-          },
-          "mensaje": {
-            "type": "string",
-            "title": "Mensaje"
-          }
-        },
-        "type": "object",
-        "required": [
-          "fila",
-          "codigo",
-          "operacion",
-          "precio_m2",
-          "mediana_m2",
-          "mensaje"
-        ],
-        "title": "AdvertenciaFilaOut"
       },
       "AgentAction": {
         "properties": {
@@ -65130,78 +65092,6 @@
         ],
         "title": "CargoItem"
       },
-      "CargoOut": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "charge_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Charge Id"
-          },
-          "periodo": {
-            "type": "string",
-            "title": "Periodo"
-          },
-          "monto": {
-            "type": "string",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Monto"
-          },
-          "moneda": {
-            "type": "string",
-            "title": "Moneda"
-          },
-          "vencimiento": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vencimiento"
-          },
-          "estado": {
-            "type": "string",
-            "enum": [
-              "pendiente",
-              "pagado",
-              "vencido"
-            ],
-            "title": "Estado"
-          },
-          "pagado_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pagado At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "charge_id",
-          "periodo",
-          "monto",
-          "moneda",
-          "vencimiento",
-          "estado",
-          "pagado_at"
-        ],
-        "title": "CargoOut"
-      },
       "CashAdjustment": {
         "properties": {
           "valor_nuevo": {
@@ -68509,604 +68399,6 @@
           "cost_usd"
         ],
         "title": "ConsoleUsage"
-      },
-      "ContratoDetalle": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "inmueble_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Inmueble Id"
-          },
-          "arrendatario_customer_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Arrendatario Customer Id"
-          },
-          "canon": {
-            "type": "string",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Canon"
-          },
-          "moneda": {
-            "type": "string",
-            "title": "Moneda"
-          },
-          "dia_pago": {
-            "type": "integer",
-            "title": "Dia Pago"
-          },
-          "fecha_inicio": {
-            "type": "string",
-            "format": "date",
-            "title": "Fecha Inicio"
-          },
-          "fecha_fin": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fecha Fin"
-          },
-          "estado": {
-            "type": "string",
-            "enum": [
-              "borrador",
-              "vigente",
-              "terminado"
-            ],
-            "title": "Estado"
-          },
-          "estado_cobro": {
-            "type": "string",
-            "enum": [
-              "sin_suscripcion",
-              "al_dia",
-              "pendiente",
-              "en_mora"
-            ],
-            "title": "Estado Cobro"
-          },
-          "uso": {
-            "type": "string",
-            "enum": [
-              "vivienda",
-              "comercial"
-            ],
-            "title": "Uso"
-          },
-          "regla_incremento": {
-            "type": "string",
-            "enum": [
-              "ipc",
-              "ipc_mas_puntos",
-              "fijo_pct",
-              "ninguno"
-            ],
-            "title": "Regla Incremento"
-          },
-          "puntos_adicionales": {
-            "type": "string",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Puntos Adicionales"
-          },
-          "en_mora_desde": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "En Mora Desde"
-          },
-          "suscripcion_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Suscripcion Id"
-          },
-          "referencia": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Referencia"
-          },
-          "vigente_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vigente At"
-          },
-          "terminado_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Terminado At"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "cargos": {
-            "items": {
-              "$ref": "#/components/schemas/CargoOut"
-            },
-            "type": "array",
-            "title": "Cargos"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "inmueble_id",
-          "arrendatario_customer_id",
-          "canon",
-          "moneda",
-          "dia_pago",
-          "fecha_inicio",
-          "fecha_fin",
-          "estado",
-          "estado_cobro",
-          "uso",
-          "regla_incremento",
-          "puntos_adicionales",
-          "en_mora_desde",
-          "suscripcion_id",
-          "referencia",
-          "vigente_at",
-          "terminado_at",
-          "created_at",
-          "cargos"
-        ],
-        "title": "ContratoDetalle"
-      },
-      "ContratoEdicion": {
-        "properties": {
-          "arrendatario_customer_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Arrendatario Customer Id"
-          },
-          "canon": {
-            "anyOf": [
-              {
-                "type": "number",
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,15}0*$)\\d{0,12}\\.\\d{0,2}0*$)"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Canon"
-          },
-          "dia_pago": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 31.0,
-                "minimum": 1.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dia Pago"
-          },
-          "fecha_inicio": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fecha Inicio"
-          },
-          "fecha_fin": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fecha Fin"
-          },
-          "moneda": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 3,
-                "minLength": 3
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Moneda"
-          },
-          "uso": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "vivienda",
-                  "comercial"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Uso"
-          },
-          "regla_incremento": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "ipc",
-                  "ipc_mas_puntos",
-                  "fijo_pct",
-                  "ninguno"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Regla Incremento"
-          },
-          "puntos_adicionales": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,6}0*$)\\d{0,3}\\.\\d{0,2}0*$)"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Puntos Adicionales"
-          }
-        },
-        "type": "object",
-        "title": "ContratoEdicion"
-      },
-      "ContratoIn": {
-        "properties": {
-          "inmueble_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Inmueble Id"
-          },
-          "arrendatario_customer_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Arrendatario Customer Id"
-          },
-          "canon": {
-            "anyOf": [
-              {
-                "type": "number",
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,15}0*$)\\d{0,12}\\.\\d{0,2}0*$)"
-              }
-            ],
-            "title": "Canon"
-          },
-          "dia_pago": {
-            "type": "integer",
-            "maximum": 31.0,
-            "minimum": 1.0,
-            "title": "Dia Pago"
-          },
-          "fecha_inicio": {
-            "type": "string",
-            "format": "date",
-            "title": "Fecha Inicio"
-          },
-          "fecha_fin": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fecha Fin"
-          },
-          "moneda": {
-            "type": "string",
-            "maxLength": 3,
-            "minLength": 3,
-            "title": "Moneda",
-            "default": "COP"
-          },
-          "uso": {
-            "type": "string",
-            "enum": [
-              "vivienda",
-              "comercial"
-            ],
-            "title": "Uso",
-            "default": "vivienda"
-          },
-          "regla_incremento": {
-            "type": "string",
-            "enum": [
-              "ipc",
-              "ipc_mas_puntos",
-              "fijo_pct",
-              "ninguno"
-            ],
-            "title": "Regla Incremento",
-            "default": "ipc"
-          },
-          "puntos_adicionales": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,6}0*$)\\d{0,3}\\.\\d{0,2}0*$)"
-              }
-            ],
-            "title": "Puntos Adicionales",
-            "default": "0"
-          }
-        },
-        "type": "object",
-        "required": [
-          "inmueble_id",
-          "arrendatario_customer_id",
-          "canon",
-          "dia_pago",
-          "fecha_inicio"
-        ],
-        "title": "ContratoIn"
-      },
-      "ContratoOut": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "inmueble_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Inmueble Id"
-          },
-          "arrendatario_customer_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Arrendatario Customer Id"
-          },
-          "canon": {
-            "type": "string",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Canon"
-          },
-          "moneda": {
-            "type": "string",
-            "title": "Moneda"
-          },
-          "dia_pago": {
-            "type": "integer",
-            "title": "Dia Pago"
-          },
-          "fecha_inicio": {
-            "type": "string",
-            "format": "date",
-            "title": "Fecha Inicio"
-          },
-          "fecha_fin": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fecha Fin"
-          },
-          "estado": {
-            "type": "string",
-            "enum": [
-              "borrador",
-              "vigente",
-              "terminado"
-            ],
-            "title": "Estado"
-          },
-          "estado_cobro": {
-            "type": "string",
-            "enum": [
-              "sin_suscripcion",
-              "al_dia",
-              "pendiente",
-              "en_mora"
-            ],
-            "title": "Estado Cobro"
-          },
-          "uso": {
-            "type": "string",
-            "enum": [
-              "vivienda",
-              "comercial"
-            ],
-            "title": "Uso"
-          },
-          "regla_incremento": {
-            "type": "string",
-            "enum": [
-              "ipc",
-              "ipc_mas_puntos",
-              "fijo_pct",
-              "ninguno"
-            ],
-            "title": "Regla Incremento"
-          },
-          "puntos_adicionales": {
-            "type": "string",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Puntos Adicionales"
-          },
-          "en_mora_desde": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "En Mora Desde"
-          },
-          "suscripcion_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Suscripcion Id"
-          },
-          "referencia": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Referencia"
-          },
-          "vigente_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vigente At"
-          },
-          "terminado_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Terminado At"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "inmueble_id",
-          "arrendatario_customer_id",
-          "canon",
-          "moneda",
-          "dia_pago",
-          "fecha_inicio",
-          "fecha_fin",
-          "estado",
-          "estado_cobro",
-          "uso",
-          "regla_incremento",
-          "puntos_adicionales",
-          "en_mora_desde",
-          "suscripcion_id",
-          "referencia",
-          "vigente_at",
-          "terminado_at",
-          "created_at"
-        ],
-        "title": "ContratoOut"
       },
       "ConversationConnection": {
         "properties": {
@@ -76777,558 +76069,6 @@
           "valor"
         ],
         "title": "InjectionIn"
-      },
-      "InmoEmbudoOut": {
-        "properties": {
-          "definicion": {
-            "type": "string",
-            "title": "Definicion"
-          },
-          "pasos": {
-            "items": {
-              "$ref": "#/components/schemas/InmoPasoEmbudoOut"
-            },
-            "type": "array",
-            "title": "Pasos"
-          }
-        },
-        "type": "object",
-        "required": [
-          "definicion",
-          "pasos"
-        ],
-        "title": "InmoEmbudoOut"
-      },
-      "InmoEstancadoOut": {
-        "properties": {
-          "inmueble_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Inmueble Id"
-          },
-          "codigo": {
-            "type": "string",
-            "title": "Codigo"
-          },
-          "titulo": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Titulo"
-          },
-          "zona": {
-            "type": "string",
-            "title": "Zona"
-          },
-          "tipo": {
-            "type": "string",
-            "title": "Tipo"
-          },
-          "operacion": {
-            "type": "string",
-            "enum": [
-              "venta",
-              "arriendo"
-            ],
-            "title": "Operacion"
-          },
-          "precio": {
-            "type": "string",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Precio"
-          },
-          "precio_m2": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Precio M2"
-          },
-          "dias_publicado": {
-            "type": "integer",
-            "title": "Dias Publicado"
-          },
-          "asesor_admin_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Asesor Admin Id"
-          },
-          "cma": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/InmoRangoCmaOut"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "posicion_cma": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "por_debajo",
-                  "dentro",
-                  "por_encima"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Posicion Cma"
-          }
-        },
-        "type": "object",
-        "required": [
-          "inmueble_id",
-          "codigo",
-          "titulo",
-          "zona",
-          "tipo",
-          "operacion",
-          "precio",
-          "precio_m2",
-          "dias_publicado",
-          "asesor_admin_id",
-          "cma",
-          "posicion_cma"
-        ],
-        "title": "InmoEstancadoOut"
-      },
-      "InmoEstancadosOut": {
-        "properties": {
-          "dias_estancado": {
-            "type": "integer",
-            "title": "Dias Estancado"
-          },
-          "definicion": {
-            "type": "string",
-            "title": "Definicion"
-          },
-          "solo_mis_inmuebles": {
-            "type": "boolean",
-            "title": "Solo Mis Inmuebles"
-          },
-          "inmuebles": {
-            "items": {
-              "$ref": "#/components/schemas/InmoEstancadoOut"
-            },
-            "type": "array",
-            "title": "Inmuebles"
-          }
-        },
-        "type": "object",
-        "required": [
-          "dias_estancado",
-          "definicion",
-          "solo_mis_inmuebles",
-          "inmuebles"
-        ],
-        "title": "InmoEstancadosOut"
-      },
-      "InmoGrupoMercadoOut": {
-        "properties": {
-          "zona": {
-            "type": "string",
-            "title": "Zona"
-          },
-          "operacion": {
-            "type": "string",
-            "enum": [
-              "venta",
-              "arriendo"
-            ],
-            "title": "Operacion"
-          },
-          "tipo": {
-            "type": "string",
-            "title": "Tipo"
-          },
-          "n_inmuebles": {
-            "type": "integer",
-            "title": "N Inmuebles"
-          },
-          "mediana_m2": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mediana M2"
-          },
-          "dias_mercado_mediana": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dias Mercado Mediana"
-          },
-          "n_cierres": {
-            "type": "integer",
-            "title": "N Cierres"
-          },
-          "mediana_cierre_m2": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mediana Cierre M2"
-          },
-          "dias_hasta_cierre_mediana": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dias Hasta Cierre Mediana"
-          },
-          "variacion_mensual_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Variacion Mensual Pct"
-          },
-          "tendencia": {
-            "items": {
-              "$ref": "#/components/schemas/InmoPuntoMesOut"
-            },
-            "type": "array",
-            "title": "Tendencia"
-          }
-        },
-        "type": "object",
-        "required": [
-          "zona",
-          "operacion",
-          "tipo",
-          "n_inmuebles",
-          "mediana_m2",
-          "dias_mercado_mediana",
-          "n_cierres",
-          "mediana_cierre_m2",
-          "dias_hasta_cierre_mediana",
-          "variacion_mensual_pct",
-          "tendencia"
-        ],
-        "title": "InmoGrupoMercadoOut"
-      },
-      "InmoKpiOut": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "nombre": {
-            "type": "string",
-            "title": "Nombre"
-          },
-          "valor": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Valor"
-          },
-          "unidad": {
-            "type": "string",
-            "enum": [
-              "pct",
-              "count",
-              "money"
-            ],
-            "title": "Unidad"
-          },
-          "definicion": {
-            "type": "string",
-            "title": "Definicion"
-          },
-          "detalle": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "type": "object",
-            "title": "Detalle"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "nombre",
-          "valor",
-          "unidad",
-          "definicion",
-          "detalle"
-        ],
-        "title": "InmoKpiOut"
-      },
-      "InmoKpisTableroOut": {
-        "properties": {
-          "mes": {
-            "type": "string",
-            "title": "Mes"
-          },
-          "desde": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Desde"
-          },
-          "hasta": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Hasta"
-          },
-          "zona": {
-            "type": "string",
-            "title": "Zona"
-          },
-          "kpis": {
-            "items": {
-              "$ref": "#/components/schemas/InmoKpiOut"
-            },
-            "type": "array",
-            "title": "Kpis"
-          },
-          "embudo": {
-            "$ref": "#/components/schemas/InmoEmbudoOut"
-          }
-        },
-        "type": "object",
-        "required": [
-          "mes",
-          "desde",
-          "hasta",
-          "zona",
-          "kpis",
-          "embudo"
-        ],
-        "title": "InmoKpisTableroOut"
-      },
-      "InmoMercadoOut": {
-        "properties": {
-          "definicion": {
-            "type": "string",
-            "title": "Definicion"
-          },
-          "solo_mis_inmuebles": {
-            "type": "boolean",
-            "title": "Solo Mis Inmuebles"
-          },
-          "meses": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Meses"
-          },
-          "grupos": {
-            "items": {
-              "$ref": "#/components/schemas/InmoGrupoMercadoOut"
-            },
-            "type": "array",
-            "title": "Grupos"
-          }
-        },
-        "type": "object",
-        "required": [
-          "definicion",
-          "solo_mis_inmuebles",
-          "meses",
-          "grupos"
-        ],
-        "title": "InmoMercadoOut"
-      },
-      "InmoPasoEmbudoOut": {
-        "properties": {
-          "etapa": {
-            "type": "string",
-            "title": "Etapa"
-          },
-          "entraron": {
-            "type": "integer",
-            "title": "Entraron"
-          },
-          "conversion_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Conversion Pct"
-          },
-          "mediana_dias": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mediana Dias"
-          }
-        },
-        "type": "object",
-        "required": [
-          "etapa",
-          "entraron",
-          "conversion_pct",
-          "mediana_dias"
-        ],
-        "title": "InmoPasoEmbudoOut"
-      },
-      "InmoPuntoMesOut": {
-        "properties": {
-          "mes": {
-            "type": "string",
-            "title": "Mes"
-          },
-          "n_publicados": {
-            "type": "integer",
-            "title": "N Publicados"
-          },
-          "mediana_publicado_m2": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mediana Publicado M2"
-          },
-          "n_cierres": {
-            "type": "integer",
-            "title": "N Cierres"
-          },
-          "mediana_cierre_m2": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mediana Cierre M2"
-          }
-        },
-        "type": "object",
-        "required": [
-          "mes",
-          "n_publicados",
-          "mediana_publicado_m2",
-          "n_cierres",
-          "mediana_cierre_m2"
-        ],
-        "title": "InmoPuntoMesOut"
-      },
-      "InmoRangoCmaOut": {
-        "properties": {
-          "bajo": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bajo"
-          },
-          "medio": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Medio"
-          },
-          "alto": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Alto"
-          },
-          "calculado_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Calculado At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "bajo",
-          "medio",
-          "alto",
-          "calculado_at"
-        ],
-        "title": "InmoRangoCmaOut"
       },
       "InstagramAccountOut": {
         "properties": {
@@ -85871,42 +84611,6 @@
           "has_more"
         ],
         "title": "Page[ClienteConSuscripcion]"
-      },
-      "Page_ContratoOut_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ContratoOut"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "total": {
-            "type": "integer",
-            "title": "Total"
-          },
-          "page": {
-            "type": "integer",
-            "title": "Page"
-          },
-          "page_size": {
-            "type": "integer",
-            "title": "Page Size"
-          },
-          "has_more": {
-            "type": "boolean",
-            "title": "Has More"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items",
-          "total",
-          "page",
-          "page_size",
-          "has_more"
-        ],
-        "title": "Page[ContratoOut]"
       },
       "Page_ConversationSummary_": {
         "properties": {
@@ -101510,34 +100214,6 @@
         ],
         "title": "TypeSave"
       },
-      "UbicacionEntranteBandera": {
-        "properties": {
-          "habilitada": {
-            "type": "boolean",
-            "title": "Habilitada",
-            "description": "Si el pin que el cliente comparte por WhatsApp se guarda y abre turno del asistente. Apagada, el pin se descarta sin guardarse (como hasta hoy)."
-          }
-        },
-        "type": "object",
-        "required": [
-          "habilitada"
-        ],
-        "title": "UbicacionEntranteBandera"
-      },
-      "UbicacionEntranteBanderaIn": {
-        "properties": {
-          "habilitada": {
-            "type": "boolean",
-            "title": "Habilitada"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "habilitada"
-        ],
-        "title": "UbicacionEntranteBanderaIn"
-      },
       "UnlinkRequest": {
         "properties": {
           "tenant": {
@@ -103793,6 +102469,1551 @@
           "fecha_hora"
         ],
         "title": "Payment"
+      },
+      "MostradorClienteIn": {
+        "properties": {
+          "customer_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 254
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MostradorClienteIn",
+        "description": "Cliente del pedido: uno existente, uno nuevo (nombre y teléfono o correo) o ninguno (genérico)."
+      },
+      "MostradorItemIn": {
+        "properties": {
+          "variant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Variant Id"
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Quantity"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "variant_id",
+          "quantity"
+        ],
+        "title": "MostradorItemIn"
+      },
+      "OrderCreateIn": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MostradorItemIn"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Items"
+          },
+          "customer": {
+            "$ref": "#/components/schemas/MostradorClienteIn"
+          },
+          "payment_method": {
+            "type": "string",
+            "enum": [
+              "efectivo",
+              "datafono",
+              "transferencia"
+            ],
+            "title": "Payment Method",
+            "default": "efectivo"
+          },
+          "delivery_method": {
+            "type": "string",
+            "enum": [
+              "recoger_en_tienda",
+              "domicilio"
+            ],
+            "title": "Delivery Method",
+            "default": "recoger_en_tienda"
+          },
+          "discount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)"
+              }
+            ],
+            "title": "Discount",
+            "default": "0"
+          },
+          "sell_without_stock": {
+            "type": "boolean",
+            "title": "Sell Without Stock",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "OrderCreateIn"
+      },
+      "AccesoConexion": {
+        "properties": {
+          "acceso": {
+            "type": "string",
+            "enum": [
+              "publico",
+              "restringido"
+            ],
+            "title": "Acceso"
+          },
+          "restringible": {
+            "type": "boolean",
+            "title": "Restringible"
+          },
+          "contactos": {
+            "items": {
+              "$ref": "#/components/schemas/ContactoAutorizado"
+            },
+            "type": "array",
+            "title": "Contactos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "acceso",
+          "restringible",
+          "contactos"
+        ],
+        "title": "AccesoConexion"
+      },
+      "CambiarAcceso": {
+        "properties": {
+          "acceso": {
+            "type": "string",
+            "enum": [
+              "publico",
+              "restringido"
+            ],
+            "title": "Acceso"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "acceso"
+        ],
+        "title": "CambiarAcceso"
+      },
+      "ContactoAutorizado": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "canal": {
+            "type": "string",
+            "title": "Canal"
+          },
+          "external_id": {
+            "type": "string",
+            "title": "External Id"
+          },
+          "etiqueta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etiqueta"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "canal",
+          "external_id"
+        ],
+        "title": "ContactoAutorizado"
+      },
+      "AdvertenciaFilaOut": {
+        "properties": {
+          "fila": {
+            "type": "integer",
+            "title": "Fila"
+          },
+          "codigo": {
+            "type": "string",
+            "title": "Codigo"
+          },
+          "operacion": {
+            "type": "string",
+            "title": "Operacion"
+          },
+          "precio_m2": {
+            "type": "integer",
+            "title": "Precio M2"
+          },
+          "mediana_m2": {
+            "type": "integer",
+            "title": "Mediana M2"
+          },
+          "mensaje": {
+            "type": "string",
+            "title": "Mensaje"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fila",
+          "codigo",
+          "operacion",
+          "precio_m2",
+          "mediana_m2",
+          "mensaje"
+        ],
+        "title": "AdvertenciaFilaOut"
+      },
+      "CargoOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "charge_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Charge Id"
+          },
+          "periodo": {
+            "type": "string",
+            "title": "Periodo"
+          },
+          "monto": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Monto"
+          },
+          "moneda": {
+            "type": "string",
+            "title": "Moneda"
+          },
+          "vencimiento": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vencimiento"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "pendiente",
+              "pagado",
+              "vencido"
+            ],
+            "title": "Estado"
+          },
+          "pagado_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pagado At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "charge_id",
+          "periodo",
+          "monto",
+          "moneda",
+          "vencimiento",
+          "estado",
+          "pagado_at"
+        ],
+        "title": "CargoOut"
+      },
+      "ContratoDetalle": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "inmueble_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inmueble Id"
+          },
+          "arrendatario_customer_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Arrendatario Customer Id"
+          },
+          "canon": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Canon"
+          },
+          "moneda": {
+            "type": "string",
+            "title": "Moneda"
+          },
+          "dia_pago": {
+            "type": "integer",
+            "title": "Dia Pago"
+          },
+          "fecha_inicio": {
+            "type": "string",
+            "format": "date",
+            "title": "Fecha Inicio"
+          },
+          "fecha_fin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fecha Fin"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "borrador",
+              "vigente",
+              "terminado"
+            ],
+            "title": "Estado"
+          },
+          "estado_cobro": {
+            "type": "string",
+            "enum": [
+              "sin_suscripcion",
+              "al_dia",
+              "pendiente",
+              "en_mora"
+            ],
+            "title": "Estado Cobro"
+          },
+          "uso": {
+            "type": "string",
+            "enum": [
+              "vivienda",
+              "comercial"
+            ],
+            "title": "Uso"
+          },
+          "regla_incremento": {
+            "type": "string",
+            "enum": [
+              "ipc",
+              "ipc_mas_puntos",
+              "fijo_pct",
+              "ninguno"
+            ],
+            "title": "Regla Incremento"
+          },
+          "puntos_adicionales": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Puntos Adicionales"
+          },
+          "en_mora_desde": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "En Mora Desde"
+          },
+          "suscripcion_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suscripcion Id"
+          },
+          "referencia": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referencia"
+          },
+          "vigente_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vigente At"
+          },
+          "terminado_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminado At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "cargos": {
+            "items": {
+              "$ref": "#/components/schemas/CargoOut"
+            },
+            "type": "array",
+            "title": "Cargos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "inmueble_id",
+          "arrendatario_customer_id",
+          "canon",
+          "moneda",
+          "dia_pago",
+          "fecha_inicio",
+          "fecha_fin",
+          "estado",
+          "estado_cobro",
+          "uso",
+          "regla_incremento",
+          "puntos_adicionales",
+          "en_mora_desde",
+          "suscripcion_id",
+          "referencia",
+          "vigente_at",
+          "terminado_at",
+          "created_at",
+          "cargos"
+        ],
+        "title": "ContratoDetalle"
+      },
+      "ContratoEdicion": {
+        "properties": {
+          "arrendatario_customer_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arrendatario Customer Id"
+          },
+          "canon": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,15}0*$)\\d{0,12}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canon"
+          },
+          "dia_pago": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 31.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dia Pago"
+          },
+          "fecha_inicio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fecha Inicio"
+          },
+          "fecha_fin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fecha Fin"
+          },
+          "moneda": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 3,
+                "minLength": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moneda"
+          },
+          "uso": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "vivienda",
+                  "comercial"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uso"
+          },
+          "regla_incremento": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ipc",
+                  "ipc_mas_puntos",
+                  "fijo_pct",
+                  "ninguno"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regla Incremento"
+          },
+          "puntos_adicionales": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,6}0*$)\\d{0,3}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Puntos Adicionales"
+          }
+        },
+        "type": "object",
+        "title": "ContratoEdicion"
+      },
+      "ContratoIn": {
+        "properties": {
+          "inmueble_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inmueble Id"
+          },
+          "arrendatario_customer_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Arrendatario Customer Id"
+          },
+          "canon": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,15}0*$)\\d{0,12}\\.\\d{0,2}0*$)"
+              }
+            ],
+            "title": "Canon"
+          },
+          "dia_pago": {
+            "type": "integer",
+            "maximum": 31.0,
+            "minimum": 1.0,
+            "title": "Dia Pago"
+          },
+          "fecha_inicio": {
+            "type": "string",
+            "format": "date",
+            "title": "Fecha Inicio"
+          },
+          "fecha_fin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fecha Fin"
+          },
+          "moneda": {
+            "type": "string",
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Moneda",
+            "default": "COP"
+          },
+          "uso": {
+            "type": "string",
+            "enum": [
+              "vivienda",
+              "comercial"
+            ],
+            "title": "Uso",
+            "default": "vivienda"
+          },
+          "regla_incremento": {
+            "type": "string",
+            "enum": [
+              "ipc",
+              "ipc_mas_puntos",
+              "fijo_pct",
+              "ninguno"
+            ],
+            "title": "Regla Incremento",
+            "default": "ipc"
+          },
+          "puntos_adicionales": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,6}0*$)\\d{0,3}\\.\\d{0,2}0*$)"
+              }
+            ],
+            "title": "Puntos Adicionales",
+            "default": "0"
+          }
+        },
+        "type": "object",
+        "required": [
+          "inmueble_id",
+          "arrendatario_customer_id",
+          "canon",
+          "dia_pago",
+          "fecha_inicio"
+        ],
+        "title": "ContratoIn"
+      },
+      "ContratoOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "inmueble_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inmueble Id"
+          },
+          "arrendatario_customer_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Arrendatario Customer Id"
+          },
+          "canon": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Canon"
+          },
+          "moneda": {
+            "type": "string",
+            "title": "Moneda"
+          },
+          "dia_pago": {
+            "type": "integer",
+            "title": "Dia Pago"
+          },
+          "fecha_inicio": {
+            "type": "string",
+            "format": "date",
+            "title": "Fecha Inicio"
+          },
+          "fecha_fin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fecha Fin"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "borrador",
+              "vigente",
+              "terminado"
+            ],
+            "title": "Estado"
+          },
+          "estado_cobro": {
+            "type": "string",
+            "enum": [
+              "sin_suscripcion",
+              "al_dia",
+              "pendiente",
+              "en_mora"
+            ],
+            "title": "Estado Cobro"
+          },
+          "uso": {
+            "type": "string",
+            "enum": [
+              "vivienda",
+              "comercial"
+            ],
+            "title": "Uso"
+          },
+          "regla_incremento": {
+            "type": "string",
+            "enum": [
+              "ipc",
+              "ipc_mas_puntos",
+              "fijo_pct",
+              "ninguno"
+            ],
+            "title": "Regla Incremento"
+          },
+          "puntos_adicionales": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Puntos Adicionales"
+          },
+          "en_mora_desde": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "En Mora Desde"
+          },
+          "suscripcion_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suscripcion Id"
+          },
+          "referencia": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referencia"
+          },
+          "vigente_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vigente At"
+          },
+          "terminado_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminado At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "inmueble_id",
+          "arrendatario_customer_id",
+          "canon",
+          "moneda",
+          "dia_pago",
+          "fecha_inicio",
+          "fecha_fin",
+          "estado",
+          "estado_cobro",
+          "uso",
+          "regla_incremento",
+          "puntos_adicionales",
+          "en_mora_desde",
+          "suscripcion_id",
+          "referencia",
+          "vigente_at",
+          "terminado_at",
+          "created_at"
+        ],
+        "title": "ContratoOut"
+      },
+      "InmoEmbudoOut": {
+        "properties": {
+          "definicion": {
+            "type": "string",
+            "title": "Definicion"
+          },
+          "pasos": {
+            "items": {
+              "$ref": "#/components/schemas/InmoPasoEmbudoOut"
+            },
+            "type": "array",
+            "title": "Pasos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "definicion",
+          "pasos"
+        ],
+        "title": "InmoEmbudoOut"
+      },
+      "InmoEstancadoOut": {
+        "properties": {
+          "inmueble_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inmueble Id"
+          },
+          "codigo": {
+            "type": "string",
+            "title": "Codigo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "zona": {
+            "type": "string",
+            "title": "Zona"
+          },
+          "tipo": {
+            "type": "string",
+            "title": "Tipo"
+          },
+          "operacion": {
+            "type": "string",
+            "enum": [
+              "venta",
+              "arriendo"
+            ],
+            "title": "Operacion"
+          },
+          "precio": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Precio"
+          },
+          "precio_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precio M2"
+          },
+          "dias_publicado": {
+            "type": "integer",
+            "title": "Dias Publicado"
+          },
+          "asesor_admin_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asesor Admin Id"
+          },
+          "cma": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InmoRangoCmaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "posicion_cma": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "por_debajo",
+                  "dentro",
+                  "por_encima"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posicion Cma"
+          }
+        },
+        "type": "object",
+        "required": [
+          "inmueble_id",
+          "codigo",
+          "titulo",
+          "zona",
+          "tipo",
+          "operacion",
+          "precio",
+          "precio_m2",
+          "dias_publicado",
+          "asesor_admin_id",
+          "cma",
+          "posicion_cma"
+        ],
+        "title": "InmoEstancadoOut"
+      },
+      "InmoEstancadosOut": {
+        "properties": {
+          "dias_estancado": {
+            "type": "integer",
+            "title": "Dias Estancado"
+          },
+          "definicion": {
+            "type": "string",
+            "title": "Definicion"
+          },
+          "solo_mis_inmuebles": {
+            "type": "boolean",
+            "title": "Solo Mis Inmuebles"
+          },
+          "inmuebles": {
+            "items": {
+              "$ref": "#/components/schemas/InmoEstancadoOut"
+            },
+            "type": "array",
+            "title": "Inmuebles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dias_estancado",
+          "definicion",
+          "solo_mis_inmuebles",
+          "inmuebles"
+        ],
+        "title": "InmoEstancadosOut"
+      },
+      "InmoGrupoMercadoOut": {
+        "properties": {
+          "zona": {
+            "type": "string",
+            "title": "Zona"
+          },
+          "operacion": {
+            "type": "string",
+            "enum": [
+              "venta",
+              "arriendo"
+            ],
+            "title": "Operacion"
+          },
+          "tipo": {
+            "type": "string",
+            "title": "Tipo"
+          },
+          "n_inmuebles": {
+            "type": "integer",
+            "title": "N Inmuebles"
+          },
+          "mediana_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mediana M2"
+          },
+          "dias_mercado_mediana": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dias Mercado Mediana"
+          },
+          "n_cierres": {
+            "type": "integer",
+            "title": "N Cierres"
+          },
+          "mediana_cierre_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mediana Cierre M2"
+          },
+          "dias_hasta_cierre_mediana": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dias Hasta Cierre Mediana"
+          },
+          "variacion_mensual_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variacion Mensual Pct"
+          },
+          "tendencia": {
+            "items": {
+              "$ref": "#/components/schemas/InmoPuntoMesOut"
+            },
+            "type": "array",
+            "title": "Tendencia"
+          }
+        },
+        "type": "object",
+        "required": [
+          "zona",
+          "operacion",
+          "tipo",
+          "n_inmuebles",
+          "mediana_m2",
+          "dias_mercado_mediana",
+          "n_cierres",
+          "mediana_cierre_m2",
+          "dias_hasta_cierre_mediana",
+          "variacion_mensual_pct",
+          "tendencia"
+        ],
+        "title": "InmoGrupoMercadoOut"
+      },
+      "InmoKpiOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "valor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valor"
+          },
+          "unidad": {
+            "type": "string",
+            "enum": [
+              "pct",
+              "count",
+              "money"
+            ],
+            "title": "Unidad"
+          },
+          "definicion": {
+            "type": "string",
+            "title": "Definicion"
+          },
+          "detalle": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Detalle"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "nombre",
+          "valor",
+          "unidad",
+          "definicion",
+          "detalle"
+        ],
+        "title": "InmoKpiOut"
+      },
+      "InmoKpisTableroOut": {
+        "properties": {
+          "mes": {
+            "type": "string",
+            "title": "Mes"
+          },
+          "desde": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Desde"
+          },
+          "hasta": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Hasta"
+          },
+          "zona": {
+            "type": "string",
+            "title": "Zona"
+          },
+          "kpis": {
+            "items": {
+              "$ref": "#/components/schemas/InmoKpiOut"
+            },
+            "type": "array",
+            "title": "Kpis"
+          },
+          "embudo": {
+            "$ref": "#/components/schemas/InmoEmbudoOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mes",
+          "desde",
+          "hasta",
+          "zona",
+          "kpis",
+          "embudo"
+        ],
+        "title": "InmoKpisTableroOut"
+      },
+      "InmoMercadoOut": {
+        "properties": {
+          "definicion": {
+            "type": "string",
+            "title": "Definicion"
+          },
+          "solo_mis_inmuebles": {
+            "type": "boolean",
+            "title": "Solo Mis Inmuebles"
+          },
+          "meses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Meses"
+          },
+          "grupos": {
+            "items": {
+              "$ref": "#/components/schemas/InmoGrupoMercadoOut"
+            },
+            "type": "array",
+            "title": "Grupos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "definicion",
+          "solo_mis_inmuebles",
+          "meses",
+          "grupos"
+        ],
+        "title": "InmoMercadoOut"
+      },
+      "InmoPasoEmbudoOut": {
+        "properties": {
+          "etapa": {
+            "type": "string",
+            "title": "Etapa"
+          },
+          "entraron": {
+            "type": "integer",
+            "title": "Entraron"
+          },
+          "conversion_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversion Pct"
+          },
+          "mediana_dias": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mediana Dias"
+          }
+        },
+        "type": "object",
+        "required": [
+          "etapa",
+          "entraron",
+          "conversion_pct",
+          "mediana_dias"
+        ],
+        "title": "InmoPasoEmbudoOut"
+      },
+      "InmoPuntoMesOut": {
+        "properties": {
+          "mes": {
+            "type": "string",
+            "title": "Mes"
+          },
+          "n_publicados": {
+            "type": "integer",
+            "title": "N Publicados"
+          },
+          "mediana_publicado_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mediana Publicado M2"
+          },
+          "n_cierres": {
+            "type": "integer",
+            "title": "N Cierres"
+          },
+          "mediana_cierre_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mediana Cierre M2"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mes",
+          "n_publicados",
+          "mediana_publicado_m2",
+          "n_cierres",
+          "mediana_cierre_m2"
+        ],
+        "title": "InmoPuntoMesOut"
+      },
+      "InmoRangoCmaOut": {
+        "properties": {
+          "bajo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bajo"
+          },
+          "medio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Medio"
+          },
+          "alto": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alto"
+          },
+          "calculado_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Calculado At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bajo",
+          "medio",
+          "alto",
+          "calculado_at"
+        ],
+        "title": "InmoRangoCmaOut"
+      },
+      "Page_ContratoOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ContratoOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size",
+          "has_more"
+        ],
+        "title": "Page[ContratoOut]"
+      },
+      "UbicacionEntranteBandera": {
+        "properties": {
+          "habilitada": {
+            "type": "boolean",
+            "title": "Habilitada",
+            "description": "Si el pin que el cliente comparte por WhatsApp se guarda y abre turno del asistente. Apagada, el pin se descarta sin guardarse (como hasta hoy)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "habilitada"
+        ],
+        "title": "UbicacionEntranteBandera"
+      },
+      "UbicacionEntranteBanderaIn": {
+        "properties": {
+          "habilitada": {
+            "type": "boolean",
+            "title": "Habilitada"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "habilitada"
+        ],
+        "title": "UbicacionEntranteBanderaIn"
       },
       "InmuebleResumen": {
         "properties": {
@@ -106464,227 +106685,6 @@
           "has_more"
         ],
         "title": "Page[AjusteOut]"
-      },
-      "MostradorClienteIn": {
-        "properties": {
-          "customer_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Customer Id"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 120
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "phone": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 40
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Phone"
-          },
-          "email": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 254
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Email"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "MostradorClienteIn",
-        "description": "Cliente del pedido: uno existente, uno nuevo (nombre y teléfono o correo) o ninguno (genérico)."
-      },
-      "MostradorItemIn": {
-        "properties": {
-          "variant_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Variant Id"
-          },
-          "quantity": {
-            "type": "integer",
-            "maximum": 100000.0,
-            "minimum": 1.0,
-            "title": "Quantity"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "variant_id",
-          "quantity"
-        ],
-        "title": "MostradorItemIn"
-      },
-      "OrderCreateIn": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/MostradorItemIn"
-            },
-            "type": "array",
-            "maxItems": 100,
-            "minItems": 1,
-            "title": "Items"
-          },
-          "customer": {
-            "$ref": "#/components/schemas/MostradorClienteIn"
-          },
-          "payment_method": {
-            "type": "string",
-            "enum": [
-              "efectivo",
-              "datafono",
-              "transferencia"
-            ],
-            "title": "Payment Method",
-            "default": "efectivo"
-          },
-          "delivery_method": {
-            "type": "string",
-            "enum": [
-              "recoger_en_tienda",
-              "domicilio"
-            ],
-            "title": "Delivery Method",
-            "default": "recoger_en_tienda"
-          },
-          "discount": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0.0
-              },
-              {
-                "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)"
-              }
-            ],
-            "title": "Discount",
-            "default": "0"
-          },
-          "sell_without_stock": {
-            "type": "boolean",
-            "title": "Sell Without Stock",
-            "default": false
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "items"
-        ],
-        "title": "OrderCreateIn"
-      },
-      "AccesoConexion": {
-        "properties": {
-          "acceso": {
-            "type": "string",
-            "enum": [
-              "publico",
-              "restringido"
-            ],
-            "title": "Acceso"
-          },
-          "restringible": {
-            "type": "boolean",
-            "title": "Restringible"
-          },
-          "contactos": {
-            "items": {
-              "$ref": "#/components/schemas/ContactoAutorizado"
-            },
-            "type": "array",
-            "title": "Contactos"
-          }
-        },
-        "type": "object",
-        "required": [
-          "acceso",
-          "restringible",
-          "contactos"
-        ],
-        "title": "AccesoConexion"
-      },
-      "CambiarAcceso": {
-        "properties": {
-          "acceso": {
-            "type": "string",
-            "enum": [
-              "publico",
-              "restringido"
-            ],
-            "title": "Acceso"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "acceso"
-        ],
-        "title": "CambiarAcceso"
-      },
-      "ContactoAutorizado": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "canal": {
-            "type": "string",
-            "title": "Canal"
-          },
-          "external_id": {
-            "type": "string",
-            "title": "External Id"
-          },
-          "etiqueta": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Etiqueta"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "canal",
-          "external_id"
-        ],
-        "title": "ContactoAutorizado"
       }
     }
   }
