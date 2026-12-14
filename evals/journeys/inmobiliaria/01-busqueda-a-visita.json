@@ -1,0 +1,81 @@
+{
+  "nombre": "busqueda-a-visita",
+  "descripcion": "Un cliente busca un arriendo, ve la ficha, elige un horario del asesor y la visita queda agendada con su cita.",
+  "pasos": [
+    {
+      "nota": "el inmueble de este journey, con su asesor y su agenda",
+      "accion": "inmueble",
+      "datos": {
+        "titulo": "Apartamento luminoso ref {cliente.celular}",
+        "operacion": "arriendo",
+        "canon_mensual": 1850000
+      }
+    },
+    {
+      "nota": "busca por presupuesto y por la palabra del título (el stock lo comparten los demás journeys)",
+      "herramienta": "inmo_buscar",
+      "datos": {
+        "operacion": "arriendo",
+        "precio_max": 2000000,
+        "texto": "{cliente.celular}"
+      },
+      "guardar_como": "busqueda"
+    },
+    {
+      "nota": "ficha del primero",
+      "herramienta": "inmo_ver_ficha",
+      "datos": {
+        "indice": 1
+      }
+    },
+    {
+      "nota": "horarios del asesor",
+      "herramienta": "inmo_disponibilidad_visita",
+      "datos": {
+        "indice": 1
+      },
+      "guardar_como": "horarios"
+    },
+    {
+      "nota": "confirma el segundo horario ofrecido",
+      "herramienta": "inmo_agendar_visita",
+      "datos": {
+        "indice": 1,
+        "horario": 2
+      },
+      "espera": {
+        "estado": "agendada",
+        "direccion_revelada": true
+      },
+      "guardar_como": "visita"
+    },
+    {
+      "verifica": {
+        "tabla": "pack_inmobiliario_visitas",
+        "donde": {
+          "customer_id": "{cliente.id}",
+          "inmueble_id": "{inmueble.id}"
+        },
+        "filas": 1,
+        "espera": {
+          "estado": "agendada",
+          "asesor_admin_id": "{inmueble.asesor}"
+        },
+        "guardar_como": "fila_visita"
+      }
+    },
+    {
+      "nota": "la cita en la agenda del asesor, con la referencia de la visita",
+      "verifica": {
+        "tabla": "pack_calendar_appointments",
+        "donde": {
+          "id": "{fila_visita.reserva_id}"
+        },
+        "filas": 1,
+        "espera": {
+          "asignado_admin_id": "{inmueble.asesor}"
+        }
+      }
+    }
+  ]
+}

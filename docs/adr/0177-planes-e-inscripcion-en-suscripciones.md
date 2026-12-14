@@ -86,3 +86,8 @@ planes de commerce y la contracción `0013` (PR-4), panel, APK y comercial.
 `tests/integration/test_subscription_inscripcion.py` (concurrencia, idempotencia, activación, expiración, métricas,
 aislamiento y FK compuesta) y `tests/integration/test_subscription_planes_api.py` (CRUD, API, confirmación manual,
 fuente de altas, siembra y precios).
+
+## Adenda (2026-12-11): contratos de plazo fijo (HU-INMO-08, ADR-0160)
+
+`plan_id` vuelve a admitir NULL, solo para las suscripciones de plazo fijo (CHECK en `pack_subscriptions_0017`): un contrato no se inscribe a un plan del catálogo. `inscribir` no los ve y su conducta no cambia. Detalle en la adenda de [ADR-0160](0160-suscripciones-de-plazo-fijo.md).
+

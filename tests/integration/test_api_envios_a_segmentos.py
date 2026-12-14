@@ -661,3 +661,47 @@ async def test_vista_previa_de_un_solo_cliente(app_client) -> None:
     assert vista["candidatos"] == 1
     assert vista["elegibles"] == 0
     assert any(e["motivo"] == "sin_consentimiento" for e in vista["excluidos"])
+
+
+async def test_el_envio_a_segmento_fuera_de_horario_espera_la_apertura_sin_perder_nada(app_client, monkeypatch) -> None:
+    """HU-GTM-02 (ADR-0229 adenda): fuera de la ventana legal el lote no sale; vuelve al outbox para la apertura y el
+    envío sigue `confirmado`, sin destinatarios omitidos. Al abrir sale igual que antes (control positivo)."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select
+
+    from core import horario_contacto
+    from core.admin import envios_segmento
+    from core.db.models import DomainEvent
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid = await _negocio()
+    ids = await _escenario(tid)
+    master = await api_headers(app_client, tid)
+    llamadas = await _enviar_falso(monkeypatch)
+    envio = (await app_client.post(f"{ACC}/vista-previa", json=_cuerpo(ids), headers=master)).json()["envio_id"]
+    r = await app_client.post(f"{ACC}/{envio}/confirmar", headers={**master, "Idempotency-Key": uniq("k")})
+    assert r.status_code == 202
+
+    monkeypatch.setattr(horario_contacto, "ahora_utc", lambda: datetime(2026, 12, 20, 16, 0, tzinfo=UTC))  # domingo
+    async with tenant_scope(tid):
+        await envios_segmento.procesar_lote(send_id=envio, lote=1)
+        async with get_session() as session:
+            diferidos = (
+                await session.execute(
+                    select(DomainEvent).where(
+                        DomainEvent.tenant_id == tid, DomainEvent.dedupe_key.like(f"segmento:{envio}:lote:1:horario:%")
+                    )
+                )
+            ).scalars().all()
+    assert llamadas == []
+    assert len(diferidos) == 1 and diferidos[0].next_attempt_at == datetime(2026, 12, 21, 12, 0, tzinfo=UTC)  # lunes 7:00
+    detalle = (await app_client.get(f"{ACC}/{envio}", headers=master)).json()
+    assert detalle["estado"] == "confirmado" and "omitido" not in detalle["conteo"]
+
+    # Abre la ventana: el lote sale como siempre.
+    monkeypatch.setattr(horario_contacto, "ahora_utc", lambda: datetime(2026, 12, 21, 12, 0, tzinfo=UTC))
+    async with tenant_scope(tid):
+        await envios_segmento.procesar_lote(send_id=envio, lote=1)
+    assert len(llamadas) >= 1

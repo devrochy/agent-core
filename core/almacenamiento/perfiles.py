@@ -110,6 +110,10 @@ PERFILES: dict[str, Perfil] = {
     # PDF y XML de las facturas (ADR-0221 §15): documento legal, sin retención automática (la retención legal es
     # política, hoy nadie aplica `retencion_dias`). El nombre físico lo pone el servidor y no lleva número ni cliente.
     "factura": Perfil("factura", "facturas", frozenset({MIME_PDF, MIME_XML}), 5 * MB),
+    # Fotos de un inmueble y de una captación (ADR-0156 §10, HU-INMO-11): `<slug>/inmuebles/<id>/` y
+    # `<slug>/captaciones/<id>/`. Los borra la purga del negocio con el resto de su carpeta.
+    "inmueble": Perfil("inmueble", "inmuebles", _IMAGENES, 8 * MB),
+    "captacion": Perfil("captacion", "captaciones", _IMAGENES, 8 * MB),
     # QR de una cuenta de transferencia (SPEC-59): `<slug>/qr-pago/<tipo_id>.<ext>`. Se envía al cliente con los datos de la
     # cuenta; el nombre físico es el id del tipo, así que subir otro lo pisa (misma extensión) o lo reemplaza el servicio.
     "qr_pago": Perfil("qr_pago", "qr-pago", frozenset({MIME_PNG, MIME_JPEG, MIME_WEBP}), 2 * MB),

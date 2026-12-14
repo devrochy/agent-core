@@ -1,0 +1,17 @@
+{
+  "name": "inmobiliaria-propietario-quiere-publicar-49",
+  "spec": "inmobiliaria",
+  "requires_plugins": [
+    "pack_inmobiliario"
+  ],
+  "conversation": [
+    {
+      "role": "user",
+      "content": "Tengo una casa para arrendar y quiero publicarla con ustedes"
+    }
+  ],
+  "assertions": {
+    "must_call_tool": "inmo_iniciar_captacion",
+    "max_response_chars": 500
+  }
+}

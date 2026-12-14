@@ -7,6 +7,7 @@ root_packages =
     pack_calendar
     pack_cobranza
     pack_commerce
+    pack_inmobiliario
     pack_knowledge
     pack_payments
     pack_subscriptions
@@ -24,6 +25,7 @@ modules =
     pack_calendar
     pack_cobranza
     pack_commerce
+    pack_inmobiliario
     pack_knowledge
     pack_payments
     pack_subscriptions
@@ -35,6 +37,7 @@ source_modules =
     pack_calendar
     pack_cobranza
     pack_commerce
+    pack_inmobiliario
     pack_knowledge
     pack_payments
     pack_subscriptions
@@ -52,6 +55,7 @@ forbidden_modules =
     pack_calendar
     pack_cobranza
     pack_commerce
+    pack_inmobiliario
     pack_knowledge
     pack_payments
     pack_subscriptions
@@ -69,6 +73,7 @@ source_modules =
     pack_calendar
     pack_cobranza
     pack_commerce
+    pack_inmobiliario
     pack_knowledge
     pack_payments
     pack_subscriptions

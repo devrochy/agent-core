@@ -138,6 +138,9 @@ def manifiesto_de_pack(module: Any) -> ManifiestoDePack:
         },
         "requires": {},
     }
+    # Aditivo en `pack/2` (ADR-0157 §1): solo se agrega si el pack declara avisos, así el hash de los demás no cambia.
+    if avisos := [a.manifiesto() for a in getattr(module, "declared_avisos", None) or []]:
+        manifest["provides"]["avisos"] = sorted(avisos, key=lambda a: a["evento"])
     texto = texto_canonico(manifest)
     return ManifiestoDePack(
         pack_id=str(module.id),

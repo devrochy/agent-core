@@ -98,6 +98,36 @@ async def texto_a_anexar(
         return None
 
 
+async def mostrar_aviso_pendiente(
+    session: Any, tenant_id: uuid.UUID, conversation_id: uuid.UUID, customer_id: uuid.UUID, aviso: aviso_mod.Aviso
+) -> None:
+    """Deja la fila `informado` de ESTA conversación para que `responder` pueda registrar la respuesta (HU-INMO-18).
+
+    Para una habilidad que necesita la autorización del cliente antes de seguir: ella muestra el texto del aviso y el core
+    guarda la fila canónica. Idempotente: si ya está pendiente en esta conversación y versión, no agrega otra. Toma el
+    mismo candado por cliente que `texto_a_anexar`: dos mensajes en ráfaga no dejan dos filas."""
+    if await facts._bloquear_cliente(session, tenant_id, customer_id) is None:
+        return
+    fila = await consentimiento.ultima_fila(session, tenant_id, customer_id)
+    evidencia = f"conversacion:{conversation_id}"
+    if (
+        fila is not None
+        and fila.estado == consentimiento.INFORMADO
+        and fila.version_aviso == aviso.version
+        and fila.evidencia == evidencia
+    ):
+        return
+    await consentimiento.registrar(
+        session,
+        tenant_id=tenant_id,
+        customer_id=customer_id,
+        estado=consentimiento.INFORMADO,
+        version=aviso.version,
+        origen=consentimiento.ORIGEN_CHAT,
+        evidencia=evidencia,
+    )
+
+
 async def responder(
     tenant_id: uuid.UUID, conversation_id: uuid.UUID, customer_id: uuid.UUID, decision: str
 ) -> dict[str, Any]:

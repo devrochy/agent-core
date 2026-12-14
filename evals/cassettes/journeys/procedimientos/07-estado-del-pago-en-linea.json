@@ -29,84 +29,68 @@
   "escena": "07-estado-del-pago-en-linea",
   "formato": 1,
   "herramientas": {
-    "036f1b1cb11888f6": [
+    "122e44ac102f188f": [
       {
-        "description": "Convierte una cotización aceptada por el cliente en un pedido confirmado. Úsala SOLO después de haber llamado confirmar_cotizacion en esta conversación y de que el cliente haya acordado método de pago y de entrega.",
-        "name": "crear_pedido",
+        "description": "Consulta precios y disponibilidad reales de los productos del menú. Acepta búsqueda libre: pasá solo la palabra clave (ej: 'pizza', no 'pizza grande'). Úsala SIEMPRE antes de afirmar cualquier precio, stock o disponibilidad. Si devuelve `recommendations` en vez de `matches`, es que no encontró el producto: decíselo al cliente y ofrecele esas opciones. Nunca inventes precios.",
+        "name": "consultar_inventario",
         "parameters": {
           "properties": {
-            "customer_data": {
-              "description": "Datos de quien recibe el pedido. Los campos obligatorios dependen del tipo de pedido (la tool responde faltan_datos_cliente con la lista exacta): domicilio pide dirección, retiro en tienda no.",
-              "properties": {
-                "address": {
-                  "type": "string"
-                },
-                "city": {
-                  "type": "string"
-                },
-                "email": {
-                  "type": "string"
-                },
-                "full_name": {
-                  "type": "string"
-                },
-                "id_document": {
-                  "type": "string"
-                },
-                "municipality": {
-                  "type": "string"
-                },
-                "phone": {
-                  "type": "string"
-                }
-              },
-              "type": "object"
-            },
-            "delivery_method": {
-              "description": "Cómo recibe el pedido.",
-              "enum": [
-                "domicilio",
-                "recoger_en_tienda"
-              ],
+            "query": {
+              "description": "Búsqueda libre, ej: 'hamburguesa'",
               "type": "string"
             },
-            "guardar_datos_cliente": {
-              "description": "True SOLO si el cliente aceptó guardar sus datos para la próxima compra (Ley 1581). False (default) = no se guarda nada en su perfil.",
-              "type": "boolean"
-            },
-            "payment_method": {
-              "description": "'pago_en_linea' SOLO si el pack de pagos está activo para este tenant -- llamá luego confirmar_pago_pedido con el id del pedido.",
-              "enum": [
-                "efectivo_contraentrega",
-                "transferencia",
-                "pago_en_linea"
-              ],
-              "type": "string"
-            },
-            "quote_id": {
+            "sku": {
+              "description": "Código exacto del producto",
               "type": "string"
             }
           },
+          "type": "object"
+        }
+      },
+      {
+        "description": "Crea una cotización con los productos y cantidades que el cliente pidió. Vuelve a validar precio y stock reales (nunca confíes en lo que dice el LLM). Úsala cuando el cliente confirme qué quiere, aunque sea un menú completo. Si el cliente ya te dio un SKU (ej. \"A-001\") no hace falta llamar consultar_inventario antes: pasá el SKU directo en variant_id.",
+        "name": "generar_cotizacion",
+        "parameters": {
+          "properties": {
+            "items": {
+              "description": "Lista de {variant_id, quantity}",
+              "items": {
+                "properties": {
+                  "quantity": {
+                    "type": "integer"
+                  },
+                  "variant_id": {
+                    "description": "ID real de la variante, o su SKU si eso es lo que te dio el cliente",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "variant_id",
+                  "quantity"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
           "required": [
-            "quote_id",
-            "payment_method",
-            "customer_data"
+            "items"
           ],
           "type": "object"
         }
       },
       {
-        "description": "Genera (o reutiliza) el link de pago en línea del pedido, con el total exacto calculado por el sistema. Úsala SOLO cuando el cliente eligió pagar en línea. Nunca pasás el monto: la tool lo toma del pedido y lo regenera si el cliente agregó productos. Si el total es menor al mínimo de la pasarela, devuelve un error de negocio: ofrecé transferencia o contraentrega en vez de reintentar.",
-        "name": "confirmar_pago_pedido",
+        "description": "Marca una cotización como aceptada por el cliente. Llamala al mostrarle el total final (con la promoción aplicada si corresponde): la primera llamada no la acepta, deja la pregunta pendiente. Cuando el cliente diga que sí explícitamente, llamala otra vez con el mismo quote_id. Es el paso OBLIGATORIO antes de crear_pedido -- esa tool falla si la cotización no pasó por acá.",
+        "name": "confirmar_cotizacion",
         "parameters": {
           "properties": {
-            "order_id": {
-              "description": "ID del pedido creado por crear_pedido",
+            "quote_id": {
+              "description": "ID de la cotización",
               "type": "string"
             }
           },
           "required": [
-            "order_id"
+            "quote_id"
           ],
           "type": "object"
         }
@@ -185,7 +169,12 @@
         "description": "Pausa la suscripción del cliente (suspende cargos). Solo cuando lo pida y confirme.",
         "name": "sub_pausar",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -194,7 +183,12 @@
         "description": "Cancela la suscripción del cliente (fin del servicio). Solo cuando lo pida explícitamente: la primera llamada no cancela, deja la pregunta pendiente; con su sí, llamala otra vez.",
         "name": "sub_cancelar",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -334,7 +328,7 @@
         }
       }
     ],
-    "0e78ba79f765bbc6": [
+    "7e55314147f199ec": [
       {
         "description": "Consulta precios y disponibilidad reales de los productos del menú. Acepta búsqueda libre: pasá solo la palabra clave (ej: 'pizza', no 'pizza grande'). Úsala SIEMPRE antes de afirmar cualquier precio, stock o disponibilidad. Si devuelve `recommendations` en vez de `matches`, es que no encontró el producto: decíselo al cliente y ofrecele esas opciones. Nunca inventes precios.",
         "name": "consultar_inventario",
@@ -458,7 +452,12 @@
         "description": "Pausa la suscripción del cliente (suspende cargos). Solo cuando lo pida y confirme.",
         "name": "sub_pausar",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -467,7 +466,12 @@
         "description": "Cancela la suscripción del cliente (fin del servicio). Solo cuando lo pida explícitamente: la primera llamada no cancela, deja la pregunta pendiente; con su sí, llamala otra vez.",
         "name": "sub_cancelar",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -607,7 +611,648 @@
         }
       }
     ],
-    "20ba81d0fe8da07a": [
+    "b45918955e82bf40": [
+      {
+        "description": "Consulta precios y disponibilidad reales de los productos del menú. Acepta búsqueda libre: pasá solo la palabra clave (ej: 'pizza', no 'pizza grande'). Úsala SIEMPRE antes de afirmar cualquier precio, stock o disponibilidad. Si devuelve `recommendations` en vez de `matches`, es que no encontró el producto: decíselo al cliente y ofrecele esas opciones. Nunca inventes precios.",
+        "name": "consultar_inventario",
+        "parameters": {
+          "properties": {
+            "query": {
+              "description": "Búsqueda libre, ej: 'hamburguesa'",
+              "type": "string"
+            },
+            "sku": {
+              "description": "Código exacto del producto",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      {
+        "description": "Sugiere productos complementarios o relacionados (venta cruzada), ej. un complemento para el producto que eligió. Úsala después de que el cliente muestre interés en un producto concreto.",
+        "name": "recomendar_producto",
+        "parameters": {
+          "properties": {
+            "context": {
+              "description": "Contexto de la preferencia del cliente",
+              "type": "string"
+            },
+            "product_id": {
+              "description": "ID del producto de referencia",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      {
+        "description": "Crea una cotización con los productos y cantidades que el cliente pidió. Vuelve a validar precio y stock reales (nunca confíes en lo que dice el LLM). Úsala cuando el cliente confirme qué quiere, aunque sea un menú completo. Si el cliente ya te dio un SKU (ej. \"A-001\") no hace falta llamar consultar_inventario antes: pasá el SKU directo en variant_id.",
+        "name": "generar_cotizacion",
+        "parameters": {
+          "properties": {
+            "items": {
+              "description": "Lista de {variant_id, quantity}",
+              "items": {
+                "properties": {
+                  "quantity": {
+                    "type": "integer"
+                  },
+                  "variant_id": {
+                    "description": "ID real de la variante, o su SKU si eso es lo que te dio el cliente",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "variant_id",
+                  "quantity"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "items"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Evalúa las promociones activas contra una cotización y aplica automáticamente la de mayor beneficio para el cliente (nunca se combinan promociones). Úsala apenas se genera una cotización y cuando el cliente pregunte por descuentos.",
+        "name": "aplicar_promocion",
+        "parameters": {
+          "properties": {
+            "quote_id": {
+              "description": "ID de la cotización",
+              "type": "string"
+            }
+          },
+          "required": [
+            "quote_id"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Devuelve el perfil estructurado del cliente (nombre, contacto y atributos guardados). Úsala antes de personalizar. Es de solo lectura.",
+        "name": "get_customer_profile",
+        "parameters": {
+          "properties": {},
+          "required": [],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Guarda atributos del cliente (preferencias, datos de contacto, IDs). Úsala tras obtener un dato nuevo. NO guardes datos bancarios ni secretos.",
+        "name": "update_customer_profile",
+        "parameters": {
+          "properties": {
+            "attributes": {
+              "description": "Mapa clave/valor a fusionar en el perfil",
+              "type": "object"
+            }
+          },
+          "required": [
+            "attributes"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Guarda un hecho relevante de la conversación en memoria de largo plazo. Úsala para datos que el cliente mencionó y conviene recordar. NO la uses para información trivial o sensible.",
+        "name": "remember_fact",
+        "parameters": {
+          "properties": {
+            "content": {
+              "description": "El hecho a recordar",
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Busca recuerdos relevantes del cliente. Úsala para recordar qué dijo antes. NO la uses para buscar catálogos o inventario.",
+        "name": "search_memories",
+        "parameters": {
+          "properties": {
+            "query": {
+              "description": "Tema a recuperar",
+              "type": "string"
+            },
+            "top_k": {
+              "description": "Máximo de resultados (default 3)",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Consulta la suscripción del cliente: plan, estado, valor del período y próximo cargo. Úsala cuando pregunte por su suscripción o mensualidad.",
+        "name": "sub_consultar",
+        "parameters": {
+          "properties": {},
+          "required": [],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Pausa la suscripción del cliente (suspende cargos). Solo cuando lo pida y confirme.",
+        "name": "sub_pausar",
+        "parameters": {
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Cancela la suscripción del cliente (fin del servicio). Solo cuando lo pida explícitamente: la primera llamada no cancela, deja la pregunta pendiente; con su sí, llamala otra vez.",
+        "name": "sub_cancelar",
+        "parameters": {
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Transfiere la conversación a un asesor humano y PAUSA el bot. Úsala cuando el cliente lo pida, insista o el caso lo amerite. NO la uses para temas que el agente puede resolver.",
+        "name": "escalate_to_human",
+        "parameters": {
+          "properties": {
+            "detalle": {
+              "description": "Detalle del motivo, sobre todo si es 'otro'",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Motivo de la escalación",
+              "enum": [
+                "solicitud_cliente",
+                "queja",
+                "fuera_de_alcance",
+                "intentos_fallidos",
+                "monto_alto",
+                "otro"
+              ],
+              "type": "string"
+            },
+            "summary": {
+              "description": "Resumen para el asesor",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Carga el contenido de un playbook (procedimiento) del tenant. Úsala cuando el cliente pida algo que sigue un proceso definido. El nombre debe estar en el índice de playbooks del agente.",
+        "name": "load_playbook",
+        "parameters": {
+          "properties": {
+            "name": {
+              "description": "Nombre del playbook",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Devuelve el costo acumulado y el presupuesto de esta conversación. Úsala solo si el cliente pregunta por el costo. Es de solo lectura.",
+        "name": "get_conversation_usage",
+        "parameters": {
+          "properties": {},
+          "required": [],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Guarda una nota breve en la conversación (para un humano). Úsala al escalar o al dejar contexto relevante.",
+        "name": "set_conversation_note",
+        "parameters": {
+          "properties": {
+            "note": {
+              "description": "La nota",
+              "type": "string"
+            }
+          },
+          "required": [
+            "note"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Lista los planes activos del negocio con su precio, periodicidad y lo que incluyen, o el detalle de uno si pasás plan_code. Úsala cuando el cliente pregunte qué planes hay, cuánto cuestan o qué incluyen. No crea nada ni inicia la contratación.",
+        "name": "sub_listar_planes",
+        "parameters": {
+          "properties": {
+            "plan_code": {
+              "description": "SKU de un plan (opcional).",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Guarda en el recorrido en curso los datos que el cliente acaba de dar, todos en una sola llamada. Solo lo que el cliente dijo de verdad: nunca adivines ni completes un dato. El resultado de este comando trae la tarjeta de estado vigente (manda sobre la del inicio del turno) y las acciones de la etapa.",
+        "name": "actualizar_tarea",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "slots": {
+              "additionalProperties": false,
+              "description": "Datos que dio el cliente, por nombre. Solo los que cambian.",
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "delivery_method": {
+                  "enum": [
+                    "domicilio",
+                    "recoger_en_tienda"
+                  ],
+                  "type": "string"
+                },
+                "payment_method": {
+                  "enum": [
+                    "pago_en_linea",
+                    "transferencia",
+                    "efectivo_contraentrega"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "slots"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Registra que el cliente confirmó de forma explícita lo que el recorrido en curso tiene pendiente de confirmar. Úsalo solo si su último mensaje es un sí claro a esa confirmación.",
+        "name": "confirmar_tarea",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        }
+      },
+      {
+        "description": "Cancela el recorrido en curso porque el cliente lo pidió de forma explícita.",
+        "name": "cancelar_tarea",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        }
+      }
+    ],
+    "edbdc3b216e8c3c7": [
+      {
+        "description": "Consulta precios y disponibilidad reales de los productos del menú. Acepta búsqueda libre: pasá solo la palabra clave (ej: 'pizza', no 'pizza grande'). Úsala SIEMPRE antes de afirmar cualquier precio, stock o disponibilidad. Si devuelve `recommendations` en vez de `matches`, es que no encontró el producto: decíselo al cliente y ofrecele esas opciones. Nunca inventes precios.",
+        "name": "consultar_inventario",
+        "parameters": {
+          "properties": {
+            "query": {
+              "description": "Búsqueda libre, ej: 'hamburguesa'",
+              "type": "string"
+            },
+            "sku": {
+              "description": "Código exacto del producto",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      {
+        "description": "Sugiere productos complementarios o relacionados (venta cruzada), ej. un complemento para el producto que eligió. Úsala después de que el cliente muestre interés en un producto concreto.",
+        "name": "recomendar_producto",
+        "parameters": {
+          "properties": {
+            "context": {
+              "description": "Contexto de la preferencia del cliente",
+              "type": "string"
+            },
+            "product_id": {
+              "description": "ID del producto de referencia",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      {
+        "description": "Crea una cotización con los productos y cantidades que el cliente pidió. Vuelve a validar precio y stock reales (nunca confíes en lo que dice el LLM). Úsala cuando el cliente confirme qué quiere, aunque sea un menú completo. Si el cliente ya te dio un SKU (ej. \"A-001\") no hace falta llamar consultar_inventario antes: pasá el SKU directo en variant_id.",
+        "name": "generar_cotizacion",
+        "parameters": {
+          "properties": {
+            "items": {
+              "description": "Lista de {variant_id, quantity}",
+              "items": {
+                "properties": {
+                  "quantity": {
+                    "type": "integer"
+                  },
+                  "variant_id": {
+                    "description": "ID real de la variante, o su SKU si eso es lo que te dio el cliente",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "variant_id",
+                  "quantity"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "items"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Evalúa las promociones activas contra una cotización y aplica automáticamente la de mayor beneficio para el cliente (nunca se combinan promociones). Úsala apenas se genera una cotización y cuando el cliente pregunte por descuentos.",
+        "name": "aplicar_promocion",
+        "parameters": {
+          "properties": {
+            "quote_id": {
+              "description": "ID de la cotización",
+              "type": "string"
+            }
+          },
+          "required": [
+            "quote_id"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Devuelve el perfil estructurado del cliente (nombre, contacto y atributos guardados). Úsala antes de personalizar. Es de solo lectura.",
+        "name": "get_customer_profile",
+        "parameters": {
+          "properties": {},
+          "required": [],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Guarda atributos del cliente (preferencias, datos de contacto, IDs). Úsala tras obtener un dato nuevo. NO guardes datos bancarios ni secretos.",
+        "name": "update_customer_profile",
+        "parameters": {
+          "properties": {
+            "attributes": {
+              "description": "Mapa clave/valor a fusionar en el perfil",
+              "type": "object"
+            }
+          },
+          "required": [
+            "attributes"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Guarda un hecho relevante de la conversación en memoria de largo plazo. Úsala para datos que el cliente mencionó y conviene recordar. NO la uses para información trivial o sensible.",
+        "name": "remember_fact",
+        "parameters": {
+          "properties": {
+            "content": {
+              "description": "El hecho a recordar",
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Busca recuerdos relevantes del cliente. Úsala para recordar qué dijo antes. NO la uses para buscar catálogos o inventario.",
+        "name": "search_memories",
+        "parameters": {
+          "properties": {
+            "query": {
+              "description": "Tema a recuperar",
+              "type": "string"
+            },
+            "top_k": {
+              "description": "Máximo de resultados (default 3)",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Consulta la suscripción del cliente: plan, estado, valor del período y próximo cargo. Úsala cuando pregunte por su suscripción o mensualidad.",
+        "name": "sub_consultar",
+        "parameters": {
+          "properties": {},
+          "required": [],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Pausa la suscripción del cliente (suspende cargos). Solo cuando lo pida y confirme.",
+        "name": "sub_pausar",
+        "parameters": {
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Cancela la suscripción del cliente (fin del servicio). Solo cuando lo pida explícitamente: la primera llamada no cancela, deja la pregunta pendiente; con su sí, llamala otra vez.",
+        "name": "sub_cancelar",
+        "parameters": {
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Transfiere la conversación a un asesor humano y PAUSA el bot. Úsala cuando el cliente lo pida, insista o el caso lo amerite. NO la uses para temas que el agente puede resolver.",
+        "name": "escalate_to_human",
+        "parameters": {
+          "properties": {
+            "detalle": {
+              "description": "Detalle del motivo, sobre todo si es 'otro'",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Motivo de la escalación",
+              "enum": [
+                "solicitud_cliente",
+                "queja",
+                "fuera_de_alcance",
+                "intentos_fallidos",
+                "monto_alto",
+                "otro"
+              ],
+              "type": "string"
+            },
+            "summary": {
+              "description": "Resumen para el asesor",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Carga el contenido de un playbook (procedimiento) del tenant. Úsala cuando el cliente pida algo que sigue un proceso definido. El nombre debe estar en el índice de playbooks del agente.",
+        "name": "load_playbook",
+        "parameters": {
+          "properties": {
+            "name": {
+              "description": "Nombre del playbook",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Devuelve el costo acumulado y el presupuesto de esta conversación. Úsala solo si el cliente pregunta por el costo. Es de solo lectura.",
+        "name": "get_conversation_usage",
+        "parameters": {
+          "properties": {},
+          "required": [],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Guarda una nota breve en la conversación (para un humano). Úsala al escalar o al dejar contexto relevante.",
+        "name": "set_conversation_note",
+        "parameters": {
+          "properties": {
+            "note": {
+              "description": "La nota",
+              "type": "string"
+            }
+          },
+          "required": [
+            "note"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Lista los planes activos del negocio con su precio, periodicidad y lo que incluyen, o el detalle de uno si pasás plan_code. Úsala cuando el cliente pregunte qué planes hay, cuánto cuestan o qué incluyen. No crea nada ni inicia la contratación.",
+        "name": "sub_listar_planes",
+        "parameters": {
+          "properties": {
+            "plan_code": {
+              "description": "SKU de un plan (opcional).",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Guarda en el recorrido en curso los datos que el cliente acaba de dar, todos en una sola llamada. Solo lo que el cliente dijo de verdad: nunca adivines ni completes un dato. El resultado de este comando trae la tarjeta de estado vigente (manda sobre la del inicio del turno) y las acciones de la etapa.",
+        "name": "actualizar_tarea",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "slots": {
+              "additionalProperties": false,
+              "description": "Datos que dio el cliente, por nombre. Solo los que cambian.",
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "delivery_method": {
+                  "enum": [
+                    "domicilio",
+                    "recoger_en_tienda"
+                  ],
+                  "type": "string"
+                },
+                "payment_method": {
+                  "enum": [
+                    "pago_en_linea",
+                    "transferencia",
+                    "efectivo_contraentrega"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "slots"
+          ],
+          "type": "object"
+        }
+      },
+      {
+        "description": "Cancela el recorrido en curso porque el cliente lo pidió de forma explícita.",
+        "name": "cancelar_tarea",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        }
+      }
+    ],
+    "f18d8ba3e42af2b9": [
       {
         "description": "Devuelve el perfil estructurado del cliente (nombre, contacto y atributos guardados). Úsala antes de personalizar. Es de solo lectura.",
         "name": "get_customer_profile",
@@ -1141,7 +1786,12 @@
         "description": "Pausa la suscripción del cliente (suspende cargos). Solo cuando lo pida y confirme.",
         "name": "sub_pausar",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -1150,7 +1800,12 @@
         "description": "Cancela la suscripción del cliente (fin del servicio). Solo cuando lo pida explícitamente: la primera llamada no cancela, deja la pregunta pendiente; con su sí, llamala otra vez.",
         "name": "sub_cancelar",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -1268,85 +1923,84 @@
         }
       }
     ],
-    "269e8ac9243cde1d": [
+    "fda92bdc28138d2b": [
       {
-        "description": "Consulta precios y disponibilidad reales de los productos del menú. Acepta búsqueda libre: pasá solo la palabra clave (ej: 'pizza', no 'pizza grande'). Úsala SIEMPRE antes de afirmar cualquier precio, stock o disponibilidad. Si devuelve `recommendations` en vez de `matches`, es que no encontró el producto: decíselo al cliente y ofrecele esas opciones. Nunca inventes precios.",
-        "name": "consultar_inventario",
+        "description": "Convierte una cotización aceptada por el cliente en un pedido confirmado. Úsala SOLO después de haber llamado confirmar_cotizacion en esta conversación y de que el cliente haya acordado método de pago y de entrega.",
+        "name": "crear_pedido",
         "parameters": {
           "properties": {
-            "query": {
-              "description": "Búsqueda libre, ej: 'hamburguesa'",
-              "type": "string"
-            },
-            "sku": {
-              "description": "Código exacto del producto",
-              "type": "string"
-            }
-          },
-          "type": "object"
-        }
-      },
-      {
-        "description": "Sugiere productos complementarios o relacionados (venta cruzada), ej. un complemento para el producto que eligió. Úsala después de que el cliente muestre interés en un producto concreto.",
-        "name": "recomendar_producto",
-        "parameters": {
-          "properties": {
-            "context": {
-              "description": "Contexto de la preferencia del cliente",
-              "type": "string"
-            },
-            "product_id": {
-              "description": "ID del producto de referencia",
-              "type": "string"
-            }
-          },
-          "type": "object"
-        }
-      },
-      {
-        "description": "Crea una cotización con los productos y cantidades que el cliente pidió. Vuelve a validar precio y stock reales (nunca confíes en lo que dice el LLM). Úsala cuando el cliente confirme qué quiere, aunque sea un menú completo. Si el cliente ya te dio un SKU (ej. \"A-001\") no hace falta llamar consultar_inventario antes: pasá el SKU directo en variant_id.",
-        "name": "generar_cotizacion",
-        "parameters": {
-          "properties": {
-            "items": {
-              "description": "Lista de {variant_id, quantity}",
-              "items": {
-                "properties": {
-                  "quantity": {
-                    "type": "integer"
-                  },
-                  "variant_id": {
-                    "description": "ID real de la variante, o su SKU si eso es lo que te dio el cliente",
-                    "type": "string"
-                  }
+            "customer_data": {
+              "description": "Datos de quien recibe el pedido. Los campos obligatorios dependen del tipo de pedido (la tool responde faltan_datos_cliente con la lista exacta): domicilio pide dirección, retiro en tienda no.",
+              "properties": {
+                "address": {
+                  "type": "string"
                 },
-                "required": [
-                  "variant_id",
-                  "quantity"
-                ],
-                "type": "object"
+                "city": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": "string"
+                },
+                "full_name": {
+                  "type": "string"
+                },
+                "id_document": {
+                  "type": "string"
+                },
+                "municipality": {
+                  "type": "string"
+                },
+                "phone": {
+                  "type": "string"
+                }
               },
-              "type": "array"
+              "type": "object"
+            },
+            "delivery_method": {
+              "description": "Cómo recibe el pedido.",
+              "enum": [
+                "domicilio",
+                "recoger_en_tienda"
+              ],
+              "type": "string"
+            },
+            "guardar_datos_cliente": {
+              "description": "True SOLO si el cliente aceptó guardar sus datos para la próxima compra (Ley 1581). False (default) = no se guarda nada en su perfil.",
+              "type": "boolean"
+            },
+            "payment_method": {
+              "description": "'pago_en_linea' SOLO si el pack de pagos está activo para este tenant -- llamá luego confirmar_pago_pedido con el id del pedido.",
+              "enum": [
+                "efectivo_contraentrega",
+                "transferencia",
+                "pago_en_linea"
+              ],
+              "type": "string"
+            },
+            "quote_id": {
+              "type": "string"
             }
           },
           "required": [
-            "items"
+            "quote_id",
+            "payment_method",
+            "customer_data"
           ],
           "type": "object"
         }
       },
       {
-        "description": "Evalúa las promociones activas contra una cotización y aplica automáticamente la de mayor beneficio para el cliente (nunca se combinan promociones). Úsala apenas se genera una cotización y cuando el cliente pregunte por descuentos.",
-        "name": "aplicar_promocion",
+        "description": "Genera (o reutiliza) el link de pago en línea del pedido, con el total exacto calculado por el sistema. Úsala SOLO cuando el cliente eligió pagar en línea. Nunca pasás el monto: la tool lo toma del pedido y lo regenera si el cliente agregó productos. Si el total es menor al mínimo de la pasarela, devuelve un error de negocio: ofrecé transferencia o contraentrega en vez de reintentar.",
+        "name": "confirmar_pago_pedido",
         "parameters": {
           "properties": {
-            "quote_id": {
-              "description": "ID de la cotización",
+            "order_id": {
+              "description": "ID del pedido creado por crear_pedido",
               "type": "string"
             }
           },
           "required": [
-            "quote_id"
+            "order_id"
           ],
           "type": "object"
         }
@@ -1425,7 +2079,12 @@
         "description": "Pausa la suscripción del cliente (suspende cargos). Solo cuando lo pida y confirme.",
         "name": "sub_pausar",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -1434,7 +2093,12 @@
         "description": "Cancela la suscripción del cliente (fin del servicio). Solo cuando lo pida explícitamente: la primera llamada no cancela, deja la pregunta pendiente; con su sí, llamala otra vez.",
         "name": "sub_cancelar",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -1565,15 +2229,6 @@
         }
       },
       {
-        "description": "Registra que el cliente confirmó de forma explícita lo que el recorrido en curso tiene pendiente de confirmar. Úsalo solo si su último mensaje es un sí claro a esa confirmación.",
-        "name": "confirmar_tarea",
-        "parameters": {
-          "additionalProperties": false,
-          "properties": {},
-          "type": "object"
-        }
-      },
-      {
         "description": "Cancela el recorrido en curso porque el cliente lo pidió de forma explícita.",
         "name": "cancelar_tarea",
         "parameters": {
@@ -1583,7 +2238,7 @@
         }
       }
     ],
-    "750ae1f2e66f0ca1": [
+    "fe6708c661940399": [
       {
         "description": "Consulta precios y disponibilidad reales de los productos del menú. Acepta búsqueda libre: pasá solo la palabra clave (ej: 'pizza', no 'pizza grande'). Úsala SIEMPRE antes de afirmar cualquier precio, stock o disponibilidad. Si devuelve `recommendations` en vez de `matches`, es que no encontró el producto: decíselo al cliente y ofrecele esas opciones. Nunca inventes precios.",
         "name": "consultar_inventario",
@@ -1723,7 +2378,12 @@
         "description": "Pausa la suscripción del cliente (suspende cargos). Solo cuando lo pida y confirme.",
         "name": "sub_pausar",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -1732,602 +2392,12 @@
         "description": "Cancela la suscripción del cliente (fin del servicio). Solo cuando lo pida explícitamente: la primera llamada no cancela, deja la pregunta pendiente; con su sí, llamala otra vez.",
         "name": "sub_cancelar",
         "parameters": {
-          "properties": {},
-          "required": [],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Transfiere la conversación a un asesor humano y PAUSA el bot. Úsala cuando el cliente lo pida, insista o el caso lo amerite. NO la uses para temas que el agente puede resolver.",
-        "name": "escalate_to_human",
-        "parameters": {
           "properties": {
-            "detalle": {
-              "description": "Detalle del motivo, sobre todo si es 'otro'",
-              "type": "string"
-            },
-            "reason": {
-              "description": "Motivo de la escalación",
-              "enum": [
-                "solicitud_cliente",
-                "queja",
-                "fuera_de_alcance",
-                "intentos_fallidos",
-                "monto_alto",
-                "otro"
-              ],
-              "type": "string"
-            },
-            "summary": {
-              "description": "Resumen para el asesor",
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
               "type": "string"
             }
           },
-          "required": [
-            "reason"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Carga el contenido de un playbook (procedimiento) del tenant. Úsala cuando el cliente pida algo que sigue un proceso definido. El nombre debe estar en el índice de playbooks del agente.",
-        "name": "load_playbook",
-        "parameters": {
-          "properties": {
-            "name": {
-              "description": "Nombre del playbook",
-              "type": "string"
-            }
-          },
-          "required": [
-            "name"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Devuelve el costo acumulado y el presupuesto de esta conversación. Úsala solo si el cliente pregunta por el costo. Es de solo lectura.",
-        "name": "get_conversation_usage",
-        "parameters": {
-          "properties": {},
-          "required": [],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Guarda una nota breve en la conversación (para un humano). Úsala al escalar o al dejar contexto relevante.",
-        "name": "set_conversation_note",
-        "parameters": {
-          "properties": {
-            "note": {
-              "description": "La nota",
-              "type": "string"
-            }
-          },
-          "required": [
-            "note"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Lista los planes activos del negocio con su precio, periodicidad y lo que incluyen, o el detalle de uno si pasás plan_code. Úsala cuando el cliente pregunte qué planes hay, cuánto cuestan o qué incluyen. No crea nada ni inicia la contratación.",
-        "name": "sub_listar_planes",
-        "parameters": {
-          "properties": {
-            "plan_code": {
-              "description": "SKU de un plan (opcional).",
-              "type": "string"
-            }
-          },
-          "required": [],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Guarda en el recorrido en curso los datos que el cliente acaba de dar, todos en una sola llamada. Solo lo que el cliente dijo de verdad: nunca adivines ni completes un dato. El resultado de este comando trae la tarjeta de estado vigente (manda sobre la del inicio del turno) y las acciones de la etapa.",
-        "name": "actualizar_tarea",
-        "parameters": {
-          "additionalProperties": false,
-          "properties": {
-            "slots": {
-              "additionalProperties": false,
-              "description": "Datos que dio el cliente, por nombre. Solo los que cambian.",
-              "properties": {
-                "address": {
-                  "type": "string"
-                },
-                "delivery_method": {
-                  "enum": [
-                    "domicilio",
-                    "recoger_en_tienda"
-                  ],
-                  "type": "string"
-                },
-                "payment_method": {
-                  "enum": [
-                    "pago_en_linea",
-                    "transferencia",
-                    "efectivo_contraentrega"
-                  ],
-                  "type": "string"
-                }
-              },
-              "type": "object"
-            }
-          },
-          "required": [
-            "slots"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Cancela el recorrido en curso porque el cliente lo pidió de forma explícita.",
-        "name": "cancelar_tarea",
-        "parameters": {
-          "additionalProperties": false,
-          "properties": {},
-          "type": "object"
-        }
-      }
-    ],
-    "c88edcdc2aa8ca25": [
-      {
-        "description": "Consulta precios y disponibilidad reales de los productos del menú. Acepta búsqueda libre: pasá solo la palabra clave (ej: 'pizza', no 'pizza grande'). Úsala SIEMPRE antes de afirmar cualquier precio, stock o disponibilidad. Si devuelve `recommendations` en vez de `matches`, es que no encontró el producto: decíselo al cliente y ofrecele esas opciones. Nunca inventes precios.",
-        "name": "consultar_inventario",
-        "parameters": {
-          "properties": {
-            "query": {
-              "description": "Búsqueda libre, ej: 'hamburguesa'",
-              "type": "string"
-            },
-            "sku": {
-              "description": "Código exacto del producto",
-              "type": "string"
-            }
-          },
-          "type": "object"
-        }
-      },
-      {
-        "description": "Sugiere productos complementarios o relacionados (venta cruzada), ej. un complemento para el producto que eligió. Úsala después de que el cliente muestre interés en un producto concreto.",
-        "name": "recomendar_producto",
-        "parameters": {
-          "properties": {
-            "context": {
-              "description": "Contexto de la preferencia del cliente",
-              "type": "string"
-            },
-            "product_id": {
-              "description": "ID del producto de referencia",
-              "type": "string"
-            }
-          },
-          "type": "object"
-        }
-      },
-      {
-        "description": "Crea una cotización con los productos y cantidades que el cliente pidió. Vuelve a validar precio y stock reales (nunca confíes en lo que dice el LLM). Úsala cuando el cliente confirme qué quiere, aunque sea un menú completo. Si el cliente ya te dio un SKU (ej. \"A-001\") no hace falta llamar consultar_inventario antes: pasá el SKU directo en variant_id.",
-        "name": "generar_cotizacion",
-        "parameters": {
-          "properties": {
-            "items": {
-              "description": "Lista de {variant_id, quantity}",
-              "items": {
-                "properties": {
-                  "quantity": {
-                    "type": "integer"
-                  },
-                  "variant_id": {
-                    "description": "ID real de la variante, o su SKU si eso es lo que te dio el cliente",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "variant_id",
-                  "quantity"
-                ],
-                "type": "object"
-              },
-              "type": "array"
-            }
-          },
-          "required": [
-            "items"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Evalúa las promociones activas contra una cotización y aplica automáticamente la de mayor beneficio para el cliente (nunca se combinan promociones). Úsala apenas se genera una cotización y cuando el cliente pregunte por descuentos.",
-        "name": "aplicar_promocion",
-        "parameters": {
-          "properties": {
-            "quote_id": {
-              "description": "ID de la cotización",
-              "type": "string"
-            }
-          },
-          "required": [
-            "quote_id"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Devuelve el perfil estructurado del cliente (nombre, contacto y atributos guardados). Úsala antes de personalizar. Es de solo lectura.",
-        "name": "get_customer_profile",
-        "parameters": {
-          "properties": {},
-          "required": [],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Guarda atributos del cliente (preferencias, datos de contacto, IDs). Úsala tras obtener un dato nuevo. NO guardes datos bancarios ni secretos.",
-        "name": "update_customer_profile",
-        "parameters": {
-          "properties": {
-            "attributes": {
-              "description": "Mapa clave/valor a fusionar en el perfil",
-              "type": "object"
-            }
-          },
-          "required": [
-            "attributes"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Guarda un hecho relevante de la conversación en memoria de largo plazo. Úsala para datos que el cliente mencionó y conviene recordar. NO la uses para información trivial o sensible.",
-        "name": "remember_fact",
-        "parameters": {
-          "properties": {
-            "content": {
-              "description": "El hecho a recordar",
-              "type": "string"
-            }
-          },
-          "required": [
-            "content"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Busca recuerdos relevantes del cliente. Úsala para recordar qué dijo antes. NO la uses para buscar catálogos o inventario.",
-        "name": "search_memories",
-        "parameters": {
-          "properties": {
-            "query": {
-              "description": "Tema a recuperar",
-              "type": "string"
-            },
-            "top_k": {
-              "description": "Máximo de resultados (default 3)",
-              "type": "integer"
-            }
-          },
-          "required": [
-            "query"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Consulta la suscripción del cliente: plan, estado, valor del período y próximo cargo. Úsala cuando pregunte por su suscripción o mensualidad.",
-        "name": "sub_consultar",
-        "parameters": {
-          "properties": {},
-          "required": [],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Pausa la suscripción del cliente (suspende cargos). Solo cuando lo pida y confirme.",
-        "name": "sub_pausar",
-        "parameters": {
-          "properties": {},
-          "required": [],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Cancela la suscripción del cliente (fin del servicio). Solo cuando lo pida explícitamente: la primera llamada no cancela, deja la pregunta pendiente; con su sí, llamala otra vez.",
-        "name": "sub_cancelar",
-        "parameters": {
-          "properties": {},
-          "required": [],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Transfiere la conversación a un asesor humano y PAUSA el bot. Úsala cuando el cliente lo pida, insista o el caso lo amerite. NO la uses para temas que el agente puede resolver.",
-        "name": "escalate_to_human",
-        "parameters": {
-          "properties": {
-            "detalle": {
-              "description": "Detalle del motivo, sobre todo si es 'otro'",
-              "type": "string"
-            },
-            "reason": {
-              "description": "Motivo de la escalación",
-              "enum": [
-                "solicitud_cliente",
-                "queja",
-                "fuera_de_alcance",
-                "intentos_fallidos",
-                "monto_alto",
-                "otro"
-              ],
-              "type": "string"
-            },
-            "summary": {
-              "description": "Resumen para el asesor",
-              "type": "string"
-            }
-          },
-          "required": [
-            "reason"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Carga el contenido de un playbook (procedimiento) del tenant. Úsala cuando el cliente pida algo que sigue un proceso definido. El nombre debe estar en el índice de playbooks del agente.",
-        "name": "load_playbook",
-        "parameters": {
-          "properties": {
-            "name": {
-              "description": "Nombre del playbook",
-              "type": "string"
-            }
-          },
-          "required": [
-            "name"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Devuelve el costo acumulado y el presupuesto de esta conversación. Úsala solo si el cliente pregunta por el costo. Es de solo lectura.",
-        "name": "get_conversation_usage",
-        "parameters": {
-          "properties": {},
-          "required": [],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Guarda una nota breve en la conversación (para un humano). Úsala al escalar o al dejar contexto relevante.",
-        "name": "set_conversation_note",
-        "parameters": {
-          "properties": {
-            "note": {
-              "description": "La nota",
-              "type": "string"
-            }
-          },
-          "required": [
-            "note"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Lista los planes activos del negocio con su precio, periodicidad y lo que incluyen, o el detalle de uno si pasás plan_code. Úsala cuando el cliente pregunte qué planes hay, cuánto cuestan o qué incluyen. No crea nada ni inicia la contratación.",
-        "name": "sub_listar_planes",
-        "parameters": {
-          "properties": {
-            "plan_code": {
-              "description": "SKU de un plan (opcional).",
-              "type": "string"
-            }
-          },
-          "required": [],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Guarda en el recorrido en curso los datos que el cliente acaba de dar, todos en una sola llamada. Solo lo que el cliente dijo de verdad: nunca adivines ni completes un dato. El resultado de este comando trae la tarjeta de estado vigente (manda sobre la del inicio del turno) y las acciones de la etapa.",
-        "name": "actualizar_tarea",
-        "parameters": {
-          "additionalProperties": false,
-          "properties": {
-            "slots": {
-              "additionalProperties": false,
-              "description": "Datos que dio el cliente, por nombre. Solo los que cambian.",
-              "properties": {
-                "address": {
-                  "type": "string"
-                },
-                "delivery_method": {
-                  "enum": [
-                    "domicilio",
-                    "recoger_en_tienda"
-                  ],
-                  "type": "string"
-                },
-                "payment_method": {
-                  "enum": [
-                    "pago_en_linea",
-                    "transferencia",
-                    "efectivo_contraentrega"
-                  ],
-                  "type": "string"
-                }
-              },
-              "type": "object"
-            }
-          },
-          "required": [
-            "slots"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Cancela el recorrido en curso porque el cliente lo pidió de forma explícita.",
-        "name": "cancelar_tarea",
-        "parameters": {
-          "additionalProperties": false,
-          "properties": {},
-          "type": "object"
-        }
-      }
-    ],
-    "fac4898f18fbe66e": [
-      {
-        "description": "Consulta precios y disponibilidad reales de los productos del menú. Acepta búsqueda libre: pasá solo la palabra clave (ej: 'pizza', no 'pizza grande'). Úsala SIEMPRE antes de afirmar cualquier precio, stock o disponibilidad. Si devuelve `recommendations` en vez de `matches`, es que no encontró el producto: decíselo al cliente y ofrecele esas opciones. Nunca inventes precios.",
-        "name": "consultar_inventario",
-        "parameters": {
-          "properties": {
-            "query": {
-              "description": "Búsqueda libre, ej: 'hamburguesa'",
-              "type": "string"
-            },
-            "sku": {
-              "description": "Código exacto del producto",
-              "type": "string"
-            }
-          },
-          "type": "object"
-        }
-      },
-      {
-        "description": "Crea una cotización con los productos y cantidades que el cliente pidió. Vuelve a validar precio y stock reales (nunca confíes en lo que dice el LLM). Úsala cuando el cliente confirme qué quiere, aunque sea un menú completo. Si el cliente ya te dio un SKU (ej. \"A-001\") no hace falta llamar consultar_inventario antes: pasá el SKU directo en variant_id.",
-        "name": "generar_cotizacion",
-        "parameters": {
-          "properties": {
-            "items": {
-              "description": "Lista de {variant_id, quantity}",
-              "items": {
-                "properties": {
-                  "quantity": {
-                    "type": "integer"
-                  },
-                  "variant_id": {
-                    "description": "ID real de la variante, o su SKU si eso es lo que te dio el cliente",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "variant_id",
-                  "quantity"
-                ],
-                "type": "object"
-              },
-              "type": "array"
-            }
-          },
-          "required": [
-            "items"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Marca una cotización como aceptada por el cliente. Llamala al mostrarle el total final (con la promoción aplicada si corresponde): la primera llamada no la acepta, deja la pregunta pendiente. Cuando el cliente diga que sí explícitamente, llamala otra vez con el mismo quote_id. Es el paso OBLIGATORIO antes de crear_pedido -- esa tool falla si la cotización no pasó por acá.",
-        "name": "confirmar_cotizacion",
-        "parameters": {
-          "properties": {
-            "quote_id": {
-              "description": "ID de la cotización",
-              "type": "string"
-            }
-          },
-          "required": [
-            "quote_id"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Devuelve el perfil estructurado del cliente (nombre, contacto y atributos guardados). Úsala antes de personalizar. Es de solo lectura.",
-        "name": "get_customer_profile",
-        "parameters": {
-          "properties": {},
-          "required": [],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Guarda atributos del cliente (preferencias, datos de contacto, IDs). Úsala tras obtener un dato nuevo. NO guardes datos bancarios ni secretos.",
-        "name": "update_customer_profile",
-        "parameters": {
-          "properties": {
-            "attributes": {
-              "description": "Mapa clave/valor a fusionar en el perfil",
-              "type": "object"
-            }
-          },
-          "required": [
-            "attributes"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Guarda un hecho relevante de la conversación en memoria de largo plazo. Úsala para datos que el cliente mencionó y conviene recordar. NO la uses para información trivial o sensible.",
-        "name": "remember_fact",
-        "parameters": {
-          "properties": {
-            "content": {
-              "description": "El hecho a recordar",
-              "type": "string"
-            }
-          },
-          "required": [
-            "content"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Busca recuerdos relevantes del cliente. Úsala para recordar qué dijo antes. NO la uses para buscar catálogos o inventario.",
-        "name": "search_memories",
-        "parameters": {
-          "properties": {
-            "query": {
-              "description": "Tema a recuperar",
-              "type": "string"
-            },
-            "top_k": {
-              "description": "Máximo de resultados (default 3)",
-              "type": "integer"
-            }
-          },
-          "required": [
-            "query"
-          ],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Consulta la suscripción del cliente: plan, estado, valor del período y próximo cargo. Úsala cuando pregunte por su suscripción o mensualidad.",
-        "name": "sub_consultar",
-        "parameters": {
-          "properties": {},
-          "required": [],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Pausa la suscripción del cliente (suspende cargos). Solo cuando lo pida y confirme.",
-        "name": "sub_pausar",
-        "parameters": {
-          "properties": {},
-          "required": [],
-          "type": "object"
-        }
-      },
-      {
-        "description": "Cancela la suscripción del cliente (fin del servicio). Solo cuando lo pida explícitamente: la primera llamada no cancela, deja la pregunta pendiente; con su sí, llamala otra vez.",
-        "name": "sub_cancelar",
-        "parameters": {
-          "properties": {},
           "required": [],
           "type": "object"
         }
@@ -2499,7 +2569,7 @@
       },
       "respuestas": [
         {
-          "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+          "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
@@ -2507,21 +2577,21 @@
             "cache_read_tokens": 256,
             "cache_write_tokens": 0,
             "input_tokens": 392,
-            "output_tokens": 27
+            "output_tokens": 25
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "7688b991ee9966c6f904989ecbe3711303a7b7bc5bbf7b0e8277affb9a256a49",
+      "clave": "98a319da098706a2b15f5a417f15c109a0d9d6a009affcb8add6dd1eae2a5eb4",
       "pedido": {
         "ancla": 0,
-        "herramientas": "20ba81d0fe8da07a",
+        "herramientas": "f18d8ba3e42af2b9",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           }
         ],
@@ -2547,7 +2617,7 @@
       },
       "respuestas": [
         {
-          "content": "¡Hola! Claro que sí, con gusto te ayudo con tu pedido 😊\n\nPara empezar, ¿me confirmás qué combo familiar te interesa? Déjame revisar el catálogo y te digo precios y disponibilidad.",
+          "content": "¡Hola, buenas tardes! Con gusto te ayudo con ese pedido. 😊\n\nDéjame revisar qué combos familiares tenemos disponibles.",
           "model": "deepseek-flash",
           "stop_reason": "tool_use",
           "tool_calls": [
@@ -2555,33 +2625,33 @@
               "arguments": {
                 "query": "combo familiar"
               },
-              "id": "call_00_D0n3JAxQPUknzR5jCLCn5602",
+              "id": "call_00_urf93zXxqZtmbrnIDIDf1179",
               "name": "consultar_inventario"
             }
           ],
           "usage": {
             "cache_read_tokens": 14080,
             "cache_write_tokens": 0,
-            "input_tokens": 14245,
-            "output_tokens": 96
+            "input_tokens": 14330,
+            "output_tokens": 77
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "56d5de38ce37ffcd6683a692ae6c9094994929b08bf454c1bbd6683816363817",
+      "clave": "4ef80f0b8c11798a5ff724d2ac9f25d44000449065b3a44ea2b92413200dad3d",
       "pedido": {
         "ancla": 0,
-        "herramientas": "20ba81d0fe8da07a",
+        "herramientas": "f18d8ba3e42af2b9",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "¡Hola! Claro que sí, con gusto te ayudo con tu pedido 😊\n\nPara empezar, ¿me confirmás qué combo familiar te interesa? Déjame revisar el catálogo y te digo precios y disponibilidad.",
+            "content": "¡Hola, buenas tardes! Con gusto te ayudo con ese pedido. 😊\n\nDéjame revisar qué combos familiares tenemos disponibles.",
             "role": "assistant",
             "tool_calls": [
               {
@@ -2621,22 +2691,22 @@
       },
       "respuestas": [
         {
-          "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+          "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
             "cache_read_tokens": 14336,
             "cache_write_tokens": 0,
-            "input_tokens": 14483,
-            "output_tokens": 58
+            "input_tokens": 14549,
+            "output_tokens": 48
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "f7a691c263060d0e155f654650c2152af66d6f3816b18f85c480da412c163994",
+      "clave": "f9c2b61830e0488c7ead0a5afaabf25a7ae3ff2d7549a766f021dcfbbb183e3c",
       "pedido": {
         "herramientas": null,
         "max_tokens": 300,
@@ -2646,11 +2716,11 @@
             "role": "user"
           },
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "assistant"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "user"
           }
         ],
@@ -2664,37 +2734,37 @@
       },
       "respuestas": [
         {
-          "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+          "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
             "cache_read_tokens": 256,
             "cache_write_tokens": 0,
-            "input_tokens": 481,
-            "output_tokens": 29
+            "input_tokens": 469,
+            "output_tokens": 30
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "26fc49303d3e5277abd464852f5f9aca28ff26850fbf43a03ba008ac1dec7b68",
+      "clave": "f661f14a256541724feffe211226605e2e8a07df7fa50d369db0d351ac27cfb6",
       "pedido": {
         "ancla": 2,
-        "herramientas": "20ba81d0fe8da07a",
+        "herramientas": "f18d8ba3e42af2b9",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           }
         ],
@@ -2728,14 +2798,14 @@
               "arguments": {
                 "procedure_id": "pack_commerce.tomar_pedido"
               },
-              "id": "call_00_9WotgtFTwQQm9TPqvW5E2108",
+              "id": "call_00_MDy1L6Wz5NE11qrLeU3L1573",
               "name": "iniciar_procedimiento"
             }
           ],
           "usage": {
-            "cache_read_tokens": 13440,
+            "cache_read_tokens": 13568,
             "cache_write_tokens": 0,
-            "input_tokens": 14336,
+            "input_tokens": 14412,
             "output_tokens": 49
           }
         }
@@ -2743,22 +2813,22 @@
       "semilla": 12
     },
     {
-      "clave": "78bd9d2a4b6b82b65c26b6ac0487e7620d1e60daf647f64ba71ebd01d4f86b6b",
+      "clave": "9c981638abe861008b05cdd3116b52badcb358ef2f90e0341d7cbae9bae41849",
       "pedido": {
         "ancla": 2,
-        "herramientas": "c88edcdc2aa8ca25",
+        "herramientas": "edbdc3b216e8c3c7",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
@@ -2810,14 +2880,14 @@
               "arguments": {
                 "query": "combo familiar"
               },
-              "id": "call_00_zAhWg0n3iP6tBOzO5LkI0761",
+              "id": "call_00_EVDdmC72PaaIodyBWVBC4723",
               "name": "consultar_inventario"
             }
           ],
           "usage": {
-            "cache_read_tokens": 9984,
+            "cache_read_tokens": 10112,
             "cache_write_tokens": 0,
-            "input_tokens": 11324,
+            "input_tokens": 11400,
             "output_tokens": 42
           }
         }
@@ -2825,22 +2895,22 @@
       "semilla": 12
     },
     {
-      "clave": "3407b47ea5edc6d57984e0f962669ed318dc4089a93780855a6489a002df14cc",
+      "clave": "5a0a9854db9502c9e4dfdf55fed5636f167226fb32fef296eb42de9ce461de0e",
       "pedido": {
         "ancla": 2,
-        "herramientas": "c88edcdc2aa8ca25",
+        "herramientas": "edbdc3b216e8c3c7",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
@@ -2915,14 +2985,14 @@
                   }
                 ]
               },
-              "id": "call_00_meWpj3wzKPCnsNDUl4NC5221",
+              "id": "call_00_jhXEA6K0h9Cy4gvJXbQe6116",
               "name": "generar_cotizacion"
             }
           ],
           "usage": {
-            "cache_read_tokens": 11264,
+            "cache_read_tokens": 11392,
             "cache_write_tokens": 0,
-            "input_tokens": 11508,
+            "input_tokens": 11584,
             "output_tokens": 73
           }
         }
@@ -2930,22 +3000,22 @@
       "semilla": 12
     },
     {
-      "clave": "1e97d7bf5c01bc7a0b6835eab3947acf63bf0350fb6cd902467651c4b0d59930",
+      "clave": "51faf2e0c31072f82a139c888ae7ff0f538bba212cc9dcbbb8e9b1f23919b466",
       "pedido": {
         "ancla": 2,
-        "herramientas": "c88edcdc2aa8ca25",
+        "herramientas": "edbdc3b216e8c3c7",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
@@ -3038,37 +3108,37 @@
               "arguments": {
                 "quote_id": "<uuid:1>"
               },
-              "id": "call_00_aEMHIdEI097tdZSC2iRY6030",
+              "id": "call_00_FIeDjQDXsxSuXZtuGm2y9643",
               "name": "aplicar_promocion"
             }
           ],
           "usage": {
-            "cache_read_tokens": 10368,
+            "cache_read_tokens": 10496,
             "cache_write_tokens": 0,
-            "input_tokens": 11844,
-            "output_tokens": 62
+            "input_tokens": 11924,
+            "output_tokens": 64
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "6be2c37a31a1b9f7408711a1e93783cba2312e2b6873737d4cfef906ea55f6a5",
+      "clave": "171237fd5d18e2b068c829a53327e13891f2d157ae21654631527c816b298377",
       "pedido": {
         "ancla": 2,
-        "herramientas": "c88edcdc2aa8ca25",
+        "herramientas": "edbdc3b216e8c3c7",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
@@ -3182,14 +3252,14 @@
                   "delivery_method": "domicilio"
                 }
               },
-              "id": "call_00_HPU2iUk3THB0Ym6bMqO60745",
+              "id": "call_00_nxqHvQYV4o8a9rkskUvo8125",
               "name": "actualizar_tarea"
             }
           ],
           "usage": {
-            "cache_read_tokens": 11776,
+            "cache_read_tokens": 11904,
             "cache_write_tokens": 0,
-            "input_tokens": 11978,
+            "input_tokens": 12062,
             "output_tokens": 67
           }
         }
@@ -3197,22 +3267,22 @@
       "semilla": 12
     },
     {
-      "clave": "b53bc9dbaed4d39c6b7a22639874e06e5d779d53d9ab843e4fb1f5f4c075e5b8",
+      "clave": "7668184cd8bb6f941760fbc59f2b058fc220f3498b6d539bce9881279d9b1238",
       "pedido": {
         "ancla": 2,
-        "herramientas": "c88edcdc2aa8ca25",
+        "herramientas": "edbdc3b216e8c3c7",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
@@ -3336,22 +3406,22 @@
       },
       "respuestas": [
         {
-          "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+          "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
-            "cache_read_tokens": 10368,
+            "cache_read_tokens": 10496,
             "cache_write_tokens": 0,
-            "input_tokens": 12560,
-            "output_tokens": 77
+            "input_tokens": 12646,
+            "output_tokens": 74
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "a115051fbed0bf95a80ba45f955cb5ee00858275537c242c75bcfb110991274a",
+      "clave": "8596b125e2c0eeb045d47ff6be71fff41e464a50d96c7aee82dda567aba830f1",
       "pedido": {
         "herramientas": null,
         "max_tokens": 300,
@@ -3361,19 +3431,19 @@
             "role": "user"
           },
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "assistant"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "user"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "assistant"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "user"
           }
         ],
@@ -3394,7 +3464,7 @@
           "usage": {
             "cache_read_tokens": 384,
             "cache_write_tokens": 0,
-            "input_tokens": 591,
+            "input_tokens": 577,
             "output_tokens": 9
           }
         }
@@ -3402,26 +3472,26 @@
       "semilla": 12
     },
     {
-      "clave": "40e0b3989fea35c36cdca6c8b34305e72d99bea5ee303487fef213831fa3fcfe",
+      "clave": "5a92016b59bbdbd06b74e22b2549c547b185da659dd9ef2c2b6582df607331f1",
       "pedido": {
         "ancla": 4,
-        "herramientas": "c88edcdc2aa8ca25",
+        "herramientas": "edbdc3b216e8c3c7",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -3461,14 +3531,14 @@
                   "payment_method": "pago_en_linea"
                 }
               },
-              "id": "call_00_QgMnrTw36IjZopbRy5k07337",
+              "id": "call_00_7eAZc5dgBbkGnjh9qzgO5722",
               "name": "actualizar_tarea"
             }
           ],
           "usage": {
             "cache_read_tokens": 10112,
             "cache_write_tokens": 0,
-            "input_tokens": 11241,
+            "input_tokens": 11318,
             "output_tokens": 50
           }
         }
@@ -3476,26 +3546,26 @@
       "semilla": 12
     },
     {
-      "clave": "a07c92f86054c1a99b0b001fe12b3111010fa112b0813c155989503b2cb59960",
+      "clave": "e9008ebb6242bba51dc3b2da16ac075628dd7dda488859688d784bffcbd0e468",
       "pedido": {
         "ancla": 4,
-        "herramientas": "269e8ac9243cde1d",
+        "herramientas": "b45918955e82bf40",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -3545,22 +3615,22 @@
       },
       "respuestas": [
         {
-          "content": "Perfecto, pago con link de pago. Dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá, total $160,000.\n\nCuando confirmes la dirección, sigo con el pedido y te envío el link de pago.",
+          "content": "Perfecto, pago con link de pago. El total de tu pedido es $160,000, con entrega a domicilio en Calle 10 # 20-30, Bogotá.\n\nCuando me confirmes la dirección, sigo con el cierre y te envío el link de pago.",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
             "cache_read_tokens": 10112,
             "cache_write_tokens": 0,
-            "input_tokens": 11771,
-            "output_tokens": 63
+            "input_tokens": 11850,
+            "output_tokens": 68
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "c86caa5b01789eecb2ee53ada88227bc5d809ae9eb4530ec5a895ea6dadc3d17",
+      "clave": "75f60551a0b4f9a56f91e85b607f4462bdacc49bc7d0aa7720e3beffc8b007ac",
       "pedido": {
         "herramientas": null,
         "max_tokens": 300,
@@ -3570,19 +3640,19 @@
             "role": "user"
           },
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "assistant"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "user"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "assistant"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "user"
           },
           {
@@ -3609,9 +3679,9 @@
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
-            "cache_read_tokens": 512,
+            "cache_read_tokens": 384,
             "cache_write_tokens": 0,
-            "input_tokens": 652,
+            "input_tokens": 638,
             "output_tokens": 6
           }
         }
@@ -3619,26 +3689,26 @@
       "semilla": 12
     },
     {
-      "clave": "e60d1325ca7ae68de761f0478e0b56539299fcb8aca18d4ea783f63a016b488b",
+      "clave": "3d77f8605a5de334ae9276cbac91d5d36bf471f4f475cced6bc49d747637bd1f",
       "pedido": {
         "ancla": 6,
-        "herramientas": "750ae1f2e66f0ca1",
+        "herramientas": "122e44ac102f188f",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -3684,41 +3754,41 @@
               "arguments": {
                 "quote_id": "<uuid:1>"
               },
-              "id": "call_00_E1ry9ZxxqttL54BQphrr9067",
+              "id": "call_00_44wNq9QqlrDikqzXZRJA1562",
               "name": "confirmar_cotizacion"
             }
           ],
           "usage": {
             "cache_read_tokens": 9984,
             "cache_write_tokens": 0,
-            "input_tokens": 11207,
-            "output_tokens": 61
+            "input_tokens": 11284,
+            "output_tokens": 63
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "031e257fac92f9b394dcf079e1f09aad895afc871d2140a67db2ad85baab7615",
+      "clave": "bbe78e96d7a94bbf389bb815ee8cc881061a51601fb2cfb1607be6d075d62cae",
       "pedido": {
         "ancla": 6,
-        "herramientas": "fac4898f18fbe66e",
+        "herramientas": "fe6708c661940399",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -3780,14 +3850,14 @@
           "tool_calls": [
             {
               "arguments": {},
-              "id": "call_00_5c99WPv0od9C8Q5tP4Pg2510",
+              "id": "call_00_Z7cuH0BHnIoJloD8K3vS1372",
               "name": "confirmar_tarea"
             }
           ],
           "usage": {
-            "cache_read_tokens": 9984,
+            "cache_read_tokens": 10112,
             "cache_write_tokens": 0,
-            "input_tokens": 11417,
+            "input_tokens": 11496,
             "output_tokens": 23
           }
         }
@@ -3795,26 +3865,26 @@
       "semilla": 12
     },
     {
-      "clave": "e24d7ccc123332e27b41603d34d32965dc3d282a1d94e7d41d937f0e74a8bae4",
+      "clave": "2e8c04044a37e1ebc49e374c71adbd94578ec92ca1c01e75e037d55a608f8321",
       "pedido": {
         "ancla": 6,
-        "herramientas": "fac4898f18fbe66e",
+        "herramientas": "fe6708c661940399",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -3886,22 +3956,22 @@
       },
       "respuestas": [
         {
-          "content": "Para avanzar necesito que me confirmes el pedido completo: dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá, con pago por link, por un total de $160,000.\n\nRespondeme «Sí, confirmo» y sigo con el pago.",
+          "content": "Para seguir necesito que me confirmes el pedido completo: dos combos familiares a Calle 10 # 20-30, Bogotá, con pago por link, por un total de $160,000.\n\nResponde «Sí, confirmo» y sigo con el pago.",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
             "cache_read_tokens": 11392,
             "cache_write_tokens": 0,
-            "input_tokens": 11982,
-            "output_tokens": 69
+            "input_tokens": 12063,
+            "output_tokens": 65
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "191041e84aa731294ac59da44125b5a964fcd2468186074bc25491034e010aeb",
+      "clave": "c5503b82503f744fc7f5e9204fdb39894bd58d6cc49a68f7716536f487e7743f",
       "pedido": {
         "herramientas": null,
         "max_tokens": 300,
@@ -3911,19 +3981,19 @@
             "role": "user"
           },
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "assistant"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "user"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "assistant"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "user"
           },
           {
@@ -3960,7 +4030,7 @@
           "usage": {
             "cache_read_tokens": 512,
             "cache_write_tokens": 0,
-            "input_tokens": 755,
+            "input_tokens": 741,
             "output_tokens": 6
           }
         }
@@ -3968,26 +4038,26 @@
       "semilla": 12
     },
     {
-      "clave": "cbbeb089974b0612e20013e9cc93474ba12e47b61596c7bc145605c2ddb86f8a",
+      "clave": "ad5e4d400df55bf39503f96bb7d735c9e3b3187a8ba22c36cda03fd34649acc9",
       "pedido": {
         "ancla": 8,
-        "herramientas": "fac4898f18fbe66e",
+        "herramientas": "fe6708c661940399",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -4041,41 +4111,41 @@
               "arguments": {
                 "quote_id": "<uuid:1>"
               },
-              "id": "call_00_6YMWD69sfaML8ox08VzS5696",
+              "id": "call_00_QRUwCVegDPlz6z3P53Rg0404",
               "name": "confirmar_cotizacion"
             }
           ],
           "usage": {
-            "cache_read_tokens": 10240,
+            "cache_read_tokens": 10368,
             "cache_write_tokens": 0,
-            "input_tokens": 11354,
-            "output_tokens": 61
+            "input_tokens": 11431,
+            "output_tokens": 63
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "f0476ae59751c83dc1ec5b33b9fc09338fba94e6380c4b2c3d68cf98372d53fb",
+      "clave": "2337983a4e13414aa3abec943e3db375b064f515a188f217fa9479ab2d34283a",
       "pedido": {
         "ancla": 8,
-        "herramientas": "fac4898f18fbe66e",
+        "herramientas": "fe6708c661940399",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -4145,14 +4215,14 @@
           "tool_calls": [
             {
               "arguments": {},
-              "id": "call_00_0D62nSLblzfIxd619qBd6665",
+              "id": "call_00_K8byNQanbAlo7lmJf5eX8884",
               "name": "confirmar_tarea"
             }
           ],
           "usage": {
-            "cache_read_tokens": 11264,
+            "cache_read_tokens": 11392,
             "cache_write_tokens": 0,
-            "input_tokens": 11520,
+            "input_tokens": 11599,
             "output_tokens": 23
           }
         }
@@ -4160,26 +4230,26 @@
       "semilla": 12
     },
     {
-      "clave": "9f65dc806e9d424ceae14b8f1fdd449905bfe38c0fe7a575e84e59ab1c6083fe",
+      "clave": "de08b78d4ca17eae1362fe358cd607d7a8c74eda2990fa77b8bc942b2d0f79ea",
       "pedido": {
         "ancla": 8,
-        "herramientas": "750ae1f2e66f0ca1",
+        "herramientas": "122e44ac102f188f",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -4267,41 +4337,41 @@
               "arguments": {
                 "quote_id": "<uuid:1>"
               },
-              "id": "call_00_YgBQKDTtkybOfpHzQ8xl1119",
+              "id": "call_00_XZe9sMQafKpuxlHJjrk21283",
               "name": "confirmar_cotizacion"
             }
           ],
           "usage": {
-            "cache_read_tokens": 10112,
+            "cache_read_tokens": 10240,
             "cache_write_tokens": 0,
-            "input_tokens": 11979,
-            "output_tokens": 61
+            "input_tokens": 12060,
+            "output_tokens": 63
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "ef7c3e37ac93a14970729d80a03d5da4d3036bc51897abf2825e25bce934a8c4",
+      "clave": "6e323653857ffad902c10aa04f55eab9dabdaffea691cabe596e9f60bdacbb24",
       "pedido": {
         "ancla": 8,
-        "herramientas": "036f1b1cb11888f6",
+        "herramientas": "fda92bdc28138d2b",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -4414,41 +4484,41 @@
                 "payment_method": "pago_en_linea",
                 "quote_id": "<uuid:1>"
               },
-              "id": "call_00_uR0gSA8fEgq0ifj9UcZS2145",
+              "id": "call_00_iQsqx9iWJS3A7dOeWMw09450",
               "name": "crear_pedido"
             }
           ],
           "usage": {
             "cache_read_tokens": 9984,
             "cache_write_tokens": 0,
-            "input_tokens": 12081,
-            "output_tokens": 150
+            "input_tokens": 12166,
+            "output_tokens": 152
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "12d4ce6ce6814f79bb917793cb65d0b748629ef6607358ff58f1a4ebecd10884",
+      "clave": "db19a319fb50ad0a5ba6fcf6041408d08d6c04f18ac209f59c9563a316528f5a",
       "pedido": {
         "ancla": 8,
-        "herramientas": "036f1b1cb11888f6",
+        "herramientas": "fda92bdc28138d2b",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -4578,7 +4648,6 @@
             {
               "arguments": {
                 "customer_data": {
-                  "address": "Calle 10 # 20-30, Bogotá",
                   "city": "Bogotá",
                   "full_name": "Cliente de prueba"
                 },
@@ -4586,41 +4655,41 @@
                 "payment_method": "pago_en_linea",
                 "quote_id": "<uuid:1>"
               },
-              "id": "call_00_PmY4FWwz7gpeZcf6KBMk8022",
+              "id": "call_00_AbafVmd9zk69t8A3uJG39688",
               "name": "crear_pedido"
             }
           ],
           "usage": {
-            "cache_read_tokens": 12160,
+            "cache_read_tokens": 12288,
             "cache_write_tokens": 0,
-            "input_tokens": 12342,
-            "output_tokens": 154
+            "input_tokens": 12429,
+            "output_tokens": 138
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "ebe6d7fb5114f1867d8cca1756418fc37e93fcb53179cca837370ac7fb155797",
+      "clave": "3639dc2918366b87ab9f33c67615cb1aad978611874aaaa11f85bd3b0770f32e",
       "pedido": {
         "ancla": 8,
-        "herramientas": "036f1b1cb11888f6",
+        "herramientas": "fda92bdc28138d2b",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -4727,7 +4796,6 @@
               {
                 "arguments": {
                   "customer_data": {
-                    "address": "Calle 10 # 20-30, Bogotá",
                     "city": "Bogotá",
                     "full_name": "Cliente de prueba"
                   },
@@ -4768,14 +4836,14 @@
       },
       "respuestas": [
         {
-          "content": "Ya casi está. Solo me falta un dato para la entrega: ¿me pasás un número de teléfono de contacto?",
+          "content": "Me falta un solo dato para cerrar el pedido: tu número de teléfono de contacto. ¿Me lo compartes?",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
-            "cache_read_tokens": 12416,
+            "cache_read_tokens": 12544,
             "cache_write_tokens": 0,
-            "input_tokens": 12661,
+            "input_tokens": 12732,
             "output_tokens": 27
           }
         }
@@ -4783,7 +4851,7 @@
       "semilla": 12
     },
     {
-      "clave": "b2b64033a1618dd658eef4182c3c53ac419febc1ff45346b0fa9142cfe4a167a",
+      "clave": "e18d9f64ce663c080dc3e2cd8e4ca48978bb503509c08cba335cd89a30c1a459",
       "pedido": {
         "herramientas": null,
         "max_tokens": 300,
@@ -4793,19 +4861,19 @@
             "role": "user"
           },
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "assistant"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "user"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "assistant"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "user"
           },
           {
@@ -4829,7 +4897,7 @@
             "role": "assistant"
           },
           {
-            "content": "Ya casi está. Solo me falta un dato para la entrega: ¿me pasás un número de teléfono de contacto?",
+            "content": "Me falta un solo dato para cerrar el pedido: tu número de teléfono de contacto. ¿Me lo compartes?",
             "role": "user"
           }
         ],
@@ -4843,41 +4911,41 @@
       },
       "respuestas": [
         {
-          "content": "Claro, el celular es 3001234567.",
+          "content": "Claro, es 3001234567.",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
             "cache_read_tokens": 640,
             "cache_write_tokens": 0,
-            "input_tokens": 792,
-            "output_tokens": 13
+            "input_tokens": 778,
+            "output_tokens": 10
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "a78aa7868826d626e22cb67e550e8c8627fa4861b4f9fd19eaed7a19315509b6",
+      "clave": "39267b501b4fc2dd3f26ef1dcb5568786faab984b698e8710a8083654d273f7b",
       "pedido": {
         "ancla": 10,
-        "herramientas": "036f1b1cb11888f6",
+        "herramientas": "fda92bdc28138d2b",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -4901,11 +4969,11 @@
             "role": "user"
           },
           {
-            "content": "Ya casi está. Solo me falta un dato para la entrega: ¿me pasás un número de teléfono de contacto?",
+            "content": "Me falta un solo dato para cerrar el pedido: tu número de teléfono de contacto. ¿Me lo compartes?",
             "role": "assistant"
           },
           {
-            "content": "Claro, el celular es 3001234567.",
+            "content": "Claro, es 3001234567.",
             "role": "user"
           }
         ],
@@ -4933,56 +5001,57 @@
         {
           "content": "",
           "model": "deepseek-flash",
-          "reasoning_content": "The quote is accepted, client confirmed. Now I need to create the order. Payment method pago_en_linea, delivery domicilio. Customer data: address, phone, name \"Cliente de prueba\"? Name may be placeholder. I need full_name maybe. Let's call crear_pedido with customer_data address, phone. It may respond faltan_datos_cliente. The stage says don't ask client for data in this stage. Let's try crear_pedido.\n\nNote stage said \"En esta etapa no le pidas datos al cliente\" — I asked phone in previous turn; now proceed.\n\nCall crear_pedido.",
+          "reasoning_content": "The client gave the phone number. Now I'm at stage 4/5 pagar. I need to create the order and then confirm payment. The quote is accepted already. I should call crear_pedido with customer_data including phone.\n\nActually, the previous turn asked for phone. Now they gave it. Stage says \"En esta etapa no le pidas datos al cliente.\" Actions: crear_pedido, confirmar_pago_pedido.\n\nLet me create the order with quote_id, payment_method pago_en_linea, delivery domicilio, customer_data with full_name (maybe \"Cliente de prueba\"?), phone, address, city Bogotá.\n\nThen confirmar_pago_pedido with the order_id.\n\nThe tool may ask for missing customer data. Let's call crear_pedido first.\n\nI should also update the task slots? actualizar_tarea slots only accepts address, payment_method, delivery_method. Phone isn't included. Not needed.\n\nLet me call crear_pedido.",
           "stop_reason": "tool_use",
           "tool_calls": [
             {
               "arguments": {
                 "customer_data": {
-                  "address": "Calle 10 # 20-30, Bogotá",
+                  "address": "Calle 10 # 20-30",
                   "city": "Bogotá",
                   "full_name": "Cliente de prueba",
+                  "municipality": "Bogotá",
                   "phone": "3001234567"
                 },
                 "delivery_method": "domicilio",
                 "payment_method": "pago_en_linea",
                 "quote_id": "<uuid:1>"
               },
-              "id": "call_00_dnSjLETVWV1xwxg1HBIX5742",
+              "id": "call_00_wgjbqJVYLktDqi9YPU5p0031",
               "name": "crear_pedido"
             }
           ],
           "usage": {
-            "cache_read_tokens": 9984,
+            "cache_read_tokens": 10112,
             "cache_write_tokens": 0,
-            "input_tokens": 11373,
-            "output_tokens": 294
+            "input_tokens": 11447,
+            "output_tokens": 380
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "f27134d1656f6e4c3155c3a7716d77da3abf7af57a820f92333d4a8f8d65d67f",
+      "clave": "648ecfa231415899c31e1d0ddac4b46014be2c6bff78ce5e0d1d7f051063b7e8",
       "pedido": {
         "ancla": 10,
-        "herramientas": "036f1b1cb11888f6",
+        "herramientas": "fda92bdc28138d2b",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -5006,24 +5075,25 @@
             "role": "user"
           },
           {
-            "content": "Ya casi está. Solo me falta un dato para la entrega: ¿me pasás un número de teléfono de contacto?",
+            "content": "Me falta un solo dato para cerrar el pedido: tu número de teléfono de contacto. ¿Me lo compartes?",
             "role": "assistant"
           },
           {
-            "content": "Claro, el celular es 3001234567.",
+            "content": "Claro, es 3001234567.",
             "role": "user"
           },
           {
             "content": "",
-            "reasoning_content": "The quote is accepted, client confirmed. Now I need to create the order. Payment method pago_en_linea, delivery domicilio. Customer data: address, phone, name \"Cliente de prueba\"? Name may be placeholder. I need full_name maybe. Let's call crear_pedido with customer_data address, phone. It may respond faltan_datos_cliente. The stage says don't ask client for data in this stage. Let's try crear_pedido.\n\nNote stage said \"En esta etapa no le pidas datos al cliente\" — I asked phone in previous turn; now proceed.\n\nCall crear_pedido.",
+            "reasoning_content": "The client gave the phone number. Now I'm at stage 4/5 pagar. I need to create the order and then confirm payment. The quote is accepted already. I should call crear_pedido with customer_data including phone.\n\nActually, the previous turn asked for phone. Now they gave it. Stage says \"En esta etapa no le pidas datos al cliente.\" Actions: crear_pedido, confirmar_pago_pedido.\n\nLet me create the order with quote_id, payment_method pago_en_linea, delivery domicilio, customer_data with full_name (maybe \"Cliente de prueba\"?), phone, address, city Bogotá.\n\nThen confirmar_pago_pedido with the order_id.\n\nThe tool may ask for missing customer data. Let's call crear_pedido first.\n\nI should also update the task slots? actualizar_tarea slots only accepts address, payment_method, delivery_method. Phone isn't included. Not needed.\n\nLet me call crear_pedido.",
             "role": "assistant",
             "tool_calls": [
               {
                 "arguments": {
                   "customer_data": {
-                    "address": "Calle 10 # 20-30, Bogotá",
+                    "address": "Calle 10 # 20-30",
                     "city": "Bogotá",
                     "full_name": "Cliente de prueba",
+                    "municipality": "Bogotá",
                     "phone": "3001234567"
                   },
                   "delivery_method": "domicilio",
@@ -5036,9 +5106,171 @@
             ]
           },
           {
-            "content": "{\"order_id\": \"<uuid:2>\", \"status\": \"confirmed\", \"public_order_number\": \"OC-0002\", \"total\": 160000.0, \"payment_method\": \"pago_en_linea\", \"delivery_method\": \"domicilio\", \"entregado_en\": \"Calle 10 # 20-30, Bogotá, None, Bogotá\"}",
+            "content": "{\"error\": \"El valor de address no coincide con el dato vigente del recorrido. Si el cliente pidió cambiarlo, guarda el cambio con actualizar_tarea (con sus mismas palabras): el recorrido vuelve solo a la etapa que corresponde y recalcula lo demás; no lo pases como argumento de otra acción. Si el cliente no pidió cambiarlo, usa el de la tarjeta de estado u omítelo: el sistema lo completa.\"}",
             "role": "tool",
             "tool_call_id": "<call:1>"
+          }
+        ],
+        "modelo": "deepseek-flash",
+        "proveedor": "deepseek",
+        "sistema": [
+          "6b624265f3f8112d",
+          "81b984f05812d819",
+          "f5bbe4f95af6ca44",
+          "fe96e6192717215b",
+          "12b65f8afb2f16e3",
+          "8d95a3b6a2561777",
+          "9606a8afa8419f1e",
+          "e0f5eec2cc643255",
+          "0b18e9f71a890e56",
+          "221db24ea03d6e3b",
+          "3671f70c5c820569",
+          "0381d7413207e202",
+          "877c05f030236960"
+        ],
+        "temperature": 0.3,
+        "thinking": true
+      },
+      "respuestas": [
+        {
+          "content": "",
+          "model": "deepseek-flash",
+          "reasoning_content": "I should use the address as it's in state: \"Calle 10 # 20-30, Bogotá\". Let me retry with that exact value.",
+          "stop_reason": "tool_use",
+          "tool_calls": [
+            {
+              "arguments": {
+                "customer_data": {
+                  "address": "Calle 10 # 20-30, Bogotá",
+                  "city": "Bogotá",
+                  "full_name": "Cliente de prueba",
+                  "municipality": "Bogotá",
+                  "phone": "3001234567"
+                },
+                "delivery_method": "domicilio",
+                "payment_method": "pago_en_linea",
+                "quote_id": "<uuid:1>"
+              },
+              "id": "call_00_B1RGyDvUWzpyoja7jZIm9869",
+              "name": "crear_pedido"
+            }
+          ],
+          "usage": {
+            "cache_read_tokens": 11776,
+            "cache_write_tokens": 0,
+            "input_tokens": 11938,
+            "output_tokens": 213
+          }
+        }
+      ],
+      "semilla": 12
+    },
+    {
+      "clave": "8c211c753464a57722f90643c7bad40b616f879b6eb2c5aed858102cfa4ca44c",
+      "pedido": {
+        "ancla": 10,
+        "herramientas": "fda92bdc28138d2b",
+        "max_tokens": 4096,
+        "mensajes": [
+          {
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
+            "role": "user"
+          },
+          {
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
+            "role": "assistant"
+          },
+          {
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "role": "user"
+          },
+          {
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "role": "assistant"
+          },
+          {
+            "content": "Con link de pago, por favor.",
+            "role": "user"
+          },
+          {
+            "content": "¿Está bien este dato?\n• Dirección: Calle 10 # 20-30, Bogotá\n\nSi está bien, responde «sí»; si no, escríbeme el dato correcto.",
+            "role": "assistant"
+          },
+          {
+            "content": "Sí, está bien.",
+            "role": "user"
+          },
+          {
+            "content": "Antes de seguir, revisa que todo esté bien:\n• Combo familiar: 2\n• Total: $160.000\n• Entrega: A domicilio\n• Dirección: Calle 10 # 20-30, Bogotá\n• Forma de pago: Pago en línea\n\nSi todo está bien, responde *Sí, confirmo*; si algo no, escríbeme qué cambiar.",
+            "role": "assistant"
+          },
+          {
+            "content": "Sí, confirmo.",
+            "role": "user"
+          },
+          {
+            "content": "Me falta un solo dato para cerrar el pedido: tu número de teléfono de contacto. ¿Me lo compartes?",
+            "role": "assistant"
+          },
+          {
+            "content": "Claro, es 3001234567.",
+            "role": "user"
+          },
+          {
+            "content": "",
+            "reasoning_content": "The client gave the phone number. Now I'm at stage 4/5 pagar. I need to create the order and then confirm payment. The quote is accepted already. I should call crear_pedido with customer_data including phone.\n\nActually, the previous turn asked for phone. Now they gave it. Stage says \"En esta etapa no le pidas datos al cliente.\" Actions: crear_pedido, confirmar_pago_pedido.\n\nLet me create the order with quote_id, payment_method pago_en_linea, delivery domicilio, customer_data with full_name (maybe \"Cliente de prueba\"?), phone, address, city Bogotá.\n\nThen confirmar_pago_pedido with the order_id.\n\nThe tool may ask for missing customer data. Let's call crear_pedido first.\n\nI should also update the task slots? actualizar_tarea slots only accepts address, payment_method, delivery_method. Phone isn't included. Not needed.\n\nLet me call crear_pedido.",
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "arguments": {
+                  "customer_data": {
+                    "address": "Calle 10 # 20-30",
+                    "city": "Bogotá",
+                    "full_name": "Cliente de prueba",
+                    "municipality": "Bogotá",
+                    "phone": "3001234567"
+                  },
+                  "delivery_method": "domicilio",
+                  "payment_method": "pago_en_linea",
+                  "quote_id": "<uuid:1>"
+                },
+                "id": "<call:1>",
+                "name": "crear_pedido"
+              }
+            ]
+          },
+          {
+            "content": "{\"error\": \"El valor de address no coincide con el dato vigente del recorrido. Si el cliente pidió cambiarlo, guarda el cambio con actualizar_tarea (con sus mismas palabras): el recorrido vuelve solo a la etapa que corresponde y recalcula lo demás; no lo pases como argumento de otra acción. Si el cliente no pidió cambiarlo, usa el de la tarjeta de estado u omítelo: el sistema lo completa.\"}",
+            "role": "tool",
+            "tool_call_id": "<call:1>"
+          },
+          {
+            "content": "",
+            "reasoning_content": "I should use the address as it's in state: \"Calle 10 # 20-30, Bogotá\". Let me retry with that exact value.",
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "arguments": {
+                  "customer_data": {
+                    "address": "Calle 10 # 20-30, Bogotá",
+                    "city": "Bogotá",
+                    "full_name": "Cliente de prueba",
+                    "municipality": "Bogotá",
+                    "phone": "3001234567"
+                  },
+                  "delivery_method": "domicilio",
+                  "payment_method": "pago_en_linea",
+                  "quote_id": "<uuid:1>"
+                },
+                "id": "<call:2>",
+                "name": "crear_pedido"
+              }
+            ]
+          },
+          {
+            "content": "{\"order_id\": \"<uuid:2>\", \"status\": \"confirmed\", \"public_order_number\": \"OC-0002\", \"total\": 160000.0, \"payment_method\": \"pago_en_linea\", \"delivery_method\": \"domicilio\", \"entregado_en\": \"Calle 10 # 20-30, Bogotá, Bogotá, Bogotá\"}",
+            "role": "tool",
+            "tool_call_id": "<call:2>"
           }
         ],
         "modelo": "deepseek-flash",
@@ -5072,41 +5304,41 @@
               "arguments": {
                 "order_id": "<uuid:2>"
               },
-              "id": "call_00_6tCcfRYgBQS0kbvPxLzF8436",
+              "id": "call_00_J54Oy1Cy2EfVE6nFY0NQ3868",
               "name": "confirmar_pago_pedido"
             }
           ],
           "usage": {
-            "cache_read_tokens": 11520,
+            "cache_read_tokens": 12032,
             "cache_write_tokens": 0,
-            "input_tokens": 11780,
-            "output_tokens": 76
+            "input_tokens": 12269,
+            "output_tokens": 79
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "d9532c1693fed10ce0b55e30af16df5e56a0bf5fe577479bf3d49e84822b7f6d",
+      "clave": "ef361dec1a104c6ea62033d0dcc471756be43ccd6de11bd23777bd1c6ac2eccb",
       "pedido": {
         "ancla": 10,
-        "herramientas": "0e78ba79f765bbc6",
+        "herramientas": "7e55314147f199ec",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -5130,24 +5362,25 @@
             "role": "user"
           },
           {
-            "content": "Ya casi está. Solo me falta un dato para la entrega: ¿me pasás un número de teléfono de contacto?",
+            "content": "Me falta un solo dato para cerrar el pedido: tu número de teléfono de contacto. ¿Me lo compartes?",
             "role": "assistant"
           },
           {
-            "content": "Claro, el celular es 3001234567.",
+            "content": "Claro, es 3001234567.",
             "role": "user"
           },
           {
             "content": "",
-            "reasoning_content": "The quote is accepted, client confirmed. Now I need to create the order. Payment method pago_en_linea, delivery domicilio. Customer data: address, phone, name \"Cliente de prueba\"? Name may be placeholder. I need full_name maybe. Let's call crear_pedido with customer_data address, phone. It may respond faltan_datos_cliente. The stage says don't ask client for data in this stage. Let's try crear_pedido.\n\nNote stage said \"En esta etapa no le pidas datos al cliente\" — I asked phone in previous turn; now proceed.\n\nCall crear_pedido.",
+            "reasoning_content": "The client gave the phone number. Now I'm at stage 4/5 pagar. I need to create the order and then confirm payment. The quote is accepted already. I should call crear_pedido with customer_data including phone.\n\nActually, the previous turn asked for phone. Now they gave it. Stage says \"En esta etapa no le pidas datos al cliente.\" Actions: crear_pedido, confirmar_pago_pedido.\n\nLet me create the order with quote_id, payment_method pago_en_linea, delivery domicilio, customer_data with full_name (maybe \"Cliente de prueba\"?), phone, address, city Bogotá.\n\nThen confirmar_pago_pedido with the order_id.\n\nThe tool may ask for missing customer data. Let's call crear_pedido first.\n\nI should also update the task slots? actualizar_tarea slots only accepts address, payment_method, delivery_method. Phone isn't included. Not needed.\n\nLet me call crear_pedido.",
             "role": "assistant",
             "tool_calls": [
               {
                 "arguments": {
                   "customer_data": {
-                    "address": "Calle 10 # 20-30, Bogotá",
+                    "address": "Calle 10 # 20-30",
                     "city": "Bogotá",
                     "full_name": "Cliente de prueba",
+                    "municipality": "Bogotá",
                     "phone": "3001234567"
                   },
                   "delivery_method": "domicilio",
@@ -5160,9 +5393,37 @@
             ]
           },
           {
-            "content": "{\"order_id\": \"<uuid:2>\", \"status\": \"confirmed\", \"public_order_number\": \"OC-0002\", \"total\": 160000.0, \"payment_method\": \"pago_en_linea\", \"delivery_method\": \"domicilio\", \"entregado_en\": \"Calle 10 # 20-30, Bogotá, None, Bogotá\"}",
+            "content": "{\"error\": \"El valor de address no coincide con el dato vigente del recorrido. Si el cliente pidió cambiarlo, guarda el cambio con actualizar_tarea (con sus mismas palabras): el recorrido vuelve solo a la etapa que corresponde y recalcula lo demás; no lo pases como argumento de otra acción. Si el cliente no pidió cambiarlo, usa el de la tarjeta de estado u omítelo: el sistema lo completa.\"}",
             "role": "tool",
             "tool_call_id": "<call:1>"
+          },
+          {
+            "content": "",
+            "reasoning_content": "I should use the address as it's in state: \"Calle 10 # 20-30, Bogotá\". Let me retry with that exact value.",
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "arguments": {
+                  "customer_data": {
+                    "address": "Calle 10 # 20-30, Bogotá",
+                    "city": "Bogotá",
+                    "full_name": "Cliente de prueba",
+                    "municipality": "Bogotá",
+                    "phone": "3001234567"
+                  },
+                  "delivery_method": "domicilio",
+                  "payment_method": "pago_en_linea",
+                  "quote_id": "<uuid:1>"
+                },
+                "id": "<call:2>",
+                "name": "crear_pedido"
+              }
+            ]
+          },
+          {
+            "content": "{\"order_id\": \"<uuid:2>\", \"status\": \"confirmed\", \"public_order_number\": \"OC-0002\", \"total\": 160000.0, \"payment_method\": \"pago_en_linea\", \"delivery_method\": \"domicilio\", \"entregado_en\": \"Calle 10 # 20-30, Bogotá, Bogotá, Bogotá\"}",
+            "role": "tool",
+            "tool_call_id": "<call:2>"
           },
           {
             "content": "",
@@ -5173,7 +5434,7 @@
                 "arguments": {
                   "order_id": "<uuid:2>"
                 },
-                "id": "<call:2>",
+                "id": "<call:3>",
                 "name": "confirmar_pago_pedido"
               }
             ]
@@ -5181,7 +5442,7 @@
           {
             "content": "{\"order_id\": \"<uuid:2>\", \"status\": \"link_creado\", \"public_order_number\": \"OC-0002\", \"monto\": 160000.0, \"link\": \"https://pagos.simulados/OC-0002\"}",
             "role": "tool",
-            "tool_call_id": "<call:2>"
+            "tool_call_id": "<call:3>"
           }
         ],
         "modelo": "deepseek-flash",
@@ -5206,22 +5467,23 @@
       },
       "respuestas": [
         {
-          "content": "Listo, tu pedido OC-0002 quedó creado: dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá, por un total de $160.000.\n\nTe envío el link de pago en un momento. Cuando lo completes, avisame y verifico que quedó registrado.",
+          "content": "¡Listo! Tu pedido OC-0002 quedó confirmado por un total de 160.000 pesos, con entrega a domicilio en Calle 10 # 20-30, Bogotá.\n\nTe envío el link de pago en un momento. En cuanto se confirme, tu pedido sigue su curso. Gracias por tu compra 😊",
           "model": "deepseek-flash",
+          "reasoning_content": "El pedido quedó creado OC-0002 por $160.000 y el link de pago generado. El link lo envía el sistema de forma determinística; solo anuncio que se lo envío.\n\nRespondo corto, tono cercano, cálido 3.",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
-            "cache_read_tokens": 9856,
+            "cache_read_tokens": 9984,
             "cache_write_tokens": 0,
-            "input_tokens": 11873,
-            "output_tokens": 77
+            "input_tokens": 12371,
+            "output_tokens": 143
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "7396c1978c21d42c19f4a8ccd9d938b4e2968be5a2d8b36be4c76e51d68da565",
+      "clave": "4a56906a23566dfd5608e1d3fa3b6f8aace757f7543c9b56b1a95994d6bf9d4b",
       "pedido": {
         "herramientas": null,
         "max_tokens": 300,
@@ -5231,19 +5493,19 @@
             "role": "user"
           },
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "assistant"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "user"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "assistant"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "user"
           },
           {
@@ -5267,15 +5529,15 @@
             "role": "assistant"
           },
           {
-            "content": "Ya casi está. Solo me falta un dato para la entrega: ¿me pasás un número de teléfono de contacto?",
+            "content": "Me falta un solo dato para cerrar el pedido: tu número de teléfono de contacto. ¿Me lo compartes?",
             "role": "user"
           },
           {
-            "content": "Claro, el celular es 3001234567.",
+            "content": "Claro, es 3001234567.",
             "role": "assistant"
           },
           {
-            "content": "Listo, tu pedido OC-0002 quedó creado: dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá, por un total de $160.000.\n\nTe envío el link de pago en un momento. Cuando lo completes, avisame y verifico que quedó registrado.\n\n💳 Podés pagar tu pedido OC-0002 aquí: https://pagos.simulados/OC-0002",
+            "content": "¡Listo! Tu pedido OC-0002 quedó confirmado por un total de 160.000 pesos, con entrega a domicilio en Calle 10 # 20-30, Bogotá.\n\nTe envío el link de pago en un momento. En cuanto se confirme, tu pedido sigue su curso. Gracias por tu compra 😊\n\n💳 Podés pagar tu pedido OC-0002 aquí: https://pagos.simulados/OC-0002",
             "role": "user"
           }
         ],
@@ -5294,9 +5556,9 @@
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
-            "cache_read_tokens": 768,
+            "cache_read_tokens": 640,
             "cache_write_tokens": 0,
-            "input_tokens": 913,
+            "input_tokens": 901,
             "output_tokens": 13
           }
         }
@@ -5304,26 +5566,26 @@
       "semilla": 12
     },
     {
-      "clave": "3d7042cdd1788117be7a3ebabbacc085f6967e4ff24fc8686c8ff3fc2c60ae41",
+      "clave": "de280e34ac78df2f9a6c3b00bcc18bc08c276dc12680ac251adc7fc6e5f580e3",
       "pedido": {
         "ancla": 12,
-        "herramientas": "0e78ba79f765bbc6",
+        "herramientas": "7e55314147f199ec",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -5347,15 +5609,15 @@
             "role": "user"
           },
           {
-            "content": "Ya casi está. Solo me falta un dato para la entrega: ¿me pasás un número de teléfono de contacto?",
+            "content": "Me falta un solo dato para cerrar el pedido: tu número de teléfono de contacto. ¿Me lo compartes?",
             "role": "assistant"
           },
           {
-            "content": "Claro, el celular es 3001234567.",
+            "content": "Claro, es 3001234567.",
             "role": "user"
           },
           {
-            "content": "Listo, tu pedido OC-0002 quedó creado: dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá, por un total de $160.000.\n\nTe envío el link de pago en un momento. Cuando lo completes, avisame y verifico que quedó registrado.\n\n💳 Podés pagar tu pedido OC-0002 aquí: https://pagos.simulados/OC-0002",
+            "content": "¡Listo! Tu pedido OC-0002 quedó confirmado por un total de 160.000 pesos, con entrega a domicilio en Calle 10 # 20-30, Bogotá.\n\nTe envío el link de pago en un momento. En cuanto se confirme, tu pedido sigue su curso. Gracias por tu compra 😊\n\n💳 Podés pagar tu pedido OC-0002 aquí: https://pagos.simulados/OC-0002",
             "role": "assistant"
           },
           {
@@ -5393,41 +5655,41 @@
               "arguments": {
                 "order_id": "<uuid:1>"
               },
-              "id": "call_00_HYMiNbQSxDA34KdEhnzf3483",
+              "id": "call_00_dy2Cwsinr8dQXm1caaWi4781",
               "name": "verificar_pago_pedido"
             }
           ],
           "usage": {
             "cache_read_tokens": 9856,
             "cache_write_tokens": 0,
-            "input_tokens": 11409,
-            "output_tokens": 63
+            "input_tokens": 11491,
+            "output_tokens": 66
           }
         }
       ],
       "semilla": 12
     },
     {
-      "clave": "ef7c0f69f473367d1e27b09d569416b620dcbe6350e90122e7d47abe5f7b2289",
+      "clave": "91879746e98c4110dfccd55827636e6dd5263cecbd9371f8c8f85dcc70f15a1a",
       "pedido": {
         "ancla": 12,
-        "herramientas": "0e78ba79f765bbc6",
+        "herramientas": "7e55314147f199ec",
         "max_tokens": 4096,
         "mensajes": [
           {
-            "content": "Hola, buenas tardes. Quería pedir dos combos familiares a domicilio, ¿me ayudás?",
+            "content": "Hola, buenas tardes. Quisiera pedir dos combos familiares a domicilio, por favor.",
             "role": "user"
           },
           {
-            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Si querés, arranco con el pedido y me pasás la dirección de entrega.",
+            "content": "Tenemos el Combo familiar a $80,000: cuatro hamburguesas con papas y bebidas. Hay disponibilidad.\n\n¿Te sirven dos combos entonces? Y cuéntame a qué dirección los llevamos.",
             "role": "assistant"
           },
           {
-            "content": "Sí, dos combos familiares está bien. La dirección es Calle 10 # 20-30, en Bogotá.",
+            "content": "Sí, dos combos familiares me sirven. La dirección es Calle 10 # 20-30, en Bogotá.",
             "role": "user"
           },
           {
-            "content": "Perfecto, dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
+            "content": "Listo, dos combos familiares a Calle 10 # 20-30, Bogotá. El total es $160,000.\n\nSolo me falta un dato:\n\n1. Forma de pago (efectivo contra entrega, transferencia o pago en línea)\n\nPuedes enviármelo en un solo mensaje.",
             "role": "assistant"
           },
           {
@@ -5451,15 +5713,15 @@
             "role": "user"
           },
           {
-            "content": "Ya casi está. Solo me falta un dato para la entrega: ¿me pasás un número de teléfono de contacto?",
+            "content": "Me falta un solo dato para cerrar el pedido: tu número de teléfono de contacto. ¿Me lo compartes?",
             "role": "assistant"
           },
           {
-            "content": "Claro, el celular es 3001234567.",
+            "content": "Claro, es 3001234567.",
             "role": "user"
           },
           {
-            "content": "Listo, tu pedido OC-0002 quedó creado: dos combos familiares a domicilio en Calle 10 # 20-30, Bogotá, por un total de $160.000.\n\nTe envío el link de pago en un momento. Cuando lo completes, avisame y verifico que quedó registrado.\n\n💳 Podés pagar tu pedido OC-0002 aquí: https://pagos.simulados/OC-0002",
+            "content": "¡Listo! Tu pedido OC-0002 quedó confirmado por un total de 160.000 pesos, con entrega a domicilio en Calle 10 # 20-30, Bogotá.\n\nTe envío el link de pago en un momento. En cuanto se confirme, tu pedido sigue su curso. Gracias por tu compra 😊\n\n💳 Podés pagar tu pedido OC-0002 aquí: https://pagos.simulados/OC-0002",
             "role": "assistant"
           },
           {
@@ -5507,15 +5769,15 @@
       },
       "respuestas": [
         {
-          "content": "Revisé y el pago de tu pedido OC-0002 todavía no aparece confirmado. A veces la pasarela tarda unos minutos en reflejarlo.\n\nSi querés, reviso de nuevo en un rato. Y si el link te venció o no te llegó bien, decime y te lo genero otra vez.",
+          "content": "Todavía no aparece confirmado el pago del pedido OC-0002. A veces la pasarela tarda unos minutos en reportarlo.\n\nSi quieres, lo reviso de nuevo en un rato. ¿Te lo consulto otra vez?",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
-            "cache_read_tokens": 11392,
+            "cache_read_tokens": 11520,
             "cache_write_tokens": 0,
-            "input_tokens": 11583,
-            "output_tokens": 73
+            "input_tokens": 11668,
+            "output_tokens": 54
           }
         }
       ],
