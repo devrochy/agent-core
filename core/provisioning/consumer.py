@@ -140,6 +140,10 @@ async def on_subscription_activated(**payload: Any) -> None:
 
     El tenant actual es el del evento (lo fijó la RLS al insertarlo): un negocio no puede
     emitir eventos a nombre de otro. Si no es vendedor, no lee ni escribe nada."""
+    if payload.get("plazo_fijo"):
+        # HU-INMO-08 (ADR-0160 §5): un contrato de plazo fijo no es un plan de la plataforma: no da de alta un negocio.
+        log.info("provisioning_omitido_plazo_fijo", subscription_id=str(payload.get("subscription_id")))
+        return
     vendedor = get_current_tenant_id()
     if vendedor is None or not await es_vendedor(vendedor):
         return

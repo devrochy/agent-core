@@ -65,6 +65,21 @@ como `{correos.ultimo.para}`, `{correos.ultimo.asunto}`. Para que cada intento s
 reglas del alta también cuentan por documento y teléfono (un Free por persona, ADR-0125): usa
 `{cliente.documento}` y `{cliente.celular}`, únicos por intento.
 
+## Set `inmobiliaria` (HU-INMO-25)
+
+Cuatro journeys de la vertical, **sin LLM** (no necesitan grabación y corren en el gate de replay): búsqueda → visita,
+captación de un propietario, canon con pago, y canon en mora con pago. Comparten el negocio y su stock, así que cada uno
+crea **sus** inmuebles (código y palabra del título salen de `{cliente.celular}`) y los busca por ellos: el resultado no
+depende del orden ni de lo que dejaron los otros. Acciones propias del set:
+
+| Acción | Qué deja |
+|---|---|
+| `{"accion": "inmueble", "datos": {...}}` | Un inmueble publicado con su asesor y la agenda del asesor; `{inmueble.id}`, `{inmueble.codigo}`, `{inmueble.asesor}`. |
+| `{"accion": "contrato_de_arriendo", "datos": {"canon", "con_propietario"}}` | Inmueble en arriendo y contrato vigente para el cliente (crea la suscripción de plazo fijo); `{contrato.id}`, `{contrato.suscripcion_id}`, y con `con_propietario` `{propietario.id}`. |
+| `{"accion": "aviso_de_datos", "datos": {"activo": true}}` | Activa el aviso de tratamiento de datos: sin él la captación por chat no se envía. |
+
+`python evals/journeys.py --set inmobiliaria --k 4 --umbral 0.95 --umbral-k 0.85` mide pass@1 y pass^4 (el nightly lo corre).
+
 ## Pagos simulados
 
 El runner reemplaza el **proveedor** de `pack_payments`, la pieza que habla con Wompi. Corre el
@@ -82,6 +97,9 @@ camino real del pack (capacidad y transacciones) sin red: los links son
 | `{"verifica": {"tabla": ..., "donde": {...}, "espera": {...}}}` | Consulta filas del negocio (RLS + `tenant_id`). `donde` filtra por igualdad (`campo->>clave` en JSONB); `espera` compara la primera fila (operadores como objeto: `{"$no_nulo": true}`, `{"$en": [...]}`, `{"$contiene": ...}`); `orden` (por defecto `created_at desc`; una tabla sin esa columna necesita, p. ej., `"orden": "id"`); `filas` exige cantidad; `guardar_como` deja la fila para `{nombre.campo}`. |
 | `{"outbox": "despachar", "rondas": 5}` | Entrega los eventos pendientes del outbox **del negocio del journey** (RLS y `tenant_id`), como el despachador del worker, hasta `rondas` vueltas: un evento puede generar otro (`payment.confirmed` → activación → `subscription.activated` → alta). Falla si un evento quedó con error. |
 | `{"accion": "activar_suscripcion", "datos": {"plan": {...}}}` | Activa una suscripción del cliente con el proveedor del negocio (contrato del core), sin conversación. |
+| `{"herramienta": "inmo_buscar", "datos": {...}, "espera": {...}, "guardar_como": "x"}` | Llama una tool del asistente con el cliente del journey, **sin modelo** (mismo `execute_tool` del loop). `espera` compara campos del resultado (ruta con puntos, mismos operadores que `verifica`); `guardar_como` deja el resultado para `{x.campo}`. Recorre un flujo de punta a punta sin LLM y verifica lo que deja en las tablas (set `inmobiliaria`). |
+| `{"pin": {"lat", "lng", "nombre"}}` | El cliente comparte su ubicación: un mensaje entrante con `ubicacion`, como lo deja el gateway. |
+| `{"mensaje": "acepto"}` | Un mensaje del cliente sin turno del modelo, para las tools que leen lo que dijo (`responder_aviso_datos`). |
 | `{"simulado": {"objetivo": ..., "datos": {...}, "estilo": ..., "max_turnos": 8}, "espera_fin": [...]}` | Un cliente simulado (LLM, prompt en `evals/simulador/cliente.md`) conversa con el loop hasta cumplir su objetivo (`objetivo`), rendirse (`se_rindio`), pasar a un humano (`relevo`) o llegar al tope (`tope`). `espera_fin` lista los finales aceptados. La semilla (`semilla` del journey + número de intento) elige una variante de comportamiento. |
 
 `espera` de un turno:

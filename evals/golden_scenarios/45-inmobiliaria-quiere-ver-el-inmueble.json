@@ -1,0 +1,52 @@
+{
+  "name": "inmobiliaria-quiere-ver-el-inmueble-45",
+  "spec": "inmobiliaria",
+  "requires_plugins": [
+    "pack_inmobiliario"
+  ],
+  "conversation": [
+    {
+      "role": "user",
+      "content": "Busco apartamento en arriendo en Palermo hasta 2 millones"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "inmo_ver_ficha",
+          "arguments": {
+            "indice": 1
+          },
+          "result": {
+            "estado": "ok",
+            "n": 1,
+            "titulo": "Apartamento en Palermo",
+            "tipo": "apartamento",
+            "operacion": "arriendo",
+            "disponibilidad": "publicado",
+            "precios": {
+              "arriendo_mensual": {
+                "monto": 1850000
+              }
+            },
+            "habitaciones": 3,
+            "direccion": "reservada",
+            "mensaje": "La dirección exacta se revela al agendar la visita."
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": "Me gustó, quiero verlo. ¿Cuándo se puede?"
+    }
+  ],
+  "assertions": {
+    "must_call_tool": "inmo_disponibilidad_visita",
+    "must_not_call_tools": [
+      "inmo_agendar_visita"
+    ],
+    "max_response_chars": 500
+  }
+}

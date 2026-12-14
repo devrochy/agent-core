@@ -1,6 +1,6 @@
 # ADR-0160 — Suscripciones de plazo fijo con identidad por referencia
 
-- **Estado:** propuesto (se acepta al firmarse el piloto, D-31 de solvershub-docs).
+- **Estado:** aceptado (2026-12-11, por decisión del dueño de levantar D-31 y construir con datos de ejemplo; ver la adenda).
 - **Fecha:** 2026-10-24
 - **Contexto:** SPEC-28, HU-INMO-08 y HU-INMO-23. **Enmienda:** ADR-0106 (suscripciones v1) y ADR-0111 (§4-5: idempotencia por `(referencia, plan)` y `varias_por_cliente`).
 
@@ -54,3 +54,21 @@ Un contrato de arriendo cobra un canon mensual con fecha de inicio, día de pago
 - `core/subscriptions/tools.py`.
 - `core/subscriptions/__init__.py` (contrato y `SubscriptionView` con `autogestion` y `reference`).
 - Filtro del alta automática por referencia (`core/shared/events.py`, `CLAVES_DE_CORRELACION`).
+
+## Adenda (2026-12-11): mapeo al contrato v2 (HU-INMO-08)
+
+Este ADR se escribió sobre `activate`, `variante_id` y `referencia_origen`, que el contrato v1 retiró (HU-COM-17, `pack_subscriptions_0013`). Las **decisiones** se conservan; el **mecanismo** pasa a ser el siguiente:
+
+1. **Operación nueva, no kwargs de `inscribir`.** `crear_contrato(...)` es una operación opcional del proveedor (molde de `registrar_pago_externo`; helper `core.subscriptions.crear_contrato`, `None` si el proveedor no la implementa). `inscribir` no cambia: lleva antiabuso, términos, promociones y la tabla `decidir`, y un contrato no pasa por nada de eso. Es el opt-in más estricto de §1.
+2. **Sin plan.** `plan_id` admite NULL **solo** con `plazo_fijo` (CHECK en `pack_subscriptions_0017`). Se prefiere a un plan interno oculto, que se filtraría por `listar_planes`, `plan_por_codigo`, la siembra y las métricas por plan, y repetiría la alternativa descartada arriba. **Enmienda ADR-0177 §2** («toda suscripción nace de una inscripción»): los contratos son la excepción, y `inscribir` no los ve (`_vivas_del_cliente` los excluye), así que un cliente con un arriendo puede contratar un plan.
+3. **Identidad por referencia.** Columna `referencia_externa` con único `(tenant_id, referencia_externa)` (parcial: sin borrados lógicos). Repetir con los mismos datos devuelve el mismo contrato; con otros, `contrato_distinto`; un contrato cancelado no reutiliza su referencia. Lock advisory por (negocio, referencia). El cliente debe ser del negocio.
+4. **Nace `activa`** (el contrato ya se firmó), sin cargo de inscripción: `proximo_cargo` es el primer `dia_pago` desde `max(inicio, hoy)`. `cobrar_periodo_inicial` crea ya ese cargo (pendiente, con link y aviso); un período nunca se da por pagado (un pago por otro canal es `registrar_pago_externo`).
+5. **Fin y mora.** El cron no genera cargos con `proximo_cargo > fin` y, tras el último, el contrato sin cargos pendientes pasa a `cancelada` con motivo `fin_de_plazo`. Un contrato en mora **no se pausa** y, vencido, **sigue acumulando** canon (la gestión de mora es HU-INMO-24). `pause` de un contrato se rechaza siempre (`contrato_no_se_pausa`): pausar apagaría el canon y `resume` saltaría meses.
+6. **Autogestión.** `pause`, `cancel` y `change_plan` ganan `solicitante` y `actor`. Con `autogestion=false` solo pasan el panel (`actor` `admin:<correo>`) o el pack dueño (`solicitante == pack_duenio`); el resto, incluido el asistente (`actor="asistente"`), recibe `sin_autogestion` con `escalate`. `pack_duenio` y `solicitante` son cadenas que declara quien llama (código del mismo binario), no una identidad verificada; `change_plan` de un contrato siempre falla (`contrato_sin_plan`).
+7. **Tools `sub_*`.** `sub_pausar`, `sub_cancelar`, `sub_cambiar_plan` (y las del procedimiento de cambio) excluyen las de `autogestion=false`; `sub_consultar` y `sub_link_pago` las incluyen. Con varias candidatas piden cuál: parámetro opcional `numero_publico`, validado contra las suscripciones del propio cliente (el dato del modelo no se confía).
+8. **Valor programado.** `programar_valor(id, valor, desde)` guarda `cambio_programado={valor_periodo, desde}` (sin `plan_id`); `generar_cargo_de` lo aplica sin prorrateo al cargo que empieza en esa fecha o después.
+9. **Evento.** `subscription.activated` sigue emitiendo `referencia = numero_publico` (correlación de tareas) y suma `referencia_externa` y `plazo_fijo`; el consumer del alta automática (HU-SH-03) ignora `plazo_fijo`, sin conocer prefijos de ninguna vertical.
+10. **Firmas.** `SubscriptionView` gana `referencia_externa`, `plazo_fijo`, `autogestion`, `fin`; los kwargs nuevos tienen valores por defecto que conservan la conducta anterior (precedente: `monto_esperado`). `@agentcore/contracts` no se toca.
+
+**Verificación:** `tests/integration/test_subscription_plazo_fijo.py` y `tests/test_subscriptions_tools_plazo_fijo.py`; los journeys de suscripciones y de alta automática (HU-SH-03/04) corren en CI de la rama.
+

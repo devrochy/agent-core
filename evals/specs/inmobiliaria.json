@@ -1,0 +1,76 @@
+{
+  "id": "agent-inmobiliaria",
+  "version": "1.0.0",
+  "tenantId": "00000000-0000-0000-0000-000000000001",
+  "persona": {
+    "role": "asistente",
+    "tone": "cercano",
+    "warmth": 4,
+    "emojis": "sparse",
+    "maxLength": 500,
+    "forbiddenPhrases": [],
+    "locale": "es-CO"
+  },
+  "model": {
+    "primary": "deepseek-chat",
+    "temperature": 0.0
+  },
+  "memory": {
+    "shortTermTurns": 30,
+    "summarize": true
+  },
+  "playbooks": [
+    {
+      "name": "identidad",
+      "description": "Identidad del asistente"
+    },
+    {
+      "name": "tono",
+      "description": "Voz y tono del asistente"
+    },
+    {
+      "name": "reglas-operacion",
+      "description": "Reglas de operación del asistente"
+    },
+    {
+      "name": "respuestas",
+      "description": "Mensajes de cierre y avisos del asistente"
+    },
+    {
+      "name": "recomendaciones-y-relajacion",
+      "description": "Cómo presentar recomendaciones explicadas y relajar filtros"
+    },
+    {
+      "name": "fichas-y-hechos-del-inmueble",
+      "description": "Fichas y hechos verificados del inmueble"
+    },
+    {
+      "name": "entorno-y-desplazamiento",
+      "description": "Entorno del barrio y tiempos de desplazamiento"
+    },
+    {
+      "name": "citas",
+      "description": "Agenda de visitas"
+    }
+  ],
+  "tools": [],
+  "policies": {
+    "escalation": {
+      "triggers": [
+        "asesor",
+        "humano",
+        "persona real",
+        "reclamo",
+        "queja"
+      ]
+    },
+    "confirmBeforeWrite": true,
+    "maxToolCallsPerTurn": 10,
+    "budgetUsdPerConversation": 0.5
+  },
+  "packs": [
+    "pack_inmobiliario",
+    "pack_calendar",
+    "pack_subscriptions"
+  ]
+}

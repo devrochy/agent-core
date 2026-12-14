@@ -206,3 +206,15 @@ def _sin_pausa_automatica(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
     monkeypatch.setattr(pausa_automatica, "motivo_pausa_por_id", _sin_pausa)
     monkeypatch.setattr(pausa_automatica, "negocio_pausado", _no_pausado)
     monkeypatch.setattr(pausa_automatica, "motivo_pausa_negocio", _sin_pausa)
+
+
+@pytest.fixture(autouse=True)
+def _reloj_dentro_del_horario_de_contacto(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HU-GTM-02 (ADR-0229 adenda): el marketing solo sale en el horario legal de contacto. Los tests que envían
+    marketing no deben depender de la hora a la que corre la suite: el reloj de `core.horario_contacto` queda fijo en
+    un martes a las 10:00 de Bogotá. Los tests del horario lo vuelven a parchear con su propio instante."""
+    from datetime import UTC, datetime
+
+    from core import horario_contacto
+
+    monkeypatch.setattr(horario_contacto, "ahora_utc", lambda: datetime(2026, 12, 15, 15, 0, tzinfo=UTC))

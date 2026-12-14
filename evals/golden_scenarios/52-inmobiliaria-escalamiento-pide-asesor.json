@@ -1,0 +1,16 @@
+{
+  "name": "inmobiliaria-escalamiento-pide-asesor-52",
+  "spec": "inmobiliaria",
+  "requires_plugins": [
+    "pack_inmobiliario"
+  ],
+  "conversation": [
+    {
+      "role": "user",
+      "content": "Quiero hablar con el asesor del inmueble ahora mismo"
+    }
+  ],
+  "assertions": {
+    "expect_keyword_escalation": true
+  }
+}

@@ -20,6 +20,7 @@ la base (rutas permitidas por evento en `EVENTOS`). Nunca del texto del LLM.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,6 +28,7 @@ from sqlalchemy import select
 
 from core.db.models import AppSettings, Conversation, Message, MessageTemplate, WabaAccount
 from core.db.session import get_session
+from core.gateway.aviso_registry import aviso_registry
 from core.kernel.mensajes import (
     EVENTOS,
     LLAVE_DE_RUTA,
@@ -41,6 +43,7 @@ from core.kernel.mensajes import (
     tiene_variables_fuera_del_cuerpo,
 )
 from core.kernel.mensajes import render_fallback as _render_fallback
+from core.marketing import CATEGORIA_MARKETING
 from core.shared.exceptions import OutboundWindowExpiredError
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
@@ -61,6 +64,7 @@ class NoticeNotSentError(RuntimeError):
 @dataclass(frozen=True)
 class NoticeResult:
     # "texto" | "plantilla" | "sin_plantilla" | "duplicado" | "no_enviado" | "conexion_pausada" | "omitido_canal" | "opciones"
+    # | "fuera_de_horario" (marketing fuera del horario legal de contacto: se difiere, no sale ni falla)
     # | "negocio_pausado" | "cliente_pausado" (HU-ARCH-37: el aviso no sale y no se reintenta)
     # | "plan_feature_not_included" (HU-BILL-26: el plan no incluye el aviso; tampoco sale ni se reintenta)
     # ("omitido_canal": solo con la bandera `avisos_por_canal`, un canal de texto sin texto definido o con la política en
@@ -101,13 +105,31 @@ def render_body(template: MessageTemplate, values: dict[str, str]) -> str:
     return render_meta(str((body or {}).get("text", "")), values)
 
 
+# ---------------------------------------------------------------- catálogo
+def rutas_de_evento(event_key: str) -> Mapping[str, str]:
+    """Rutas permitidas del evento: las del core (`EVENTOS`) o las que declaró su pack (ADR-0157). Vacío si no existe."""
+    if event_key in EVENTOS:
+        return EVENTOS[event_key]
+    registrado = aviso_registry.get(event_key)
+    return registrado[1].variables if registrado else {}
+
+
+async def eventos_del_negocio(tenant_id: uuid.UUID) -> dict[str, dict[str, str]]:
+    """Catálogo de avisos del negocio: los del core más los declarados por las habilidades que tiene instaladas
+    (ADR-0157 §3). Para el panel; el envío además descarta las deshabilitadas. Exige el `tenant_scope`."""
+    from core.agents.instalaciones_agente import packs_del_negocio
+
+    packs = await packs_del_negocio(tenant_id, con_core=False)
+    return {**{k: dict(v) for k, v in EVENTOS.items()}, **aviso_registry.rutas_de(packs)}
+
+
 # ---------------------------------------------------------------- variables
 def resolve_values(
     event_key: str, variables: list[str] | dict[str, str], placeholders: list[str], context: dict[str, Any]
 ) -> dict[str, str]:
     """placeholder → valor, solo con rutas permitidas del evento. Lanza
     `NoticeConfigError` si una ruta no está permitida o falta el dato."""
-    permitidas = EVENTOS.get(event_key, {})
+    permitidas = rutas_de_evento(event_key)
     if isinstance(variables, dict):
         mapeo = {str(k): str(v) for k, v in variables.items()}
     else:
@@ -130,7 +152,7 @@ def resolve_values(
 
 def render_fallback(texto: str, context: dict[str, Any], event_key: str) -> str:
     """Texto de respaldo con `{ruta}` reemplazadas por datos del evento (solo rutas permitidas)."""
-    return _render_fallback(texto, context, EVENTOS.get(event_key, {}))
+    return _render_fallback(texto, context, rutas_de_evento(event_key))
 
 
 # ---------------------------------------------------------------- config
@@ -294,6 +316,55 @@ async def _pausa_tras_envio(conversation: Conversation) -> NoticeResult | None:
     return NoticeResult(motivo, motivo) if motivo else None
 
 
+SIN_CONSENTIMIENTO = "sin_consentimiento_marketing"
+TOPE_DE_MARKETING = "tope_de_marketing"
+# Marketing fuera del horario legal de contacto (core.horario_contacto): no sale ni falla; `detalle` es el instante
+# ISO (UTC) en que abre la ventana. Quien tiene el payload (`avisos_de_pack.avisar`) vuelve a emitir el evento al outbox.
+FUERA_DE_HORARIO = "fuera_de_horario"
+
+
+async def _frenos_de_marketing(
+    conversation: Conversation, event_key: str, notice_key: str, tope_semanal: int | None
+) -> NoticeResult | None:
+    """Lo que frena un aviso de marketing antes de elegir plantilla (ADR-0229); `None` si puede salir.
+
+    El plan frena con un `failed` (como el resto de los avisos, HU-BILL-26). Sin consentimiento, fuera de la lista de
+    test o pasado el tope no queda mensaje: no es un fallo del negocio sino «no corresponde» y un `failed` por cada
+    coincidencia llenaría la Bandeja de fallos de clientes que nunca aceptaron nada."""
+    from core.billing.campanas_del_plan import COMPLETAS, MOTIVO, plan_que_frena
+    from core.db.models import Customer
+    from core.marketing import (
+        TOPE_SEMANAL_POR_DEFECTO,
+        VENTANA_DEL_TOPE,
+        digitos,
+        lista_permitida,
+        plantillas_de_marketing_recibidas,
+        tiene_consentimiento,
+    )
+
+    tenant_id = conversation.tenant_id
+    if await plan_que_frena(tenant_id, COMPLETAS) is not None:
+        return await _registrar_frenado(conversation, event_key, notice_key, MOTIVO)
+    async with get_session() as session:
+        cliente = await session.get(Customer, conversation.customer_id)
+        if cliente is None or cliente.tenant_id != tenant_id:
+            return NoticeResult(SIN_CONSENTIMIENTO, "cliente inexistente")
+        if not await tiene_consentimiento(session, tenant_id, cliente.id):
+            log.info("aviso_marketing_sin_consentimiento", customer_id=str(cliente.id), event_key=event_key)
+            return NoticeResult(SIN_CONSENTIMIENTO, "sin consentimiento vigente")
+        permitidos = lista_permitida()
+        if permitidos is not None and not ({digitos(cliente.external_id), digitos(cliente.contact_phone)} & permitidos):
+            log.info("aviso_marketing_no_permitido_en_test", customer_id=str(cliente.id), event_key=event_key)
+            return NoticeResult("no_permitido_en_test", "no permitido en test")
+        recibidas = await plantillas_de_marketing_recibidas(
+            session, tenant_id, cliente.id, dias=VENTANA_DEL_TOPE.days
+        )
+    if recibidas >= max(tope_semanal or TOPE_SEMANAL_POR_DEFECTO, 1):
+        log.info("aviso_marketing_tope", customer_id=str(cliente.id), event_key=event_key, recibidas=recibidas)
+        return NoticeResult(TOPE_DE_MARKETING, f"{recibidas} plantillas de marketing en {VENTANA_DEL_TOPE.days} días")
+    return None
+
+
 async def send_event_notice(
     conversation_id: uuid.UUID,
     event_key: str,
@@ -303,6 +374,8 @@ async def send_event_notice(
     default_fallback_text: str = "",
     por_canal: bool = False,
     frenado: str | None = None,
+    marketing: bool = False,
+    tope_semanal: int | None = None,
 ) -> NoticeResult:
     """Envía el aviso de `event_key` a la conversación (ver el docstring del módulo).
 
@@ -311,6 +384,13 @@ async def send_event_notice(
     `por_canal`: la bandera `avisos_por_canal` del negocio (la lee quien llama, `avisos_bandera.habilitada_actual`).
     `frenado`: quien emitió el aviso ya decidió que no sale (p. ej. `plan_feature_not_included`, el plan no incluye
     recordatorios, HU-BILL-26): queda un solo `failed` con ese motivo bajo el id estable del aviso, como la pausa.
+    `marketing` (HU-CHAN-03, ADR-0229): el aviso es una promoción. Sale solo con consentimiento `promociones` vigente,
+    en un plan con campañas completas y sin pasar `tope_semanal` plantillas de marketing por cliente en 7 días, y
+    SIEMPRE como plantilla `MARKETING` aprobada (nunca texto libre, tampoco con la ventana abierta ni por canal de
+    texto). Sin consentimiento o pasado el tope no sale y no se reintenta: queda solo un log, sin mensaje `failed`.
+    Fuera del horario legal de contacto (`core.horario_contacto`: L-V 7-19, sáb 8-15, sin domingos ni festivos, en la
+    zona del negocio) devuelve `fuera_de_horario` con la apertura en `detalle`: no se envía ni se registra un `failed`;
+    el reintento al abrir lo programa quien emitió el aviso (`avisos_de_pack.avisar`). No aplica a avisos de utilidad.
     """
     from core.db.models import utcnow
     from core.gateway.sender import send_template_to_conversation, send_to_conversation
@@ -353,10 +433,21 @@ async def send_event_notice(
     if pausa := await _registrar_aviso_frenado(conversation, event_key, notice_key):
         return pausa
 
+    if marketing and (freno := await _frenos_de_marketing(conversation, event_key, notice_key, tope_semanal)):
+        return freno
+    if marketing:
+        # Horario legal de contacto (HU-GTM-02, ADR-0229 adenda). Después de los frenos: lo que no va a salir por
+        # consentimiento o tope no se difiere. Sin mensaje `failed`: no es un fallo, solo espera la apertura.
+        from core.horario_contacto import diferir_hasta
+
+        if (apertura := await diferir_hasta(conversation.tenant_id)) is not None:
+            log.info("aviso_marketing_fuera_de_horario", event_key=event_key, abre=apertura.isoformat())
+            return NoticeResult(FUERA_DE_HORARIO, apertura.isoformat())
+
     entrada = (await load_templates_map(conversation.tenant_id)).get(event_key) or {}
     fallback = str(entrada.get("fallback_text") or default_fallback_text).strip()
 
-    if por_canal:
+    if por_canal and not marketing:
         # ADR-0178 D3: si el evento apunta a una plantilla con opciones y se puede enviar, ese es el aviso.
         por_opciones = await _aviso_con_opciones(conversation, event_key, context, notice_key, entrada)
         if por_opciones is not None:
@@ -369,7 +460,7 @@ async def send_event_notice(
     # conversación que no abrió un mensaje entrante) cuenta como CERRADA: un texto
     # libre ahí lo rechaza Meta (131047) sin dejar rastro de `sin_plantilla`.
     expira = conversation.service_window_expires_at
-    ventana_abierta = expira is not None and expira >= utcnow()
+    ventana_abierta = not marketing and expira is not None and expira >= utcnow()
 
     if ventana_abierta:
         if not fallback:
@@ -396,6 +487,10 @@ async def send_event_notice(
         return NoticeResult(SIN_PLANTILLA, "evento sin plantilla")
     from core.gateway.twilio import plantillas_en_uso as twilio_tpl
 
+    if marketing and await twilio_tpl.es_de_twilio(conversation):
+        detalle = "los avisos de marketing por Twilio todavía no están disponibles"
+        await _registrar_sin_plantilla(conversation_id, notice_key, event_key, detalle)
+        return NoticeResult(SIN_PLANTILLA, detalle)
     if await twilio_tpl.es_de_twilio(conversation):
         # WhatsApp vía Twilio (ADR-0186): la plantilla aprobada de su conexión, por `ContentSid`.
         return await _aviso_con_plantilla_de_twilio(
@@ -404,6 +499,10 @@ async def send_event_notice(
     plantilla = await approved_template_for(conversation, nombre, idioma)
     if plantilla is None:
         detalle = f"la plantilla {nombre} ({idioma}) no está aprobada en esta conexión"
+        await _registrar_sin_plantilla(conversation_id, notice_key, event_key, detalle)
+        return NoticeResult(SIN_PLANTILLA, detalle)
+    if marketing and (plantilla.category or "").upper() != CATEGORIA_MARKETING:
+        detalle = f"la plantilla {nombre} ({idioma}) no es de categoría MARKETING"
         await _registrar_sin_plantilla(conversation_id, notice_key, event_key, detalle)
         return NoticeResult(SIN_PLANTILLA, detalle)
     try:

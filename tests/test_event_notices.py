@@ -392,7 +392,7 @@ async def test_send_to_conversation_relanza_solo_si_se_pide(monkeypatch) -> None
 
 # ---------------------------------------------------------------- config (PUT)
 @pytest.mark.asyncio
-async def test_guardar_mapa_rechaza_evento_y_rutas_no_permitidas() -> None:
+async def test_guardar_mapa_rechaza_evento_y_rutas_no_permitidas(monkeypatch) -> None:
     """El mapa se valida antes de tocar la base: evento desconocido o una ruta que
     no está en el catálogo del evento (p. ej. texto libre) se rechazan por campo."""
     from core.api.errors import ApiError
@@ -404,8 +404,14 @@ async def test_guardar_mapa_rechaza_evento_y_rutas_no_permitidas() -> None:
             EVENTO: settings_router.EventTemplateEntry(template="aviso_cobro", variables=["llm.texto"]),
         }
     )
+
+    async def _sin_packs(tenant_id, *, con_core=True):
+        return set()
+
+    monkeypatch.setattr("core.agents.instalaciones_agente.packs_del_negocio", _sin_packs)
     with pytest.raises(ApiError) as exc:
-        await settings_router.save_message_templates(payload, SimpleNamespace(tenant_id=TENANT))
+        async with tenant_scope(TENANT):
+            await settings_router.save_message_templates(payload, SimpleNamespace(tenant_id=TENANT))
     assert exc.value.code == "message_templates_invalid"
     assert set(exc.value.fields) == {"evento.inventado", EVENTO}
     assert "llm.texto" in exc.value.fields[EVENTO]
@@ -477,3 +483,20 @@ async def test_plantilla_sin_credenciales_propias_no_usa_el_numero_de_la_platafo
         _p, sin_fallback = await sender_mod.resolve_credentials(None, allow_env_fallback=False)
     assert con_fallback["phone_number_id"] == "pn-plataforma"
     assert sin_fallback == {}
+
+
+async def test_confirmacion_del_asistente_no_manda_un_segundo_aviso(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """HU-INMO-05: `appointment.confirmed` con `origen=asistente` no manda aviso de texto."""
+    from core.events import core_handlers
+
+    llamadas: list[str] = []
+
+    async def _avisar(topic: str, payload: dict) -> None:
+        llamadas.append(topic)
+
+    monkeypatch.setattr(core_handlers, "_avisar_suscripcion", _avisar)
+    await core_handlers.on_appointment_confirmed(appointment_id="a1", customer_id="c1", origen="asistente")
+    assert llamadas == []
+    await core_handlers.on_appointment_confirmed(appointment_id="a1", customer_id="c1", origen="panel")
+    await core_handlers.on_appointment_confirmed(appointment_id="a1", customer_id="c1")
+    assert llamadas == ["appointment.confirmed", "appointment.confirmed"]

@@ -237,6 +237,8 @@ async def error_de_mapeo(tenant_id: uuid.UUID, evento: str, clave: str) -> str:
 
     if get_current_tenant_id() != tenant_id:
         raise PermissionError("avisos con opciones: fuera del tenant_scope del negocio")
+    if evento not in EVENTOS:
+        return "Los avisos declarados por una habilidad no admiten plantilla con opciones."
     if evento == "provisioning.invitation":
         return "El aviso de la invitación del comprador no admite plantilla con opciones: sus datos (negocio, cliente) son del comprador."
     if evento in COBRANZA:

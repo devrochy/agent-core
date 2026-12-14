@@ -1,0 +1,133 @@
+{
+  "nombre": "canon-en-mora-y-pago",
+  "descripcion": "El canon no se paga: recordatorio, vencido tras la gracia, el contrato entra en mora y avisa al asesor; al pagar vuelve al día.",
+  "pasos": [
+    {
+      "nota": "contrato vigente de un inmueble con propietario, y su primer cargo",
+      "accion": "contrato_de_arriendo",
+      "datos": {
+        "canon": 1500000,
+        "con_propietario": true
+      }
+    },
+    {
+      "job": "pack_subscriptions.generar_cargos"
+    },
+    {
+      "verifica": {
+        "tabla": "pack_subscriptions_charges",
+        "donde": {
+          "subscription_id": "{contrato.suscripcion_id}"
+        },
+        "filas": 1,
+        "guardar_como": "cargo"
+      }
+    },
+    {
+      "outbox": "despachar",
+      "rondas": 5
+    },
+    {
+      "verifica": {
+        "tabla": "pack_inmobiliario_contratos",
+        "donde": {
+          "id": "{contrato.id}"
+        },
+        "espera": {
+          "estado_cobro": "pendiente"
+        }
+      }
+    },
+    {
+      "nota": "pasa el vencimiento y los días de gracia del preset (5)",
+      "reloj": "+35d"
+    },
+    {
+      "nota": "los avisos de cobro solo salen en horario legal (HU-SUB-18)",
+      "reloj": "hábil"
+    },
+    {
+      "job": "pack_subscriptions.marcar_vencidas"
+    },
+    {
+      "outbox": "despachar",
+      "rondas": 5
+    },
+    {
+      "nota": "el contrato entra en mora, con su fecha",
+      "verifica": {
+        "tabla": "pack_inmobiliario_contratos",
+        "donde": {
+          "id": "{contrato.id}"
+        },
+        "espera": {
+          "estado_cobro": "en_mora",
+          "en_mora_desde": {
+            "$no_nulo": true
+          }
+        }
+      }
+    },
+    {
+      "nota": "y el propietario recibe el aviso (sin datos del arrendatario)",
+      "verifica": {
+        "tabla": "domain_events",
+        "donde": {
+          "topic": "inmobiliario.contrato_en_mora",
+          "payload->>contrato_id": "{contrato.id}",
+          "payload->>customer_id": "{propietario.id}"
+        },
+        "filas": 1
+      }
+    },
+    {
+      "nota": "el arrendatario sigue pudiendo pagar con el mismo link",
+      "herramienta": "inmo_link_canon",
+      "datos": {},
+      "espera": {
+        "estado": "link",
+        "monto": 1500000
+      }
+    },
+    {
+      "nota": "paga el cargo vencido",
+      "evento": "payment.confirmed",
+      "datos": {
+        "reference": "sub-{cargo.id}",
+        "provider": "simulado",
+        "provider_reference": "sim-mora",
+        "amount": 1500000
+      }
+    },
+    {
+      "outbox": "despachar",
+      "rondas": 5
+    },
+    {
+      "verifica": {
+        "tabla": "pack_inmobiliario_contratos",
+        "donde": {
+          "id": "{contrato.id}"
+        },
+        "espera": {
+          "estado_cobro": "al_dia",
+          "en_mora_desde": {
+            "$no_nulo": false
+          }
+        }
+      }
+    },
+    {
+      "verifica": {
+        "tabla": "pack_inmobiliario_contrato_cargos",
+        "donde": {
+          "contrato_id": "{contrato.id}"
+        },
+        "filas": 1,
+        "espera": {
+          "estado": "pagado"
+        }
+      }
+    }
+  ]
+}

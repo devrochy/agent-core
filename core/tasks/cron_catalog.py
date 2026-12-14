@@ -25,6 +25,7 @@ MODULOS: tuple[str, ...] = (
     "Facturación de la plataforma",
     "Suscripciones",
     "Cobranza",
+    "Inmobiliaria",
     "Comercio y CRM",
     "Calendario",
     "Memoria e IA",
@@ -246,6 +247,42 @@ CATALOGO: dict[str, CronMeta] = dict(
            "Avisa al propietario y al gestor de las cuotas por vencer, las del día y los clientes en mora.", "20 * * * *",
            ambito="negocio", configurable=True, pack="pack_cobranza", hora_local=True,
            hora_local_por_defecto=7),
+        # ---- Inmobiliaria (pack, HU-INMO-13)
+        _m("pack_inmobiliario.recalcular_cercanias", "Inmobiliaria", "Recalcular cercanías",
+           "Calcula la distancia de cada inmueble publicado al colegio, transporte, supermercado, parque y demás "
+           "puntos de interés más cercanos.", "30 7 * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.expirar_geocache", "Inmobiliaria", "Vencer la caché de ubicaciones",
+           "Anula las coordenadas guardadas de lugares consultados cuando vence lo que permite la licencia del proveedor "
+           "de mapas.", "30 8 * * *", ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.importar_zonas", "Inmobiliaria", "Importar zonas",
+           "Importa desde OpenStreetMap los barrios y localidades de las ciudades con inmuebles (cada 90 días por negocio).",
+           "0 9 * * *", ambito="plataforma", configurable=False, record_success=False),
+        _m("pack_inmobiliario.refrescar_pois", "Inmobiliaria", "Refrescar puntos de interés",
+           "Actualiza desde OpenStreetMap los puntos de interés de las ciudades con inmuebles (cada 30 días por ciudad).",
+           "0 8 * * *", ambito="plataforma", configurable=False, record_success=False),
+        _m("pack_inmobiliario.cerrar_contratos_vencidos", "Inmobiliaria", "Cerrar contratos vencidos",
+           "Pasa a terminado el contrato de arriendo cuyo fin ya pasó y cuyo cobro del canon ya terminó.", "30 10 * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.procesar_ajustes_canon", "Inmobiliaria", "Incremento anual del canon",
+           "Propone el incremento anual del canon de los contratos que cumplen su aniversario, avisa al arrendatario por "
+           "escrito y aplica el canon nuevo en su fecha.", "0 14 * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.seguimiento_post_visita", "Inmobiliaria", "Encuesta tras la visita",
+           "Manda al cliente la encuesta de satisfacción de las visitas realizadas cuando pasa la espera configurada.",
+           "*/30 * * * *", ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.alertas_coincidencias", "Inmobiliaria", "Alertas de inmuebles nuevos",
+           "Avisa por WhatsApp (plantilla de marketing) a los clientes con alertas activas y consentimiento cuando se publica un "
+           "inmueble que cumple su búsqueda; solo en horario legal de contacto y dentro del tope semanal.", "20 * * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.reenganche_leads", "Inmobiliaria", "Reenganche de leads",
+           "Escribe una vez, con consentimiento y en horario legal de contacto, a los clientes con una oportunidad abierta sin "
+           "actividad en los días configurados.", "0 15 * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.avisos_baja_precio", "Inmobiliaria", "Avisos de baja de precio",
+           "Avisa por WhatsApp (plantilla de marketing) a quienes mostraron interés en un inmueble cuyo precio bajó por encima del umbral; "
+           "solo en horario legal de contacto y dentro del tope semanal.", "50 * * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
         # ---- Comercio y CRM (pack)
         _m("pack_invoicing.emitir", "Comercio y CRM", "Emisión de facturas",
            "Emite las facturas y comprobantes listos, reintenta los fallidos y vence el plazo de los datos del cliente.",

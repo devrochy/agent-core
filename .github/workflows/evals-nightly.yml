@@ -88,6 +88,16 @@ jobs:
         env:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
         run: python evals/journeys.py --k ${{ inputs.k }} --umbral 0.95 --reporte evals/reportes/journeys.json
+      # HU-INMO-25: la vertical inmobiliaria se mide aparte, con k = 4 fijo (pass^4 ≥ 0,85 y pass@1 ≥ 95 %). El golden
+      # `inmobiliaria-base` llama al LLM real; los journeys `inmobiliaria` recorren las herramientas sin modelo.
+      - name: Golden inmobiliaria-base (HU-INMO-25)
+        if: always()
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: python evals/runner.py inmobiliaria --k 4 --umbral 0.95 --umbral-k 0.85 --reporte evals/reportes/golden-inmobiliaria.json
+      - name: Journeys inmobiliaria (HU-INMO-25)
+        if: always()
+        run: python evals/journeys.py --set inmobiliaria --k 4 --umbral 0.95 --umbral-k 0.85 --reporte evals/reportes/journeys-inmobiliaria.json
       - name: Reporte de evals
         if: always()
         uses: actions/upload-artifact@v7
@@ -96,5 +106,7 @@ jobs:
           path: |
             evals/reportes/golden.json
             evals/reportes/journeys.json
+            evals/reportes/golden-inmobiliaria.json
+            evals/reportes/journeys-inmobiliaria.json
           if-no-files-found: warn
           retention-days: 30

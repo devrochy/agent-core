@@ -22,6 +22,8 @@ GOLDEN="06,07,08,21,22,23,24,25,26,38,39,40,41"
 JOURNEYS="01,05"
 # Formas de pago (SPEC-48): pago en línea y comprobar transferencia, del set procedimientos.
 JOURNEYS_PAGOS="06,07,08,09"
+# Vertical inmobiliaria (HU-INMO-25): journeys sin LLM (recorren las tools y verifican las tablas), sin grabación.
+SET_INMOBILIARIA="inmobiliaria"
 
 if [ "$modo" = "record" ]; then
   # Grabar gasta saldo. Un escenario que falla por la respuesta del modelo (exit 1) igual queda
@@ -40,6 +42,7 @@ if [ "$modo" = "record" ]; then
   fi
   python evals/journeys.py "$JOURNEYS" --umbral 1.0 || { e=$?; [ "$estado" -eq 0 ] && estado=$e; }
   python evals/journeys.py "$JOURNEYS_PAGOS" --set procedimientos --umbral 1.0 || { e=$?; [ "$estado" -eq 0 ] && estado=$e; }
+  python evals/journeys.py --set "$SET_INMOBILIARIA" --umbral 1.0 || { e=$?; [ "$estado" -eq 0 ] && estado=$e; }
   exit "$estado"
 fi
 
@@ -47,4 +50,5 @@ estado=0
 python evals/runner.py "$GOLDEN" || estado=$?
 python evals/journeys.py "$JOURNEYS" --umbral 1.0 || { e=$?; [ "$estado" -eq 0 ] && estado=$e; }
 python evals/journeys.py "$JOURNEYS_PAGOS" --set procedimientos --umbral 1.0 || { e=$?; [ "$estado" -eq 0 ] && estado=$e; }
+python evals/journeys.py --set "$SET_INMOBILIARIA" --umbral 1.0 || { e=$?; [ "$estado" -eq 0 ] && estado=$e; }
 exit "$estado"

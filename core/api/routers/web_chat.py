@@ -27,7 +27,6 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
-import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
@@ -37,7 +36,7 @@ from core.db.models import Conversation, Customer, Message, utcnow
 from core.db.session import get_session
 from core.gateway.webhooks import INBOUND_STREAM
 from core.memory.working import get_redis
-from core.security import rate_limit
+from core.security import rate_limit, turnstile
 from core.security.login_lockout import client_ip
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
@@ -45,7 +44,7 @@ from core.shared.tenant import tenant_scope
 log = get_logger(__name__)
 router = APIRouter(prefix="/public/web-chat", tags=["public · web-chat"])
 
-TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+TURNSTILE_VERIFY_URL = turnstile.TURNSTILE_VERIFY_URL
 
 # Rate limit en Redis (`core.security.rate_limit`), compartido entre instancias.
 # Corre ANTES de tocar la base: resolver el tenant primero costaría una query
@@ -175,20 +174,8 @@ def origin_allowed(origin: str, allowed: list[str]) -> bool:
 
 
 async def _verify_turnstile(token: str, secret: str, ip: str | None) -> bool:
-    """Valida Turnstile (`siteverify`). Fail-closed."""
-    if not token:
-        return False
-    try:
-        async with httpx.AsyncClient(timeout=8) as client:
-            res = await client.post(
-                TURNSTILE_VERIFY_URL,
-                data={"secret": secret, "response": token, "remoteip": ip or ""},
-            )
-            data = res.json()
-    except Exception:
-        log.warning("turnstile_verify_error", exc_info=True)
-        return False
-    return bool(data.get("success"))
+    """Valida Turnstile (`siteverify`). Fail-closed. Ver `core.security.turnstile`."""
+    return await turnstile.verificar(token, secret, ip)
 
 
 async def _resolve_by_key(key: str) -> tuple[uuid.UUID, dict[str, Any]] | None:

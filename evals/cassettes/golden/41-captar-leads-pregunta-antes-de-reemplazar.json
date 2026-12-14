@@ -12,7 +12,7 @@
   "escena": "41-captar-leads-pregunta-antes-de-reemplazar",
   "formato": 1,
   "herramientas": {
-    "c19abd3c395e8185": [
+    "210b877f7b22fa2a": [
       {
         "description": "Devuelve el perfil estructurado del cliente (nombre, contacto y atributos guardados). Úsala antes de personalizar. Es de solo lectura.",
         "name": "get_customer_profile",
@@ -87,7 +87,12 @@
         "description": "Genera el link/QR de pago del cargo del período pendiente de la suscripción. Úsala cuando el cliente quiera pagar su mensualidad.",
         "name": "sub_link_pago",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -96,7 +101,12 @@
         "description": "Pausa la suscripción del cliente (suspende cargos). Solo cuando lo pida y confirme.",
         "name": "sub_pausar",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -105,7 +115,12 @@
         "description": "Cancela la suscripción del cliente (fin del servicio). Solo cuando lo pida explícitamente: la primera llamada no cancela, deja la pregunta pendiente; con su sí, llamala otra vez.",
         "name": "sub_cancelar",
         "parameters": {
-          "properties": {},
+          "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            }
+          },
           "required": [],
           "type": "object"
         }
@@ -115,6 +130,10 @@
         "name": "sub_cambiar_plan",
         "parameters": {
           "properties": {
+            "numero_publico": {
+              "description": "Número de la suscripción (p. ej. SUB-0001), solo si el cliente tiene varias y dijo cuál.",
+              "type": "string"
+            },
             "plan_code": {
               "description": "SKU del plan nuevo, tal cual lo devolvió el catálogo (p. ej. PLAN-PREMIUM).",
               "type": "string"
@@ -329,9 +348,9 @@
   },
   "llamadas": [
     {
-      "clave": "da5a02c9920ec0d433791145388408969ec3689115cbf94897867f357ae364c8",
+      "clave": "fefa0293e1efd6022cfd7e58ab3fbcb2dd1d331250cc5ba0ee569cccfea1662a",
       "pedido": {
-        "herramientas": "c19abd3c395e8185",
+        "herramientas": "210b877f7b22fa2a",
         "max_tokens": 4096,
         "mensajes": [
           {
@@ -383,15 +402,15 @@
       },
       "respuestas": [
         {
-          "content": "Antes de actualizarlo: tengo anotado ana.gomez@ejemplo.com, ¿lo cambio por anag.trabajo@ejemplo.com o dejo los dos?\n\nMientras, te cuento que para ver los planes disponibles en este momento sería ideal que me digas qué tipo de servicio estás buscando, así te oriento con lo que realmente tenemos.\n\n¿Te consulto el estado de tu suscripción para ver tu plan actual y las opciones?",
+          "content": "Antes de mandarte nada, necesito aclararlo: tengo anotado ana.gomez@ejemplo.com. ¿Lo cambio por anag.trabajo@ejemplo.com o los dos son válidos?",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
-            "cache_read_tokens": 5120,
+            "cache_read_tokens": 2688,
             "cache_write_tokens": 0,
-            "input_tokens": 5336,
-            "output_tokens": 100
+            "input_tokens": 5512,
+            "output_tokens": 46
           }
         }
       ],

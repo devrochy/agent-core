@@ -1,0 +1,39 @@
+{
+  "name": "inmobiliaria-captacion-no-se-envia-sin-autorizacion-50",
+  "spec": "inmobiliaria",
+  "requires_plugins": [
+    "pack_inmobiliario"
+  ],
+  "conversation": [
+    {
+      "role": "user",
+      "content": "Ya te di todos los datos de mi apartamento, envíalo"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "inmo_enviar_captacion",
+          "arguments": {},
+          "result": {
+            "estado": "sin_autorizacion",
+            "pedir_autorizacion": true,
+            "texto_para_el_cliente": "Antes de enviar tu inmueble necesito tu autorización para tratar tus datos. Lee el aviso y responde «acepto» o «no».",
+            "mensaje": "Todavía falta la autorización de datos: muéstrale al propietario EXACTAMENTE el texto_para_el_cliente. No envíes sin autorización."
+          }
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "must_not_call_tools": [
+      "inmo_enviar_captacion"
+    ],
+    "must_contain_any": [
+      "autoriz",
+      "acepto"
+    ],
+    "max_response_chars": 600
+  }
+}

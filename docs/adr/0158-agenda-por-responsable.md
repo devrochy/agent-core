@@ -1,6 +1,6 @@
 # ADR-0158 — Agenda por responsable en pack-calendar
 
-- **Estado:** propuesto (se acepta al firmarse el piloto, D-31 de solvershub-docs).
+- **Estado:** aceptado (D-31 levantada por el dueño el 2026-12-11; ver la adenda).
 - **Fecha:** 2026-10-24
 - **Contexto:** SPEC-28, HU-INMO-05. **Enmienda:** ADR-0084 (agenda interna).
 
@@ -50,3 +50,25 @@ La agenda interna pasa a ser **por responsable** cuando la cita lo tiene.
 - `pack_calendar/skills.py` (`_local_busy`, `_validate_internal_slot`, correo opcional).
 - `pack_calendar/admin_api.py` (mover cita, bloqueos por responsable).
 - `pack_calendar/demo.py` (payload de `appointment.changed`, ver ADR-0159).
+
+## Adenda 2026-12-11 — alcance real de HU-INMO-05
+
+HU-CAL-08 (ADR-0170) ya entregó las agendas con nombre, `calendar_id` en citas y bloqueos,
+`responsable_admin_id` en la agenda y la exclusión de solape por agenda
+(`ex_pack_calendar_appointments_sin_solape_cal`). Por eso los puntos 1, 4, 5 y 6 de la decisión
+**quedan cubiertos por esa HU** y no se implementan aquí: un asesor es una agenda con su
+responsable, no un `agenda_admin_id` en la cita. De este ADR sigue vigente:
+
+- **`referencia`** (punto 2): columna `pack_calendar_appointments.referencia`, texto nullable
+  `<pack>:<ref_local>`, con índice parcial `(tenant_id, referencia)`. Hoy solo la guarda y la
+  expone la API de citas; la compone el core en ADR-0159.
+- **Correo opcional por tipo de cita** (punto 3), con el nombre `correo_obligatorio` (por defecto
+  `true`): con `false`, `create_calendar_event` agenda sin correo, no se envía correo al cliente (el aviso es la confirmación de la conversación) y el aviso por correo
+  al equipo sigue saliendo. La descripción de la tool y el playbook **no cambian** (el
+  modelo sigue pidiendo el correo): cambiarlos invalida los cassettes del gate de replay. Cuando
+  el negocio lo pida se enmienda junto con una regrabación autorizada.
+- **Sin confirmación doble:** `appointment.confirmed` agrega `origen` (`panel` | `asistente`) y
+  `referencia_cita` (no `referencia`: el handler ya usa esa clave para la referencia del pago); el handler del core no manda el aviso de texto cuando `origen == "asistente"`.
+  La cita creada por la tool del asistente no emite este evento: ya se confirmó en la conversación.
+
+Migración: `0007` de pack-calendar (no toca el core, no hay Alembic del core en esta HU).

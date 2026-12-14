@@ -32,6 +32,7 @@ from sqlalchemy import select
 
 from core.db.models import PluginConfig, PluginRecord, PluginTenantState, Tenant
 from core.db.session import get_session
+from core.gateway.aviso_registry import aviso_registry
 from core.mcp.host import mcp_host
 from core.mcp.types import BaseModule, BasePluginConfig, ScopedHttp, plugin_http
 from core.shared.audit import record_audit
@@ -263,6 +264,11 @@ class PluginManager:
                 mcp_host.begin_activation(plugin_id)
                 try:
                     module.on_activate(mcp_host)
+                    # HU-INMO-04 (ADR-0157): los avisos por evento que declara el pack, dentro de la activación para
+                    # que `remove_plugin` limpie sus suscripciones. Un aviso mal declarado impide activar el pack.
+                    from core.events.avisos_de_pack import suscribir_avisos
+
+                    suscribir_avisos(module, mcp_host)
                 finally:
                     mcp_host.end_activation()
                 self._active.add(plugin_id)
@@ -274,6 +280,7 @@ class PluginManager:
                 log.info("plugin_activated", plugin=plugin_id)
             except Exception as exc:
                 mcp_host.remove_plugin(plugin_id)
+                aviso_registry.quitar(plugin_id)
                 if not register_only:
                     await self._set_status(plugin_id, "error", error=str(exc))
                 log.exception("plugin_activation_failed", plugin=plugin_id)
@@ -287,6 +294,7 @@ class PluginManager:
             except Exception:
                 log.exception("plugin_deactivate_hook_failed", plugin=plugin_id)
         mcp_host.remove_plugin(plugin_id)
+        aviso_registry.quitar(plugin_id)
         self._active.discard(plugin_id)
         await self._set_status(plugin_id, status, error=reason or None)
         await event_bus.emit(ON_PLUGIN_DISABLED, plugin_id=plugin_id, reason=reason)

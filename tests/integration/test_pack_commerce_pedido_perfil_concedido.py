@@ -24,6 +24,20 @@ pytestmark = [
 T1 = TEST_ALPHA_ID
 
 
+@pytest.fixture(autouse=True)
+async def _negocio_de_prueba_con_contra_entrega(tenant_setup):
+    """El negocio de prueba existe y ofrece contra entrega, también si este archivo corre primero en su worker.
+
+    Sin esto el test dependía de que otro archivo hubiera creado el tenant antes (el reinicio de `conftest` solo
+    asegura la contra entrega si el tenant ya existe) y fallaba con «Esa forma de pago no está habilitada».
+    """
+    from core.payments.tipos_servicio import asegurar_contra_entrega
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(T1):
+        await asegurar_contra_entrega()
+
+
 async def _cliente_con_cotizacion() -> tuple[uuid.UUID, str]:
     from pack_commerce.models import Product, ProductVariant, Quote, QuoteItem
 

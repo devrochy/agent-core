@@ -112,6 +112,12 @@ class SubscriptionView(TypedDict, total=False):
         dict[str, Any] | None
     )  # {monto, link, referencia}: primer cobro de un plan de pago
     inscripcion: str  # resultado de `inscribir`: nueva | repetida | cambio_de_plan
+    # HU-INMO-08 (ADR-0160): contrato de plazo fijo identificado por la referencia del pack que lo creó.
+    referencia_externa: str | None
+    plazo_fijo: bool
+    autogestion: bool  # False: el cliente no la pausa, cancela ni cambia por chat
+    fin: str | None
+    contrato: str  # resultado de `crear_contrato`: nuevo | repetido
 
 
 class ChargeLink(TypedDict, total=False):
@@ -380,6 +386,65 @@ async def registrar_pago_externo(
     return dict(
         await metodo(subscription_id, inicio=inicio, fin=fin, referencia=referencia, canal=canal)
     )
+
+
+# ------------------------------------------------- contratos de plazo fijo (HU-INMO-08, ADR-0160)
+# Operación opcional, con el molde de `registrar_pago_externo`: un pack (p. ej. el inmobiliario) crea el cobro periódico
+# de un contrato con inicio, día de pago y fin, identificado por su `referencia`, sin plan del catálogo y sin que el
+# cliente lo pause o cancele por chat. Un proveedor que no la implementa devuelve None («sin soporte»).
+
+
+async def crear_contrato(
+    capability: SubscriptionCapability,
+    *,
+    customer_id: uuid.UUID,
+    referencia: str,
+    concepto: str,
+    valor: Any,
+    inicio: Any,
+    dia_pago: int,
+    fin: Any = None,
+    moneda: str = "COP",
+    periodicidad: str = "mensual",
+    cobrar_periodo_inicial: bool = False,
+    autogestion: bool = False,
+    pack_duenio: str,
+) -> SubscriptionView | None:
+    """Crea (o devuelve, si ya existe con los mismos datos) la suscripción de plazo fijo de `referencia`.
+    `SubscriptionError` con `contrato_distinto` si la referencia existe con otros datos."""
+    metodo = getattr(capability, "crear_contrato", None)
+    if metodo is None:
+        return None
+    return await metodo(
+        customer_id=customer_id,
+        referencia=referencia,
+        concepto=concepto,
+        valor=valor,
+        inicio=inicio,
+        dia_pago=dia_pago,
+        fin=fin,
+        moneda=moneda,
+        periodicidad=periodicidad,
+        cobrar_periodo_inicial=cobrar_periodo_inicial,
+        autogestion=autogestion,
+        pack_duenio=pack_duenio,
+    )
+
+
+async def programar_valor(
+    capability: SubscriptionCapability,
+    subscription_id: uuid.UUID,
+    *,
+    valor: Any,
+    desde: Any,
+    solicitante: str,
+) -> SubscriptionView | None:
+    """Nuevo valor del período desde `desde`, sin prorrateo (reutiliza `cambio_programado`). Solo el pack dueño o
+    el panel; None si el proveedor no lo implementa."""
+    metodo = getattr(capability, "programar_valor", None)
+    if metodo is None:
+        return None
+    return await metodo(subscription_id, valor=valor, desde=desde, solicitante=solicitante)
 
 
 # ------------------------------------------------- cotización del cambio de plan (HU-AOS-08)

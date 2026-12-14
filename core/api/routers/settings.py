@@ -1437,6 +1437,8 @@ def _textos_por_canal(evento: str, textos: dict[str, str]) -> tuple[dict[str, st
     from core.kernel.mensajes import variables_de
 
     limpio: dict[str, str] = {}
+    if evento not in EVENTOS:  # declarado por una habilidad (ADR-0157): solo WhatsApp, sin textos por canal
+        return {}, ("Los avisos de una habilidad salen solo por WhatsApp." if any(t.strip() for t in textos.values()) else "")
     for tipo, texto in textos.items():
         if tipo not in TIPOS_DE_TEXTO:
             return {}, f"Canal sin texto de respaldo: {tipo} (válidos: {', '.join(TIPOS_DE_TEXTO)})."
@@ -1484,12 +1486,13 @@ class MissingTemplates(BaseModel):
 async def _message_templates_out(tenant_id) -> MessageTemplatesSettings:
     from core.db.models import MessageTemplate
     from core.gateway.event_notices import (
-        EVENTOS,
+        eventos_del_negocio,
         render_body,
         template_has_non_body_variables,
         template_placeholders,
     )
 
+    catalogo = await eventos_del_negocio(tenant_id)
     app_settings = await _load_app_settings(tenant_id)
     raw = dict((app_settings.message_templates_map if app_settings else None) or {})
     async with get_session() as session:
@@ -1535,8 +1538,8 @@ async def _message_templates_out(tenant_id) -> MessageTemplatesSettings:
             )
         )
     return MessageTemplatesSettings(
-        events=[EventCatalogItem(event=k, variables=v) for k, v in EVENTOS.items()],
-        mapping={k: EventTemplateEntry.model_validate(v) for k, v in raw.items() if k in EVENTOS},
+        events=[EventCatalogItem(event=k, variables=v) for k, v in catalogo.items()],
+        mapping={k: EventTemplateEntry.model_validate(v) for k, v in raw.items() if k in catalogo},
         templates=templates,
     )
 
@@ -1559,11 +1562,12 @@ async def save_message_templates(
     con la misma cantidad de variables en el cuerpo."""
     from core.db.models import MessageTemplate
     from core.gateway.event_notices import (
-        EVENTOS,
+        eventos_del_negocio,
         template_has_non_body_variables,
         template_placeholders,
     )
 
+    catalogo = await eventos_del_negocio(principal.tenant_id)
     errores: dict[str, str] = {}
     limpio: dict[str, Any] = {}
     previo: dict[str, Any] | None = None  # se lee solo si un evento omite `fallback_text_by_channel` u `option_template`
@@ -1583,7 +1587,7 @@ async def save_message_templates(
         return valor if isinstance(valor, str) else ""
 
     for evento, entrada in payload.mapping.items():
-        if evento not in EVENTOS:
+        if evento not in catalogo:
             errores[evento] = "Evento desconocido."
             continue
         nombre = entrada.template.strip()
@@ -1618,7 +1622,7 @@ async def save_message_templates(
                 }
             continue
         rutas = list(entrada.variables.values()) if isinstance(entrada.variables, dict) else list(entrada.variables)
-        no_permitidas = [r for r in rutas if r not in EVENTOS[evento]]
+        no_permitidas = [r for r in rutas if r not in catalogo[evento]]
         if no_permitidas:
             errores[evento] = f"Variables no permitidas: {', '.join(no_permitidas)}."
             continue
@@ -1689,7 +1693,7 @@ async def save_message_templates(
     # Un panel anterior no manda los eventos que no tienen plantilla ni texto general; si uno de ellos tiene textos por
     # canal (ADR-0178 D2) o una plantilla con opciones (D3) guardados, no se pierden: se conservan solos. Para
     # borrarlos, se manda el evento con `{}` (textos) o `option_template: ""`.
-    for evento in EVENTOS:
+    for evento in catalogo:
         if evento in payload.mapping:
             continue
         guardados = await _textos_guardados(evento)
@@ -1700,6 +1704,15 @@ async def save_message_templates(
                 **({"fallback_text_by_channel": guardados} if guardados else {}),
                 **({"option_template": opcion_guardada} if opcion_guardada else {}),
             }
+
+    # Lo guardado de eventos que este negocio no ve (la habilidad que los declara no está instalada, o salió del
+    # binario) se conserva tal cual: el panel no lo muestra y guardar otra cosa no lo puede borrar (ADR-0157 §3).
+    if previo is None:
+        guardado = await _load_app_settings(principal.tenant_id)
+        previo = dict((guardado.message_templates_map if guardado else None) or {})
+    for evento, entrada in previo.items():
+        if evento not in catalogo and evento not in payload.mapping:
+            limpio[evento] = entrada
 
     async with get_session() as session:
         app_settings = (

@@ -1,0 +1,133 @@
+{
+  "nombre": "captacion-de-propietario",
+  "descripcion": "Un propietario capta su inmueble por el chat: comparte el pin, da los datos, acepta el aviso de datos y la captación queda enviada con su oportunidad para el asesor.",
+  "pasos": [
+    {
+      "nota": "el negocio tiene activo el aviso de tratamiento de datos (sin él no se envía)",
+      "accion": "aviso_de_datos",
+      "datos": {
+        "activo": true
+      }
+    },
+    {
+      "pin": {
+        "lat": 5.0703,
+        "lng": -75.5138,
+        "nombre": "Mi apartamento",
+        "direccion": "Calle 50 # 20-30"
+      }
+    },
+    {
+      "nota": "confirma el pin como lugar del inmueble",
+      "herramienta": "inmo_resolver_ubicacion",
+      "datos": {
+        "usar_ubicacion_compartida": true
+      },
+      "espera": {
+        "estado": "confirmada"
+      }
+    },
+    {
+      "herramienta": "inmo_iniciar_captacion",
+      "datos": {},
+      "espera": {
+        "estado": "borrador_creado"
+      }
+    },
+    {
+      "herramienta": "inmo_actualizar_captacion",
+      "datos": {
+        "usar_ubicacion_confirmada": true,
+        "datos": {
+          "operacion": "arriendo",
+          "tipo": "apartamento",
+          "canon_mensual": 1700000,
+          "area_construida_m2": 68,
+          "habitaciones": 3,
+          "titulo": "Apartamento de {cliente.celular}"
+        }
+      }
+    },
+    {
+      "nota": "antes de la autorización no se envía",
+      "herramienta": "inmo_enviar_captacion",
+      "datos": {},
+      "espera": {
+        "estado": "sin_autorizacion",
+        "pedir_autorizacion": true
+      }
+    },
+    {
+      "verifica": {
+        "tabla": "pack_inmobiliario_captaciones",
+        "donde": {
+          "propietario_customer_id": "{cliente.id}"
+        },
+        "filas": 1,
+        "espera": {
+          "estado": "borrador"
+        }
+      }
+    },
+    {
+      "mensaje": "acepto"
+    },
+    {
+      "nota": "el propietario acepta el aviso",
+      "herramienta": "responder_aviso_datos",
+      "datos": {
+        "decision": "acepto"
+      }
+    },
+    {
+      "herramienta": "inmo_enviar_captacion",
+      "datos": {},
+      "espera": {
+        "estado": "enviada"
+      }
+    },
+    {
+      "nota": "la captación queda por validar por el asesor",
+      "verifica": {
+        "tabla": "pack_inmobiliario_captaciones",
+        "donde": {
+          "propietario_customer_id": "{cliente.id}"
+        },
+        "filas": 1,
+        "espera": {
+          "estado": "enviada"
+        }
+      }
+    },
+    {
+      "nota": "y su autorización queda registrada",
+      "verifica": {
+        "tabla": "customer_consents",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "espera": {
+          "proposito": "tratamiento_datos",
+          "estado": "otorgado"
+        }
+      }
+    },
+    {
+      "nota": "enviar otra vez no duplica la captación",
+      "herramienta": "inmo_enviar_captacion",
+      "datos": {},
+      "espera": {
+        "estado": "ya_enviada"
+      }
+    },
+    {
+      "verifica": {
+        "tabla": "pack_inmobiliario_captaciones",
+        "donde": {
+          "propietario_customer_id": "{cliente.id}"
+        },
+        "filas": 1
+      }
+    }
+  ]
+}

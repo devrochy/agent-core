@@ -126,6 +126,10 @@ class AppointmentType(Base):
     # HU-UX-08: color (clave de COLORES_TIPO) y código corto («VAL») en la Agenda.
     color: Mapped[str] = mapped_column(Text, nullable=False, default="cat-1", server_default="cat-1")
     codigo: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # HU-INMO-05: con `False` el asistente agenda sin correo (el aviso sale por WhatsApp).
+    correo_obligatorio: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -140,6 +144,19 @@ class Appointment(Base):
     __table_args__ = (
         Index("ix_pack_calendar_appts_tenant_start", "tenant_id", "start_at"),
         Index("ix_pack_calendar_appts_calendar_start", "tenant_id", "calendar_id", "start_at"),
+        Index(
+            "ix_pack_calendar_appts_referencia",
+            "tenant_id",
+            "referencia",
+            postgresql_where=text("referencia is not null and deleted_at is null"),
+        ),
+        Index(
+            "uq_pack_calendar_appts_idempotency",
+            "tenant_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key is not null and deleted_at is null"),
+        ),
         Index(
             "uq_pack_calendar_appt_google_event",
             "tenant_id",
@@ -169,6 +186,10 @@ class Appointment(Base):
     # HU-CAL-08: agenda de la cita (FK lógica a `pack_calendar_calendars`). `NULL` = la
     # agenda por defecto, hasta la migración «contract» que lo vuelve NOT NULL.
     calendar_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # HU-INMO-05 (ADR-0158): referencia opaca `<pack>:<ref_local>` de lo que originó la cita.
+    referencia: Mapped[str | None] = mapped_column(Text)
+    # HU-INMO-06: clave de la reserva hecha por la capacidad de agenda del core (única por negocio).
+    idempotency_key: Mapped[str | None] = mapped_column(Text)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(

@@ -389,6 +389,12 @@ async def main() -> int:
         default=1.0,
         help="pass@1 mínimo (0..1) para salir con 0; con 1.0 cualquier falla rompe el gate",
     )
+    parser.add_argument(
+        "--umbral-k",
+        type=float,
+        default=0.0,
+        help="pass^k mínimo (0..1) además del pass@1 (HU-INMO-25: 0,85 con k = 4); 0 no lo exige",
+    )
     parser.add_argument("--reporte", default="", help="Ruta del reporte JSON (opcional)")
     sys.path.insert(0, str(Path(__file__).parent))
     import grabaciones
@@ -482,7 +488,7 @@ async def main() -> int:
     if args.reporte:
         escribir_reporte(args.reporte, reporte(f"golden:{label}", results, k))
     # El gate se mide sobre pass@1 (ADR-0119): con k = 1 y umbral 1.0 es el de siempre.
-    return 0 if resumen.pass_1 >= args.umbral else 1
+    return 0 if resumen.pass_1 >= args.umbral and resumen.pass_k >= args.umbral_k else 1
 
 
 async def _persist_run(tenant_id: uuid.UUID, spec_version: str | None, results: list, k: int = 1) -> None:  # type: ignore[type-arg]

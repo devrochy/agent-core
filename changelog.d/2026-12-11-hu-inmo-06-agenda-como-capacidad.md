@@ -1,0 +1,4 @@
+## HU-INMO-06 · Agenda como capacidad del core (ADR-0159)
+
+- Nuevo `core/scheduling` con `scheduling_registry` y `SchedulingCapability` (`disponibilidad`, `reservar`, `reagendar`, `cancelar`). `scheduling_registry.para(solicitante=<pack>)` resuelve la agenda del negocio actual (nunca `capability_for(None)`) y devuelve un envoltorio que compone la `referencia` `<pack>:<ref>`; sin agenda devuelve `None`.
+- `pack_calendar` la implementa (`capability.py`, solo agendas internas): `reservar` es idempotente por `idempotency_key`, un choque devuelve horarios alternativos y la cita, el historial y los avisos se escriben en una sola transacción. `appointment.changed` agrega `referencia` y `customer_id`; `reservar` emite `appointment.confirmed` con `origen=asistente`. Migración `0008` de pack-calendar (`idempotency_key` + único parcial).
