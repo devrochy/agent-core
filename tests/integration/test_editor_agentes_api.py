@@ -128,7 +128,7 @@ async def test_desde_plantilla_validacion_y_publicacion_d35(app_client, monkeypa
     r = await app_client.get("/api/v1/admin/agent-types", headers=h)
     assert r.status_code == 200, r.text
     plantillas = {p["key"]: p for p in r.json()["types"]}
-    assert set(plantillas) == {"agenda", "cobranza", "suscripciones", "ventas"}
+    assert set(plantillas) == {"agenda", "cobranza", "personal", "suscripciones", "ventas"}
     ventas = plantillas["ventas"]
     assert ventas["available"] and ventas["missing_skills"] == [] and ventas["will_enable"] == []
     assert [s["id"] for s in ventas["superpowers"]] == ["pack_commerce.tomar_pedido", "pack_commerce.pago_en_linea", "pack_commerce.comprobar_transferencia"]
