@@ -545,6 +545,20 @@ class InmobiliarioConfig(BasePluginConfig):
         json_schema_extra={"mensaje": "whatsapp"},
     )
 
+    # --- Mercado e inventario (HU-INMO-41). Solo describen el inventario del negocio; ningún texto va al cliente.
+    mercado_dias_estancado: int = Field(
+        default=60,
+        ge=1,
+        le=730,
+        description="Días publicado sin visitas para que un inmueble aparezca como estancado en Mercado",
+    )
+    mercado_min_muestra_atipicos: int = Field(
+        default=8,
+        ge=4,
+        le=200,
+        description="Inmuebles mínimos de una zona, tipo y operación para marcar precios atípicos al importar",
+    )
+
     @field_validator("cma_pesos")
     @classmethod
     def _factores_conocidos(cls, pesos: dict[str, int]) -> dict[str, int]:

@@ -27,12 +27,13 @@ from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from core.db.session import get_session
 from core.qa.contrato_importacion import TOPE_BYTES, TOPE_FILAS, entero, normalizar_cabecera, numero
 from core.shared.tenant import get_current_tenant_id
+from pack_inmobiliario import mercado
 from pack_inmobiliario.config import InmobiliarioConfig
 from pack_inmobiliario.inventario import InventarioError, _config, _traducir, _validar_actor
 from pack_inmobiliario.models import OPERACIONES, Inmueble
@@ -223,12 +224,25 @@ class ErrorDeFila:
 
 
 @dataclass
+class AdvertenciaDeFila:
+    """Precio/m² atípico de su zona, tipo y operación (HU-INMO-41): se avisa, la fila se importa igual."""
+
+    fila: int
+    codigo: str
+    operacion: str
+    precio_m2: int
+    mediana_m2: int
+    mensaje: str
+
+
+@dataclass
 class ReporteImportacion:
     total: int = 0
     nuevos: int = 0
     actualizados: int = 0
     sin_cambios: int = 0
     errores: list[ErrorDeFila] = field(default_factory=list)
+    advertencias: list[AdvertenciaDeFila] = field(default_factory=list)
     ignoradas: list[str] = field(default_factory=list)
     aplicado: bool = False
 
@@ -349,6 +363,7 @@ async def _procesar(contenido: bytes, *, aplicar: bool, actor_admin_id: uuid.UUI
                 )
             ).scalars()
         }
+        reporte.advertencias = await _advertir_atipicos(session, validas, existentes, config)
         for numero_fila, valores in validas:
             actual = existentes.get(valores["codigo"])
             if actual is None:
@@ -388,6 +403,102 @@ async def _procesar(contenido: bytes, *, aplicar: bool, actor_admin_id: uuid.UUI
                 reporte.errores.append(ErrorDeFila(numero_fila, valores["codigo"], None, _traducir(exc).args[0]))
     reporte.errores.sort(key=lambda e: e.fila)
     return reporte
+
+
+_CAMPO_DE_OPERACION = {"venta": "precio_venta", "arriendo": "canon_mensual"}
+
+
+def _precios_efectivos(valores: dict[str, Any], actual: Inmueble | None) -> list[tuple[str, float]]:
+    """`(operacion, precio/m²)` de la fila tal como quedaría: lo que trae el archivo sobre lo que ya tiene el inmueble."""
+
+    def _dato(campo: str) -> Any:
+        return (
+            valores[campo]
+            if valores.get(campo) is not None
+            else (getattr(actual, campo) if actual is not None else None)
+        )
+
+    area = _dato("area_construida_m2") or _dato("area_privada_m2")
+    operacion = valores["operacion"]
+    salida: list[tuple[str, float]] = []
+    for op in mercado.OPERACIONES_MERCADO:
+        if operacion not in (op, "venta_arriendo"):
+            continue
+        m2 = mercado.precio_m2(_dato(_CAMPO_DE_OPERACION[op]), area)
+        if m2 is not None:
+            salida.append((op, m2))
+    return salida
+
+
+async def _advertir_atipicos(
+    session: Any,
+    validas: list[tuple[int, dict[str, Any]]],
+    existentes: dict[str, Inmueble],
+    config: InmobiliarioConfig,
+) -> list[AdvertenciaDeFila]:
+    """Marca como advertencia (no error) las filas cuyo precio/m² queda fuera de 1,5 × IQR o |z| > 3 de su zona, tipo y operación.
+
+    La muestra es el inventario del negocio (menos los inmuebles que el archivo reemplaza) más las filas del archivo."""
+    por_fila: list[tuple[tuple[int, str], tuple[str, str, str], float, dict[str, Any]]] = []
+    for n_fila, valores in validas:
+        zona = mercado.clave_zona(
+            valores.get("barrio_texto")
+            or (
+                existentes[valores["codigo"]].barrio_texto
+                if valores["codigo"] in existentes
+                else None
+            )
+        )
+        for op, m2 in _precios_efectivos(valores, existentes.get(valores["codigo"])):
+            por_fila.append(((n_fila, op), (zona, valores["tipo"], op), m2, valores))
+    if not por_fila:
+        return []
+    codigos = [v["codigo"] for _n, v in validas]
+    filas = (
+        await session.execute(
+            text(
+                """
+                SELECT o.op AS operacion, i.tipo, COALESCE(z.nombre, i.barrio_texto) AS zona,
+                       CASE o.op WHEN 'venta' THEN i.precio_venta ELSE i.canon_mensual END AS precio,
+                       COALESCE(i.area_construida_m2, i.area_privada_m2) AS area
+                  FROM pack_inmobiliario_inmuebles i
+                  CROSS JOIN (VALUES ('venta'), ('arriendo')) AS o(op)
+                  LEFT JOIN pack_inmobiliario_zonas z ON z.tenant_id = i.tenant_id AND z.id = i.zona_id AND z.deleted_at IS NULL
+                 WHERE i.tenant_id = :tenant_id AND i.deleted_at IS NULL AND i.codigo <> ALL(:codigos)
+                   AND i.estado_comercial <> 'retirado' AND (i.operacion = o.op OR i.operacion = 'venta_arriendo')
+                   AND i.tipo = ANY(:tipos)
+                """
+            ),
+            {
+                "tenant_id": _tenant(),
+                "codigos": codigos,
+                "tipos": sorted({g[1] for _i, g, _m, _v in por_fila}),
+            },
+        )
+    ).all()
+    poblacion: dict[tuple[str, str, str], list[float]] = {}
+    for op, tipo, zona, precio, area in filas:
+        m2 = mercado.precio_m2(precio, area)
+        if m2 is not None:
+            poblacion.setdefault((mercado.clave_zona(zona), tipo, op), []).append(m2)
+    marcadas = mercado.marcar_atipicos(
+        [(i, g, m2) for i, g, m2, _v in por_fila],
+        min_muestra=config.mercado_min_muestra_atipicos,
+        poblacion=poblacion,
+    )
+    advertencias: list[AdvertenciaDeFila] = []
+    for (n_fila, op), _g, m2, valores in por_fila:
+        a = marcadas.get((n_fila, op))
+        if a is None:
+            continue
+        lado = "por encima" if m2 > a.mediana else "por debajo"
+        advertencias.append(
+            AdvertenciaDeFila(
+                fila=n_fila, codigo=valores["codigo"], operacion=op, precio_m2=round(m2), mediana_m2=round(a.mediana),
+                mensaje=f"El precio por m² ({round(m2):,}) está {lado} de lo habitual en esta zona y tipo (mediana {round(a.mediana):,}). Revísalo; la fila se importa igual.".replace(",", "."),
+            )
+        )  # fmt: skip
+    return sorted(advertencias, key=lambda a: (a.fila, a.operacion))
 
 
 def _poner_ubicacion_importada(valores: dict[str, Any]) -> None:

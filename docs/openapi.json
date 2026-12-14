@@ -57280,6 +57280,268 @@
         }
       }
     },
+    "/api/v1/pack/inmobiliario/mercado": {
+      "get": {
+        "tags": [
+          "pack · inmobiliario"
+        ],
+        "summary": "Ver Mercado",
+        "operationId": "ver_mercado_api_v1_pack_inmobiliario_mercado_get",
+        "parameters": [
+          {
+            "name": "operacion",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Operacion"
+            }
+          },
+          {
+            "name": "tipo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tipo"
+            }
+          },
+          {
+            "name": "zona",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Zona"
+            }
+          },
+          {
+            "name": "meses",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 24,
+              "minimum": 1,
+              "default": 6,
+              "title": "Meses"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InmoMercadoOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/inmobiliario/mercado/estancados": {
+      "get": {
+        "tags": [
+          "pack · inmobiliario"
+        ],
+        "summary": "Ver Estancados",
+        "operationId": "ver_estancados_api_v1_pack_inmobiliario_mercado_estancados_get",
+        "parameters": [
+          {
+            "name": "dias",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 730,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Por defecto, `mercado_dias_estancado` del negocio (60)",
+              "title": "Dias"
+            },
+            "description": "Por defecto, `mercado_dias_estancado` del negocio (60)"
+          },
+          {
+            "name": "operacion",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Operacion"
+            }
+          },
+          {
+            "name": "tipo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tipo"
+            }
+          },
+          {
+            "name": "zona",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Zona"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InmoEstancadosOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pack/inmobiliario/contratos/ajustes": {
       "get": {
         "tags": [
@@ -58875,6 +59137,44 @@
           "eval_runs"
         ],
         "title": "AdvancedResponse"
+      },
+      "AdvertenciaFilaOut": {
+        "properties": {
+          "fila": {
+            "type": "integer",
+            "title": "Fila"
+          },
+          "codigo": {
+            "type": "string",
+            "title": "Codigo"
+          },
+          "operacion": {
+            "type": "string",
+            "title": "Operacion"
+          },
+          "precio_m2": {
+            "type": "integer",
+            "title": "Precio M2"
+          },
+          "mediana_m2": {
+            "type": "integer",
+            "title": "Mediana M2"
+          },
+          "mensaje": {
+            "type": "string",
+            "title": "Mensaje"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fila",
+          "codigo",
+          "operacion",
+          "precio_m2",
+          "mediana_m2",
+          "mensaje"
+        ],
+        "title": "AdvertenciaFilaOut"
       },
       "AgentAction": {
         "properties": {
@@ -76237,6 +76537,256 @@
         ],
         "title": "InmoEmbudoOut"
       },
+      "InmoEstancadoOut": {
+        "properties": {
+          "inmueble_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inmueble Id"
+          },
+          "codigo": {
+            "type": "string",
+            "title": "Codigo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "zona": {
+            "type": "string",
+            "title": "Zona"
+          },
+          "tipo": {
+            "type": "string",
+            "title": "Tipo"
+          },
+          "operacion": {
+            "type": "string",
+            "enum": [
+              "venta",
+              "arriendo"
+            ],
+            "title": "Operacion"
+          },
+          "precio": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Precio"
+          },
+          "precio_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precio M2"
+          },
+          "dias_publicado": {
+            "type": "integer",
+            "title": "Dias Publicado"
+          },
+          "asesor_admin_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asesor Admin Id"
+          },
+          "cma": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InmoRangoCmaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "posicion_cma": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "por_debajo",
+                  "dentro",
+                  "por_encima"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posicion Cma"
+          }
+        },
+        "type": "object",
+        "required": [
+          "inmueble_id",
+          "codigo",
+          "titulo",
+          "zona",
+          "tipo",
+          "operacion",
+          "precio",
+          "precio_m2",
+          "dias_publicado",
+          "asesor_admin_id",
+          "cma",
+          "posicion_cma"
+        ],
+        "title": "InmoEstancadoOut"
+      },
+      "InmoEstancadosOut": {
+        "properties": {
+          "dias_estancado": {
+            "type": "integer",
+            "title": "Dias Estancado"
+          },
+          "definicion": {
+            "type": "string",
+            "title": "Definicion"
+          },
+          "solo_mis_inmuebles": {
+            "type": "boolean",
+            "title": "Solo Mis Inmuebles"
+          },
+          "inmuebles": {
+            "items": {
+              "$ref": "#/components/schemas/InmoEstancadoOut"
+            },
+            "type": "array",
+            "title": "Inmuebles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dias_estancado",
+          "definicion",
+          "solo_mis_inmuebles",
+          "inmuebles"
+        ],
+        "title": "InmoEstancadosOut"
+      },
+      "InmoGrupoMercadoOut": {
+        "properties": {
+          "zona": {
+            "type": "string",
+            "title": "Zona"
+          },
+          "operacion": {
+            "type": "string",
+            "enum": [
+              "venta",
+              "arriendo"
+            ],
+            "title": "Operacion"
+          },
+          "tipo": {
+            "type": "string",
+            "title": "Tipo"
+          },
+          "n_inmuebles": {
+            "type": "integer",
+            "title": "N Inmuebles"
+          },
+          "mediana_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mediana M2"
+          },
+          "dias_mercado_mediana": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dias Mercado Mediana"
+          },
+          "n_cierres": {
+            "type": "integer",
+            "title": "N Cierres"
+          },
+          "mediana_cierre_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mediana Cierre M2"
+          },
+          "dias_hasta_cierre_mediana": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dias Hasta Cierre Mediana"
+          },
+          "variacion_mensual_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variacion Mensual Pct"
+          },
+          "tendencia": {
+            "items": {
+              "$ref": "#/components/schemas/InmoPuntoMesOut"
+            },
+            "type": "array",
+            "title": "Tendencia"
+          }
+        },
+        "type": "object",
+        "required": [
+          "zona",
+          "operacion",
+          "tipo",
+          "n_inmuebles",
+          "mediana_m2",
+          "dias_mercado_mediana",
+          "n_cierres",
+          "mediana_cierre_m2",
+          "dias_hasta_cierre_mediana",
+          "variacion_mensual_pct",
+          "tendencia"
+        ],
+        "title": "InmoGrupoMercadoOut"
+      },
       "InmoKpiOut": {
         "properties": {
           "id": {
@@ -76342,6 +76892,40 @@
         ],
         "title": "InmoKpisTableroOut"
       },
+      "InmoMercadoOut": {
+        "properties": {
+          "definicion": {
+            "type": "string",
+            "title": "Definicion"
+          },
+          "solo_mis_inmuebles": {
+            "type": "boolean",
+            "title": "Solo Mis Inmuebles"
+          },
+          "meses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Meses"
+          },
+          "grupos": {
+            "items": {
+              "$ref": "#/components/schemas/InmoGrupoMercadoOut"
+            },
+            "type": "array",
+            "title": "Grupos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "definicion",
+          "solo_mis_inmuebles",
+          "meses",
+          "grupos"
+        ],
+        "title": "InmoMercadoOut"
+      },
       "InmoPasoEmbudoOut": {
         "properties": {
           "etapa": {
@@ -76383,6 +76967,106 @@
           "mediana_dias"
         ],
         "title": "InmoPasoEmbudoOut"
+      },
+      "InmoPuntoMesOut": {
+        "properties": {
+          "mes": {
+            "type": "string",
+            "title": "Mes"
+          },
+          "n_publicados": {
+            "type": "integer",
+            "title": "N Publicados"
+          },
+          "mediana_publicado_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mediana Publicado M2"
+          },
+          "n_cierres": {
+            "type": "integer",
+            "title": "N Cierres"
+          },
+          "mediana_cierre_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mediana Cierre M2"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mes",
+          "n_publicados",
+          "mediana_publicado_m2",
+          "n_cierres",
+          "mediana_cierre_m2"
+        ],
+        "title": "InmoPuntoMesOut"
+      },
+      "InmoRangoCmaOut": {
+        "properties": {
+          "bajo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bajo"
+          },
+          "medio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Medio"
+          },
+          "alto": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alto"
+          },
+          "calculado_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Calculado At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bajo",
+          "medio",
+          "alto",
+          "calculado_at"
+        ],
+        "title": "InmoRangoCmaOut"
       },
       "InstagramAccountOut": {
         "properties": {
@@ -104456,6 +105140,14 @@
           "errores_omitidos": {
             "type": "integer",
             "title": "Errores Omitidos"
+          },
+          "advertencias": {
+            "items": {
+              "$ref": "#/components/schemas/AdvertenciaFilaOut"
+            },
+            "type": "array",
+            "title": "Advertencias",
+            "default": []
           },
           "columnas_ignoradas": {
             "items": {
