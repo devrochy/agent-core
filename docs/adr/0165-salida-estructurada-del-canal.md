@@ -55,7 +55,7 @@
   (`PUT /api/v1/admin/platform/tenants/{id}/ubicacion-entrante`, auditada). Apagada, un pin se descarta en el consumer
   antes de crear cliente, conversación o mensaje: es la conducta de hoy y no se guardan geodatos de un negocio que no
   los pidió (minimización, Ley 1581).
-- **Guardado.** Encendida, el pin queda en `messages.ubicacion` (jsonb `{lat, lng, nombre, direccion}`, migración 0170,
+- **Guardado.** Encendida, el pin queda en `messages.ubicacion` (jsonb `{lat, lng, nombre, direccion}`, migración 0171,
   sin tabla nueva: hereda la RLS de `messages`). El adaptador de entrada y el consumer validan con una sola función
   (`ubicacion_valida`); el texto visible del mensaje es fijo y nunca lleva coordenadas ni el nombre que puso el cliente.
 - **Lectura.** `core.mcp.ubicacion.ultima_ubicacion(context)` toma la conversación del `ToolContext` y devuelve solo un

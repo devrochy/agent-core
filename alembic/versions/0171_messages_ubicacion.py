@@ -13,8 +13,8 @@ Todas las filas existentes tienen `ubicacion` NULL. Re-ejecutable.
 
 Downgrade: revertir el código antes (el modelo mapea la columna). Se pierden los pines guardados.
 
-Revision ID: 0170
-Revises: 0168
+Revision ID: 0171
+Revises: 0170
 Create Date: 2026-12-11
 """
 
@@ -22,8 +22,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0170"
-down_revision = "0168"
+revision = "0171"
+down_revision = "0170"
 branch_labels = None
 depends_on = None
 

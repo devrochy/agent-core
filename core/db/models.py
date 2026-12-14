@@ -617,7 +617,7 @@ class Message(Base):
             "AND direction = 'outbound' AND template_name IS NULL)",
             name="ck_messages_interactive_objeto",
         ),
-        # Migración 0170 (HU-INMO-02): el pin es un objeto con lat/lng numéricos.
+        # Migración 0171 (HU-INMO-02): el pin es un objeto con lat/lng numéricos.
         CheckConstraint(
             "ubicacion IS NULL OR (jsonb_typeof(ubicacion) = 'object' "
             "AND jsonb_typeof(ubicacion->'lat') = 'number' AND jsonb_typeof(ubicacion->'lng') = 'number')",
@@ -662,7 +662,7 @@ class Message(Base):
     # Graph sin el destinatario (`{"type": "button", "body", "buttons": [{"id", "title"}]}`).
     # `content` guarda el cuerpo para el panel.
     interactive: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
-    # Pin que el cliente compartió (HU-INMO-02, migración 0170): `{"lat", "lng", "nombre", "direccion"}`.
+    # Pin que el cliente compartió (HU-INMO-02, migración 0171): `{"lat", "lng", "nombre", "direccion"}`.
     # Dato no confiable: se lee con `core.mcp.ubicacion.ultima_ubicacion`.
     ubicacion: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
