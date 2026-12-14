@@ -143,13 +143,13 @@ def test_costo_estimado_por_mil_turnos() -> None:
     assert editor.estimado(0.14, 0.28, None, None) is None
 
 
-INSTALADOS = {"pack_commerce", "pack_calendar", "pack_cobranza", "pack_subscriptions"}
+INSTALADOS = {"pack_commerce", "pack_calendar", "pack_cobranza", "pack_subscriptions", "pack_personal"}
 
 
 def test_plantillas_se_ofrecen_y_habilitan_sus_habilidades() -> None:
     """Elegir la plantilla habilita lo que pide: estar habilitada ya no es precondición."""
     vistas = {p.key: p for p in editor.plantillas({"pack_commerce"}, INSTALADOS)}
-    assert set(vistas) == {"agenda", "cobranza", "suscripciones", "ventas"}
+    assert set(vistas) == {"agenda", "cobranza", "personal", "suscripciones", "ventas"}
     ventas = vistas["ventas"]
     assert ventas.available and ventas.will_enable == () and ventas.missing_skills == ()
     # SPEC-48: las formas de pago son superpoderes del enfoque de Ventas.
@@ -170,6 +170,7 @@ def test_plantillas_sin_ninguna_habilidad_habilitada_siguen_disponibles() -> Non
     assert {v.key: v.will_enable for v in vistas} == {
         "agenda": ("pack_calendar",),
         "cobranza": ("pack_cobranza",),
+        "personal": ("pack_personal",),
         "suscripciones": ("pack_subscriptions",),
         "ventas": ("pack_commerce",),
     }

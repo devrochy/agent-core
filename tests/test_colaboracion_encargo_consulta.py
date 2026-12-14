@@ -82,8 +82,13 @@ def test_los_procedimientos_de_los_packs_hoy_no_son_encargables() -> None:
     import json
     from pathlib import Path
 
+    # HU-PERS-05: `crear_recordatorio` 1.0.0 es solo conversación (sin acciones), así que cumple las condiciones por
+    # vacío; ningún agente lo expone. HU-PERS-06 le suma la acción con confirmación en 1.1.0 y esta excepción se quita.
+    solo_conversacion = {"pack_personal.crear_recordatorio"}
     for ruta in Path("packages").glob("pack-*/procedures/*.json"):
-        assert not colaboracion.encargable(Procedure.model_validate(json.loads(ruta.read_text(encoding="utf-8")))), ruta
+        proc = Procedure.model_validate(json.loads(ruta.read_text(encoding="utf-8")))
+        if proc.id not in solo_conversacion:
+            assert not colaboracion.encargable(proc), ruta
 
 
 def test_encargables_del_destino_son_los_expuestos_y_publicados() -> None:

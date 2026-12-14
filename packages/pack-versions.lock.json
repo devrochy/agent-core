@@ -64,6 +64,9 @@
   "pack_payments": {
     "0.1.0": "85b6d667acebac10216a8346dc59297af926f2a5abf20afabb46ce83662330d2"
   },
+  "pack_personal": {
+    "0.1.0": "7f2cfa1f25919e3fee503b5426345c822fa131747fa093e74f133c0c45a40a76"
+  },
   "pack_subscriptions": {
     "0.1.0": "87aa22f9adc1769c2cfaab4ed71cbbd3ce1b5f4e9aba52db445ed2d0679baf4f",
     "0.10.0": "562e253fa0e1e35dfe8ce27490fb430dbc60b1d2f40dd0422de11d690a01ec23",
