@@ -69,6 +69,7 @@ class DatosDeAltaDeLaInscripcion:
             "plan": str(plataforma or "").strip().lower() or None,
             "vertical": datos.get("vertical"),
             "negocio": datos.get("negocio"),
+            "descripcion": datos.get("descripcion"),
             "email": datos.get("email"),
             "telefono": datos.get("telefono"),
             "nombre": datos.get("nombre"),

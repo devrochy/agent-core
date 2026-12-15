@@ -194,7 +194,7 @@ async def planes(
                 for p in catalogo
             ],
             "verticales": _verticales(),
-            "campos_requeridos": ["nombre", "email", "whatsapp", "negocio", "vertical"],
+            "campos_requeridos": ["nombre", "email", "whatsapp", "negocio", "descripcion"],
             "documentos": documentos,
             "version_legal": version,
         }
@@ -218,6 +218,7 @@ def _validar(body: dict[str, Any]) -> tuple[dict[str, str], str | None]:
     whatsapp = _texto(body.get("whatsapp"), 40)
     negocio = _texto(body.get("negocio"), 120)
     vertical = _texto(body.get("vertical"), 60)
+    descripcion = _texto(body.get("descripcion"), 500)
     plan_code = _texto(body.get("plan_code"), 100)
     if len(nombre) < 2:
         return {}, "nombre"
@@ -227,8 +228,11 @@ def _validar(body: dict[str, Any]) -> tuple[dict[str, str], str | None]:
         return {}, "whatsapp"
     if not negocio or _URL_RE.search(negocio):
         return {}, "negocio"
-    if vertical not in {v["id"] for v in _verticales()}:
+    # El tipo de negocio es opcional (HU-UX-06 mejora): sin él no se aplica preset y el alta sigue igual.
+    if vertical and vertical not in {v["id"] for v in _verticales()}:
         return {}, "vertical"
+    if len(descripcion) < 10:
+        return {}, "descripcion"
     if not plan_code:
         return {}, "plan_code"
     return {
@@ -237,6 +241,7 @@ def _validar(body: dict[str, Any]) -> tuple[dict[str, str], str | None]:
         "telefono": whatsapp,
         "negocio": negocio,
         "vertical": vertical,
+        "descripcion": descripcion,
         "plan_code": plan_code,
     }, None
 
@@ -524,7 +529,7 @@ async def confirmar(
                 customer_id=customer_id,
                 plan_code=datos["plan_code"],
                 datos_alta={
-                    k: datos[k] for k in ("nombre", "email", "telefono", "negocio", "vertical")
+                    k: datos[k] for k in ("nombre", "email", "telefono", "negocio", "vertical", "descripcion")
                 },
                 origen="landing",
                 metodo_pago="pago_en_linea",

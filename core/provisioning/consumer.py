@@ -524,7 +524,10 @@ async def _dar_de_alta(
     tenant_id = id_del_negocio(vendedor, registro.referencia)
     slug = await _slug_propio(negocio, vendedor, registro.referencia, tenant_id)
     await _sin_estado_heredado(vendedor, registro, tenant_id)
-    creado, pasos = await onboard_tenant(name=negocio, slug=slug, tenant_id=tenant_id, language="es")
+    descripcion = _limpio(datos.get("descripcion"))[:500]
+    creado, pasos = await onboard_tenant(
+        name=negocio, slug=slug, tenant_id=tenant_id, language="es", business_description=descripcion
+    )
     if creado != tenant_id:  # pragma: no cover - `_slug_propio` ya lo descartó
         raise AltaEnRevision(f"el slug {slug} quedó asociado a otro negocio")
     # Desde acá la fila apunta al negocio, aunque después el alta quede en revisión.
