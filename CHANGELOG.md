@@ -9,6 +9,11 @@
 - Variables nuevas, todas con valor por defecto: `FACTURACION_SIMULADA_PERMITIDA` (apagada) y `VERIFICACION_CORREO_EN_CHAT` (apagada) con sus topes `VERIFICACION_CORREO_*`. No hay que cargar nada para que arranque igual que hoy.
 - Desplegar app, worker y beat (cambió código de tareas).
 
+### La supresión del titular borra su pin de ubicación; el vínculo no registra el teléfono (2026-12-14)
+
+- `suprimir_titular_del_negocio` pone en NULL `messages.ubicacion` (pin del cliente, HU-INMO-02) de las conversaciones del titular y lo informa en `ubicaciones`. El mensaje queda; la columna es del core y ningún pack la limpiaba (Ley 1581). Sin migración.
+- `acceso_vinculo_fallido` registra solo el tipo del error: el DETAIL de Postgres de un `IntegrityError` trae el `external_id` (teléfono o id de Telegram).
+
 ### Rechazos recientes y `acceso` en las conexiones (HU-PERS-04 backend, agent-core#1115, ADR-0228)
 
 - `GET /admin/connections/{id}/access/rejections?limit=` devuelve los últimos remitentes rechazados de la conexión (canal, remitente y hora, nunca el contenido), del más reciente al más antiguo (tope 50, por defecto 20; solo los últimos 30 días). Sale de `audit_log` y solo del negocio y la conexión pedidos: como el remitente no recibe respuesta, es la única pista de un número mal escrito.
