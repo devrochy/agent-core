@@ -11,18 +11,21 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, Response, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 
 from core.agents import personal
 from core.api.deps import Principal, require, require_owner_or_master
 from core.api.errors import ApiError
-from core.db.models import ChannelConnection, ConnectionAuthorizedContact
+from core.db.models import ChannelConnection, ConnectionAuthorizedContact, utcnow
 from core.db.session import get_owned, get_session
+from core.gateway import acceso
 from core.gateway.acceso import ACCESO_PUBLICO, ACCESO_RESTRINGIDO
 from core.gateway.connection_types import TELEGRAM, WHATSAPP_META
 from core.shared.audit import record_audit
+from core.shared.telefono import e164_estricto
 from core.shared.tenant import tenant_scope
 
 router = APIRouter(prefix="/admin/connections", tags=["admin · conexiones"])
@@ -45,6 +48,18 @@ class AccesoConexion(BaseModel):
     contactos: list[ContactoAutorizado]
 
 
+class ContactoNuevo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    numero: str = Field(min_length=6, max_length=40)
+    etiqueta: str | None = Field(default=None, max_length=80)
+
+
+class CodigoDeVinculo(BaseModel):
+    codigo: str
+    expira_en_s: int
+
+
 class CambiarAcceso(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -62,16 +77,20 @@ async def _conexion(principal: Principal, connection_id: uuid.UUID, session) -> 
 
 async def _respuesta(session, tenant_id: uuid.UUID, conexion: ChannelConnection) -> AccesoConexion:
     contactos = (
-        await session.execute(
-            select(ConnectionAuthorizedContact)
-            .where(
-                ConnectionAuthorizedContact.tenant_id == tenant_id,
-                ConnectionAuthorizedContact.connection_id == conexion.id,
-                ConnectionAuthorizedContact.deleted_at.is_(None),
+        (
+            await session.execute(
+                select(ConnectionAuthorizedContact)
+                .where(
+                    ConnectionAuthorizedContact.tenant_id == tenant_id,
+                    ConnectionAuthorizedContact.connection_id == conexion.id,
+                    ConnectionAuthorizedContact.deleted_at.is_(None),
+                )
+                .order_by(ConnectionAuthorizedContact.created_at)
             )
-            .order_by(ConnectionAuthorizedContact.created_at)
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return AccesoConexion(
         acceso=conexion.acceso,
         restringible=conexion.type_id in TIPOS_RESTRINGIBLES,
@@ -100,7 +119,9 @@ async def cambiar_acceso(
     async with get_session() as session:
         conexion = await _conexion(principal, connection_id, session)
         if payload.acceso == ACCESO_RESTRINGIDO and conexion.type_id not in TIPOS_RESTRINGIBLES:
-            raise ApiError(409, "no_restringible", "Este tipo de conexión no admite acceso restringido.")
+            raise ApiError(
+                409, "no_restringible", "Este tipo de conexión no admite acceso restringido."
+            )
         if payload.acceso == ACCESO_PUBLICO:
             # Serializa con las altas de instancias (`_abrir_escritura`): sin esto, un asistente personal agregado a
             # la vez que este cambio quedaría habilitado en una conexión que ya es pública.
@@ -114,10 +135,14 @@ async def cambiar_acceso(
             # También los que siguen atendiendo por la release activa o el canary aunque su instancia ya esté apagada.
             if await personal.personales_habilitados(
                 session, conexion.tenant_id, connection_id
-            ) or await personal.personales_en_releases_vigentes(session, conexion.tenant_id, connection_id):
+            ) or await personal.personales_en_releases_vigentes(
+                session, conexion.tenant_id, connection_id
+            ):
                 raise ApiError(409, personal.CODIGO, personal.MENSAJE)
         previo = conexion.acceso
         conexion.acceso = payload.acceso
+        if payload.acceso == ACCESO_PUBLICO:
+            await acceso.invalidar_codigo(conexion.tenant_id, connection_id)
         respuesta = await _respuesta(session, conexion.tenant_id, conexion)
     async with tenant_scope(principal.tenant_id):
         await record_audit(
@@ -126,6 +151,141 @@ async def cambiar_acceso(
             input_data={"connection_id": str(connection_id), "de": previo, "a": payload.acceso},
         )
     return respuesta
+
+
+_TIPOS_POR_NUMERO = frozenset({WHATSAPP_META, "whatsapp_twilio"})
+
+
+@router.post(
+    "/{connection_id}/access/contacts",
+    response_model=ContactoAutorizado,
+    status_code=status.HTTP_201_CREATED,
+)
+async def agregar_contacto(
+    connection_id: uuid.UUID,
+    payload: ContactoNuevo,
+    principal: Annotated[Principal, Depends(require("connections", write=True))],
+) -> ContactoAutorizado:
+    """Autoriza un número de WhatsApp (Meta o Twilio). En QR y Telegram el alta es por código de vínculo."""
+    require_owner_or_master(principal)
+    async with get_session() as session:
+        conexion = await _conexion(principal, connection_id, session)
+        if conexion.type_id in acceso.TIPOS_CON_CODIGO:
+            raise ApiError(
+                409,
+                "usar_codigo",
+                "En esta conexión la persona se vincula con un código: genéralo y envíaselo.",
+            )
+        if conexion.type_id not in _TIPOS_POR_NUMERO:
+            raise ApiError(
+                409, "no_restringible", "Este tipo de conexión no admite acceso restringido."
+            )
+        numero = e164_estricto(payload.numero)
+        if numero is None:
+            raise ApiError(
+                422,
+                "numero_invalido",
+                "Escribe el número completo con el indicativo del país, por ejemplo +573001234567.",
+            )
+        fila = ConnectionAuthorizedContact(
+            tenant_id=conexion.tenant_id,
+            connection_id=connection_id,
+            canal="whatsapp",
+            external_id=f"whatsapp:{numero}",
+            etiqueta=payload.etiqueta,
+            creado_por=principal.admin.id,
+        )
+        try:
+            async with session.begin_nested():
+                session.add(fila)
+                await session.flush()
+        except IntegrityError:
+            raise ApiError(
+                409, "contacto_duplicado", "Ese número ya está autorizado en esta conexión."
+            ) from None
+        respuesta = ContactoAutorizado.model_validate(fila)
+    async with tenant_scope(principal.tenant_id):
+        await record_audit(
+            f"admin:{principal.admin.email}",
+            "connection.contact_added",
+            input_data={
+                "connection_id": str(connection_id),
+                "contact_id": str(respuesta.id),
+                "canal": "whatsapp",
+            },
+        )
+    return respuesta
+
+
+@router.delete(
+    "/{connection_id}/access/contacts/{contact_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+async def quitar_contacto(
+    connection_id: uuid.UUID,
+    contact_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require("connections", write=True))],
+) -> Response:
+    """Baja lógica: deja de poder escribir en su próximo mensaje."""
+    require_owner_or_master(principal)
+    async with get_session() as session:
+        conexion = await _conexion(principal, connection_id, session)
+        fila = (
+            await session.execute(
+                select(ConnectionAuthorizedContact).where(
+                    ConnectionAuthorizedContact.tenant_id == conexion.tenant_id,
+                    ConnectionAuthorizedContact.connection_id == connection_id,
+                    ConnectionAuthorizedContact.id == contact_id,
+                    ConnectionAuthorizedContact.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        if fila is None:
+            raise ApiError.not_found("Contacto no encontrado.")
+        fila.deleted_at = utcnow()
+    async with tenant_scope(principal.tenant_id):
+        await record_audit(
+            f"admin:{principal.admin.email}",
+            "connection.contact_removed",
+            input_data={"connection_id": str(connection_id), "contact_id": str(contact_id)},
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{connection_id}/access/link-code", response_model=CodigoDeVinculo)
+async def generar_codigo_de_vinculo(
+    connection_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require("connections", write=True))],
+    response: Response,
+) -> CodigoDeVinculo:
+    """Código de un solo uso (Telegram y QR). Se muestra una vez; generar otro invalida el anterior."""
+    require_owner_or_master(principal)
+    async with get_session() as session:
+        conexion = await _conexion(principal, connection_id, session)
+        if conexion.type_id not in acceso.TIPOS_CON_CODIGO:
+            raise ApiError(
+                409,
+                "usar_numero",
+                "En esta conexión se autoriza escribiendo el número, no con un código.",
+            )
+        if conexion.acceso != ACCESO_RESTRINGIDO:
+            # En una conexión pública el mensaje con el código entraría al turno normal y llegaría al modelo.
+            raise ApiError(
+                409,
+                "no_restringida",
+                "Restringe primero el acceso de la conexión para generar un código.",
+            )
+        tenant_id = conexion.tenant_id
+    codigo = await acceso.generar_codigo(tenant_id, connection_id, principal.admin.id)
+    response.headers["Cache-Control"] = "no-store"
+    async with tenant_scope(principal.tenant_id):
+        await record_audit(
+            f"admin:{principal.admin.email}",
+            "connection.link_code_created",
+            input_data={"connection_id": str(connection_id)},
+        )
+    return CodigoDeVinculo(codigo=codigo, expira_en_s=acceso.TTL_CODIGO_S)
 
 
 __all__ = ["router"]

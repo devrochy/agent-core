@@ -54243,6 +54243,250 @@
         }
       }
     },
+    "/api/v1/admin/connections/{connection_id}/access/contacts": {
+      "post": {
+        "tags": [
+          "api",
+          "admin · conexiones"
+        ],
+        "summary": "Agregar Contacto",
+        "description": "Autoriza un número de WhatsApp (Meta o Twilio). En QR y Telegram el alta es por código de vínculo.",
+        "operationId": "agregar_contacto_api_v1_admin_connections__connection_id__access_contacts_post",
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactoNuevo"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactoAutorizado"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/connections/{connection_id}/access/contacts/{contact_id}": {
+      "delete": {
+        "tags": [
+          "api",
+          "admin · conexiones"
+        ],
+        "summary": "Quitar Contacto",
+        "description": "Baja lógica: deja de poder escribir en su próximo mensaje.",
+        "operationId": "quitar_contacto_api_v1_admin_connections__connection_id__access_contacts__contact_id__delete",
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "contact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Contact Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/connections/{connection_id}/access/link-code": {
+      "post": {
+        "tags": [
+          "api",
+          "admin · conexiones"
+        ],
+        "summary": "Generar Codigo De Vinculo",
+        "description": "Código de un solo uso (Telegram y QR). Se muestra una vez; generar otro invalida el anterior.",
+        "operationId": "generar_codigo_de_vinculo_api_v1_admin_connections__connection_id__access_link_code_post",
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodigoDeVinculo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/platform/tenants/{tenant_id}/ubicacion-entrante": {
       "get": {
         "tags": [
@@ -66023,6 +66267,24 @@
         ],
         "title": "Cobro",
         "description": "El período que toca pagar del plan actual (HU-SH-04, ADR-0123)."
+      },
+      "CodigoDeVinculo": {
+        "properties": {
+          "codigo": {
+            "type": "string",
+            "title": "Codigo"
+          },
+          "expira_en_s": {
+            "type": "integer",
+            "title": "Expira En S"
+          }
+        },
+        "type": "object",
+        "required": [
+          "codigo",
+          "expira_en_s"
+        ],
+        "title": "CodigoDeVinculo"
       },
       "CohorteFila": {
         "properties": {
@@ -102690,6 +102952,34 @@
           "external_id"
         ],
         "title": "ContactoAutorizado"
+      },
+      "ContactoNuevo": {
+        "properties": {
+          "numero": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 6,
+            "title": "Numero"
+          },
+          "etiqueta": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etiqueta"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "numero"
+        ],
+        "title": "ContactoNuevo"
       },
       "AdvertenciaFilaOut": {
         "properties": {
