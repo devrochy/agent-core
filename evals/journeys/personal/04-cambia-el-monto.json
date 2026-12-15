@@ -1,0 +1,48 @@
+{
+  "nombre": "cambia-el-monto",
+  "semilla": 11,
+  "procedimientos": [
+    "pack_personal.cambiar_recordatorio"
+  ],
+  "descripcion": "Gherkin «Cambiar» el monto: el monto nuevo pasa por la confirmación del servidor y queda guardado; no se crea otro recordatorio. Para medir pass^4 en vivo (con OK del dueño).",
+  "pasos": [
+    {
+      "nota": "la persona anota «el seguro» conversando",
+      "simulado": {
+        "objetivo": "Pedir que te recuerden pagar el seguro de 300.000 pesos dentro de dos semanas. Confirma cuando te resuman. Tu objetivo se cumple cuando te dicen que quedó anotado.",
+        "datos": {
+          "nombre": "Ana Gómez"
+        },
+        "max_turnos": 8
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "simulado": {
+        "objetivo": "Cambiar el monto del recordatorio del seguro a 350.000 pesos. Confirma cuando te resuman el cambio. Tu objetivo se cumple cuando te dicen que quedó cambiado.",
+        "datos": {
+          "nombre": "Ana Gómez"
+        },
+        "max_turnos": 10
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "nota": "un solo recordatorio, con el monto nuevo",
+      "verifica": {
+        "tabla": "pack_personal_recordatorios",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "filas": 1,
+        "espera": {
+          "monto": 350000
+        }
+      }
+    }
+  ]
+}

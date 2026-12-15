@@ -33,11 +33,12 @@ class PersonalModule(BaseModule):
     grupos_de_procedimientos: ClassVar[dict[str, str]] = {
         "pack_personal.crear_recordatorio": "recordatorios",
         "pack_personal.cambiar_recordatorio": "recordatorios",
+        "pack_personal.cancelar_recordatorio": "recordatorios",
     }
     etiquetas_de_grupos_de_procedimientos: ClassVar[dict[str, str]] = {"recordatorios": "Recordatorios de pago"}
     id = PLUGIN_ID
     name = "Asistente personal"
-    version = "0.2.0"  # 0.2: recordatorios de pago propios (HU-PERS-06). 0.1: pack y tipo (HU-PERS-05)
+    version = "0.3.3"  # 0.3.3: tampoco al elegir. 0.3.2: cambiar no repite el monto antes de la confirmación. 0.3.1: el slot lleva el uuid, no el título. 0.3: cancelar es un procedimiento con confirmación. 0.2: recordatorios de pago propios (HU-PERS-06). 0.1: pack y tipo (HU-PERS-05)
     description = "Un asistente para una sola persona: su agenda, su conocimiento y sus recordatorios de pago"
     display_name = "Asistente personal"
     category = "Personal"

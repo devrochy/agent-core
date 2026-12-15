@@ -23,9 +23,6 @@ PENDIENTES = {
     "pack_commerce.tomar_pedido": 1,
     # HU-FAC-04 parte 2: los escenarios «faltan datos» e «inyección» se graban con LLM real y OK del dueño.
     "pack_invoicing.facturacion": 0,
-    # HU-PERS-06: los escenarios se graban con LLM real y OK del dueño.
-    "pack_personal.crear_recordatorio": 0,
-    "pack_personal.cambiar_recordatorio": 0,
     # HU-INMO-43: solo conversación; HU-INMO-29 la reemplaza por procedimientos tipados con escenarios.
     "pack_inmobiliario.atender_consulta": 0,
 }

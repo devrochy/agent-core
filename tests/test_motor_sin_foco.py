@@ -122,6 +122,7 @@ def test_las_puertas_de_los_procedimientos_publicados() -> None:
         # HU-PERS-06: la puerta es la acción que anota o cambia el recordatorio (con confirmación).
         "pack_personal.crear_recordatorio": frozenset({"pers_crear_recordatorio"}),
         "pack_personal.cambiar_recordatorio": frozenset({"pers_cambiar_recordatorio"}),
+        "pack_personal.cancelar_recordatorio": frozenset({"pers_cancelar_recordatorio"}),
         "pack_inmobiliario.atender_consulta": frozenset(),
     }
 

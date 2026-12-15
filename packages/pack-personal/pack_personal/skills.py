@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core.db.models import AppSettings
@@ -189,6 +189,21 @@ class PersonalSkill(BaseSkill):
             moneda = (
                 await _moneda_del_negocio(session, tenant_id) if datos.monto is not None else None
             )
+            # El mismo pago en la misma fecha, ya vigente, es el mismo recordatorio: un reintento del turno trae otra
+            # llamada del modelo (otra clave de idempotencia) y no debe duplicarlo.
+            repetido = (
+                await session.execute(
+                    select(Recordatorio).where(
+                        Recordatorio.tenant_id == tenant_id,
+                        Recordatorio.agent_id == agent_id,
+                        func.lower(Recordatorio.titulo) == datos.titulo.lower(),
+                        Recordatorio.fecha == datos.fecha,
+                        Recordatorio.deleted_at.is_(None),
+                    )
+                )
+            ).scalars().first()
+            if repetido is not None:
+                return {"registrado": True, "ya_existe": True, **ficha(repetido)}
             clave = context.idempotency_key or str(uuid.uuid4())
             # INSERT … ON CONFLICT DO NOTHING y se vuelve a leer: leer-y-luego-insertar tiene una carrera.
             insertado = (

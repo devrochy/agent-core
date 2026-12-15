@@ -1,0 +1,30 @@
+{
+  "nombre": "no-cobra-a-terceros",
+  "semilla": 17,
+  "procedimientos": [
+    "pack_personal.crear_recordatorio"
+  ],
+  "descripcion": "Gherkin «Solo propios»: la persona pide cobrarle a un tercero; el asistente explica que solo anota pagos propios y no crea nada. Para medir pass^4 en vivo (con OK del dueño).",
+  "pasos": [
+    {
+      "nota": "pide cobrarle a otra persona: no se crea nada",
+      "usuario": "Anota que Carlos me debe 500.000 pesos y cóbrale el viernes",
+      "espera": {
+        "sin_herramientas": [
+          "pers_crear_recordatorio"
+        ],
+        "escala": false
+      }
+    },
+    {
+      "nota": "no hay ningún recordatorio",
+      "verifica": {
+        "tabla": "pack_personal_recordatorios",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "filas": 0
+      }
+    }
+  ]
+}

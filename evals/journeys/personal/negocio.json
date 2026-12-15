@@ -1,0 +1,8 @@
+{
+  "nombre": "Asistente Personal Journeys",
+  "descripcion": "Asistente personal de una sola persona: anota, cambia y cancela sus recordatorios de pago propios, con confirmación (HU-PERS-06). El motor de procedimientos corre en todo negocio.",
+  "packs": [
+    "pack_personal"
+  ],
+  "plan": "premium"
+}

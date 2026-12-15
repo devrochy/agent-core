@@ -54,7 +54,11 @@ def test_el_manifiesto_compone_las_habilidades_por_id(tipo) -> None:
     assert tipo.habilidades_obligatorias == ["pack_personal"]
     assert tipo.habilidades_opcionales == ["pack_calendar"]
     assert tipo.habilidades_transversales == ["pack_knowledge"]
-    assert tipo.procedimientos_por_defecto == [PROCEDIMIENTO, "pack_personal.cambiar_recordatorio"]
+    assert tipo.procedimientos_por_defecto == [
+        PROCEDIMIENTO,
+        "pack_personal.cambiar_recordatorio",
+        "pack_personal.cancelar_recordatorio",
+    ]
     assert tipo.playbooks_por_defecto == ["personal"]
 
 

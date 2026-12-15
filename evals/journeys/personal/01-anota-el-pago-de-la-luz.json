@@ -1,0 +1,36 @@
+{
+  "nombre": "anota-el-pago-de-la-luz",
+  "semilla": 3,
+  "procedimientos": [
+    "pack_personal.crear_recordatorio"
+  ],
+  "descripcion": "Gherkin «Crear» (HU-PERS-06): la persona pide que le recuerden pagar la luz con título y fecha; el asistente resume y pide confirmación antes de anotar, y con su «sí» queda un solo recordatorio vigente. Para medir pass^4 en vivo (con OK del dueño).",
+  "pasos": [
+    {
+      "simulado": {
+        "objetivo": "Pedir que te recuerden pagar la luz dentro de tres semanas. Es lo único que quieres: no preguntes por agenda ni por otra cosa. Cuando te resuman lo que van a anotar, confirma. Tu objetivo se cumple cuando te dicen que quedó anotado.",
+        "datos": {
+          "nombre": "Ana Gómez"
+        },
+        "max_turnos": 10
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "nota": "un solo recordatorio vigente de la luz, sin monto",
+      "verifica": {
+        "tabla": "pack_personal_recordatorios",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "filas": 1,
+        "espera": {
+          "monto": null,
+          "recurrencia": "ninguna"
+        }
+      }
+    }
+  ]
+}

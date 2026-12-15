@@ -1,0 +1,79 @@
+{
+  "nombre": "cancela-el-que-pide-entre-dos",
+  "semilla": 19,
+  "procedimientos": [
+    "pack_personal.cancelar_recordatorio"
+  ],
+  "descripcion": "Gherkin «Cancelar» con dos recordatorios: la persona tiene el de la luz y el del agua y pide cancelar solo el de la luz; el otro sigue vigente. Para medir pass^4 en vivo (con OK del dueño).",
+  "pasos": [
+    {
+      "nota": "anota la luz",
+      "simulado": {
+        "objetivo": "Pedir que te recuerden pagar la luz dentro de dos semanas. Confirma cuando te resuman. Tu objetivo se cumple cuando te dicen que quedó anotado.",
+        "datos": {
+          "nombre": "Ana Gómez"
+        },
+        "max_turnos": 8
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "nota": "anota el agua",
+      "simulado": {
+        "objetivo": "Pedir que te recuerden pagar el agua dentro de tres semanas. Confirma cuando te resuman. Tu objetivo se cumple cuando te dicen que quedó anotado.",
+        "datos": {
+          "nombre": "Ana Gómez"
+        },
+        "max_turnos": 8
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "nota": "cancela solo la luz",
+      "simulado": {
+        "objetivo": "Cancelar el recordatorio de la luz y dejar el del agua como está. Confirma cuando te pregunten. Tu objetivo se cumple cuando te dicen que quedó cancelado.",
+        "datos": {
+          "nombre": "Ana Gómez"
+        },
+        "max_turnos": 8
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "nota": "el de la luz (el más próximo) quedó cancelado",
+      "verifica": {
+        "tabla": "pack_personal_recordatorios",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "orden": "fecha",
+        "filas": 2,
+        "espera": {
+          "deleted_at": {
+            "$no_nulo": true
+          }
+        }
+      }
+    },
+    {
+      "nota": "el del agua (el más lejano) sigue vigente",
+      "verifica": {
+        "tabla": "pack_personal_recordatorios",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "orden": "fecha desc",
+        "filas": 2,
+        "espera": {
+          "deleted_at": null
+        }
+      }
+    }
+  ]
+}
