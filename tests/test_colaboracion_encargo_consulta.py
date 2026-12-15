@@ -84,7 +84,7 @@ def test_los_procedimientos_de_los_packs_hoy_no_son_encargables() -> None:
 
     # HU-PERS-05: `crear_recordatorio` 1.0.0 es solo conversación (sin acciones), así que cumple las condiciones por
     # vacío; ningún agente lo expone. HU-PERS-06 le suma la acción con confirmación en 1.1.0 y esta excepción se quita.
-    solo_conversacion = {"pack_personal.crear_recordatorio"}
+    solo_conversacion = {"pack_personal.crear_recordatorio", "pack_inmobiliario.atender_consulta"}
     for ruta in Path("packages").glob("pack-*/procedures/*.json"):
         proc = Procedure.model_validate(json.loads(ruta.read_text(encoding="utf-8")))
         if proc.id not in solo_conversacion:

@@ -12,7 +12,7 @@ VENTAS = ["pack_commerce.tomar_pedido", "pack_commerce.pago_en_linea", "pack_com
 
 
 def test_las_plantillas_traen_un_guion_corto_y_valido() -> None:
-    for key in ("ventas", "agenda", "cobranza", "suscripciones", "personal"):
+    for key in ("ventas", "agenda", "cobranza", "suscripciones", "personal", "inmobiliaria"):
         plantilla = load_plantilla(key)
         assert 1 <= len(plantilla.preguntas) <= 8, key
         # El asistente suma identidad, conexión, verificación y publicación: queda margen para ≤ 10 pasos.
