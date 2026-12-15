@@ -208,7 +208,7 @@ class InmobiliarioModule(BaseModule):
     tipo = "especialidad"  # ADR-0190 §1; declara el tipo `inmobiliaria` (HU-INMO-43)
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.23.0"
+    version = "0.23.1"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
