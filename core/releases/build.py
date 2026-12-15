@@ -128,6 +128,7 @@ async def _componentes(
     fijadas: dict[uuid.UUID, uuid.UUID],
     catalogo: Any,
 ) -> list[_Instancia]:
+    from core.agents import personal
     from core.agents.contrato_v3 import revisar_spec
 
     async with get_session() as session:
@@ -144,6 +145,10 @@ async def _componentes(
         ).all()
         if not any(rol == "core" for _i, _a, _k, rol, _d in instancias):
             raise ErrorDelBuild("sin_coordinador", "La conexión no tiene Coordinador.")
+        # ADR-0228 §9: el asistente personal solo vive en conexiones restringidas.
+        personales = await personal.personales_en_conexion_publica(session, tenant_id, connection_id)
+        if personales:
+            raise ErrorDelBuild(personal.CODIGO, personal.MENSAJE, personales)
         # ADR-0205 §2 (enmienda ADR-0192 §2): sin especialistas la release lleva solo al Coordinador, que atiende;
         # con especialistas, uno tiene que ser el por defecto (no hay release a medias).
         especialistas = [defecto for _i, _a, _k, rol, defecto in instancias if rol == "specialist"]
