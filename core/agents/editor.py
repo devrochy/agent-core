@@ -639,6 +639,7 @@ class Destino:
     covers_skills: bool
     missing_skills: tuple[str, ...]
     active_release_id: uuid.UUID | None
+    acceso: str = "publico"
 
 
 async def _instaladas_por_conexion(tenant_id: uuid.UUID, conexiones: list[uuid.UUID]) -> dict[uuid.UUID, set[str]]:
@@ -694,7 +695,7 @@ async def destinos(
                 text(
                     "SELECT cc.id, cc.label, cc.channel, cc.active_release_id, EXISTS ("
                     "  SELECT 1 FROM agent_instances ai WHERE ai.tenant_id = cc.tenant_id "
-                    "  AND ai.connection_id = cc.id AND ai.agent_id = :a AND ai.deleted_at IS NULL) "
+                    "  AND ai.connection_id = cc.id AND ai.agent_id = :a AND ai.deleted_at IS NULL), cc.acceso "
                     "FROM channel_connections cc "
                     "JOIN connection_types ct ON ct.id = cc.type_id AND ct.produces_conversations "
                     "WHERE cc.tenant_id = :t AND cc.deleted_at IS NULL AND EXISTS ("
@@ -707,7 +708,7 @@ async def destinos(
         ).all()
     propias = await _instaladas_por_conexion(tenant_id, [f[0] for f in filas])
     salida: list[Destino] = []
-    for cid, label, channel, activa, instalado in filas:
+    for cid, label, channel, activa, instalado, acceso in filas:
         efectivas = set(propias[cid]) if propias.get(cid) else set(habilitados)
         faltan = tuple(sorted(necesarias - efectivas))
         salida.append(
@@ -719,6 +720,7 @@ async def destinos(
                 covers_skills=not faltan,
                 missing_skills=faltan,
                 active_release_id=activa,
+                acceso=str(acceso or "publico"),
             )
         )
     return salida
@@ -745,7 +747,9 @@ class ResultadoPublicacion:
     warnings: list[str]
 
 
-def _validar_conexiones(pedidas: Sequence[uuid.UUID], disponibles: Mapping[uuid.UUID, Destino]) -> dict[str, str]:
+def _validar_conexiones(
+    pedidas: Sequence[uuid.UUID], disponibles: Mapping[uuid.UUID, Destino], *, personal: bool = False
+) -> dict[str, str]:
     campos: dict[str, str] = {}
     if not pedidas:
         campos["connection_ids"] = "Elige al menos una conexión donde instalar el agente."
@@ -758,6 +762,12 @@ def _validar_conexiones(pedidas: Sequence[uuid.UUID], disponibles: Mapping[uuid.
         elif not destino.covers_skills:
             campos[f"connection_ids[{i}]"] = (
                 "A esta conexión le faltan habilidades: " + ", ".join(destino.missing_skills) + "."
+            )
+        elif personal and destino.acceso != "restringido":
+            # ADR-0228 §9: antes de escribir nada, con el motivo y qué hacer (si no, sería un 409 a mitad de publicar).
+            campos[f"connection_ids[{i}]"] = (
+                "El asistente personal solo atiende en conexiones de acceso restringido: restringe esta conexión "
+                "o elige otra."
             )
     return campos
 
@@ -818,7 +828,9 @@ async def publicar_en_conexiones(
         d.connection_id: d
         for d in await destinos(tenant_id, agent_id, habilidades_del_contenido(contenido), habilitados)
     }
-    campos = _validar_conexiones(connection_ids, disponibles)
+    from core.agents import personal
+
+    campos = _validar_conexiones(connection_ids, disponibles, personal=personal.es_personal(agente))
     if campos and not issues:
         raise ErrorDelEditor(422, "invalid_connections", "Revisa las conexiones elegidas.", campos)
     if issues:

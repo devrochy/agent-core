@@ -288,6 +288,10 @@ class PublishTarget(BaseModel):
     covers_skills: bool
     missing_skills: list[str]
     active_release_id: uuid.UUID | None
+    acceso: Literal["publico", "restringido"] = Field(
+        default="publico",
+        description="Quién puede escribir a la conexión (ADR-0228); el asistente personal solo va en `restringido`.",
+    )
 
 
 class EditorPublishIn(BaseModel):
@@ -737,6 +741,7 @@ async def list_publish_targets(
             covers_skills=d.covers_skills,
             missing_skills=list(d.missing_skills),
             active_release_id=d.active_release_id,
+            acceso="restringido" if d.acceso == "restringido" else "publico",
         )
         for d in destinos
     ]
