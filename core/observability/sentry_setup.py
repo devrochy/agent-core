@@ -26,34 +26,100 @@ _TELEGRAM_TOKEN_RE = re.compile(r"\d+:[A-Za-z0-9_-]{30,}")
 # `POST .../numbers/{id}/register` y en locales como `pin`, `previous_pin` o `body` (el modelo
 # del request lo lleva como `SecretStr`, que no sale en su repr).
 _EXTRA_DENYLIST = [
-    "pin", "new_pin", "previous_pin", "app_secret", "access_token", "verify_token",
+    "pin",
+    "new_pin",
+    "previous_pin",
+    "app_secret",
+    "access_token",
+    "verify_token",
     # Embedded Signup (HU-SH-05): el canje lleva `client_secret` y `code` en `params`; el token
     # de app es "app_id|app_secret"; los PIN del wizard viven en `nuevo` y `guardado`.
-    "client_secret", "code", "codigo", "attempt", "app_token", "input_token", "params", "nuevo", "guardado",
+    "client_secret",
+    "code",
+    "codigo",
+    "content",
+    "fields",
+    "effective_message",
+    "attempt",
+    "app_token",
+    "input_token",
+    "params",
+    "nuevo",
+    "guardado",
     # Tools declarativas (HU-AOS-12): headers sensibles y los locales que los llevan (el spec
     # v2 todavía puede tener literales en `extensions.tools`; los secretos de la instalación
     # `core` se descifran en `valores`/`actuales`).
-    "authorization", "cookie", "x-api-key", "x_api_key", "headers", "extensions", "secretos",
-    "valores", "actuales", "nuevos", "secrets", "cuerpo", "secretos_enviados", "valor", "texto",
-    "limpios", "entrada", "data", "value", "guardado", "contenido",
+    "authorization",
+    "cookie",
+    "x-api-key",
+    "x_api_key",
+    "headers",
+    "extensions",
+    "secretos",
+    "valores",
+    "actuales",
+    "nuevos",
+    "secrets",
+    "cuerpo",
+    "secretos_enviados",
+    "valor",
+    "texto",
+    "limpios",
+    "entrada",
+    "data",
+    "value",
+    "guardado",
+    "contenido",
     # Ubicación que comparte el cliente (HU-INMO-02): las coordenadas son PII.
-    "ubicacion", "ubicación", "location", "latitude", "longitude",
+    "ubicacion",
+    "ubicación",
+    "location",
+    "latitude",
+    "longitude",
     # Acceso del dueño (ADR-0175): el enlace de un solo uso y lo que lo arma o lo lleva.
-    "enlace", "inv", "nonce", "token_nonce",
+    "enlace",
+    "inv",
+    "nonce",
+    "token_nonce",
     # Conector de WhatsApp Web (ADR-0188): el evento entrante y el trabajo de salida llevan el texto y
     # el teléfono del cliente; `qr` es el código de vinculación vigente.
-    "event", "qr", "job", "text", "sender", "jid", "to", "raw",
+    "event",
+    "qr",
+    "job",
+    "text",
+    "sender",
+    "jid",
+    "to",
+    "raw",
     # Canal Telegram (ADR-0199): el token del bot y el secreto del webhook.
-    "bot_token", "webhook_secret", "creds",
+    "bot_token",
+    "webhook_secret",
+    "creds",
     # El webhook de Telegram (y el de Twilio): el cuerpo crudo y el update llevan el texto y el nombre del cliente.
-    "raw_body", "update_", "mensaje", "mensajes", "caption", "first_name", "last_name",
+    "raw_body",
+    "update_",
+    "mensaje",
+    "mensajes",
+    "caption",
+    "first_name",
+    "last_name",
     # El teléfono que el cliente comparte por Telegram (ADR-0199 §8).
-    "phone_number", "contact", "shared_phone", "telefono",
+    "phone_number",
+    "contact",
+    "shared_phone",
+    "telefono",
     # Pack de facturación (ADR-0221): las credenciales del proveedor viajan en `credentials`/`credenciales`
     # (cuerpo del PUT y locales del emisor) antes de sellarse.
-    "credentials", "credenciales", "payload", "cambios",
+    "credentials",
+    "credenciales",
+    "payload",
+    "cambios",
     # Facturas (HU-FAC-03): los datos fiscales del cliente (documento, nombre, correo) y el documento armado.
-    "datos", "previos", "customer_data", "doc", "cliente",
+    "datos",
+    "previos",
+    "customer_data",
+    "doc",
+    "cliente",
 ]
 _configured = False
 
@@ -94,6 +160,9 @@ def configure_sentry() -> None:
     import sentry_sdk
 
     sentry_sdk.init(
-        dsn=settings.sentry_dsn, before_send=_before_send, send_default_pii=False, event_scrubber=_event_scrubber()
+        dsn=settings.sentry_dsn,
+        before_send=_before_send,
+        send_default_pii=False,
+        event_scrubber=_event_scrubber(),
     )
     _configured = True
