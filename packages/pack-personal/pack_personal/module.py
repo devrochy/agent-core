@@ -3,9 +3,9 @@
 `tipo = "especialidad"`: declara el tipo de agente `personal` (`tipo_de_agente.json`) y compone por id la agenda
 (`pack_calendar`) y el conocimiento (`pack_knowledge`) sin importar de ellos (invariante 5).
 
-HU-PERS-05 trae solo el pack, el tipo, el playbook y un procedimiento de conversación. Los recordatorios (tabla con
-RLS, tools y la acción del procedimiento) llegan con HU-PERS-06. Sin tablas ni tools todavía, `requires_config = False`:
-sin eso el pack quedaría `detected` y el panel lo marcaría «falta configurar» (mismo criterio que pack_invoicing).
+HU-PERS-05 trajo el pack, el tipo y el playbook; HU-PERS-06 le suma los recordatorios de pago propios (tabla con RLS
+`pack_personal_recordatorios`, cuatro tools `pers_*` y los procedimientos que confirman antes de anotar o cambiar).
+`requires_config = False`: el pack no tiene configuración y sin eso quedaría `detected` («falta configurar» en el panel).
 """
 
 from __future__ import annotations
@@ -13,6 +13,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 from core.mcp.types import BaseModule
+from pack_personal import procedimientos
+from pack_personal.skills import PersonalSkill
 
 if TYPE_CHECKING:
     from core.mcp.host import MCPHost
@@ -22,9 +24,20 @@ PLUGIN_ID = "pack_personal"
 
 class PersonalModule(BaseModule):
     tipo = "especialidad"
+    grupos_de_acciones: ClassVar[dict[str, str]] = {
+        "pers_crear_recordatorio": "recordatorios",
+        "pers_listar_recordatorios": "recordatorios",
+        "pers_cambiar_recordatorio": "recordatorios",
+        "pers_cancelar_recordatorio": "recordatorios",
+    }
+    grupos_de_procedimientos: ClassVar[dict[str, str]] = {
+        "pack_personal.crear_recordatorio": "recordatorios",
+        "pack_personal.cambiar_recordatorio": "recordatorios",
+    }
+    etiquetas_de_grupos_de_procedimientos: ClassVar[dict[str, str]] = {"recordatorios": "Recordatorios de pago"}
     id = PLUGIN_ID
     name = "Asistente personal"
-    version = "0.1.0"
+    version = "0.2.0"  # 0.2: recordatorios de pago propios (HU-PERS-06). 0.1: pack y tipo (HU-PERS-05)
     description = "Un asistente para una sola persona: su agenda, su conocimiento y sus recordatorios de pago"
     display_name = "Asistente personal"
     category = "Personal"
@@ -33,8 +46,8 @@ class PersonalModule(BaseModule):
     setup_guide = "Crea un Asistente personal desde el asistente de creación de agentes y conéctalo a una conexión restringida."
     requires_config = False
     config_schema = None
-    declared_skills: ClassVar[list[type]] = []
+    declared_skills: ClassVar[list[type]] = [PersonalSkill]
 
     def on_activate(self, host: MCPHost) -> None:
-        # Sin tools ni handlers todavía: los recordatorios llegan con HU-PERS-06.
-        return None
+        host.register_skill(PersonalSkill())
+        procedimientos.registrar(host, PLUGIN_ID)

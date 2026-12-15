@@ -222,7 +222,7 @@ def test_los_procedimientos_publicados_siguen_validos_sin_subir_version(modulos)
     puede dejar una irreversible sin confirmar en un procedimiento de pack."""
     catalogo = catalogo_de_acciones(modulos)
     publicados = [p for m in modulos for p in cargar(m.id)]
-    assert len(publicados) == 10  # + pack_invoicing.facturacion (HU-FAC-04), + pack_personal.crear_recordatorio (HU-PERS-05), + pack_inmobiliario.atender_consulta (HU-INMO-43)
+    assert len(publicados) == 11  # + pack_invoicing.facturacion (HU-FAC-04), + pack_personal.crear_recordatorio (HU-PERS-05), + pack_inmobiliario.atender_consulta (HU-INMO-43), + pack_personal.cambiar_recordatorio (HU-PERS-06)
     for proc in publicados:
         assert lint(proc, catalogo) == [], proc.id
 

@@ -119,8 +119,9 @@ def test_las_puertas_de_los_procedimientos_publicados() -> None:
         "pack_commerce.comprobar_transferencia": frozenset(),
         # HU-FAC-04: consulta, guarda los datos que el cliente da y reenvía el enlace: ninguna es una puerta.
         "pack_invoicing.facturacion": frozenset(),
-        # HU-PERS-05: solo conversación, sin acciones; HU-PERS-06 le pone la puerta de crear el recordatorio.
-        "pack_personal.crear_recordatorio": frozenset(),
+        # HU-PERS-06: la puerta es la acción que anota o cambia el recordatorio (con confirmación).
+        "pack_personal.crear_recordatorio": frozenset({"pers_crear_recordatorio"}),
+        "pack_personal.cambiar_recordatorio": frozenset({"pers_cambiar_recordatorio"}),
         "pack_inmobiliario.atender_consulta": frozenset(),
     }
 

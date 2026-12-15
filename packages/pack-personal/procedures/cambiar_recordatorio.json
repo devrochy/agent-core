@@ -1,0 +1,44 @@
+{
+  "contract": "procedure/1",
+  "id": "pack_personal.cambiar_recordatorio",
+  "version": "1.0.0",
+  "title": "Cambiar un recordatorio de pago propio",
+  "triggers": {
+    "description": "La persona quiere cambiar la fecha, el monto o algún dato de un recordatorio que ya tiene",
+    "examples": [
+      "cambia el recordatorio de la luz para el día 10",
+      "el arriendo ahora es de 900 mil",
+      "avísame con tres días de anticipación",
+      "muévelo para el próximo mes"
+    ]
+  },
+  "slots": {
+    "recordatorio_id": { "type": "string", "required": true },
+    "titulo": { "type": "string" },
+    "fecha": { "type": "date" },
+    "monto": { "type": "number" },
+    "recurrencia": { "enum": ["ninguna", "semanal", "mensual", "anual"] },
+    "aviso_dias_antes": { "type": "number" },
+    "cambiado": { "type": "boolean", "setBy": "action:pers_cambiar_recordatorio" }
+  },
+  "stages": [
+    {
+      "id": "elegir",
+      "goal": "Listar los recordatorios de la persona, saber cuál quiere cambiar y qué dato nuevo quiere; no inventar ninguno",
+      "actions": ["pers_listar_recordatorios"],
+      "exitWhen": { "slots": ["recordatorio_id"] }
+    },
+    {
+      "id": "cambiar",
+      "goal": "Cambiar el recordatorio elegido con lo que la persona pidió, con su confirmación",
+      "actions": ["pers_listar_recordatorios", "pers_cambiar_recordatorio"],
+      "confirmation": "interactive_button",
+      "exitWhen": { "action": "pers_cambiar_recordatorio", "ok": true, "slots": ["cambiado"] }
+    }
+  ],
+  "recovery": { "actionError": "explicar", "timeout": "relevo_humano" },
+  "claims": [
+    { "kind": "status", "phrases": ["quedó cambiado", "ya lo cambié"], "requires": "slot:cambiado" }
+  ],
+  "evals": []
+}

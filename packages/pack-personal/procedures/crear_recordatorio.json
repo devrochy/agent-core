@@ -1,7 +1,7 @@
 {
   "contract": "procedure/1",
   "id": "pack_personal.crear_recordatorio",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "title": "Anotar un recordatorio de pago propio",
   "triggers": {
     "description": "La persona quiere que le recuerden un pago que ella debe hacer",
@@ -14,22 +14,30 @@
   },
   "slots": {
     "titulo": { "type": "string", "required": true },
-    "fecha": { "type": "string", "required": true }
+    "fecha": { "type": "date", "required": true },
+    "monto": { "type": "number" },
+    "recurrencia": { "enum": ["ninguna", "semanal", "mensual", "anual"] },
+    "aviso_dias_antes": { "type": "number" },
+    "recordatorio_id": { "type": "string", "setBy": "action:pers_crear_recordatorio" }
   },
   "stages": [
     {
       "id": "entender",
-      "goal": "Averiguar qué pago es y para cuándo. Si falta el título o la fecha, preguntarlo; no inventar ninguno. Si lo que pide es cobrar a otra persona, explicar que solo se anotan pagos propios.",
+      "goal": "Averiguar qué pago es y para cuándo; el monto, si se repite y con cuántos días de aviso son opcionales y solo se anotan si la persona los dijo. Si falta el título o la fecha, preguntarlo; no inventar ninguno. Si lo que pide es cobrar a otra persona, explicar que solo se anotan pagos propios y no crear nada.",
       "actions": [],
       "exitWhen": { "slots": ["titulo", "fecha"] }
     },
     {
-      "id": "resumir",
-      "goal": "Resumir en una frase el pago y la fecha entendidos y decir con honestidad que por ahora todavía no se puede dejar anotado; no afirmar que quedó guardado ni que se avisará.",
-      "actions": [],
-      "exitWhen": { "slots": ["titulo", "fecha"] }
+      "id": "anotar",
+      "goal": "Anotar el recordatorio con lo entendido, con la confirmación de la persona",
+      "actions": ["pers_crear_recordatorio"],
+      "confirmation": "interactive_button",
+      "exitWhen": { "action": "pers_crear_recordatorio", "ok": true, "slots": ["recordatorio_id"] }
     }
   ],
   "recovery": { "actionError": "explicar", "timeout": "relevo_humano" },
+  "claims": [
+    { "kind": "status", "phrases": ["quedó anotado", "recordatorio anotado", "ya lo anoté"], "requires": "slot:recordatorio_id" }
+  ],
   "evals": []
 }

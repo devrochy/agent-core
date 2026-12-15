@@ -60,6 +60,10 @@
     "list_client_appointments",
     "load_playbook",
     "pedir_telefono",
+    "pers_cambiar_recordatorio",
+    "pers_cancelar_recordatorio",
+    "pers_crear_recordatorio",
+    "pers_listar_recordatorios",
     "recomendar_producto",
     "reenviar_factura",
     "registrar_codigo_de_referido",
@@ -92,6 +96,7 @@
     "pack_commerce.tomar_pedido",
     "pack_inmobiliario.atender_consulta",
     "pack_invoicing.facturacion",
+    "pack_personal.cambiar_recordatorio",
     "pack_personal.crear_recordatorio",
     "pack_subscriptions.cambiar_plan",
     "pack_subscriptions.contratar_plan"
