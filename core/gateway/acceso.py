@@ -269,6 +269,7 @@ async def vincular(
             },
         )
         return True
-    except Exception:
-        log.warning("acceso_vinculo_fallido", exc_info=True)
+    except Exception as exc:
+        # Solo el tipo: el DETAIL de Postgres (IntegrityError) trae el `external_id`, un teléfono o id de Telegram.
+        log.warning("acceso_vinculo_fallido", error=type(exc).__name__)
         return False
