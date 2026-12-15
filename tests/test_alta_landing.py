@@ -30,6 +30,7 @@ BODY = {
     "whatsapp": "+57 300 123 4567",
     "negocio": "Estudio Aurora",
     "vertical": "salud",
+    "descripcion": "Clínica de fisioterapia: agenda citas y responde dudas de precios.",
     "acepta_terminos": True,
     "version_legal": VERSION,
     "turnstile_token": "tok",
@@ -245,6 +246,7 @@ async def test_la_respuesta_es_la_misma_con_o_sin_cliente_previo(mundo) -> None:
         ({"negocio": "Visita www.malo.co"}, "negocio"),
         ({"negocio": ""}, "negocio"),
         ({"vertical": "inventado"}, "vertical"),
+        ({"descripcion": "corta"}, "descripcion"),
         ({"plan_code": ""}, "plan_code"),
     ],
 )
@@ -568,7 +570,19 @@ async def test_un_correo_con_separadores_o_no_ascii_no_pasa(mundo, email: str) -
     assert r.status_code == 422 and r.json()["campo"] == "email" and not mundo.correos
 
 
-@pytest.mark.parametrize("campo", ["nombre", "negocio", "vertical", "plan_code", "whatsapp"])
+async def test_la_landing_anterior_sin_descripcion_sigue_entrando(mundo) -> None:
+    cuerpo = {k: v for k, v in BODY.items() if k != "descripcion"}
+    r = await _solicitar(mundo, cuerpo)
+    assert r.status_code == 202 and mundo.correos
+
+
+async def test_el_tipo_de_negocio_es_opcional(mundo) -> None:
+    cuerpo = {k: v for k, v in BODY.items() if k != "vertical"}
+    r = await _solicitar(mundo, cuerpo)
+    assert r.status_code == 202 and mundo.correos
+
+
+@pytest.mark.parametrize("campo", ["nombre", "negocio", "plan_code", "whatsapp"])
 async def test_un_valor_que_no_es_texto_no_se_convierte_en_texto(mundo, campo: str) -> None:
     r = await _solicitar(mundo, {**BODY, campo: {"x": 1}})
     assert r.status_code == 422 and not mundo.correos
@@ -736,3 +750,15 @@ async def test_el_rechazo_de_la_inscripcion_no_entrega_el_bit_del_referido(refer
     await _solicitar(referidos, {**BODY, "codigo_referido": CODIGO})
     r = await _confirmar(referidos, _token(referidos))
     assert r.status_code != 200 and "referido" not in r.json()
+
+
+def test_la_descripcion_se_guarda_recortada_y_sin_vertical_no_falla() -> None:
+    from pack_subscriptions.inscripcion import validar_datos
+
+    datos, _ = validar_datos(
+        ["nombre", "negocio"],
+        {"nombre": "Ana", "negocio": "Aurora", "descripcion": "  Vendo   ropa " + "x" * 600},
+        origen="landing",
+    )
+    assert datos["descripcion"].startswith("Vendo ropa x") and len(datos["descripcion"]) == 500
+    assert "vertical" not in datos
