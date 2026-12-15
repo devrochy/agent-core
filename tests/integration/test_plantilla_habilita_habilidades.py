@@ -33,6 +33,7 @@ PASSWORD = "clave-segura-123"
 TODAS = {
     "agenda": "pack_calendar",
     "cobranza": "pack_cobranza",
+    "inmobiliaria": "pack_inmobiliario",
     "personal": "pack_personal",
     "suscripciones": "pack_subscriptions",
     "ventas": "pack_commerce",

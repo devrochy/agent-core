@@ -29,7 +29,7 @@ def test_el_pack_se_detecta_y_su_config_es_valida() -> None:
 
     modulo = next(m for m in plugin_manager.scan() if str(m.id) == "pack_inmobiliario")
     assert modulo.config_schema is InmobiliarioConfig
-    assert modulo.tipo == ""
+    assert modulo.tipo == "especialidad"  # HU-INMO-43: declara el tipo `inmobiliaria`
     assert modulo.requires_config is False
     config = InmobiliarioConfig()
     assert config.revelar_direccion == "tras_agendar"

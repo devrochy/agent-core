@@ -24,7 +24,7 @@ from core.mcp.types import AgentTypeManifest, MCPTool
 from core.presets import load_plantilla
 from core.releases.packs import es_de_plataforma, manifiesto_de_pack
 
-ESPECIALIDADES = {"pack_commerce", "pack_calendar", "pack_cobranza", "pack_subscriptions", "pack_personal"}
+ESPECIALIDADES = {"pack_commerce", "pack_calendar", "pack_cobranza", "pack_subscriptions", "pack_personal", "pack_inmobiliario"}
 CAMPOS_DEL_TIPO = {
     "key", "nombre", "descripcion", "seccion", "habilidades_obligatorias", "habilidades_opcionales",
     "procedimientos_por_defecto", "playbooks_por_defecto", "flujo_por_defecto",
@@ -51,7 +51,7 @@ def test_cada_pack_de_especialidad_expone_su_tipo(modulos) -> None:
     """Gherkin «El pack de especialidad declara su tipo de agente»."""
     por_pack = {m.id: m.tipo_de_agente for m in modulos if m.tipo == "especialidad"}
     assert set(por_pack) == ESPECIALIDADES
-    assert {t.key for t in por_pack.values() if t is not None} == {"ventas", "agenda", "cobranza", "suscripciones", "personal"}
+    assert {t.key for t in por_pack.values() if t is not None} == {"ventas", "agenda", "cobranza", "suscripciones", "personal", "inmobiliaria"}
     for pack, tipo in por_pack.items():
         assert isinstance(tipo, AgentTypeManifest), pack
         assert CAMPOS_DEL_TIPO <= set(tipo.model_dump()), pack
@@ -222,7 +222,7 @@ def test_los_procedimientos_publicados_siguen_validos_sin_subir_version(modulos)
     puede dejar una irreversible sin confirmar en un procedimiento de pack."""
     catalogo = catalogo_de_acciones(modulos)
     publicados = [p for m in modulos for p in cargar(m.id)]
-    assert len(publicados) == 9  # + pack_invoicing.facturacion (HU-FAC-04), + pack_personal.crear_recordatorio (HU-PERS-05)
+    assert len(publicados) == 10  # + pack_invoicing.facturacion (HU-FAC-04), + pack_personal.crear_recordatorio (HU-PERS-05), + pack_inmobiliario.atender_consulta (HU-INMO-43)
     for proc in publicados:
         assert lint(proc, catalogo) == [], proc.id
 

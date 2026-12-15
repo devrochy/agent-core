@@ -1,0 +1,35 @@
+{
+  "contract": "procedure/1",
+  "id": "pack_inmobiliario.atender_consulta",
+  "version": "1.0.0",
+  "title": "Atender una consulta de compra o arriendo",
+  "triggers": {
+    "description": "Una persona busca comprar o arrendar un inmueble, o pregunta por uno del inventario",
+    "examples": [
+      "busco un apartamento de tres alcobas para arrendar",
+      "qué casas tienen en venta en el norte",
+      "quiero comprar un apartamento cerca del parque",
+      "tienen algo para arrendar por menos de dos millones"
+    ]
+  },
+  "slots": {
+    "operacion": { "type": "string", "required": true },
+    "necesidad": { "type": "string", "required": true }
+  },
+  "stages": [
+    {
+      "id": "entender",
+      "goal": "Averiguar si la persona quiere comprar o arrendar y qué busca (zona, tipo de inmueble, presupuesto, alcobas). Preguntar lo que falte, de a una cosa; no inventar ningún dato ni ofrecer inmuebles que no estén en el inventario.",
+      "actions": [],
+      "exitWhen": { "slots": ["operacion", "necesidad"] }
+    },
+    {
+      "id": "orientar",
+      "goal": "Responder con lo que dice el inventario, citando precio, zona y características tal como están registrados, y proponer el siguiente paso (ver más opciones o coordinar una visita). Si no hay nada que encaje, decirlo con honestidad.",
+      "actions": [],
+      "exitWhen": { "slots": ["operacion", "necesidad"] }
+    }
+  ],
+  "recovery": { "actionError": "explicar", "timeout": "relevo_humano" },
+  "evals": []
+}

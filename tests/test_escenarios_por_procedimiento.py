@@ -25,6 +25,8 @@ PENDIENTES = {
     "pack_invoicing.facturacion": 0,
     # HU-PERS-05: solo conversación; los escenarios se graban con LLM real y OK del dueño al llegar HU-PERS-06.
     "pack_personal.crear_recordatorio": 0,
+    # HU-INMO-43: solo conversación; HU-INMO-29 la reemplaza por procedimientos tipados con escenarios.
+    "pack_inmobiliario.atender_consulta": 0,
 }
 
 
