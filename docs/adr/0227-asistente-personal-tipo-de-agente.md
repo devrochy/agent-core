@@ -97,3 +97,25 @@ capacidad exija cambios al core y no solo un pack (entonces la composición por 
 - `core/mcp/types.py` (`AgentTypeManifest`) no cambia: el manifiesto ya admite composición por id.
 - Panel y APK: el asistente de creación muestra el tipo «Asistente personal» y sus preguntas desde el manifiesto.
 - Documentación: D-xx y SPEC/HU en `solvershub-docs` cuando el dueño decida.
+
+## Adenda (2026-12-15): de quién es cada recordatorio (HU-PERS-06)
+
+Decisión del dueño, tras la revisión del arquitecto: **el dueño de un recordatorio es el agente**, no el negocio ni la
+persona. Nada garantiza una sola persona por negocio (ADR-0228 admite varios contactos por conexión y
+`core/agents/personal.py` devuelve listas de asistentes), así que filtrar solo por `tenant_id` dejaría que dos asistentes
+del mismo negocio vieran y cancelaran los pagos del otro, sin que la RLS lo detecte.
+
+- `pack_personal_recordatorios` lleva `agent_id` (de `ToolContext.agent_id`; sin él, la tool falla cerrada) y
+  `customer_id` (quien lo pidió, destinatario del aviso de HU-PERS-07). Toda consulta filtra por `(tenant_id, agent_id)`
+  además de la RLS.
+- La moneda de un monto la fija el servidor con la del negocio; el modelo no la elige.
+- `fecha` guarda la próxima ocurrencia y `dia_ancla` el día del mes original, para que un mensual del 31 vuelva al 31.
+- Cancelar es `deleted_at`; la clave de idempotencia sigue siendo única tras cancelar (un reintento no recrea lo cancelado).
+- El procedimiento `pack_personal.crear_recordatorio` pasa a 2.0.0 (confirma y anota en la misma etapa) y se suma
+  `pack_personal.cambiar_recordatorio`. Cancelar es una tool suelta, irreversible y sensible. Las releases ya
+  publicadas con 1.0.0 siguen con su copia; un asistente creado con el pack 0.1.0 necesita republicarse para recibir las
+  tools nuevas.
+- Visibilidad: todos los contactos autorizados de un mismo asistente ven y cambian los recordatorios de ese asistente
+  (es una sola agenda de pagos, como la agenda y el conocimiento del tipo). Si más adelante una conexión admite varias
+  personas con pagos separados, se filtra además por `customer_id`.
+- Pendiente (fuera de HU-PERS-06): implementar `suprimir_titular` (ADR-0164) para los recordatorios de un `customer_id`.

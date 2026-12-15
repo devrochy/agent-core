@@ -1,0 +1,8 @@
+{
+  "titulo": "Pago",
+  "fecha": "Fecha",
+  "monto": "Monto",
+  "recurrencia": "Se repite",
+  "aviso_dias_antes": "Avisar con (días)",
+  "recordatorio_id": "Recordatorio"
+}
