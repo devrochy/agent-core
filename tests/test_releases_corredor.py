@@ -208,3 +208,37 @@ def test_los_negocios_efimeros_del_gate_se_normalizan_en_las_grabaciones() -> No
 
     a = cassette._VOLATIL.sub("X", "negocio gate-eval-0123456789 y journeys-01234567")
     assert a == "negocio X y X"
+
+
+def test_la_traza_de_los_intentos_fallidos_llega_al_escenario() -> None:
+    """Sin la conversación del intento fallido un rechazo del gate no se puede diagnosticar (2026-12-05)."""
+    fallido = {"ok": False, "detalle": "relevo", "traza": "cliente: hola\nasistente: ..."}
+    bueno = {"ok": True, "detalle": ""}
+    salida = _salida(
+        resultados=[
+            {"set": "procedimientos", "nombre": "a", "intentos": [bueno] * 4},
+            {"set": "procedimientos", "nombre": "b", "intentos": [fallido, bueno, fallido, fallido]},
+        ]
+    )
+    med, *_ = corredor.validar_salida(salida, PEDIDOS, presupuesto_usd=2.0)
+    fallo = next(e for e in med["p2"].escenarios if not e.ok)
+    assert fallo.trazas == ("cliente: hola\nasistente: ...",) * 2  # tope de dos
+    assert all(e.trazas == () for e in med["p1"].escenarios if e.ok)
+
+
+def test_una_traza_que_no_es_texto_invalida_la_salida() -> None:
+    malo = {"ok": False, "detalle": "x", "traza": {"no": "texto"}}
+    salida = _salida(resultados=[{"set": "procedimientos", "nombre": "a", "intentos": [malo] * 4}, *_salida()["resultados"][1:]])
+    with pytest.raises(corredor.MedicionInvalida):
+        corredor.validar_salida(salida, PEDIDOS, presupuesto_usd=2.0)
+
+
+def test_el_motivo_del_relevo_dice_por_que_escalo_el_modelo() -> None:
+    evals = str(Path(__file__).resolve().parents[1] / "evals")
+    if evals not in sys.path:
+        sys.path.insert(0, evals)
+    import journeys
+
+    texto = journeys._motivo_de_la_tool({"reason": "fuera_de_alcance", "summary": "no puedo cambiar el plan", "detalle": ""})
+    assert texto == "tool=escalate_to_human(reason=fuera_de_alcance, resumen='no puedo cambiar el plan')"
+    assert journeys._motivo_de_la_tool({}) == "tool=escalate_to_human"

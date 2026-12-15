@@ -246,15 +246,24 @@ def validar_salida(
             raise MedicionInvalida(f"{clave[1]}: se esperaban {K} intentos")
         oks: list[bool] = []
         detalles: list[str] = []
+        trazas: list[str] = []
         for i in intentos:
-            if not isinstance(i, dict) or not isinstance(i.get("ok"), bool) or not isinstance(i.get("detalle", ""), str):
+            if (
+                not isinstance(i, dict)
+                or not isinstance(i.get("ok"), bool)
+                or not isinstance(i.get("detalle", ""), str)
+                or not isinstance(i.get("traza", ""), str)
+            ):
                 raise MedicionInvalida(f"{clave[1]}: intento inválido")
             oks.append(i["ok"])
             if not i["ok"]:
                 detalles.append(i.get("detalle", "")[:300])
+                if i.get("traza"):
+                    trazas.append(i["traza"][:6000])
         pasaron = sum(oks)
         escenario = veredicto.Escenario(
-            f"{clave[0]}/{clave[1]}", K, pasaron / K, 1.0 if pasaron == K else 0.0, pasaron == K, " | ".join(detalles[:2])
+            f"{clave[0]}/{clave[1]}", K, pasaron / K, 1.0 if pasaron == K else 0.0, pasaron == K, " | ".join(detalles[:2]),
+            tuple(trazas[:2]),
         )
         for pid in pedidos[clave]:
             por_pid.setdefault(pid, []).append(escenario)

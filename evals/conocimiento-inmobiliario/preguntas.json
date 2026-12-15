@@ -1,0 +1,125 @@
+{
+  "descripcion": "Golden set de recuperación de la vertical inmobiliaria (HU-INMO-38). Documentos ficticios. `clave` es un texto que debe aparecer en alguno de los fragmentos recuperados; las preguntas sin `clave` no están en los documentos. Las de un inmueble concreto (últimas) no se miden aquí: en v1 no hay documentos por inmueble y su respuesta sale de los datos del inmueble (se evalúan de punta a punta).",
+  "preguntas": [
+    {
+      "id": "req-01",
+      "pregunta": "¿Qué papeles piden para arrendar?",
+      "documento": "Requisitos para arrendar",
+      "clave": "carta laboral"
+    },
+    {
+      "id": "req-02",
+      "pregunta": "¿Piden codeudor?",
+      "documento": "Requisitos para arrendar",
+      "clave": "codeudor con inmueble"
+    },
+    {
+      "id": "req-03",
+      "pregunta": "¿Cuánto se demora el estudio de la solicitud?",
+      "documento": "Requisitos para arrendar",
+      "clave": "entre 3 y 5 días hábiles"
+    },
+    {
+      "id": "req-04",
+      "pregunta": "si soy independiente, qué presento?",
+      "documento": "Requisitos para arrendar",
+      "clave": "certificación de ingresos"
+    },
+    {
+      "id": "req-05",
+      "pregunta": "¿Cuánto es el depósito al firmar?",
+      "documento": "Requisitos para arrendar",
+      "clave": "un mes de canon"
+    },
+    {
+      "id": "req-06",
+      "pregunta": "¿Cuánto debe ganar el codeudor?",
+      "documento": "Requisitos para arrendar",
+      "clave": "tres veces el canon"
+    },
+    {
+      "id": "pol-01",
+      "pregunta": "¿Con cuánta anticipación puedo reprogramar una visita?",
+      "documento": "Políticas de la inmobiliaria",
+      "clave": "dos horas antes"
+    },
+    {
+      "id": "pol-02",
+      "pregunta": "¿Cuánto cuesta separar un inmueble?",
+      "documento": "Políticas de la inmobiliaria",
+      "clave": "1.000.000"
+    },
+    {
+      "id": "pol-03",
+      "pregunta": "¿Atienden los sábados?",
+      "documento": "Políticas de la inmobiliaria",
+      "clave": "sábados de 9:00"
+    },
+    {
+      "id": "pol-04",
+      "pregunta": "¿Puedo pagar el arriendo en efectivo?",
+      "documento": "Políticas de la inmobiliaria",
+      "clave": "No se reciben pagos en efectivo"
+    },
+    {
+      "id": "pol-05",
+      "pregunta": "¿Aceptan PSE?",
+      "documento": "Políticas de la inmobiliaria",
+      "clave": "PSE"
+    },
+    {
+      "id": "ph-01",
+      "pregunta": "¿Qué dice el reglamento sobre mascotas en zonas comunes?",
+      "documento": "Reglamento de propiedad horizontal",
+      "clave": "collar y correa"
+    },
+    {
+      "id": "ph-02",
+      "pregunta": "¿Hasta qué hora puedo hacer ruido?",
+      "documento": "Reglamento de propiedad horizontal",
+      "clave": "10:00 p. m."
+    },
+    {
+      "id": "ph-03",
+      "pregunta": "¿Cuándo se pueden hacer obras en el apartamento?",
+      "documento": "Reglamento de propiedad horizontal",
+      "clave": "lunes a sábado"
+    },
+    {
+      "id": "ph-04",
+      "pregunta": "¿Cómo programo una mudanza?",
+      "documento": "Reglamento de propiedad horizontal",
+      "clave": "48 horas"
+    },
+    {
+      "id": "ph-05",
+      "pregunta": "¿Cuánto tiempo puede estar un visitante en el parqueadero?",
+      "documento": "Reglamento de propiedad horizontal",
+      "clave": "cuatro horas"
+    },
+    {
+      "id": "neg-01",
+      "pregunta": "¿Cuál es el avalúo catastral de un apartamento en El Cable?"
+    },
+    {
+      "id": "neg-02",
+      "pregunta": "¿Me prestan para la cuota inicial?"
+    },
+    {
+      "id": "neg-03",
+      "pregunta": "¿Hacen remodelaciones?"
+    },
+    {
+      "id": "neg-04",
+      "pregunta": "¿Cuántos baños tiene el apartamento de Chipre?"
+    },
+    {
+      "id": "neg-05",
+      "pregunta": "¿Tienen oficina en Pereira?"
+    },
+    {
+      "id": "neg-06",
+      "pregunta": "¿El apartamento de la carrera 23 admite mascotas?"
+    }
+  ]
+}

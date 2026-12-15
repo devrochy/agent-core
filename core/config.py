@@ -6,6 +6,8 @@ Regla: el core NUNCA lee os.environ directamente; siempre a través de `settings
 
 from __future__ import annotations
 
+import base64
+import json
 import re
 from collections.abc import Iterator
 from datetime import date
@@ -59,6 +61,9 @@ class Settings(BaseSettings):
     # Modo Sandbox de WhatsApp vía Twilio (HU-CONN-20, adenda del ADR-0186): solo en test, apagado por defecto. Se lee
     # únicamente en `core/gateway/twilio/sandbox.py`.
     twilio_sandbox_permitido: bool = Field(default=False, alias="TWILIO_SANDBOX_PERMITIDO")
+    # Facturación simulada (HU-FAC-02, ADR-0221 §7): solo en test, apagada por defecto. Se lee únicamente en
+    # `core/shared/facturacion_simulada.py`; ni siquiera `APP_ENV` sirve de gate (test corre como `production`).
+    facturacion_simulada_permitida: bool = Field(default=False, alias="FACTURACION_SIMULADA_PERMITIDA")
     # Número compartido del sandbox (el `From` de cada mensaje). Configurable por si Twilio lo cambia.
     twilio_sandbox_e164: str = Field(default="+14155238886", alias="TWILIO_SANDBOX_E164")
     # Kill-switch del canal Telegram (ADR-0199, D-74): encendido por defecto, para todos los negocios. Apagado cierra
@@ -399,6 +404,17 @@ class Settings(BaseSettings):
     alta_landing_por_dia: int = Field(default=300, ge=1, le=100000, alias="ALTA_LANDING_POR_DIA")
     alta_landing_token_ttl_s: int = Field(default=24 * 3600, ge=300, le=7 * 24 * 3600, alias="ALTA_LANDING_TOKEN_TTL_S")
     alta_intentos_revision: int = Field(default=3, ge=2, le=100, alias="ALTA_INTENTOS_REVISION")
+    # Verificación del correo por código en el chat de un negocio vendedor (ADR-0219). Apagada por defecto: se enciende por
+    # entorno cuando el procedimiento `contratar_plan` con la etapa `verificar_correo` ya está publicado (si no, ninguna
+    # contratación por chat podría completarse).
+    verificacion_correo_en_chat: bool = Field(default=False, alias="VERIFICACION_CORREO_EN_CHAT")
+    verificacion_correo_ttl_codigo_s: int = Field(default=900, ge=60, le=3600, alias="VERIFICACION_CORREO_TTL_CODIGO_S")
+    verificacion_correo_intentos: int = Field(default=5, ge=1, le=20, alias="VERIFICACION_CORREO_INTENTOS")
+    verificacion_correo_espera_s: int = Field(default=60, ge=5, le=600, alias="VERIFICACION_CORREO_ESPERA_S")
+    verificacion_correo_por_correo_dia: int = Field(default=3, ge=1, le=50, alias="VERIFICACION_CORREO_POR_CORREO_DIA")
+    verificacion_correo_por_cliente_hora: int = Field(default=5, ge=1, le=100, alias="VERIFICACION_CORREO_POR_CLIENTE_HORA")
+    verificacion_correo_por_vendedor_dia: int = Field(default=300, ge=1, le=100000, alias="VERIFICACION_CORREO_POR_VENDEDOR_DIA")
+    verificacion_correo_ttl_marcador_s: int = Field(default=7200, ge=300, le=86400, alias="VERIFICACION_CORREO_TTL_MARCADOR_S")
     # Crédito mensual (HU-BILL-04/06, ADR-0144): COP por USD con que se convierten los costos de
     # proveedor a créditos AL ESCRIBIR el ledger. Cada fila guarda la tasa que usó
     # (`usage_ledger.trm_cop`), así que cambiarla no reescribe el consumo ya medido.
@@ -502,3 +518,57 @@ def verificar_clave_secreta(settings: Settings | None = None) -> None:
             f"APP_SECRET_KEY insegura en producción (de ejemplo o de menos de {LARGO_MINIMO_CLAVE} caracteres); "
             "genérala con `openssl rand -hex 32`"
         )
+
+
+class ClavesDeCifradoInvalidas(RuntimeError):
+    """`TOKEN_MASTER_KEYS`/`TOKEN_ACTIVE_KEY_ID` (ADR-0027) mal configuradas: sin una clave activa
+    válida nada se puede cifrar, y se descubriría recién al guardar el primer secreto."""
+
+
+def verificar_claves_de_cifrado(settings: Settings | None = None) -> None:
+    """En producción (también test) la API, el worker y el beat no arrancan si `TOKEN_ACTIVE_KEY_ID`
+    no está entre las claves de `TOKEN_MASTER_KEYS`, o si estas están vacías o mal formadas
+    (JSON inválido, no es un objeto, o una clave que no es base64 de 32 bytes). Los mensajes nombran
+    la variable y el `key_id` pero nunca el valor de una clave. Fuera de producción no se exige nada."""
+    settings = settings or get_settings()
+    if settings.app_env != "production":
+        return
+    try:
+        crudo = json.loads(settings.token_master_keys or "{}")
+    except json.JSONDecodeError:
+        raise ClavesDeCifradoInvalidas("TOKEN_MASTER_KEYS no es JSON válido en producción") from None
+    if not isinstance(crudo, dict) or not crudo:
+        raise ClavesDeCifradoInvalidas(
+            'TOKEN_MASTER_KEYS debe ser un objeto JSON no vacío {"<key_id>": "<32 bytes en base64>"} en producción'
+        )
+    for key_id, valor in crudo.items():
+        try:
+            largo = len(base64.b64decode(valor, validate=True)) if isinstance(valor, str) else -1
+        except ValueError:
+            largo = -1
+        if largo != 32:
+            raise ClavesDeCifradoInvalidas(
+                f"TOKEN_MASTER_KEYS: la clave {key_id!r} no es base64 de 32 bytes (`openssl rand -base64 32`)"
+            )
+    activa = settings.token_active_key_id.strip()
+    if not activa:
+        raise ClavesDeCifradoInvalidas("TOKEN_ACTIVE_KEY_ID no configurada en producción")
+    if activa not in crudo:
+        raise ClavesDeCifradoInvalidas(f"TOKEN_ACTIVE_KEY_ID={activa!r} no está entre las claves de TOKEN_MASTER_KEYS")
+
+
+def smtp_del_sistema_faltantes(settings: Settings | None = None) -> list[str]:
+    """Variables del SMTP de sistema que faltan en producción (también test). Sin ellas no sale
+    ningún correo de la plataforma: ni el código de recuperación de contraseña ni el acceso del
+    alta (ADR-0098, ADR-0175). Vacía fuera de producción: ahí nunca se envía correo real."""
+    settings = settings or get_settings()
+    if settings.app_env != "production":
+        return []
+    return [
+        nombre
+        for nombre, valor in (
+            ("SYSTEM_SMTP_HOST", settings.system_smtp_host),
+            ("SYSTEM_SMTP_FROM", settings.system_smtp_from),
+        )
+        if not valor.strip()
+    ]

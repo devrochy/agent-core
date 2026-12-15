@@ -67,6 +67,29 @@ def _send_sync(
     return str(msg["Message-ID"])
 
 
+async def alertar_si_smtp_sin_configurar(contexto: str) -> None:
+    """Alerta (Slack + log de error, una vez al día) si en producción falta el SMTP de sistema.
+
+    Sin esto, `send_system_email` solo deja un aviso y los flujos que dependen de él (recuperación
+    de contraseña, acceso del dueño) responden como si hubieran funcionado. Nunca lanza."""
+    from core.config import smtp_del_sistema_faltantes
+    from core.shared.alerts import send_alert_once
+
+    faltantes = smtp_del_sistema_faltantes()
+    if not faltantes:
+        return
+    try:
+        await send_alert_once(
+            "smtp_sistema_sin_configurar",
+            "SMTP de sistema sin configurar en producción",
+            f"Faltan {', '.join(faltantes)} ({contexto}). No saldrá ningún correo de la plataforma: "
+            "ni el código de recuperación de contraseña ni el acceso del dueño.",
+            severity="critical",
+        )
+    except Exception:
+        log.warning("smtp_sistema_alerta_fallo", exc_info=True)
+
+
 async def send_system_email(to: str, subject: str, body: str, html: str | None = None) -> str | None:
     """Envía (o solo registra) un correo de sistema. Devuelve el message-id o None.
 
@@ -81,6 +104,7 @@ async def send_system_email(to: str, subject: str, body: str, html: str | None =
 
         # Sin SMTP el correo no sale: el log no expone la dirección entera (ADR-0121).
         log.warning("system_email_skipped", to=enmascarar_correo(to), subject=subject[:80])
+        await alertar_si_smtp_sin_configurar("un correo no se envió")
         return None
     return await asyncio.to_thread(
         _send_sync,

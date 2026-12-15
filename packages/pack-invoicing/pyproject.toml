@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pack-invoicing"
+version = "0.2.0"
+description = "Pack de facturación por negocio para agent-core, ADR-0221"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.entry-points."agent_core.plugins"]
+pack_invoicing = "pack_invoicing.module:InvoicingModule"
+
+[tool.setuptools.packages.find]
+include = ["pack_invoicing*"]
+
+[tool.agent_core.plugin]
+# Manifest del pack (ADR-0019). Sin salida a red en F1: el emisor interno y el adaptador simulado no la usan;
+# el primer adaptador real declarará aquí el dominio de su proveedor (ADR-0221 §14).
+network = []
+
+# entidades que este pack gestiona (para el wizard de importación)
+[tool.agent_core.plugin.entities]
+pack_invoicing_invoices = ["order_id", "document_type", "number", "status"]

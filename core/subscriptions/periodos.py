@@ -24,7 +24,9 @@ def meses_de(periodicidad: str | None) -> int:
     return MESES.get((periodicidad or "mensual").strip().lower(), 1)
 
 
-def sumar_periodo(desde: datetime, periodicidad: str | None, dia_ancla: int | None = None) -> datetime:
+def sumar_periodo(
+    desde: datetime, periodicidad: str | None, dia_ancla: int | None = None
+) -> datetime:
     """Inicio del período siguiente a `desde` (conserva hora y zona)."""
     total = desde.month - 1 + meses_de(periodicidad)
     anio = desde.year + total // 12

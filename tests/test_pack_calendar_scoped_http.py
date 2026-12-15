@@ -210,7 +210,7 @@ async def test_check_availability_consulta_google_por_context_http(monkeypatch) 
                     {
                         "start": {"dateTime": f"{day}T10:00:00-06:00"},
                         "end": {"dateTime": f"{day}T11:00:00-06:00"},
-                        "summary": "Ocupado",
+                        "summary": "Demo con Carlos Ruiz",
                     }
                 ]
             },
@@ -220,7 +220,9 @@ async def test_check_availability_consulta_google_por_context_http(monkeypatch) 
     result = await skill.check_availability({"date": day}, _context(http))
 
     assert result["status"] == "ok"
-    assert [b["summary"] for b in result["busy_slots"]] == ["Ocupado"]
+    # El título puede llevar el nombre de OTRO cliente: no llega al modelo (igual que `_local_busy`).
+    assert [b["summary"] for b in result["busy_slots"]] == ["(ocupado)"]
+    assert "Carlos" not in str(result)
     assert tokens == [http]  # el refresh del token también sale por context.http
     [(method, url, kw)] = http.calls
     assert method == "GET"

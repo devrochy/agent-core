@@ -369,7 +369,8 @@ async def _lo_dicho_por_el_cliente(
 ) -> tuple[list[str], list[str]]:
     """(textos que escribió el cliente en la conversación, teléfonos del canal). Una consulta:
     los últimos mensajes entrantes (texto y transcripción de audio o imagen) y el teléfono
-    verificado por el canal (`contact_phone`, `external_id`)."""
+    verificado por el canal (`contact_phone`, `external_id`). El id `whatsapp:<n>@lid` no es un
+    teléfono (HU-CONN-34): no se ofrece como dato verificado."""
     filas = (
         await session.execute(
             text(
@@ -377,7 +378,8 @@ async def _lo_dicho_por_el_cliente(
                 "FROM (SELECT content, media_transcription FROM messages WHERE tenant_id = :t "
                 "AND conversation_id = :c AND deleted_at IS NULL AND direction = 'inbound' "
                 "ORDER BY created_at DESC LIMIT :n) m "
-                "UNION ALL SELECT 'p', coalesce(contact_phone, '') || ' ' || coalesce(external_id, '') "
+                "UNION ALL SELECT 'p', coalesce(contact_phone, '') || ' ' || "
+                "CASE WHEN external_id LIKE '%@lid' THEN '' ELSE coalesce(external_id, '') END "
                 "FROM customers WHERE tenant_id = :t AND id = :cu"
             ),
             {"t": tenant_id, "c": conversation_id, "cu": customer_id, "n": _MAX_INBOUND_DICHOS},

@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import or_, select
 
 from core.datos_cliente.guardar import guardar as guardar_datos
 from core.datos_cliente.legado import base_desde_lista, requeridos_efectivos
@@ -31,6 +31,7 @@ from core.shared.tenant import get_current_tenant_id
 from core.shared.test_mode import is_panel_test
 from pack_commerce import sandbox as sandbox_prueba
 from pack_commerce.datos import A_LEGADO, ACCION_POR_ENTREGA
+from pack_commerce.foto_pedido import descripcion_de_variante, texto_descripcion
 from pack_commerce.fotos import url_foto
 from pack_commerce.models import (
     CategoryComplement,
@@ -44,6 +45,11 @@ from pack_commerce.models import (
     PromotionRedemption,
     Quote,
     QuoteItem,
+)
+from pack_commerce.stock import asignar_numero, normalizar_prefijo
+from pack_commerce.stock import descontar as stock_descontar
+from pack_commerce.stock import (
+    normalizar_prefijo as _normalizar_prefijo,  # noqa: F401 (compat: la importan tests)
 )
 
 CUSTOMER_SEGMENTS = ("nuevo", "ocasional", "frecuente", "fiel", "inactivo")
@@ -536,11 +542,42 @@ async def _transfer_safe_append(agent_id: Any = None) -> str:
     """Arma el bloque de datos de transferencia (nunca lo escribe el LLM). Con `agent_id`, las
     cuentas propias del agente pisan a las del negocio (SPEC-48, HU-COM-21)."""
     from core.payments.transferencia import formatear_cuentas
-    from pack_commerce.formas_de_pago import config_del_agente
+    from pack_commerce.formas_de_pago import cuentas_del_agente
 
-    # El mismo camino que `metodos_del_agente`: si transferencia está activa, sus cuentas salen.
-    config = await (config_del_agente(agent_id) if agent_id is not None else _plugin_config())
-    return formatear_cuentas(getattr(config, "transfer_accounts", None))
+    # Las cuentas de los tipos de transferencia que el agente ofrece.
+    return formatear_cuentas(await cuentas_del_agente(agent_id))
+
+
+# Línea que acompaña a los datos cuando la cuenta tiene QR pero el canal no puede llevar imágenes (chat web, correo).
+_AVISO_QR_SIN_IMAGEN = "También tengo un código QR para pagar; pídelo por WhatsApp."
+
+
+async def _qr_de_transferencia(agent_id: Any, channel: str | None) -> tuple[str | None, bool]:
+    """`(url, hay_qr)` del QR de la cuenta de transferencia que ofrece el agente.
+
+    `url` es una URL firmada con vida de canal (60 min, para que Meta la descargue) y solo viene si hay QR, el archivo
+    existe en la carpeta de ESTE negocio y el canal envía imágenes. `hay_qr` dice que el negocio tiene uno aunque no se
+    pueda adjuntar (para avisarlo en el texto). Nunca rompe el pedido: cualquier fallo se trata como sin QR."""
+    try:
+        from core import almacenamiento
+        from core.gateway.channels.capacidades import soporta_imagenes
+        from core.payments.tipos import qr_key_valida
+        from core.shared.tenant import current_tenant_slug
+        from pack_commerce.formas_de_pago import qr_del_agente
+
+        key = await qr_del_agente(agent_id)
+        slug = await current_tenant_slug()
+        if key is None or not slug or not qr_key_valida(key, slug):
+            return None, False
+        carpeta = almacenamiento.carpeta_de("qr_pago", slug)
+        if almacenamiento.abrir(key, dentro_de=carpeta) is None:
+            return None, False
+        if not soporta_imagenes(channel):
+            return None, True
+        return almacenamiento.url(key, almacenamiento.URL_TTL_CANAL), True
+    except Exception:
+        log.warning("qr_transferencia_fallo", exc_info=True)
+        return None, False
 
 
 async def _get_variant_with_stock(variant_id_or_sku) -> dict[str, Any] | None:  # type: ignore[no-untyped-def]
@@ -597,12 +634,6 @@ async def _motor_activo_seguro() -> bool:
     return await motor_activo() is True
 
 
-def _normalizar_prefijo(prefijo: str) -> str:
-    """Prefijo del número público: mayúsculas, 1-8 alfanuméricos; fallback OC."""
-    texto = str(prefijo or "").strip().upper()
-    if not re.fullmatch(r"[A-Z0-9]{1,8}", texto):
-        return "OC"
-    return texto
 
 
 def _campos_requeridos(config, delivery_method: str) -> list[str]:
@@ -1489,10 +1520,10 @@ class OrderSkill(BaseSkill):
                 "error": "Método de pago no válido. Usa 'efectivo_contraentrega', 'transferencia' o 'pago_en_linea'."
             }
         # SPEC-48, HU-COM-21: solo una forma de pago activa del agente (encendida y configurada).
-        from pack_commerce.formas_de_pago import ETIQUETAS, metodos_configurados
+        from pack_commerce.formas_de_pago import ETIQUETAS, metodos_ofrecidos
 
-        activos = await metodos_configurados(context.agent_id)
-        if activos is not None and payment_method not in activos:
+        activos = await metodos_ofrecidos(context.agent_id)
+        if payment_method not in activos:
             return {
                 "error": "Esa forma de pago no está habilitada.",
                 "formas_disponibles": activos,
@@ -1629,12 +1660,12 @@ class OrderSkill(BaseSkill):
             return faltan
         async with get_session() as session:
             quote = await _quote_del_cliente(session, quote_id, context.customer_id)
-            # Numeración por tenant (ADR-0018): contador atómico por tenant.
-            order_seq = (
-                await session.execute(
-                    text("select pack_commerce_next_order_seq(:t)"), {"t": get_current_tenant_id()}
-                )
-            ).scalar()
+            # Primero el stock (en orden de variante, sin bloqueos cruzados) y después el consecutivo
+            # (ADR-0230 §3): así la fila del contador queda bloqueada lo menos posible.
+            descontados: dict[int, int] = {}
+            for pos in sorted(range(len(items)), key=lambda n: str(items[n].variant_id)):
+                descontados[pos] = await self._decrement_stock(session, items[pos].variant_id, items[pos].quantity)
+            order_seq, public_order_number_nuevo = await asignar_numero(session, config)
             order = Order(
                 quote_id=quote.id,
                 conversation_id=context.conversation_id,
@@ -1644,7 +1675,7 @@ class OrderSkill(BaseSkill):
                 total=quote.total,
                 idempotency_key=f"quote:{quote.id}",
                 order_seq=order_seq,
-                public_order_number=f"{_normalizar_prefijo(getattr(config, 'order_prefix', None))}-{order_seq:04d}",
+                public_order_number=public_order_number_nuevo,
                 delivery_full_name=customer_data.get("full_name"),
                 delivery_id_document=customer_data.get("id_document"),
                 delivery_address=customer_data.get("address"),
@@ -1658,16 +1689,17 @@ class OrderSkill(BaseSkill):
             session.add(order)
             await session.flush()
             await _avisar_pedido_nuevo(session, order)
-            for item in items:
+            for pos, item in enumerate(items):
                 session.add(
                     OrderItem(
                         order_id=order.id,
                         variant_id=item.variant_id,
                         quantity=item.quantity,
                         unit_price=item.unit_price,
+                        description=await descripcion_de_variante(session, item.variant_id, get_current_tenant_id()),
+                        stock_descontado=descontados[pos],
                     )
                 )
-                await self._decrement_stock(session, item.variant_id, item.quantity)
             quote.status = "convertida"
             # El lead del cliente queda con los datos del pedido (sin crear otro): el lead es del core (ADR-0193).
             await leads_core.completar_contacto(
@@ -1740,6 +1772,14 @@ class OrderSkill(BaseSkill):
                     f"Tu pedido {public_order_number} quedó confirmado por transferencia. "
                     "Te enviaremos los datos para pagar en breve."
                 )
+            # El QR acompaña a los datos, no los reemplaza. `crear_pedido` cierra el turno de compra: su imagen es la última
+            # del turno y `extract_safe_extras` se queda con la última, así que prevalece sobre una foto de producto.
+            if transfer_block:
+                qr_url, hay_qr = await _qr_de_transferencia(context.agent_id, context.channel)
+                if qr_url:
+                    result["_image_url"] = qr_url
+                elif hay_qr:
+                    message = f"{message}\n\n{_AVISO_QR_SIN_IMAGEN}"
             result["_safe_append"] = message
         elif payment_method == "pago_en_linea" and await _motor_activo_seguro():
             # Con el motor (adenda 2026-10-13 de ADR-0113): el link de `confirmar_pago_pedido`
@@ -1773,8 +1813,14 @@ class OrderSkill(BaseSkill):
             order = await _order_del_cliente(session, order_id, context.customer_id)
             if order is None:
                 return {"error": "Pedido no encontrado."}
+            # Un pedido pagado en línea o por transferencia ya emitió `order.paid` con su total: no puede crecer
+            # (ADR-0221 §4). Se relee el pedido bloqueado para que una carrera con el webhook no deje un total
+            # mayor que lo pagado; la contraentrega sí admite renglones hasta que se entrega.
+            await session.refresh(order, with_for_update=True)
             if order.status != "abierto":
                 return {"error": "El pedido ya no está abierto; no se pueden agregar productos."}
+            if order.payment_status == "pagado" and order.payment_method != "efectivo_contraentrega":
+                return {"error": "El pedido ya está pagado; no se pueden agregar productos. Hay que hacer otro pedido."}
             existing_batch = (
                 await session.execute(
                     select(OrderItemBatch).where(
@@ -1787,6 +1833,7 @@ class OrderSkill(BaseSkill):
                 return {"order_id": order_id, "status": "duplicate"}
 
             additions: list[tuple[ProductVariant, int, float]] = []
+            product_names: dict[Any, str] = {}
             add_total = 0.0
             for item in items:
                 variant_ref = str(item.get("variant_id", ""))
@@ -1802,6 +1849,7 @@ class OrderSkill(BaseSkill):
                 if data["stock"] < quantity:
                     return {"error": f"No hay stock suficiente de {data['product'].name}."}
                 additions.append((data["variant"], quantity, data["price"]))
+                product_names[data["variant"].id] = data["product"].name
                 add_total += data["price"] * quantity
 
             new_total = _float(order.total) + add_total
@@ -1822,6 +1870,7 @@ class OrderSkill(BaseSkill):
                         variant_id=variant.id,
                         quantity=quantity,
                         unit_price=price,
+                        description=texto_descripcion(product_names.get(variant.id), variant.attributes),
                     )
                 )
                 await self._decrement_stock(session, variant.id, quantity)
@@ -1963,16 +2012,15 @@ class OrderSkill(BaseSkill):
         return declarado if declarado is not None else 150_000.0
 
     async def _payment_capability(self):  # type: ignore[no-untyped-def]
-        """Capacidad de pago de un pack habilitado, vía el registro del core."""
-        from core.agents.instalaciones_agente import packs_del_negocio
-        from core.payments import payment_registry
+        """Capacidad de pago del negocio: pasarela registrada y un tipo de pago en línea encendido (ADR-0220)."""
+        from core.payments import capacidad_de_pagos
 
-        return payment_registry.capability_for(await packs_del_negocio())
+        return await capacidad_de_pagos()
 
     async def consultar_estado_pedido(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
         raw = str(arguments.get("public_order_number", "")).strip()
         config = await _plugin_config()
-        prefijo = _normalizar_prefijo(getattr(config, "order_prefix", None))
+        prefijo = normalizar_prefijo(getattr(config, "order_prefix", None))
         match = re.match(rf"^{re.escape(prefijo)}[-\s]?(\d{{1,9}})$", raw, re.IGNORECASE)
         if not match:
             return {
@@ -2037,27 +2085,6 @@ class OrderSkill(BaseSkill):
         }
 
     @staticmethod
-    async def _decrement_stock(session, variant_id, quantity: int) -> None:  # type: ignore[no-untyped-def]
-        variant = (
-            await session.execute(
-                select(ProductVariant).where(
-                    ProductVariant.id == variant_id,
-                    ProductVariant.tenant_id == get_current_tenant_id(),
-                )
-            )
-        ).scalar_one_or_none()
-        if variant is None:
-            return  # variante ajena al negocio: no se toca inventario
-        inventory = (
-            await session.execute(
-                select(Inventory).where(
-                    Inventory.variant_id == variant_id,
-                    Inventory.tenant_id == get_current_tenant_id(),
-                )
-            )
-        ).scalar_one_or_none()
-        if inventory is None:
-            session.add(Inventory(variant_id=variant_id, stock_quantity=max(0, -quantity)))
-            return
-        inventory.stock_quantity = max(inventory.stock_quantity - quantity, 0)
-        inventory.last_synced_at = _now()
+    async def _decrement_stock(session, variant_id, quantity: int) -> int:  # type: ignore[no-untyped-def]
+        """El agente descuenta con piso en 0 (como siempre) por la puerta única del pack (ADR-0230)."""
+        return await stock_descontar(session, variant_id, quantity, permitir_faltante=True)

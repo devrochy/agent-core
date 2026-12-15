@@ -1,0 +1,55 @@
+{
+  "id": "inmobiliaria",
+  "version": 1,
+  "nombre": "Inmobiliaria",
+  "descripcion": "Venta y arriendo de inmuebles por WhatsApp: búsqueda con filtros y cercanías, fichas, captación de propietarios, visitas con el asesor y cobro del canon.",
+  "sinonimos": [
+    "inmobiliaria",
+    "inmuebles",
+    "bienes raíces",
+    "finca raíz",
+    "propiedad raíz",
+    "arriendos",
+    "corredor de inmuebles",
+    "administración de inmuebles"
+  ],
+  "plan_minimo": "free",
+  "packs": [
+    "pack_inmobiliario",
+    "pack_calendar",
+    "pack_subscriptions",
+    "pack_payments"
+  ],
+  "playbooks": [
+    "recomendaciones-y-relajacion",
+    "fichas-y-hechos-del-inmueble",
+    "entorno-y-desplazamiento",
+    "documentos-inmobiliarios",
+    "citas",
+    "suscripciones",
+    "pagos"
+  ],
+  "proveedor_suscripciones": "pack_subscriptions",
+  "persona": {
+    "tone": "cercano",
+    "warmth": 4,
+    "emojis": "sparse"
+  },
+  "app_settings": {
+    "split_style": "un_mensaje",
+    "language": "es",
+    "currency": "COP",
+    "timezone": "America/Bogota"
+  },
+  "conexiones_requeridas": [
+    "whatsapp"
+  ],
+  "pasos_de_activacion": [
+    "conectar_whatsapp",
+    "cargar_inmuebles",
+    "registrar_asesores",
+    "configurar_agenda",
+    "configurar_pagos"
+  ],
+  "golden_set": "inmobiliaria-base"
+}

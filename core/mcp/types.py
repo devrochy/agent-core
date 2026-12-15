@@ -74,6 +74,16 @@ ResumenFn = Callable[[dict[str, Any], "ToolContext"], Awaitable["list[DatoDeResu
 
 
 @dataclass(frozen=True, slots=True)
+class ResumenSupresion:
+    """Qué tocó un pack al suprimir los datos de un titular (ADR-0164): tablas y conteos, NUNCA datos."""
+
+    tablas: Mapping[str, int] = field(default_factory=dict)
+    claves_redis: int = 0
+    # Lo que la ley obliga a conservar (p. ej. contratos vigentes): tabla → motivo. Se informa, no se toca.
+    conservado: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
 class VoicePlan:
     """Lo que pide la política para ESTE turno (ADR-0197).
 
@@ -133,6 +143,11 @@ class ToolContext:
     # Estado efímero de la prueba del panel (HU-ARCH-14): solo se inyecta con `channel == "test"`.
     # Los simuladores guardan/leen aquí cotizaciones, pedidos, citas, etc. sin tocar la base.
     sandbox: SandboxPrueba | None = None
+    # Identidad del cliente que escribe (la fija el core desde el canal; el LLM no la elige). Claves:
+    # `customer_id` y `conversation_id` (ids internos, siempre) y `customer_phone` y `customer_external_id`
+    # (SOLO en WhatsApp y Telegram, donde el proveedor los verifica; en `web`/`test` los declara el visitante
+    # y no se emiten). Las tools declarativas la usan en `{ctx.<clave>}` (ver `core.mcp.declarative`).
+    identidad_cliente: Mapping[str, str] | None = None
 
 
 # Sufijos que nunca son un destino público (DNS interno, mDNS, metadata de cloud).
@@ -745,6 +760,13 @@ class BaseModule(ABC):
         Default: None (sin rol propio: la cuenta es `colaborador`).
         """
         return None
+
+    async def suprimir_titular(self, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> ResumenSupresion:
+        """Hook opcional (ADR-0164, HU-INMO-09): anonimiza o borra los datos personales del titular `customer_id`
+        que este pack guarda. El core lo llama bajo el `tenant_scope` del negocio, en su propia transacción; el
+        pack filtra por `tenant_id`, es idempotente y devuelve qué tocó (tablas y conteos, nunca datos). Un pack
+        que falla no deshace a los demás. Default: no hace nada (el pack no guarda datos personales)."""
+        return ResumenSupresion()
 
     async def seed_data(self, tenant_id: uuid.UUID, data: dict[str, Any]) -> list[str]:
         """Hook opcional de seed (ADR-0083, issue #154): importa `data` a la BD

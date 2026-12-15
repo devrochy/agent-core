@@ -21,6 +21,9 @@ RETIRADAS = ("conversaciones", "conversaciones_audio", "conversaciones_ocr", "me
 
 
 # ------------------------------------------------------------------ catálogo
+# Tipos de pago por plan (ADR-0220): contra entrega no cuenta.
+TIPOS_DE_PAGO_V3 = {"free": 2, "basic": 4, "premium": 8, "empresarial": 20}
+
 CATALOGO_V3 = {
     # plan_id: (precio, créditos, clientes, agentes, colaboradores, conexiones, correos, documentos, conocimiento_mb)
     # `conexiones` y `correos`: HU-BILL-19 (ADR-0208 §8).
@@ -102,6 +105,7 @@ def test_precios_creditos_y_limites_v3(plan_id: str) -> None:
         "colaboradores": colaboradores,
         "conexiones": conexiones,
         "correos": correos,
+        "tipos_de_pago": TIPOS_DE_PAGO_V3[plan_id],  # HU-PAG-01 (ADR-0220)
         "documentos": documentos,
         "conocimiento_mb": mb,
     }
@@ -145,7 +149,7 @@ def test_el_credito_v3_se_espeja_en_features() -> None:
 def test_ninguna_metrica_retirada_queda_en_el_registro() -> None:
     from core.billing.metrics import METRIC_KEYS, get_metric
 
-    assert METRIC_KEYS == {"clientes", "agentes", "colaboradores", "conexiones", "correos", "creditos"}
+    assert METRIC_KEYS == {"clientes", "agentes", "colaboradores", "conexiones", "correos", "tipos_de_pago", "creditos"}
     for clave in RETIRADAS:
         assert clave not in METRIC_KEYS
         assert get_metric(clave) is None

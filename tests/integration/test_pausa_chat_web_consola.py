@@ -119,7 +119,7 @@ async def test_pausado_desde_la_consola_no_responde_y_al_reanudar_vuelve(app_cli
     await release_inicial(tid)  # el chat web con su release (ADR-0191)
     _inmediato(monkeypatch)
     capturar_avisos(monkeypatch)
-    visitante = uniq("vis")
+    visitante = uniq("vis") + uuid.uuid4().hex[:8]
 
     r = await app_client.post(_accion(cid), headers=h, json={"action": "deactivate"})
     assert r.status_code == 204, r.text
@@ -226,6 +226,6 @@ async def test_primaria_y_borrar_siguen_fuera_y_otro_negocio_no_se_entera(app_cl
     assert (await app_client.post(_accion(cid_b), headers=h_a, json={"action": "deactivate"})).status_code == 404
     assert (await app_client.post(_accion(cid_a), headers=h_a, json={"action": "deactivate"})).status_code == 204
     assert (await _estado(app_client, h_b, tid_b, cid_b))["conexion"] is True
-    assert (await _publico(app_client, key_b, uniq("vis"))).status_code == 200
+    assert (await _publico(app_client, key_b, uniq("vis") + uuid.uuid4().hex[:8])).status_code == 200
     assert await _auditoria(tid_b, cid_b) == []
     assert await _auditoria(tid_a, cid_b) == []

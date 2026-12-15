@@ -1,7 +1,7 @@
-"""Cuentas de transferencia de prueba para los tests de avisos de suscripciones (HU-SUB-24).
+"""Cuentas de transferencia de prueba para los tests de avisos de suscripciones (HU-SUB-24, ADR-0220).
 
-Un cargo sin link solo se avisa si el negocio tiene cuentas de transferencia. Los negocios de estos
-tests solo activan `pack_subscriptions` (sin pasarela), así que un proveedor falso hace de comercio.
+Un cargo sin link solo se avisa si el negocio tiene cuentas de transferencia (tipos de pago de transferencia). Estos
+tests crean sus negocios aparte, así que el fixture fija lo que `cuentas_del_negocio` devuelve para todos.
 """
 
 from __future__ import annotations
@@ -10,23 +10,21 @@ from typing import Any
 
 import pytest
 
-from core.payments.transferencia import transfer_registry
-
 CUENTA = {"entity": "Nequi", "accountNumber": "3001112233", "holderName": "Negocio de prueba"}
+_ESTADO: dict[str, list[dict[str, Any]]] = {"cuentas": [CUENTA]}
 
 
-class CuentasFalsas:
-    plugin_id = "pack_subscriptions"
-
-    def __init__(self, cuentas: list[dict[str, Any]]) -> None:
-        self._cuentas = cuentas
-
-    async def cuentas_de_transferencia(self) -> list[dict[str, Any]]:
-        return self._cuentas
+def sin_cuentas() -> None:
+    """El negocio de la prueba no registró ninguna cuenta de transferencia."""
+    _ESTADO["cuentas"] = []
 
 
 @pytest.fixture
-def con_cuentas_de_transferencia():
-    transfer_registry.register("pack_subscriptions", CuentasFalsas([CUENTA]))
+def con_cuentas_de_transferencia(monkeypatch):
+    _ESTADO["cuentas"] = [CUENTA]
+
+    async def _cuentas() -> list[dict[str, Any]]:
+        return list(_ESTADO["cuentas"])
+
+    monkeypatch.setattr("core.payments.transferencia.cuentas_del_negocio", _cuentas)
     yield CUENTA
-    transfer_registry.unregister("pack_subscriptions")

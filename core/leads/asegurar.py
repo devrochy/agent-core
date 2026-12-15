@@ -47,6 +47,8 @@ async def asegurar_en_el_turno(agente: Any, customer: Any, conversation: Any) ->
     """Asegura la fila base del lead en toda conversación real. True si la creó en este turno."""
     if customer is None or is_panel_test(conversation):
         return False
+    if await _conexion_restringida(conversation):
+        return False  # un asistente personal no capta leads (ADR-0228 §9)
     if customer.tenant_id != get_current_tenant_id():  # el negocio sale del scope del turno, no del objeto
         log.warning("leads_asegurar_fuera_del_negocio")
         return False
@@ -67,3 +69,25 @@ async def asegurar_en_el_turno(agente: Any, customer: Any, conversation: Any) ->
     except Exception:
         log.warning("leads_asegurar_fallo", exc_info=True)
         return False
+
+
+async def _conexion_restringida(conversation: Any) -> bool:
+    """La conversación entró por una conexión de acceso restringido: no hay lead base (ADR-0228, enmienda ADR-0205)."""
+    connection_id = getattr(conversation, "connection_id", None)
+    if connection_id is None:
+        return False
+    from sqlalchemy import select
+
+    from core.db.models import ChannelConnection
+    from core.gateway.acceso import ACCESO_RESTRINGIDO
+
+    async with get_session() as session:
+        acceso = (
+            await session.execute(
+                select(ChannelConnection.acceso).where(
+                    ChannelConnection.id == connection_id,
+                    ChannelConnection.tenant_id == get_current_tenant_id(),
+                )
+            )
+        ).scalar_one_or_none()
+    return acceso == ACCESO_RESTRINGIDO

@@ -43,6 +43,7 @@ from typing import Any, Literal
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 
+from core.agents import personal
 from core.agents.claves import KEY_COORDINADOR
 from core.db.models import (
     AgentInstanceRecord,
@@ -53,6 +54,7 @@ from core.db.models import (
     utcnow,
 )
 from core.db.session import get_session
+from core.gateway.acceso import ACCESO_PUBLICO
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 
@@ -149,9 +151,11 @@ async def especialista_por_defecto(session: Any, tenant_id: uuid.UUID) -> uuid.U
                 "AND i.deleted_at IS NULL AND c.deleted_at IS NULL AND a.deleted_at IS NULL "
                 "AND a.status = 'active' AND EXISTS (SELECT 1 FROM agent_versions v "
                 "WHERE v.tenant_id = a.tenant_id AND v.agent_id = a.id) "
+                # ADR-0228 §9: el asistente personal nunca es el por defecto de una conexión nueva (nace pública).
+                "AND COALESCE(a.source_template, a.key) <> :personal "
                 "GROUP BY i.agent_id ORDER BY count(*) DESC, min(i.created_at) LIMIT 1"
             ),
-            {"t": tenant_id},
+            {"t": tenant_id, "personal": personal.TIPO_PERSONAL},
         )
     ).scalar_one_or_none()
     return fila
@@ -384,10 +388,17 @@ async def clonar_instancias(
     mapa: dict[uuid.UUID, uuid.UUID] = {}
     omitidas: list[tuple[uuid.UUID, str]] = []
     creadas = 0
+    # ADR-0228 §9: el asistente personal no se copia a una conexión pública (la release 1 fallaría en el build).
+    personales: set[uuid.UUID] = set()
+    if await personal.acceso_de(session, tenant_id, hacia) == ACCESO_PUBLICO:
+        personales = await personal.agentes_personales(session, tenant_id, [i.agent_id for i in origen])
     for inst in origen:  # el Coordinador primero
         par = destino.get(inst.agent_id)
         if par is not None:
             mapa[inst.id] = par[0]
+            continue
+        if inst.agent_id in personales:
+            omitidas.append((inst.id, "personal_en_conexion_publica"))
             continue
         if configurado:
             omitidas.append((inst.id, "destino_configurado"))
@@ -598,6 +609,12 @@ async def _abrir_escritura(session: Any, tenant_id: uuid.UUID, connection_id: uu
     await _conexion_conversacional(session, tenant_id, connection_id, bloquear=True)
 
 
+async def _exigir_restringida(session: Any, tenant_id: uuid.UUID, connection_id: uuid.UUID) -> None:
+    """ADR-0228 §9: el asistente personal solo se habilita en una conexión restringida."""
+    if await personal.acceso_de(session, tenant_id, connection_id) == ACCESO_PUBLICO:
+        raise ConflictoInstancia(personal.CODIGO, personal.MENSAJE)
+
+
 async def _desmarcar_defecto(session: Any, tenant_id: uuid.UUID, connection_id: uuid.UUID) -> None:
     # Primero se desmarca el anterior: `uq_agent_instances_default` no es diferible.
     await session.execute(
@@ -688,6 +705,8 @@ async def agregar_instancia(
                 )
             if agente.status != "active":
                 raise ConflictoInstancia("agent_archived", "El agente está archivado.")
+            if enabled and personal.es_personal(agente):
+                await _exigir_restringida(session, tenant_id, connection_id)
             publicada = (
                 await session.execute(
                     select(func.count())
@@ -778,6 +797,16 @@ async def actualizar_instancia(
                     "El Coordinador no se deshabilita: para que el asistente no responda, pausa la conexión.",
                 )
             habilitada = inst.enabled if enabled is None else enabled
+            if habilitada and inst.role == "specialist":
+                agente = (
+                    await session.execute(
+                        select(AgentRecord).where(
+                            AgentRecord.tenant_id == tenant_id, AgentRecord.id == inst.agent_id
+                        )
+                    )
+                ).scalar_one_or_none()
+                if agente is not None and personal.es_personal(agente):
+                    await _exigir_restringida(session, tenant_id, connection_id)
             if is_default and inst.role != "specialist":
                 raise ConflictoInstancia("not_specialist", "Solo un especialista puede ser el agente por defecto.")
             if (is_default or inst.is_default) and not habilitada:

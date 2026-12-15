@@ -1,0 +1,35 @@
+{
+  "contract": "procedure/1",
+  "id": "pack_personal.crear_recordatorio",
+  "version": "1.0.0",
+  "title": "Anotar un recordatorio de pago propio",
+  "triggers": {
+    "description": "La persona quiere que le recuerden un pago que ella debe hacer",
+    "examples": [
+      "recuérdame pagar la luz el día 5",
+      "anota que debo pagar el arriendo el 1 de cada mes",
+      "avísame antes de que venza la tarjeta",
+      "no quiero olvidar pagar el seguro"
+    ]
+  },
+  "slots": {
+    "titulo": { "type": "string", "required": true },
+    "fecha": { "type": "string", "required": true }
+  },
+  "stages": [
+    {
+      "id": "entender",
+      "goal": "Averiguar qué pago es y para cuándo. Si falta el título o la fecha, preguntarlo; no inventar ninguno. Si lo que pide es cobrar a otra persona, explicar que solo se anotan pagos propios.",
+      "actions": [],
+      "exitWhen": { "slots": ["titulo", "fecha"] }
+    },
+    {
+      "id": "resumir",
+      "goal": "Resumir en una frase el pago y la fecha entendidos y decir con honestidad que por ahora todavía no se puede dejar anotado; no afirmar que quedó guardado ni que se avisará.",
+      "actions": [],
+      "exitWhen": { "slots": ["titulo", "fecha"] }
+    }
+  ],
+  "recovery": { "actionError": "explicar", "timeout": "relevo_humano" },
+  "evals": []
+}

@@ -15,9 +15,10 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 
 from core import almacenamiento
 from core.api.deps import Principal, get_principal, require
@@ -1053,6 +1054,9 @@ class OrderOut(BaseModel):
     delivery_address: str | None
     created_at: datetime | None
     line_items: list[OrderLine]
+    # HU-MOS-01: de dónde viene el pedido y quién lo creó a mano (nulo si lo creó el agente).
+    origin: str = "agente"
+    created_by: uuid.UUID | None = None
 
 
 class OrderStatusUpdate(BaseModel):
@@ -1224,9 +1228,307 @@ async def list_orders(
             delivery_address=o.delivery_address,
             created_at=o.created_at,
             line_items=items_by_order.get(str(o.id), []),
+            origin=o.origin,
+            created_by=o.created_by,
         )
         for o in orders
     ]
+
+
+# --------------------------------------------------------- pedido de mostrador (HU-MOS-01, ADR-0230)
+METODOS_MOSTRADOR = ("efectivo", "datafono", "transferencia")
+from core.shared.cliente_mostrador import CLIENTE_MOSTRADOR_EXTERNAL_ID  # noqa: E402
+
+
+class MostradorItemIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # nunca se aceptan precios ni totales del cliente
+
+    variant_id: uuid.UUID
+    quantity: int = Field(ge=1, le=100_000)
+
+
+class MostradorClienteIn(BaseModel):
+    """Cliente del pedido: uno existente, uno nuevo (nombre y teléfono o correo) o ninguno (genérico)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    customer_id: uuid.UUID | None = None
+    name: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=254)
+
+
+class OrderCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[MostradorItemIn] = Field(min_length=1, max_length=100)
+    customer: MostradorClienteIn = Field(default_factory=MostradorClienteIn)
+    payment_method: Literal["efectivo", "datafono", "transferencia"] = "efectivo"
+    delivery_method: Literal["recoger_en_tienda", "domicilio"] = "recoger_en_tienda"
+    discount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=12, decimal_places=2)
+    # El cajero confirma vender sin stock; solo vale si el negocio activó `vender_sin_stock`.
+    sell_without_stock: bool = False
+
+
+async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: MostradorClienteIn) -> uuid.UUID:
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from core.leads.alta import cliente_por_contacto
+
+    if c.customer_id is not None:
+        existe = (
+            await session.execute(
+                select(Customer.id).where(
+                    Customer.tenant_id == tenant_id, Customer.id == c.customer_id, Customer.deleted_at.is_(None)
+                )
+            )
+        ).scalar_one_or_none()
+        if existe is None:
+            raise ApiError.bad_request("El cliente no existe.", "cliente_invalido", {"customer.customer_id": "No existe."})
+        return existe
+    nombre = (c.name or "").strip() or None
+    telefono = (c.phone or "").strip() or None
+    correo = (c.email or "").strip().lower() or None
+    if nombre or telefono or correo:
+        if not nombre or not (telefono or correo):
+            raise ApiError.bad_request(
+                "Para crear un cliente indica el nombre y un teléfono o un correo.",
+                "cliente_incompleto",
+                {"customer.name": "Obligatorio con teléfono o correo."},
+            )
+        if any((x or "").startswith("mostrador:") for x in (telefono, correo)):
+            raise ApiError.bad_request("Teléfono o correo inválido.", "cliente_invalido", {"customer.phone": "Inválido."})
+        cliente = await cliente_por_contacto(session, tenant_id, telefono, correo)
+        if cliente is not None:
+            return cliente.id
+        nuevo = Customer(
+            tenant_id=tenant_id,
+            channel="manual",
+            # Sin `contact_phone`: ese campo solo lo escribe un canal que verificó el número (ADR-0179 §7);
+            # el teléfono queda como `external_id` y por ahí lo encuentra `cliente_por_contacto`.
+            external_id=correo or telefono or f"manual:{uuid.uuid4()}",
+            name=nombre,
+        )
+        # Dos cajeros a la vez con el mismo contacto: gana el primero y el otro lo reutiliza.
+        async with session.begin_nested():
+            try:
+                session.add(nuevo)
+                await session.flush()
+                return nuevo.id
+            except IntegrityError:
+                pass
+        existente = await cliente_por_contacto(session, tenant_id, telefono, correo)
+        if existente is None:
+            raise ApiError.bad_request("No se pudo crear el cliente.", "cliente_invalido")
+        return existente.id
+    # Genérico «mostrador / sin datos»: uno por negocio, sin carrera entre dos cajeros (ON CONFLICT).
+    await session.execute(
+        pg_insert(Customer)
+        .values(tenant_id=tenant_id, channel="manual", external_id=CLIENTE_MOSTRADOR_EXTERNAL_ID, name="Mostrador")
+        .on_conflict_do_nothing(
+            index_elements=["tenant_id", "channel", "external_id"], index_where=Customer.deleted_at.is_(None)
+        )
+    )
+    return (
+        await session.execute(
+            select(Customer.id).where(
+                Customer.tenant_id == tenant_id,
+                Customer.channel == "manual",
+                Customer.external_id == CLIENTE_MOSTRADOR_EXTERNAL_ID,
+                Customer.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one()
+
+
+def _huella(payload: OrderCreateIn) -> str:
+    import hashlib
+
+    return hashlib.sha256(payload.model_dump_json().encode()).hexdigest()
+
+
+async def _pedido_out(session: Any, tenant_id: uuid.UUID, order: Order) -> OrderOut:
+    filas = (
+        await session.execute(
+            select(OrderItem, Product.name)
+            .join(ProductVariant, ProductVariant.id == OrderItem.variant_id)
+            .join(Product, Product.id == ProductVariant.product_id)
+            .where(
+                OrderItem.order_id == order.id,
+                OrderItem.tenant_id == tenant_id,
+                ProductVariant.tenant_id == tenant_id,
+                Product.tenant_id == tenant_id,
+            )
+            .order_by(OrderItem.id)
+        )
+    ).all()
+    nombre = (
+        await session.execute(select(Customer.name).where(Customer.id == order.customer_id, Customer.tenant_id == tenant_id))
+    ).scalar_one_or_none()
+    return OrderOut(
+        id=order.id,
+        public_order_number=order.public_order_number,
+        customer_id=order.customer_id,
+        customer_name=nombre,
+        total=float(order.total or 0),
+        status=order.status,
+        payment_status=order.payment_status,
+        payment_method=order.payment_method,
+        delivery_method=order.delivery_method,
+        delivery_full_name=order.delivery_full_name,
+        delivery_address=order.delivery_address,
+        created_at=order.created_at,
+        line_items=[OrderLine(name=n, quantity=i.quantity, unit_price=float(i.unit_price or 0)) for i, n in filas],
+        origin=order.origin,
+        created_by=order.created_by,
+    )
+
+
+@router.post(
+    "/orders",
+    response_model=OrderOut,
+    status_code=201,
+    responses={
+        200: {"model": OrderOut, "description": "Reintento con la misma `Idempotency-Key`: devuelve el pedido ya creado."},
+        400: {"description": "Producto, cliente o descuento inválidos (`producto_invalido`, `cliente_invalido`, `cliente_incompleto`, `descuento_invalido`)."},
+        409: {"description": "`sin_stock` o `idempotency_key_en_uso`."},
+    },
+)
+async def create_counter_order(
+    payload: OrderCreateIn,
+    response: Response,
+    principal: Annotated[Principal, Depends(require("pack_commerce", write=True))],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
+) -> OrderOut:
+    """Pedido de mostrador (HU-MOS-01): precios y totales salen del catálogo en el servidor, el stock se
+    descuenta por la puerta única (`stock.descontar`) y el pedido nace `abierto` con pago `pendiente`.
+    Con la misma `Idempotency-Key` y el mismo contenido devuelve el pedido ya creado (200)."""
+    from sqlalchemy import text
+
+    from core.plugin_manager import plugin_manager
+
+    from . import stock
+    from .models import Order as OrderModel
+
+    tenant_id = principal.tenant_id
+    clave = f"mostrador:{idempotency_key}"
+    huella = _huella(payload)
+    config = await plugin_manager.load_config("pack_commerce")
+    vender_sin_stock = bool(getattr(config, "vender_sin_stock", False)) and payload.sell_without_stock
+
+    async def _existente(session: Any) -> OrderOut | None:
+        previo = (
+            await session.execute(
+                select(OrderModel).where(OrderModel.tenant_id == tenant_id, OrderModel.idempotency_key == clave)
+            )
+        ).scalar_one_or_none()
+        if previo is None:
+            return None
+        guardada = (
+            await session.execute(
+                text("select custom->>'huella' from pack_commerce_orders where id = :i and tenant_id = :t"),
+                {"i": previo.id, "t": tenant_id},
+            )
+        ).scalar()
+        if guardada != huella:
+            raise ApiError(409, "idempotency_key_en_uso", "Esa clave ya se usó con otro contenido.")
+        response.status_code = 200
+        return await _pedido_out(session, tenant_id, previo)
+
+    try:
+        async with get_session() as session:
+            ya = await _existente(session)
+            if ya is not None:
+                return ya
+            # Renglones: variantes del negocio (nunca de otro), precio del catálogo, mismo variant sumado.
+            pedidas: dict[uuid.UUID, int] = {}
+            for it in payload.items:
+                pedidas[it.variant_id] = pedidas.get(it.variant_id, 0) + it.quantity
+            variantes = {
+                v.id: v
+                for v in (
+                    await session.execute(
+                        select(ProductVariant).where(
+                            ProductVariant.tenant_id == tenant_id,
+                            ProductVariant.id.in_(list(pedidas)),
+                            ProductVariant.active.is_(True),
+                        )
+                    )
+                ).scalars()
+            }
+            faltan = [str(v) for v in pedidas if v not in variantes]
+            if faltan:
+                raise ApiError.bad_request(
+                    "Hay productos que no existen o están inactivos.", "producto_invalido", {"items": ", ".join(faltan)}
+                )
+            subtotal = sum((Decimal(str(variantes[v].price)) * q for v, q in pedidas.items()), Decimal("0"))
+            if payload.discount > subtotal:
+                raise ApiError.bad_request(
+                    "El descuento no puede superar el subtotal.", "descuento_invalido", {"discount": "Supera el subtotal."}
+                )
+            customer_id = await _cliente_de_mostrador(session, tenant_id, payload.customer)
+            from .foto_pedido import descripcion_de_variante
+
+            descontados: dict[uuid.UUID, int] = {}
+            try:
+                for vid in sorted(pedidas, key=str):  # orden fijo: sin bloqueos cruzados
+                    descontados[vid] = await stock.descontar(session, vid, pedidas[vid], permitir_faltante=vender_sin_stock)
+            except stock.SinStock as exc:
+                # Un reintento en paralelo con el original (stock justo) debe recibir el pedido, no un 409.
+                await session.rollback()
+                ya = await _existente(session)
+                if ya is not None:
+                    return ya
+                raise ApiError(
+                    409,
+                    "sin_stock",
+                    "No hay stock suficiente.",
+                    details={"variant_id": str(exc.variant_id), "pedido": exc.pedido, "disponible": exc.disponible},
+                ) from exc
+            order_seq, numero = await stock.asignar_numero(session, config)
+            order = OrderModel(
+                customer_id=customer_id,
+                conversation_id=None,
+                origin="mostrador",
+                created_by=principal.admin.id,
+                discount=payload.discount,
+                payment_method=payload.payment_method,
+                payment_status="pendiente",
+                delivery_method=payload.delivery_method,
+                total=subtotal - payload.discount,
+                idempotency_key=clave,
+                order_seq=order_seq,
+                public_order_number=numero,
+                status="abierto",
+            )
+            session.add(order)
+            await session.flush()
+            await session.execute(
+                text("update pack_commerce_orders set custom = custom || jsonb_build_object('huella', cast(:h as text)) where id = :i and tenant_id = :t"),
+                {"h": huella, "i": order.id, "t": tenant_id},
+            )
+            for vid, q in pedidas.items():
+                session.add(
+                    OrderItem(
+                        order_id=order.id,
+                        variant_id=vid,
+                        quantity=q,
+                        unit_price=variantes[vid].price,
+                        description=await descripcion_de_variante(session, vid, tenant_id),
+                        stock_descontado=descontados[vid],
+                    )
+                )
+            await session.flush()
+            out = await _pedido_out(session, tenant_id, order)
+        response.status_code = 201
+        return out
+    except IntegrityError:
+        # Carrera con la misma clave: gana el primero y este devuelve el mismo pedido.
+        async with get_session() as session:
+            ya = await _existente(session)
+        if ya is None:
+            raise
+        return ya
 
 
 @router.post("/orders/{order_id}/status", status_code=204)
@@ -1246,8 +1548,14 @@ async def update_order_status(
         order = await pedido_vivo(session, order_id, principal.tenant_id)
         if order is None:
             raise ApiError.not_found("Pedido no encontrado.")
+        antes = order.status
         order.status = payload.status
         order.status_changed_at = datetime.now(UTC)
+        if payload.status == "entregado" and antes != "entregado":
+            # ADR-0221 (HU-FAC-06): mismo helper que el SSR; solo en la transición hacia `entregado`.
+            from .module import CRMModule
+
+            await CRMModule._emitir_pedido_entregado(session, principal.tenant_id, order)
     return Response(status_code=204)
 
 
@@ -1367,128 +1675,6 @@ async def import_products_csv(
             producto.has_variants = False
             creados += 1
     return ImportResult(created=creados, unknown_allies=desconocidos[:50])
-
-
-# ------------------------------------------------------------------ formas de pago (SPEC-48, HU-COM-21)
-class FormaDePagoOut(BaseModel):
-    method: Literal["efectivo_contraentrega", "transferencia", "pago_en_linea"]
-    label: str
-    enabled: bool
-    estado: Literal["activa", "falta_configurar", "apagada"] = Field(
-        description="`falta_configurar`: encendida pero sin lo que necesita (cuenta o proveedor); el agente no la ofrece.",
-    )
-    falta: str = Field(description="Qué falta, en palabras del dueño; vacío si nada.")
-    instructions: str
-    superpoder: str | None = Field(description="Superpoder del dominio «Formas de pago» que la acompaña; contra entrega no tiene.")
-
-
-class CuentaDeTransferencia(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    entity: str = Field(max_length=80, description="Entidad (Bancolombia, Nequi…).")
-    accountType: str = Field(default="", max_length=80)
-    accountNumber: str = Field(max_length=80)
-    holderName: str = Field(default="", max_length=80)
-    holderDocument: str = Field(default="", max_length=80)
-
-
-class FormasDePagoOut(BaseModel):
-    agent_id: uuid.UUID
-    configurada: bool = Field(description="`false`: el agente aún no guardó sus formas y se deducen como antes.")
-    forms: list[FormaDePagoOut]
-    transfer_accounts: list[CuentaDeTransferencia]
-    transfer_proof_required: bool
-    transfer_ocr_enabled: bool
-    pago_en_linea_disponible: bool = Field(description="El negocio tiene una cuenta de pagos en línea conectada.")
-
-
-class FormaDePagoIn(BaseModel):
-    method: Literal["efectivo_contraentrega", "transferencia", "pago_en_linea"]
-    enabled: bool
-    instructions: str = Field(default="", max_length=500)
-
-
-class FormasDePagoIn(BaseModel):
-    forms: list[FormaDePagoIn] = Field(min_length=1, max_length=3)
-    transfer_accounts: list[CuentaDeTransferencia] = Field(default_factory=list, max_length=10)
-    transfer_proof_required: bool = True
-    transfer_ocr_enabled: bool = True
-
-
-async def _formas_out(agent_id: uuid.UUID) -> FormasDePagoOut:
-    from .formas_de_pago import config_del_agente, estados, pago_en_linea_disponible
-
-    config = await config_del_agente(agent_id)
-    online = await pago_en_linea_disponible()
-    guardadas = getattr(config, "payment_forms", None)
-    cuentas = list(getattr(config, "transfer_accounts", None) or [])
-    return FormasDePagoOut(
-        agent_id=agent_id,
-        configurada=guardadas is not None,
-        forms=[FormaDePagoOut(**e.__dict__) for e in estados(guardadas, cuentas, online)],
-        transfer_accounts=[CuentaDeTransferencia.model_validate(c) for c in cuentas],
-        transfer_proof_required=bool(getattr(config, "transfer_proof_required", True)),
-        transfer_ocr_enabled=bool(getattr(config, "transfer_ocr_enabled", True)),
-        pago_en_linea_disponible=online,
-    )
-
-
-async def _agente_de_ventas(tenant_id: uuid.UUID, agent_id: uuid.UUID) -> None:
-    """El agente es de ESTE negocio y tiene Comercio instalado; si no, 404 (nunca se confirma que existe)."""
-    from core.agents.instalaciones_agente import instaladas_en_agente
-
-    if "pack_commerce" not in await instaladas_en_agente(tenant_id, agent_id, solo_activas=False):
-        raise ApiError.not_found("Agente no encontrado.")
-
-
-@router.get("/agents/{agent_id}/payment-forms", response_model=FormasDePagoOut)
-async def formas_de_pago_del_agente(
-    agent_id: uuid.UUID,
-    principal: Annotated[Principal, Depends(require("pack_commerce"))],
-) -> FormasDePagoOut:
-    """Formas de pago del agente con su estado, sus cuentas de transferencia y el proveedor en línea."""
-    await _agente_de_ventas(principal.tenant_id, agent_id)
-    return await _formas_out(agent_id)
-
-
-@router.put("/agents/{agent_id}/payment-forms", response_model=FormasDePagoOut)
-async def guardar_formas_de_pago(
-    agent_id: uuid.UUID,
-    payload: FormasDePagoIn,
-    principal: Annotated[Principal, Depends(require("pack_commerce", write=True))],
-) -> FormasDePagoOut:
-    """Guarda las formas y las cuentas del agente. Transferencia encendida sin cuenta se guarda y queda
-    «Falta configurar» (el agente no la ofrece); tiene que quedar al menos una forma encendida."""
-    from core.agents.instalaciones_agente import config_del_agente as propia_del_agente
-    from core.agents.instalaciones_agente import guardar_config_del_agente
-    from core.plugin_manager import plugin_manager
-
-    from .formas_de_pago import normalizar_cuentas, normalizar_formas
-
-    await _agente_de_ventas(principal.tenant_id, agent_id)
-    try:
-        formas = normalizar_formas([f.model_dump() for f in payload.forms])
-        cuentas = normalizar_cuentas([c.model_dump() for c in payload.transfer_accounts])
-    except ValueError as exc:
-        raise ApiError.bad_request(str(exc), "invalid_payment_forms") from None
-    if payload.transfer_ocr_enabled and not payload.transfer_proof_required:
-        raise ApiError.bad_request("Leer el comprobante exige pedirlo: activa «Pedir comprobante».", "invalid_payment_forms")
-    modulo = plugin_manager.get("pack_commerce")
-    esquema = getattr(modulo, "config_agente", None)
-    if esquema is None:  # pragma: no cover - el pack siempre declara su config de agente
-        raise ApiError.not_found("Agente no encontrado.")
-    actual = await propia_del_agente(principal.tenant_id, agent_id, "pack_commerce") or {}
-    valores = esquema.model_validate(
-        {
-            **actual,
-            "payment_forms": formas,
-            "transfer_accounts": cuentas,
-            "transfer_proof_required": payload.transfer_proof_required,
-            "transfer_ocr_enabled": payload.transfer_ocr_enabled,
-        }
-    ).model_dump(mode="json", exclude_unset=True)
-    await guardar_config_del_agente(principal.tenant_id, agent_id, "pack_commerce", valores)
-    return await _formas_out(agent_id)
 
 
 # ------------------------------------------------------------------ comprobantes (SPEC-48, HU-COM-22)

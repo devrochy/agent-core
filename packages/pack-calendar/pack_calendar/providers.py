@@ -28,7 +28,10 @@ from pack_calendar import ficha as _ficha
 from pack_calendar.models import Appointment, AppointmentType
 
 PLUGIN_ID = "pack_calendar"
-_ESTADO = {"scheduled": "agendada", "cancelled": "cancelada", "completed": "atendida", "no_show": "no asistió"}
+_ESTADO = {
+    "scheduled": "agendada", "cancelled": "cancelada", "completed": "atendida", "no_show": "no asistió",
+    "asistio": "asistió", "no_asistio": "no asistió", "sin_marcar": "sin marcar",
+}
 
 
 def _fecha(valor: datetime | None, estado: str | None = None) -> str | None:

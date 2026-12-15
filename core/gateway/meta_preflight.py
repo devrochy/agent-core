@@ -169,9 +169,9 @@ def _error_to_check(key: str, exc: GraphError) -> PreflightCheck:
     `ok` tri-estado del preflight: RATE_LIMIT -> unknown (None), AUTH ->
     mensaje explícito de reautorización, el resto -> False."""
     if exc.category == "RATE_LIMIT":
-        return PreflightCheck(key=key, ok=None, detail=f"Rate limit de Meta (code {exc.code}): reintentá más tarde")
+        return PreflightCheck(key=key, ok=None, detail=f"Rate limit de Meta (code {exc.code}): reintenta más tarde")
     if exc.category == "AUTH":
-        return PreflightCheck(key=key, ok=False, detail="Meta rechazó las credenciales: revisá META_APP_SECRET")
+        return PreflightCheck(key=key, ok=False, detail="Meta rechazó las credenciales: revisa META_APP_SECRET")
     return PreflightCheck(key=key, ok=False, detail=f"Error de Meta: {exc.message}")
 
 

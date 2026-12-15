@@ -1,0 +1,43 @@
+{
+  "contract": "procedure/1",
+  "id": "pack_invoicing.facturacion",
+  "version": "1.0.0",
+  "title": "Facturación",
+  "triggers": {
+    "description": "El cliente habla de la factura o comprobante de una compra YA hecha: pide su factura, da o corrige sus datos de facturación, pregunta por el estado de su factura o pide que se la reenvíen. No es para una compra nueva ni para el pago.",
+    "examples": [
+      "necesito la factura de mi compra",
+      "me mandas la factura electrónica",
+      "quiero que la factura salga a nombre de mi empresa",
+      "mi NIT es 900123456",
+      "no me llegó la factura",
+      "me reenvías el comprobante"
+    ]
+  },
+  "slots": {
+    "estado_factura": {
+      "type": "string",
+      "setBy": "action:consultar_factura"
+    }
+  },
+  "stages": [
+    {
+      "id": "consultar",
+      "goal": "Ver con consultar_factura cuál es la factura del cliente y qué le falta o cómo va. Si tiene varias, preguntar cuál por el número del documento o del pedido.",
+      "actions": ["consultar_factura"],
+      "exitWhen": { "action": "consultar_factura" }
+    },
+    {
+      "id": "atender",
+      "goal": "Si faltan datos, pedirlos uno por vez y guardarlos con registrar_datos_fiscales_cliente (consumidor_final solo si el cliente no quiere darlos). Si pide el documento ya emitido, reenviarlo con reenviar_factura. Nunca inventar un dato.",
+      "actions": ["registrar_datos_fiscales_cliente", "reenviar_factura", "consultar_factura"]
+    }
+  ],
+  "completion": {
+    "returnControl": true
+  },
+  "recovery": {
+    "actionError": "explicar"
+  },
+  "claims": []
+}

@@ -91,6 +91,14 @@ class WompiPaymentCapability:
         """
         transacciones = await _transacciones(reference)
         _rechazar_si_no_cobrable(reference, transacciones)
+        if any(t.status == "pendiente" and t.deleted_at is None for t in transacciones):
+            # El link de Wompi es de un solo uso: si el cliente ya pagó y el webhook se perdió, devolver el mismo
+            # link (o crear otro) sería cobrarle dos veces o dejarlo sin su pago. Se le pregunta a Wompi antes.
+            from pack_payments.comprobacion import comprobar_pendientes
+
+            if (await comprobar_pendientes(referencia=reference))["aplicados"]:
+                transacciones = await _transacciones(reference)
+                _rechazar_si_no_cobrable(reference, transacciones)
         from pack_payments.cuentas import config_de_cobro
 
         try:
@@ -174,9 +182,10 @@ class WompiPaymentCapability:
         """Operación opcional (HU-SH-04, ADR-0123, riesgo R-05): un evento de Wompi que llegó
         por la URL de la plataforma porque la cuenta es compartida. Se verifica con el
         secreto de eventos de ESTE negocio y se aplica igual que en el webhook propio."""
-        from pack_payments.module import procesar_evento_de_wompi
+        from pack_payments.module import cuenta_de_la_transaccion, procesar_evento_de_wompi
 
-        return await procesar_evento_de_wompi(payload)
+        # La URL de la plataforma no dice qué cuenta del negocio cobró: sale de la transacción del link.
+        return await procesar_evento_de_wompi(payload, cuenta_id=await cuenta_de_la_transaccion(payload))
 
 
 def link_vencido(

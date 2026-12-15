@@ -118,6 +118,7 @@ class ProductVariant(TenantMixin, Base):
 
 class Inventory(TenantMixin, Base):
     __tablename__ = "pack_commerce_inventory"
+    __table_args__ = (Index("uq_pack_commerce_inventory_tenant_variant", "tenant_id", "variant_id", unique=True),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     variant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))  # FK lógica a crm_product_variants
@@ -215,8 +216,12 @@ class Order(TenantMixin, Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     quote_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
-    conversation_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    # Nulo en pedidos de mostrador (ADR-0230, `crm_0023`): no nacen de una conversación.
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    origin: Mapped[str] = mapped_column(Text, nullable=False, default="agente")  # agente|mostrador
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    discount: Mapped[float | None] = mapped_column(Numeric(12, 2), default=None)
     status: Mapped[str] = mapped_column(Text, default="abierto")  # abierto|despachado|entregado|cancelado|expirado
     payment_status: Mapped[str] = mapped_column(Text, default="pendiente")  # pendiente|en_revision|pagado|rechazado
     payment_method: Mapped[str] = mapped_column(Text, default="efectivo_contraentrega")  # efectivo_contraentrega|transferencia
@@ -259,6 +264,12 @@ class OrderItem(TenantMixin, Base):
     variant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     quantity: Mapped[int] = mapped_column(Integer)
     unit_price: Mapped[float] = mapped_column(Numeric(12, 2))
+    # Descripción congelada al crear el renglón (ADR-0221 §4, `crm_0022`): lo que se vendió, aunque el
+    # producto cambie de nombre. Los pedidos anteriores a la migración la tienen en NULL y los eventos usan
+    # el nombre vigente de la variante.
+    description: Mapped[str | None] = mapped_column(Text, default=None)
+    # Cantidad realmente descontada del inventario (`crm_0023`); nulo en renglones anteriores.
+    stock_descontado: Mapped[int | None] = mapped_column(Integer, default=None)
 
 
 class OrderItemBatch(TenantMixin, Base):

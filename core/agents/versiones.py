@@ -6,8 +6,8 @@
   otro lo cambió antes, `Conflicto` (409). Se valida con el mismo validador del CLI y de CI
   (`revisar_spec`) más las referencias a secretos: un spec inválido no se guarda.
 - **Publicar:** congela el borrador en una versión con `content_hash` = sha256 del JSON
-  canónico (claves ordenadas, sin espacios) del contenido ya normalizado. Mismo hash que una
-  versión existente → se devuelve esa (idempotente). El número es `max + 1` con la fila del
+  canónico (claves ordenadas, sin espacios) del contenido ya normalizado. Mismo hash que la
+  versión MÁS RECIENTE → se devuelve esa (idempotente); igual a una anterior → versión nueva (0169). El número es `max + 1` con la fila del
   agente bloqueada (`FOR UPDATE`), así dos publicaciones a la vez no chocan. Publicar no
   activa nada: la release por conexión llega con HU-AOS-14.
 - `publicar(..., contenido=...)` es también el camino del backfill
@@ -97,7 +97,11 @@ async def _validar(tenant_id: uuid.UUID, contenido: Any, contrato: Contrato, cat
 
         configurados = await secretos_configurados(tenant_id)
         faltan: list[Issue] = []
+        from core.mcp.declarative import MENSAJE_PATRON_INSEGURO, patrones_inseguros
+
         for i, tool in enumerate(spec.declarativeTools):
+            for patron in patrones_inseguros(tool.parameters):
+                faltan.append(Issue("patron_inseguro", f"declarativeTools[{i}].parameters", MENSAJE_PATRON_INSEGURO.format(patron)))
             # Headers, URL y body (adenda de HU-AOS-13 en ADR-0113).
             for nombre in sorted(referencias_de_tool(tool)):
                 if nombre not in configurados:
@@ -211,6 +215,23 @@ async def obtener_version(tenant_id: uuid.UUID, agent_id: uuid.UUID, version_id:
 
 
 # ------------------------------------------------------------------ escritura
+async def _nivel_inicial(tenant_id: uuid.UUID, kind: str) -> str:
+    """El nivel de IA con el que nace el agente (ADR-0223 §3): el por defecto del negocio, solo para un especialista
+    (`agentspec/3`). Si el plan ya no incluye Avanzado nace en Estándar, sin error: un dato viejo nunca sube el costo."""
+    from core.agents import defaults_negocio
+    from core.llm import niveles
+
+    if CONTRATO_POR_KIND[kind] != "agentspec/3":
+        return niveles.ESTANDAR
+    nivel = niveles.normalizar((await defaults_negocio.leer(tenant_id)).nivel_ia)
+    if nivel == niveles.ESTANDAR:
+        return nivel
+    plan = await niveles.plan_del_negocio(tenant_id)
+    if plan.techo is not None and not niveles.plan_incluye(nivel, {"nivel_ia": plan.techo}):
+        return niveles.ESTANDAR
+    return nivel
+
+
 async def crear_agente(
     tenant_id: uuid.UUID,
     *,
@@ -227,8 +248,16 @@ async def crear_agente(
         raise Conflicto(f"La key '{key}' está reservada para el agente que crea el sistema.")
     if kind not in CONTRATO_POR_KIND:
         raise ValueError(f"kind inválido: {kind}")
+    nivel = await _nivel_inicial(tenant_id, kind)
     agente = AgentRecord(
-        id=uuid.uuid4(), tenant_id=tenant_id, key=key, kind=kind, name=name, description=description, created_by=actor
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        key=key,
+        kind=kind,
+        name=name,
+        description=description,
+        nivel_ia=nivel,
+        created_by=actor,
     )
     try:
         async with get_session() as session:
@@ -551,7 +580,7 @@ async def publicar(
     modelo: str | None = None,
 ) -> tuple[AgentVersionRecord, bool]:
     """Congela el borrador (o `contenido`, para el backfill) en una versión inmutable.
-    Devuelve `(versión, creada)`; con el mismo hash que una existente, `creada = False`.
+    Devuelve `(versión, creada)`; con el mismo hash que la versión más reciente, `creada = False`.
 
     `modelo` reemplaza `model.primary` solo en la versión (HU-AOS-79): el borrador no cambia. Con la llave de la
     plataforma lo ignora: el nivel de IA del agente fija `model.primary` y `model.router` (ADR-0210 §3)."""
@@ -636,19 +665,24 @@ async def publicar(
             raise AgenteNoEncontrado(str(agent_id))
         if estado != "active":
             raise Conflicto("El agente está archivado.")
-        existente = (
+        # Idempotencia solo contra la versión MÁS RECIENTE (la vigente: todo lo que lee «la última» usa
+        # `max(version)`). Si el contenido coincide con una anterior (apagar y volver a encender una acción) es
+        # una versión nueva: devolver la vieja dejaría vigente la última, con el cambio sin deshacer.
+        reciente = (
             await session.execute(
-                select(AgentVersionRecord).where(
-                    AgentVersionRecord.tenant_id == tenant_id,
-                    AgentVersionRecord.agent_id == agent_id,
-                    AgentVersionRecord.content_hash == huella,
-                    AgentVersionRecord.flow_hash.is_not_distinct_from(huella_flujo),
-                    AgentVersionRecord.schedule_hash.is_not_distinct_from(huella_horario),
-                )
+                select(AgentVersionRecord)
+                .where(AgentVersionRecord.tenant_id == tenant_id, AgentVersionRecord.agent_id == agent_id)
+                .order_by(AgentVersionRecord.version.desc())
+                .limit(1)
             )
         ).scalar_one_or_none()
-        if existente is not None:
-            return existente, False
+        if (
+            reciente is not None
+            and reciente.content_hash == huella
+            and reciente.flow_hash == huella_flujo
+            and reciente.schedule_hash == huella_horario
+        ):
+            return reciente, False
         ultimo = (
             await session.execute(
                 select(func.max(AgentVersionRecord.version)).where(

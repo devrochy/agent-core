@@ -544,6 +544,9 @@ async def _existen() -> set[str]:
 
 
 async def test_la_migracion_0162_sube_y_baja() -> None:
+    from _tipos_de_pago import vaciar_tipos_de_pago_como_dueno
+
+    await vaciar_tipos_de_pago_como_dueno()  # 0168 no baja con tipos guardados
     todo = {
         "feedback_reports",
         "feedback_attachments",

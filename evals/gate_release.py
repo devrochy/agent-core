@@ -59,6 +59,8 @@ CANDADO = 7_300_121
 # Un efímero más viejo que esto es el resto de una corrida caída.
 ENTORNOS_DE_PRUEBA = ("development", "ci", "test")
 K = 4
+# Caracteres de la conversación de un intento fallido que se conservan en la salida.
+TOPE_TRAZA = 6000
 
 
 class CorridaFallida(RuntimeError):
@@ -262,7 +264,12 @@ async def _correr_set(
                     intentos.append({"ok": bool(r["ok"]), "detalle": str(r.get("detalle", ""))[:500]})
                 else:
                     r2 = await journeys.correr_journey(ruta, tenant_id, pagos, semilla=intento)
-                    intentos.append({"ok": bool(r2.ok), "detalle": r2.detalle[:500]})
+                    intento_r = {"ok": bool(r2.ok), "detalle": r2.detalle[:500]}
+                    if not r2.ok:
+                        # La conversación del intento fallido: sin ella un rechazo no se puede diagnosticar (la base
+                        # efímera se purga al terminar y el subproceso no deja salida).
+                        intento_r["traza"] = "\n".join(r2.registro)[:TOPE_TRAZA]
+                    intentos.append(intento_r)
                 costo, tin, tout, modelo = await _gastado(tenant_id)
                 estado["parcial"] = (costo, tin, tout, modelo)
                 total = estado["base"][0] + costo + estado["simulador"].costo_usd

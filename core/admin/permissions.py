@@ -75,7 +75,10 @@ OWNER_ONLY_SECTIONS: frozenset[str] = frozenset({"collaborators", "referidos"})
 # solo con un permiso explícito que le da el dueño (ver datos de las acciones de los clientes).
 # Dispositivos y alertas de acceso (ADR-0174) también: ver los equipos y los intentos de acceso de las cuentas
 # es información de seguridad; el colaborador la tiene solo si el dueño se la concede.
-OPT_IN_SECTIONS: frozenset[str] = frozenset({"observability", "devices", "access_alerts"})
+# Facturación (ADR-0221 §17): la bandeja y su configuración traen datos fiscales personales y credenciales.
+OPT_IN_SECTIONS: frozenset[str] = frozenset(
+    {"observability", "devices", "access_alerts", "pack_invoicing", "pack_invoicing:config"}
+)
 
 # Secciones que un `owner` puede otorgar a un colaborador de su tenant: el
 # catálogo menos las de plataforma y la propia gestión de cuentas.

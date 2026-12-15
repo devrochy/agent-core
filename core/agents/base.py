@@ -71,17 +71,18 @@ def contenido_base(spec: DefaultsDelNegocio, *, playbooks_de_packs: Iterable[str
     de_packs = set(playbooks_de_packs)
     persona = spec.persona
     rag = spec.memory.rag
-    primario = spec.model.primary.strip()[:100] or POR_DEFECTO.model.primary
     contenido: dict[str, Any] = {
         "persona": {
             "inheritConnectionVoice": True,
             "maxLength": _acotar(persona.maxLength, 0, 10_000),
             "forbiddenPhrases": [f[:1000] for f in persona.forbiddenPhrases][:100],
         },
+        # Configuración ya no ofrece modelos (ADR-0223 §2): el agente nuevo nace con el de la plataforma, sin router
+        # ni respaldo propios (valen los del despliegue), y `versiones.publicar` fija el modelo del nivel de IA.
         "model": {
-            "primary": primario,
-            "fallback": spec.model.fallback[:100] if spec.model.fallback else None,
-            "router": spec.model.router[:100] if spec.model.router else None,
+            "primary": POR_DEFECTO.model.primary,
+            "fallback": None,
+            "router": None,
             "temperature": _acotar(float(spec.model.temperature), 0.0, 2.0),
         },
         "playbooks": [

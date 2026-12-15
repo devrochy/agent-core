@@ -42,6 +42,11 @@ from pack_subscriptions.referidos import ReferidosSkill
 
 if TYPE_CHECKING:
     from core.mcp.host import MCPHost
+    from core.qa.contrato_importacion import (
+        ContextoDeImportacion,
+        PlantillaDeImportacion,
+        ResultadoDeImportacion,
+    )
 
 log = get_logger(__name__)
 
@@ -64,12 +69,12 @@ class SubscriptionsModule(BaseModule):
     config_agente = config_de_agente(SubscriptionConfig, ("monto_alto_inscripcion",), "ConfigDeAgenteDeSuscripciones")
     id = PLUGIN_ID
     name = "Suscripciones"
-    version = "0.12.0"  # 0.12: registrar_codigo_de_referido en las etapas de contratar_plan, contratar_plan 2.3.0 (SPEC-55, HU-REF-14). 0.11: tool registrar_codigo_de_referido, solo con binding explícito en el vendedor (SPEC-55, HU-REF-06). 0.10: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 0.9: tipo de agente en el pack y efecto de las sub_* (ADR-0207, HU-AOS-92). 0.8: resumen del cambio de plan, reglas de pagar el período y de cambio de plan, cargos en sub_consultar
+    version = "0.15.0"  # 0.15: el cambio de plan antes de confirmar se guarda con actualizar_tarea, contratar_plan 2.5.0 (ADR-0226, HU-AOS-106). 0.14: cobro en línea por tipos de pago del negocio; ya no requiere la habilidad Pagos (ADR-0220). 0.13: etapa verificar_correo en contratar_plan 2.4.0 y sub_verificar_correo (ADR-0219). 0.12: registrar_codigo_de_referido en las etapas de contratar_plan, contratar_plan 2.3.0 (SPEC-55, HU-REF-14). 0.11: tool registrar_codigo_de_referido, solo con binding explícito en el vendedor (SPEC-55, HU-REF-06). 0.10: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 0.9: tipo de agente en el pack y efecto de las sub_* (ADR-0207, HU-AOS-92). 0.8: resumen del cambio de plan, reglas de pagar el período y de cambio de plan, cargos en sub_consultar
     description = "Suscripción de cliente final activada por pago de un plan (ADR-0083)"
     display_name = "Suscripciones"
     category = "Cobros"
     min_plan = "free"
-    required_connections: ClassVar[list[str]] = ["pack_payments"]
+    required_connections: ClassVar[list[str]] = []  # el cobro en línea es un tipo de pago del negocio (ADR-0220)
     action_summary: ClassVar[list[str]] = ["Cobrar el período", "Enviar link", "Gestionar estado"]
     setup_guide = "Define tus planes con periodicidad y activa los cobros recurrentes."
     requires_config = True
@@ -141,6 +146,25 @@ class SubscriptionsModule(BaseModule):
         from pack_subscriptions.datos_de_prueba import sembrar
 
         return await sembrar(tenant_id, modo, datos, contexto)
+
+    def plantillas_de_importacion(self) -> list[PlantillaDeImportacion]:
+        """Importar los planes del dueño desde un CSV (HU-QA-12, ADR-0180)."""
+        from pack_subscriptions.importacion import plantillas
+
+        return plantillas()
+
+    async def importar_filas(
+        self,
+        tenant_id: uuid.UUID,
+        plantilla_id: str,
+        filas: list[Any],
+        contexto: ContextoDeImportacion,
+        *,
+        simular: bool,
+    ) -> ResultadoDeImportacion:
+        from pack_subscriptions.importacion import importar
+
+        return await importar(tenant_id, plantilla_id, filas, contexto, simular=simular)
 
     async def retirar_datos_de_prueba(
         self, tenant_id: uuid.UUID, registros: list[RegistroSembrado]
@@ -310,7 +334,7 @@ async def _emitir_cargo_pagado(
             "monto_bruto": str(cargo.monto_bruto) if cargo.monto_bruto is not None else None,
             "descuento": cargo.descuento,
             "moneda": sub.moneda,
-            "plan_id": str(sub.plan_id),
+            "plan_id": str(sub.plan_id) if sub.plan_id else None,
             "provider_reference": provider_reference,
             "pago_duplicado": duplicado,
         },

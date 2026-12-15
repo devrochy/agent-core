@@ -9,7 +9,7 @@
   </button>
 </div>
 <div class="alert alert-warning d-none" id="google-error-alert">
-  No se pudieron cargar los eventos de Google (revisá la conexión en Calendar · Conexión).
+  No se pudieron cargar los eventos de Google (revisa la conexión en Calendar · Conexión).
   Mostrando las citas del asistente.
 </div>
 <div class="alert alert-success d-none" id="toast-ok"></div>
@@ -286,7 +286,7 @@ document.addEventListener('DOMContentLoaded', function () {
         (p.attendee_email ? '<dt class="col-sm-4">Cliente</dt><dd class="col-sm-8">' + p.attendee_email + '</dd>' : '') +
         (p.description ? '<dt class="col-sm-4">Detalle</dt><dd class="col-sm-8">' + p.description + '</dd>' : '') +
         '<dt class="col-sm-4">Cómo editar</dt><dd class="col-sm-8 text-secondary">' +
-          (p.source === 'asistente' ? 'Arrastrá el bloque para moverlo; estirá el borde para cambiar la duración.' : 'Arrastralo para moverlo (evento externo).') +
+          (p.source === 'asistente' ? 'Arrastra el bloque para moverlo; estira el borde para cambiar la duración.' : 'Arrástralo para moverlo (evento externo).') +
         '</dd>' +
       '</dl>';
     const acciones = document.getElementById('modal-cita-acciones');

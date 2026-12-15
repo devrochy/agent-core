@@ -743,7 +743,7 @@ async def calendar_appointment_create(request: Request):
             )
         except Exception:
             return JSONResponse(
-                {"detail": "Google Calendar rechazó la creación (revisá la conexión)"},
+                {"detail": "Google Calendar rechazó la creación (revisa la conexión)"},
                 status_code=502,
             )
         google_event_id = event.get("id")

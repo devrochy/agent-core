@@ -35,16 +35,6 @@ class _Pasarela:
         return self._minimo
 
 
-class _Cuentas:
-    plugin_id = "pack_commerce"
-
-    def __init__(self, n: int) -> None:
-        self._n = n
-
-    async def cuentas_de_transferencia(self) -> list[dict]:
-        return [{"entity": f"Banco {i}", "accountNumber": f"{i}"} for i in range(self._n)]
-
-
 async def _negocio():
     from _habilidades import onboard_tenant
 
@@ -63,7 +53,6 @@ async def _negocio():
 @pytest.fixture
 def pasarela(monkeypatch):
     """Fija lo que la pasarela declara (o `None` = sin pasarela) y la config del pack."""
-    import pack_commerce.minimo as minimo
     import pack_commerce.skills as skills
 
     estado = {"capacidad": None, "config": SimpleNamespace(pago_en_linea_monto_minimo=None)}
@@ -74,7 +63,7 @@ def pasarela(monkeypatch):
     async def _config():
         return estado["config"]
 
-    monkeypatch.setattr(minimo, "_capacidad_de_pago", _cap)
+    monkeypatch.setattr("core.payments.capacidad_de_pagos", _cap)
     monkeypatch.setattr(skills, "_plugin_config", _config)
     return estado
 
@@ -116,19 +105,16 @@ async def test_sin_pasarela_no_hay_minimo(app_client, pasarela) -> None:
 
 
 async def test_informa_cuantas_cuentas_de_transferencia_tiene(app_client, pasarela) -> None:
-    from core.payments.transferencia import transfer_registry
+    from core.payments import tipos_servicio
+    from core.shared.tenant import tenant_scope
 
     tid = await _negocio()
     h = await api_headers(app_client, tid)
     assert (await app_client.get(RUTA, headers=h)).json()["cuentas_de_transferencia"] == 0
-    original = transfer_registry._providers.get("pack_commerce")
-    transfer_registry.register("pack_commerce", _Cuentas(2))
-    try:
-        assert (await app_client.get(RUTA, headers=h)).json()["cuentas_de_transferencia"] == 2
-    finally:
-        transfer_registry.unregister("pack_commerce")
-        if original is not None:
-            transfer_registry.register("pack_commerce", original)
+    async with tenant_scope(tid):
+        for i in range(2):
+            await tipos_servicio.crear("transferencia", f"Banco {i}", {"entity": f"Banco {i}", "accountNumber": str(i)})
+    assert (await app_client.get(RUTA, headers=h)).json()["cuentas_de_transferencia"] == 2
 
 
 async def test_sin_sesion_o_sin_permiso_no_responde(app_client, pasarela) -> None:
@@ -146,12 +132,13 @@ async def test_la_config_de_un_negocio_no_se_ve_desde_otro(app_client, monkeypat
     async with tenant_scope(a):
         await plugin_manager.save_config(
             "pack_commerce",
-            {
-                "pago_en_linea_monto_minimo": 77_000,
-                "transfer_accounts": [
-                    {"entity": "Nequi", "accountType": "ahorros", "accountNumber": "3001112233", "holderName": "A", "holderDocument": "1"}
-                ],
-            },
+            {"pago_en_linea_monto_minimo": 77_000},
+        )
+        from core.payments import tipos_servicio
+
+        await tipos_servicio.crear(  # las cuentas son tipos de transferencia del negocio (ADR-0220)
+            "transferencia", "Nequi",
+            {"entity": "Nequi", "accountType": "ahorros", "accountNumber": "3001112233", "holderName": "A", "holderDocument": "1"},
         )
     ha, hb = await api_headers(app_client, a), await api_headers(app_client, b)
 

@@ -26,7 +26,8 @@
         "conexiones": 1,
         "conocimiento_mb": 10,
         "correos": 0,
-        "documentos": 3
+        "documentos": 3,
+        "tipos_de_pago": 2
       },
       "monthly_credits": 1500,
       "name": "Free",
@@ -59,7 +60,8 @@
         "conexiones": 2,
         "conocimiento_mb": 100,
         "correos": 1,
-        "documentos": 20
+        "documentos": 20,
+        "tipos_de_pago": 4
       },
       "monthly_credits": 12000,
       "name": "Basic",
@@ -94,7 +96,8 @@
         "conexiones": 6,
         "conocimiento_mb": 500,
         "correos": 3,
-        "documentos": 100
+        "documentos": 100,
+        "tipos_de_pago": 8
       },
       "monthly_credits": 40000,
       "name": "Premium",
@@ -129,7 +132,8 @@
         "conexiones": 20,
         "conocimiento_mb": 2000,
         "correos": 10,
-        "documentos": 500
+        "documentos": 500,
+        "tipos_de_pago": 20
       },
       "monthly_credits": 120000,
       "name": "Empresarial",

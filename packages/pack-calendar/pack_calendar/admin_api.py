@@ -432,6 +432,39 @@ async def update_calendar(
     return await _guardar_agenda(principal, calendar_id, datos)
 
 
+async def _citas_que_chocan(session: Any, tenant_id: uuid.UUID, origen: uuid.UUID, destino: uuid.UUID) -> list[str]:
+    """Citas de `origen` que se solapan con una de `destino` (mismas reglas que la restricción de la base:
+    agendadas, sin borrar y sin evento de Google). Devuelve «dd/mm HH:MM» (UTC), una por cita."""
+    from sqlalchemy.orm import aliased
+
+    otra = aliased(Appointment)
+    filas = (
+        await session.execute(
+            select(Appointment.start_at)
+            .join(
+                otra,
+                (otra.tenant_id == Appointment.tenant_id)
+                & (otra.calendar_id == destino)
+                & (otra.start_at < Appointment.end_at)
+                & (otra.end_at > Appointment.start_at),
+            )
+            .where(
+                Appointment.tenant_id == tenant_id,
+                Appointment.calendar_id == origen,
+                Appointment.status == "scheduled",
+                Appointment.deleted_at.is_(None),
+                Appointment.google_event_id.is_(None),
+                otra.status == "scheduled",
+                otra.deleted_at.is_(None),
+                otra.google_event_id.is_(None),
+            )
+            .distinct()
+            .order_by(Appointment.start_at)
+        )
+    ).all()
+    return [f.start_at.strftime("%d/%m %H:%M") for f in filas]
+
+
 class CalendarDelete(BaseModel):
     move_to: uuid.UUID | None = None
 
@@ -448,9 +481,11 @@ async def delete_calendar(
     para moverlas; si no, 409.
     """
     from sqlalchemy import update as sql_update
+    from sqlalchemy.exc import IntegrityError
 
     from core.db.models import utcnow
     from pack_calendar import agendas
+    from pack_calendar.demo import es_solape
     from pack_calendar.models import Calendar, CalendarBlock
 
     _, lista = await _config_y_agendas()
@@ -463,32 +498,51 @@ async def delete_calendar(
     if destino is not None and not any(a.id == destino and a.id != calendar_id for a in lista):
         raise ApiError.bad_request("La agenda de destino no es de este negocio.", "agenda_invalida")
     ahora = utcnow()
-    async with get_session() as session:
-        futuras = (
-            await session.execute(
-                select(Appointment.id).where(
-                    Appointment.tenant_id == principal.tenant_id,
-                    Appointment.calendar_id == calendar_id,
-                    Appointment.deleted_at.is_(None),
-                    Appointment.status == "scheduled",
-                    Appointment.start_at >= ahora,
-                ).limit(1)
-            )
-        ).first()
-        if futuras and destino is None:
-            raise ApiError(
-                409, "agenda_con_citas", "La agenda tiene citas futuras: elige a qué agenda moverlas."
-            )
-        if destino is not None:
-            for modelo in (Appointment, CalendarBlock):
+    try:
+        async with get_session() as session:
+            futuras = (
                 await session.execute(
-                    sql_update(modelo)
-                    .where(modelo.tenant_id == principal.tenant_id, modelo.calendar_id == calendar_id)
-                    .values(calendar_id=destino)
+                    select(Appointment.id).where(
+                        Appointment.tenant_id == principal.tenant_id,
+                        Appointment.calendar_id == calendar_id,
+                        Appointment.deleted_at.is_(None),
+                        Appointment.status == "scheduled",
+                        Appointment.start_at >= ahora,
+                    ).limit(1)
                 )
-        fila = await get_owned(session, Calendar, calendar_id, principal.tenant_id)
-        if fila is not None:
-            fila.deleted_at = ahora
+            ).first()
+            if futuras and destino is None:
+                raise ApiError(
+                    409, "agenda_con_citas", "La agenda tiene citas futuras: elige a qué agenda moverlas."
+                )
+            if destino is not None:
+                choques = await _citas_que_chocan(session, principal.tenant_id, calendar_id, destino)
+                if choques:
+                    raise ApiError(
+                        409,
+                        "citas_en_conflicto",
+                        "No se elimina la agenda: estas citas chocan con otras de la agenda de destino ("
+                        + ", ".join(choques)
+                        + "). Cambia su horario o elige otro destino; no se movió ni se perdió nada.",
+                    )
+                for modelo in (Appointment, CalendarBlock):
+                    await session.execute(
+                        sql_update(modelo)
+                        .where(modelo.tenant_id == principal.tenant_id, modelo.calendar_id == calendar_id)
+                        .values(calendar_id=destino)
+                    )
+            fila = await get_owned(session, Calendar, calendar_id, principal.tenant_id)
+            if fila is not None:
+                fila.deleted_at = ahora
+    except IntegrityError as exc:
+        if not es_solape(exc):
+            raise
+        # Carrera: alguien agendó en el destino entre la revisión y el movimiento. Se revierte todo.
+        raise ApiError(
+            409,
+            "citas_en_conflicto",
+            "No se elimina la agenda: una cita chocó con otra de la agenda de destino. No se movió nada; inténtalo de nuevo.",
+        ) from exc
     agendas.invalidar(principal.tenant_id)
     return Response(status_code=204)
 
@@ -506,6 +560,8 @@ class TypeOut(BaseModel):
     # HU-UX-08: clave de la paleta categórica (`cat-1`…`cat-4`) y código corto.
     color: str = "cat-1"
     codigo: str = ""
+    # HU-INMO-05: con `False` el asistente agenda sin pedir correo.
+    correo_obligatorio: bool = True
 
 
 ColorTipo = Literal["cat-1", "cat-2", "cat-3", "cat-4"]
@@ -521,6 +577,8 @@ class TypeSave(BaseModel):
     # la paleta y el código sale del nombre.
     color: ColorTipo | None = None
     codigo: str | None = Field(default=None, max_length=6)
+    # HU-INMO-05. Sin enviar (None) se conserva al editar; al crear, el correo es obligatorio.
+    correo_obligatorio: bool | None = None
 
 
 def codigo_por_defecto(nombre: str) -> str:
@@ -585,6 +643,7 @@ async def list_types(
             enlace_reunion=t.enlace_reunion,
             color=t.color or "cat-1",
             codigo=t.codigo or codigo_por_defecto(t.name),
+            correo_obligatorio=bool(t.correo_obligatorio),
         )
         for t in rows
     ]
@@ -627,6 +686,7 @@ async def create_type(
                 enlace_reunion=_enlace(payload.enlace_reunion),
                 color=color,
                 codigo=codigo,
+                correo_obligatorio=payload.correo_obligatorio is not False,
             )
         )
     return Response(status_code=204)
@@ -658,6 +718,8 @@ async def update_type(
             tipo.color = payload.color
         if payload.codigo is not None:
             tipo.codigo = _codigo(payload.codigo) or codigo_por_defecto(name)
+        if payload.correo_obligatorio is not None:
+            tipo.correo_obligatorio = payload.correo_obligatorio
     return Response(status_code=204)
 
 
@@ -762,6 +824,7 @@ class AppointmentOut(BaseModel):
     customer_id: uuid.UUID | None = None  # HU-SH-02
     asignado_admin_id: uuid.UUID | None = None
     calendar_id: uuid.UUID | None = None  # HU-CAL-08: agenda (None = la principal)
+    referencia: str | None = None  # HU-INMO-05: `<pack>:<ref_local>` de lo que originó la cita
 
 
 @router.get("/appointments", response_model=list[AppointmentOut])
@@ -806,6 +869,7 @@ async def list_appointments(
             created_by=a.created_by,
             timezone=a.timezone,
             calendar_id=a.calendar_id,
+            referencia=a.referencia,
         )
         for a in rows
     ]
@@ -966,7 +1030,7 @@ async def create_appointment(
             google_event_id = evento.get("id")
         except Exception as exc:
             raise ApiError.bad_request(
-                "Google Calendar rechazó la creación (revisá la conexión).", "google_rejected"
+                "Google Calendar rechazó la creación (revisa la conexión).", "google_rejected"
             ) from exc
 
     from core.db.models import Customer
@@ -1018,6 +1082,7 @@ async def create_appointment(
                 customer_id=cita.customer_id,
                 asignado_admin_id=cita.asignado_admin_id,
                 calendar_id=cita.calendar_id,
+                referencia=cita.referencia,
             )
     except Exception as exc:
         if es_solape(exc):
@@ -1053,6 +1118,8 @@ async def _avisar_cita_desde_panel(out: AppointmentOut, tipo: Any, config: Any) 
             payload={
                 "appointment_id": str(out.id),
                 "customer_id": str(out.customer_id),
+                "origen": "panel",
+                "referencia_cita": out.referencia,
                 **datos,
                 "texto": config.cita_desde_panel_texto,
             },
@@ -1847,7 +1914,7 @@ async def marcar_asistencia(
     from core.db.models import utcnow
     from core.events.outbox import emit_domain
     from core.plugin_manager import plugin_manager
-    from core.shared.events import ON_APPOINTMENT_NO_SHOW
+    from core.shared.events import ON_APPOINTMENT_ATTENDED, ON_APPOINTMENT_NO_SHOW
     from pack_calendar.admin import PLUGIN_ID
     from pack_calendar.config import CalendarConfig
     from pack_calendar.demo import datos_de_cita, enlace_de
@@ -1861,7 +1928,8 @@ async def marcar_asistencia(
         row = await get_owned(session, Appointment, appointment_id, principal.tenant_id)
         if row is None or row.deleted_at is not None:
             raise ApiError.not_found("Cita no encontrada.")
-        if row.status not in ("scheduled", "asistio", "no_asistio"):
+        # `sin_marcar` es el cierre automático de #412: el equipo puede marcar la asistencia tarde.
+        if row.status not in ("scheduled", "asistio", "no_asistio", "sin_marcar"):
             raise ApiError.bad_request("La cita no está programada.", "cita_no_programada")
         if row.start_at > utcnow():
             raise ApiError.bad_request("La asistencia se marca después de la hora de la cita.", "cita_futura")
@@ -1886,6 +1954,15 @@ async def marcar_asistencia(
                     **datos_de_cita(row.title, row.start_at, row.timezone, enlace_de(tipo, config)),
                     "texto": config.no_asistio_texto,
                 },
+            )
+        if cambio and nuevo == "asistio" and row.customer_id is not None:
+            # HU-INMO-21: quien agenda sobre la cita (la visita de un inmueble) se entera de que sí asistió.
+            await emit_domain(
+                session,
+                tenant_id=row.tenant_id,
+                topic=ON_APPOINTMENT_ATTENDED,
+                dedupe_key=f"{ON_APPOINTMENT_ATTENDED}:{row.id}",
+                payload={"appointment_id": str(row.id), "customer_id": str(row.customer_id)},
             )
         return AppointmentOut(
             id=row.id, title=row.title, attendee_email=row.attendee_email,

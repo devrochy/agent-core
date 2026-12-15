@@ -8,7 +8,6 @@
   "packs": [
     "pack_subscriptions",
     "pack_calendar",
-    "pack_payments",
     "pack_knowledge"
   ],
   "playbooks": [

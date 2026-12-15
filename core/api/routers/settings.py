@@ -20,7 +20,7 @@ from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from core.admin.envios_segmento import PALABRAS_DE_BAJA_POR_DEFECTO, limpiar_palabras_de_baja
@@ -62,7 +62,7 @@ from core.llm.difficulty_router import (
 )
 from core.llm.prompt_builder import DEFAULT_TIMEZONE
 from core.mcp.host import mcp_host
-from core.orchestrator.verificador import TOGGLES, normalizar_desactivados
+from core.orchestrator.verificador import normalizar_desactivados
 from core.shared.logger import get_logger
 from core.waweb.policy import MODE_ALLOW_OUTBOUND, RISK_ACK_VERSION, policy_from_behavior
 
@@ -148,7 +148,9 @@ class IdentityUpdate(BaseModel):
         default=1, ge=rango("guardrail_max_retries").minimo, le=rango("guardrail_max_retries").maximo
     )
     guardrail_fail_action: GuardrailFailAction | None = None
-    disabled_guardrails: list[str] = []
+    # `None` = no cambiar (HU-CFG-14): las validaciones de cada módulo se apagan desde `PUT .../guardrails`, así que
+    # una pantalla con la lista vieja no las pisa al guardar la identidad. Una lista (aun vacía) las fija.
+    disabled_guardrails: list[str] | None = None
     difficulty_long_message_threshold: int = Field(
         default=LONG_MESSAGE_THRESHOLD,
         ge=rango("difficulty_long_message_threshold").minimo,
@@ -221,14 +223,16 @@ class BotPausedState(BaseModel):
 
 
 class BrainSettings(BaseModel):
-    # Los modelos solo los ve y los cambia el master (ADR-0210 §5): para el gestor `model_primary` viene vacío
-    # (sigue siendo texto obligatorio: la APK instalada lo lee así) y `fallback`/`router` en null.
+    # Los modelos no se muestran ni se cambian desde Configuración, ni al master (ADR-0223 §2): salen vacíos y se
+    # ignoran al guardar. Siguen en el contrato porque la APK instalada lee `model_primary` como texto obligatorio.
     model_primary: str
     model_fallback: str | None = None
     model_router: str | None = None
     model_temperature: float = 0.3
     policy_max_tool_calls: int = 10
     policy_budget: float = 0.5
+    # Nivel de IA con el que nace un agente nuevo (ADR-0223 §3). No cambia los agentes que ya existen.
+    nivel_ia: Literal["estandar", "avanzado"] = "estandar"
 
 
 class BrainUpdate(BrainSettings):
@@ -312,10 +316,10 @@ async def _load_app_settings(tenant_id) -> AppSettings | None:
 
 
 def _available_guardrails(enabled: set[str]) -> list[str]:
-    """Guardrails de los packs del negocio (`packs_del_negocio`, ADR-0206 §5) más los interruptores del
-    verificador del core (ADR-0119): sin ellos, guardar la configuración borraría lo que el negocio había
-    apagado."""
-    return sorted({g.name for g in mcp_host.get_guardrails() if g.plugin_id in enabled} | set(TOGGLES))
+    """Guardrails de los packs del negocio (`packs_del_negocio`, ADR-0206 §5). Los interruptores del verificador
+    del core (ADR-0119) ya no son del negocio (HU-CFG-14): se aplican siempre, así que guardar la configuración
+    también los quita de `disabled_guardrails`."""
+    return sorted({g.name for g in mcp_host.get_guardrails() if g.plugin_id in enabled})
 
 
 _TURNSTILE_SITE_KEY = re.compile(r"^0x[0-9A-Za-z_-]{10,80}$")
@@ -407,7 +411,7 @@ def _identity_out(app_settings: AppSettings | None, available: list[str]) -> Ide
         timezone=(app_settings.timezone if app_settings and app_settings.timezone else DEFAULT_TIMEZONE),
         guardrail_max_retries=leer_entero(behavior, "guardrail_max_retries", 1),
         guardrail_fail_action="neutral" if behavior.get("guardrail_fail_action") == "neutral" else "escalate",
-        disabled_guardrails=normalizar_desactivados(behavior.get("disabled_guardrails", [])),
+        disabled_guardrails=sorted(set(available) & set(normalizar_desactivados(behavior.get("disabled_guardrails", [])))),
         available_guardrails=available,
         difficulty_long_message_threshold=leer_entero(
             behavior, "difficulty_long_message_threshold", LONG_MESSAGE_THRESHOLD
@@ -439,16 +443,17 @@ def _identity_out(app_settings: AppSettings | None, available: list[str]) -> Ide
     )
 
 
-def _brain_out(defaults: DefaultsDelNegocio, *, master: bool) -> BrainSettings:
-    """`master=False` (gestor): sin los modelos, el negocio elige el nivel de IA del agente (ADR-0210 §5)."""
+def _brain_out(defaults: DefaultsDelNegocio) -> BrainSettings:
+    """Sin modelos para nadie (ADR-0223 §2): el negocio elige el nivel de IA, no el modelo (ADR-0210 §5)."""
     model, policies = defaults.model, defaults.policies
     return BrainSettings(
-        model_primary=model.primary if master else "",
-        model_fallback=model.fallback if master else None,
-        model_router=model.router if master else None,
+        model_primary="",
+        model_fallback=None,
+        model_router=None,
         model_temperature=float(model.temperature),
         policy_max_tool_calls=policies.maxToolCallsPerTurn,
         policy_budget=float(policies.budgetUsdPerConversation or 0.0),
+        nivel_ia=defaults.nivel_ia,
     )
 
 
@@ -466,7 +471,7 @@ async def get_settings_api(
     defaults = _defaults_de(app_settings)
     return SettingsResponse(
         identity=_identity_out(app_settings, _available_guardrails(await packs_del_negocio())),
-        brain=_brain_out(defaults, master=actua_como_master(principal.admin)),
+        brain=_brain_out(defaults),
         memory=MemorySettings(**read_memory(defaults)),
         # Las tools del negocio eran del AgentSpec v2 (ADR-0206, HU-AOS-91): vacío, para no romper la APK instalada.
         skills=[],
@@ -498,10 +503,13 @@ async def save_identity(
     async with get_session() as session:
         app_settings = (
             await session.execute(
-                select(AppSettings).where(
+                select(AppSettings)
+                .where(
                     AppSettings.tenant_id == principal.tenant_id,
                     AppSettings.deleted_at.is_(None),
                 )
+                # Bloqueo de la fila: un `PUT /guardrails` a la vez no se pierde bajo este guardado completo.
+                .with_for_update()
             )
         ).scalar_one_or_none()
         if app_settings is None:
@@ -521,7 +529,6 @@ async def save_identity(
             split_style=payload.split_style,
             # Los rangos ya los validó `IdentityUpdate` (422); se recorta igual con la misma fuente.
             guardrail_max_retries=rango("guardrail_max_retries").recortar(payload.guardrail_max_retries),
-            disabled_guardrails=sorted(set(available) & set(normalizar_desactivados(payload.disabled_guardrails))),
             difficulty_long_message_threshold=rango("difficulty_long_message_threshold").recortar(
                 payload.difficulty_long_message_threshold
             ),
@@ -532,6 +539,8 @@ async def save_identity(
                 payload.difficulty_score_threshold
             ),
         )
+        if payload.disabled_guardrails is not None:
+            behavior["disabled_guardrails"] = sorted(set(available) & set(normalizar_desactivados(payload.disabled_guardrails)))
         if payload.guardrail_fail_action is not None:
             behavior["guardrail_fail_action"] = payload.guardrail_fail_action
         app_settings.behavior_config = behavior
@@ -967,40 +976,165 @@ async def save_bot_paused(
     return BotPausedState(paused=payload.paused)
 
 
-@router.put("/brain", response_model=BrainSettings)
+# ------------------------------------------------------------------ validaciones por módulo (HU-CFG-14)
+class ValidacionItem(BaseModel):
+    name: str
+    plugin_id: str
+    etiqueta: str
+    explicacion: str
+    disabled: bool
+
+
+class ValidacionesState(BaseModel):
+    guardrails: list[ValidacionItem]
+
+
+class ValidacionesUpdate(BaseModel):
+    """Las validaciones apagadas de UN módulo: las de los demás módulos no se tocan."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plugin_id: str = Field(min_length=1, max_length=100)
+    disabled: list[str] = Field(default_factory=list, max_length=50)
+
+
+def _estado_validaciones(enabled: set[str], behavior: dict[str, Any]) -> ValidacionesState:
+    apagadas = set(normalizar_desactivados(behavior.get("disabled_guardrails", [])))
+    return ValidacionesState(
+        guardrails=[
+            ValidacionItem(
+                name=g.name,
+                plugin_id=g.plugin_id,
+                etiqueta=g.etiqueta or g.name,
+                explicacion=g.explicacion or "",
+                disabled=g.name in apagadas,
+            )
+            for g in sorted(mcp_host.get_guardrails(), key=lambda g: (g.plugin_id, g.name))
+            if g.plugin_id in enabled
+        ]
+    )
+
+
+@router.get("/guardrails", response_model=ValidacionesState)
+async def get_validaciones(
+    principal: Annotated[Principal, Depends(require("settings"))],
+) -> ValidacionesState:
+    """Las validaciones de los módulos del negocio, con su nombre, su explicación y si están apagadas."""
+    _exigir_negocio(principal)
+    app_settings = await _load_app_settings(principal.tenant_id)
+    behavior = dict((app_settings.behavior_config if app_settings else {}) or {})
+    return _estado_validaciones(await packs_del_negocio(con_core=False), behavior)
+
+
+@router.put("/guardrails", response_model=ValidacionesState)
+async def save_validaciones(
+    payload: ValidacionesUpdate,
+    principal: Annotated[Principal, Depends(require("settings", write=True))],
+) -> ValidacionesState:
+    """Apaga o enciende las validaciones de un módulo.
+
+    Fija las apagadas de `plugin_id` (repetirlo no cambia nada) y solo escribe `disabled_guardrails`: a diferencia
+    de `PUT .../identity`, no reenvía la identidad completa ni toca las de otros módulos. Los interruptores del
+    verificador del core no se pueden apagar.
+    """
+    _exigir_negocio(principal)
+    # Sin `core`: lo del núcleo no lo apaga el negocio.
+    enabled = await packs_del_negocio(con_core=False)
+    if payload.plugin_id not in enabled:
+        raise ApiError(
+            422, "validation_error", "Ese módulo no está activo en este negocio.", fields={"plugin_id": "No activo."}
+        )
+    del_modulo = {g.name for g in mcp_host.get_guardrails() if g.plugin_id == payload.plugin_id}
+    ajenas = sorted(set(payload.disabled) - del_modulo)
+    if ajenas:
+        raise ApiError(
+            422, "validation_error", "Hay validaciones que no son de este módulo.", fields={"disabled": ", ".join(ajenas)}
+        )
+    async with get_session() as session:
+        # Bloqueo de la fila: dos módulos guardando a la vez no se pisan.
+        app_settings = (
+            await session.execute(
+                select(AppSettings)
+                .where(AppSettings.tenant_id == principal.tenant_id, AppSettings.deleted_at.is_(None))
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if app_settings is None:
+            app_settings = AppSettings(tenant_id=principal.tenant_id)
+            session.add(app_settings)
+        behavior = dict(app_settings.behavior_config or {})
+        antes = set(normalizar_desactivados(behavior.get("disabled_guardrails", [])))
+        despues = (antes - del_modulo) | set(payload.disabled)
+        if despues != antes:
+            behavior["disabled_guardrails"] = sorted(despues)
+            app_settings.behavior_config = behavior
+            session.add(
+                AuditLog(
+                    tenant_id=principal.tenant_id,
+                    actor=f"admin:{principal.admin.email}",
+                    action="settings.guardrails",
+                    input={"plugin_id": payload.plugin_id, "disabled": sorted(payload.disabled)},
+                )
+            )
+    return _estado_validaciones(enabled, behavior)
+
+
+@router.put(
+    "/brain",
+    response_model=BrainSettings,
+    responses={
+        409: {"description": "`plan_nivel_ia_not_included`: el plan no incluye el nivel de IA pedido. No se guardó nada."}
+    },
+)
 async def save_brain(
     payload: BrainUpdate,
     principal: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> BrainSettings:
-    """Modelo y políticas de los valores por defecto de los agentes (`agent_defaults`, ADR-0206 §6): sin versión
-    del spec. Solo cambia lo que vino; un modelo principal vacío no cambia. Los modelos solo los cambia el master
-    (ADR-0210 §5): del gestor se ignoran y la respuesta no los trae."""
+    """Valores por defecto de los agentes nuevos (`agent_defaults`, ADR-0206 §6 y ADR-0223): nivel de IA, temperatura y
+    políticas. No cambian los agentes que ya existen. Los modelos no se guardan desde aquí para nadie: se ignoran y la
+    respuesta los trae vacíos. 409 `plan_nivel_ia_not_included` si el plan no incluye el nivel (ADR-0210 §4)."""
     _exigir_negocio(principal)
-    master = actua_como_master(principal.admin)
+    await _exigir_nivel_del_plan(principal, payload)
     try:
-        defaults = await defaults_negocio.guardar(principal.tenant_id, _cerebro_del_payload(payload, master=master))
+        defaults = await defaults_negocio.guardar(principal.tenant_id, _cerebro_del_payload(payload))
     except ValueError as exc:
         raise _defaults_invalidos(exc) from None
-    return _brain_out(defaults, master=master)
+    return _brain_out(defaults)
 
 
-def _cerebro_del_payload(payload: BrainUpdate, *, master: bool = True) -> dict[str, Any]:
+async def _exigir_nivel_del_plan(principal: Principal, payload: BrainUpdate) -> None:
+    """Gate del nivel por defecto (ADR-0223 §3): solo cuenta si cambia a un nivel que no es Estándar. Bajar a Estándar
+    siempre se puede, y sin suscripción no hay techo (`niveles.plan_del_negocio`). Va antes de guardar: no escribe nada."""
+    from core.llm import niveles
+
+    if "nivel_ia" not in payload.model_fields_set or payload.nivel_ia == niveles.ESTANDAR:
+        return
+    if payload.nivel_ia == (await defaults_negocio.leer(principal.tenant_id)).nivel_ia:
+        return
+    plan = await niveles.plan_del_negocio(principal.tenant_id)
+    if plan.techo is not None and not niveles.plan_incluye(payload.nivel_ia, {"nivel_ia": plan.techo}):
+        raise ApiError(
+            409,
+            niveles.NivelNoIncluido.code,
+            str(niveles.NivelNoIncluido(payload.nivel_ia, plan.plan_id, plan.plan_name)),
+            details={"nivel_ia": payload.nivel_ia, "plan": plan.plan_id},
+        )
+
+
+def _cerebro_del_payload(payload: BrainUpdate) -> dict[str, Any]:
     venidos = payload.model_fields_set
     model: dict[str, Any] = {}
     policies: dict[str, Any] = {}
-    if master and (payload.model_primary or "").strip():
-        model["primary"] = (payload.model_primary or "").strip()
-    if master and "model_fallback" in venidos:
-        model["fallback"] = (payload.model_fallback or "").strip() or None
-    if master and "model_router" in venidos:
-        model["router"] = (payload.model_router or "").strip() or None
     if "model_temperature" in venidos:
         model["temperature"] = max(0.0, min(2.0, payload.model_temperature))
     if "policy_max_tool_calls" in venidos:
         policies["maxToolCallsPerTurn"] = max(1, min(50, payload.policy_max_tool_calls))
     if "policy_budget" in venidos:
         policies["budgetUsdPerConversation"] = max(0.0, payload.policy_budget)
-    return {"model": model, "policies": policies}
+    cambios: dict[str, Any] = {"model": model, "policies": policies}
+    if "nivel_ia" in venidos:
+        cambios["nivel_ia"] = payload.nivel_ia
+    return cambios
 
 
 @router.get("/web-chat", response_model=WebChatSettings)
@@ -1303,6 +1437,8 @@ def _textos_por_canal(evento: str, textos: dict[str, str]) -> tuple[dict[str, st
     from core.kernel.mensajes import variables_de
 
     limpio: dict[str, str] = {}
+    if evento not in EVENTOS:  # declarado por una habilidad (ADR-0157): solo WhatsApp, sin textos por canal
+        return {}, ("Los avisos de una habilidad salen solo por WhatsApp." if any(t.strip() for t in textos.values()) else "")
     for tipo, texto in textos.items():
         if tipo not in TIPOS_DE_TEXTO:
             return {}, f"Canal sin texto de respaldo: {tipo} (válidos: {', '.join(TIPOS_DE_TEXTO)})."
@@ -1350,12 +1486,13 @@ class MissingTemplates(BaseModel):
 async def _message_templates_out(tenant_id) -> MessageTemplatesSettings:
     from core.db.models import MessageTemplate
     from core.gateway.event_notices import (
-        EVENTOS,
+        eventos_del_negocio,
         render_body,
         template_has_non_body_variables,
         template_placeholders,
     )
 
+    catalogo = await eventos_del_negocio(tenant_id)
     app_settings = await _load_app_settings(tenant_id)
     raw = dict((app_settings.message_templates_map if app_settings else None) or {})
     async with get_session() as session:
@@ -1401,8 +1538,8 @@ async def _message_templates_out(tenant_id) -> MessageTemplatesSettings:
             )
         )
     return MessageTemplatesSettings(
-        events=[EventCatalogItem(event=k, variables=v) for k, v in EVENTOS.items()],
-        mapping={k: EventTemplateEntry.model_validate(v) for k, v in raw.items() if k in EVENTOS},
+        events=[EventCatalogItem(event=k, variables=v) for k, v in catalogo.items()],
+        mapping={k: EventTemplateEntry.model_validate(v) for k, v in raw.items() if k in catalogo},
         templates=templates,
     )
 
@@ -1425,11 +1562,12 @@ async def save_message_templates(
     con la misma cantidad de variables en el cuerpo."""
     from core.db.models import MessageTemplate
     from core.gateway.event_notices import (
-        EVENTOS,
+        eventos_del_negocio,
         template_has_non_body_variables,
         template_placeholders,
     )
 
+    catalogo = await eventos_del_negocio(principal.tenant_id)
     errores: dict[str, str] = {}
     limpio: dict[str, Any] = {}
     previo: dict[str, Any] | None = None  # se lee solo si un evento omite `fallback_text_by_channel` u `option_template`
@@ -1449,7 +1587,7 @@ async def save_message_templates(
         return valor if isinstance(valor, str) else ""
 
     for evento, entrada in payload.mapping.items():
-        if evento not in EVENTOS:
+        if evento not in catalogo:
             errores[evento] = "Evento desconocido."
             continue
         nombre = entrada.template.strip()
@@ -1484,7 +1622,7 @@ async def save_message_templates(
                 }
             continue
         rutas = list(entrada.variables.values()) if isinstance(entrada.variables, dict) else list(entrada.variables)
-        no_permitidas = [r for r in rutas if r not in EVENTOS[evento]]
+        no_permitidas = [r for r in rutas if r not in catalogo[evento]]
         if no_permitidas:
             errores[evento] = f"Variables no permitidas: {', '.join(no_permitidas)}."
             continue
@@ -1555,7 +1693,7 @@ async def save_message_templates(
     # Un panel anterior no manda los eventos que no tienen plantilla ni texto general; si uno de ellos tiene textos por
     # canal (ADR-0178 D2) o una plantilla con opciones (D3) guardados, no se pierden: se conservan solos. Para
     # borrarlos, se manda el evento con `{}` (textos) o `option_template: ""`.
-    for evento in EVENTOS:
+    for evento in catalogo:
         if evento in payload.mapping:
             continue
         guardados = await _textos_guardados(evento)
@@ -1566,6 +1704,15 @@ async def save_message_templates(
                 **({"fallback_text_by_channel": guardados} if guardados else {}),
                 **({"option_template": opcion_guardada} if opcion_guardada else {}),
             }
+
+    # Lo guardado de eventos que este negocio no ve (la habilidad que los declara no está instalada, o salió del
+    # binario) se conserva tal cual: el panel no lo muestra y guardar otra cosa no lo puede borrar (ADR-0157 §3).
+    if previo is None:
+        guardado = await _load_app_settings(principal.tenant_id)
+        previo = dict((guardado.message_templates_map if guardado else None) or {})
+    for evento, entrada in previo.items():
+        if evento not in catalogo and evento not in payload.mapping:
+            limpio[evento] = entrada
 
     async with get_session() as session:
         app_settings = (

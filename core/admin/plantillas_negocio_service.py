@@ -429,13 +429,14 @@ async def avisos_faltantes(
 ) -> list[AvisoFaltante]:
     """Avisos por evento cuya plantilla no está aprobada en una conexión activa (fuera del Sandbox): por esa
     conexión el aviso no saldrá con plantilla."""
-    from core.gateway.event_notices import EVENTOS, load_templates_map
+    from core.gateway.event_notices import eventos_del_negocio, load_templates_map
 
     mapa = await load_templates_map(tenant_id)
+    eventos = await eventos_del_negocio(tenant_id)
     por_clave = {(f.nombre, f.idioma): f for f in filas}
     salida: list[AvisoFaltante] = []
     for evento, entrada in sorted(mapa.items()):
-        if evento not in EVENTOS or not isinstance(entrada, dict):
+        if evento not in eventos or not isinstance(entrada, dict):
             continue
         nombre, idioma = _texto(entrada.get("template")), _texto(entrada.get("language")) or "es"
         if not nombre:

@@ -31,7 +31,9 @@ from typing import Any
 
 from sqlalchemy import text
 
+from core.agents import personal
 from core.db.session import get_session
+from core.gateway.acceso import ACCESO_PUBLICO
 from core.releases.build import ConexionNoEncontrada, registrar_evento
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
@@ -246,7 +248,9 @@ async def _release(
     return dict(fila)
 
 
-async def _exigir_utilizable(session: Any, tenant_id: uuid.UUID, release_id: uuid.UUID) -> None:
+async def _exigir_utilizable(
+    session: Any, tenant_id: uuid.UUID, release_id: uuid.UUID, connection_id: uuid.UUID
+) -> None:
     """409 si la release está bloqueada (`bloqueada`: invalidada, también la detenida por el dueño, o
     un canary retirado por el sistema; `rolled_back` y un canary detenido a mano sí se pueden
     reactivar), o si fija una versión de habilidad retirada por seguridad (`yanked`, ADR-0117 §3)."""
@@ -254,6 +258,12 @@ async def _exigir_utilizable(session: Any, tenant_id: uuid.UUID, release_id: uui
         raise ConflictoDeRelease(
             "release_retirada", "Esa versión fue retirada y no se puede activar."
         )
+    # ADR-0228 §9: ni promover, ni volver atrás, ni probar una release que lleva un asistente personal en una conexión
+    # pública (el build ya lo rechaza al construirla, pero la conexión pudo pasar a pública después).
+    if await personal.acceso_de(session, tenant_id, connection_id) == ACCESO_PUBLICO and (
+        await personal.personales_de_la_release(session, tenant_id, release_id)
+    ):
+        raise ConflictoDeRelease(personal.CODIGO, personal.MENSAJE)
     yanked = (
         await session.execute(
             text(
@@ -392,7 +402,7 @@ async def promover_en(
     release = await _release(session, tenant_id, connection_id, release_id)
     if activa == release_id:
         raise ConflictoDeRelease("ya_activa", "Esa versión ya es la activa.")
-    await _exigir_utilizable(session, tenant_id, release_id)
+    await _exigir_utilizable(session, tenant_id, release_id, connection_id)
     if gate_heredado is not None:
         aprobado, gate = True, str(gate_heredado.get("gate") or "sin_evaluar")
         tocados = dict(gate_heredado.get("gate_tocados") or {})
@@ -539,7 +549,7 @@ async def rollback(
                 raise ConflictoDeRelease(
                     "nunca_activa", "Esa versión nunca estuvo activa: promuévela."
                 )
-        await _exigir_utilizable(session, tenant_id, destino)
+        await _exigir_utilizable(session, tenant_id, destino, connection_id)
         await _apuntar(session, tenant_id, connection_id, destino)
         await registrar_evento(
             session,

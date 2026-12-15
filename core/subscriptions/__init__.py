@@ -77,12 +77,14 @@ class PlanSnapshot(TypedDict, total=False):
     precio: float
     moneda: str
     periodicidad: str  # mensual | trimestral | anual
-    trial_dias: int    # solo Free tiene prueba (D-16)
+    trial_dias: int  # solo Free tiene prueba (D-16)
     # SPEC-43 (ADR-0177): es un objeto ({"clientes": 500}), no una lista; el tipo anterior estaba muerto
     # (nadie lo rellenaba ni lo consumía).
     entitlements: dict[str, Any]
-    plan_id: str       # id del plan del catálogo de suscripciones (SPEC-43)
-    plan_plataforma: str | None  # plan de la plataforma que vende (free|basic|…); None en un plan propio del vendedor
+    plan_id: str  # id del plan del catálogo de suscripciones (SPEC-43)
+    plan_plataforma: (
+        str | None
+    )  # plan de la plataforma que vende (free|basic|…); None en un plan propio del vendedor
     descripcion: str
 
 
@@ -106,8 +108,16 @@ class SubscriptionView(TypedDict, total=False):
     # SPEC-43 (ADR-0177): inscripción
     numero_publico: str | None  # `SUB-0001`
     plan_id: str | None
-    cargo_inscripcion: dict[str, Any] | None  # {monto, link, referencia}: primer cobro de un plan de pago
+    cargo_inscripcion: (
+        dict[str, Any] | None
+    )  # {monto, link, referencia}: primer cobro de un plan de pago
     inscripcion: str  # resultado de `inscribir`: nueva | repetida | cambio_de_plan
+    # HU-INMO-08 (ADR-0160): contrato de plazo fijo identificado por la referencia del pack que lo creó.
+    referencia_externa: str | None
+    plazo_fijo: bool
+    autogestion: bool  # False: el cliente no la pausa, cancela ni cambia por chat
+    fin: str | None
+    contrato: str  # resultado de `crear_contrato`: nuevo | repetido
 
 
 class ChargeLink(TypedDict, total=False):
@@ -129,9 +139,7 @@ class SubscriptionCapability(Protocol):
         self, subscription_id: uuid.UUID, *, reason: str = "", actor: str = ""
     ) -> SubscriptionView: ...
 
-    async def resume(
-        self, subscription_id: uuid.UUID, *, actor: str = ""
-    ) -> SubscriptionView: ...
+    async def resume(self, subscription_id: uuid.UUID, *, actor: str = "") -> SubscriptionView: ...
 
     async def cancel(
         self, subscription_id: uuid.UUID, *, reason: str = "", actor: str = ""
@@ -153,7 +161,11 @@ class SubscriptionCapability(Protocol):
     async def plan_por_codigo(self, codigo: str) -> PlanSnapshot | None: ...
 
     async def cotizar_inscripcion(
-        self, plan_code: str, codigo_promocion: str | None = None, *, customer_id: uuid.UUID | None = None
+        self,
+        plan_code: str,
+        codigo_promocion: str | None = None,
+        *,
+        customer_id: uuid.UUID | None = None,
     ) -> dict[str, Any]: ...
 
     async def inscribir(
@@ -314,7 +326,11 @@ async def estado_proveedor(tenant_id: uuid.UUID) -> EstadoProveedor:
     habilitados = await subscription_registry.enabled_for_tenant(tenant_id)
     configurado = await proveedor_configurado(tenant_id)
     base: EstadoProveedor = {
-        "estado": "ok", "configurado": configurado, "efectivo": None, "habilitados": habilitados, "mensaje": "",
+        "estado": "ok",
+        "configurado": configurado,
+        "efectivo": None,
+        "habilitados": habilitados,
+        "mensaje": "",
     }
     try:
         cap = await subscription_registry.capability_for_tenant(tenant_id, configurado)
@@ -341,7 +357,9 @@ async def permite_varias(capability: SubscriptionCapability) -> bool:
     try:
         return bool(await metodo())
     except Exception:
-        log.warning("permite_varias_fallo", provider=getattr(capability, "provider_id", "?"), exc_info=True)
+        log.warning(
+            "permite_varias_fallo", provider=getattr(capability, "provider_id", "?"), exc_info=True
+        )
         return False
 
 
@@ -365,7 +383,68 @@ async def registrar_pago_externo(
     metodo = getattr(capability, "registrar_pago_externo", None)
     if metodo is None:
         return None
-    return dict(await metodo(subscription_id, inicio=inicio, fin=fin, referencia=referencia, canal=canal))
+    return dict(
+        await metodo(subscription_id, inicio=inicio, fin=fin, referencia=referencia, canal=canal)
+    )
+
+
+# ------------------------------------------------- contratos de plazo fijo (HU-INMO-08, ADR-0160)
+# Operación opcional, con el molde de `registrar_pago_externo`: un pack (p. ej. el inmobiliario) crea el cobro periódico
+# de un contrato con inicio, día de pago y fin, identificado por su `referencia`, sin plan del catálogo y sin que el
+# cliente lo pause o cancele por chat. Un proveedor que no la implementa devuelve None («sin soporte»).
+
+
+async def crear_contrato(
+    capability: SubscriptionCapability,
+    *,
+    customer_id: uuid.UUID,
+    referencia: str,
+    concepto: str,
+    valor: Any,
+    inicio: Any,
+    dia_pago: int,
+    fin: Any = None,
+    moneda: str = "COP",
+    periodicidad: str = "mensual",
+    cobrar_periodo_inicial: bool = False,
+    autogestion: bool = False,
+    pack_duenio: str,
+) -> SubscriptionView | None:
+    """Crea (o devuelve, si ya existe con los mismos datos) la suscripción de plazo fijo de `referencia`.
+    `SubscriptionError` con `contrato_distinto` si la referencia existe con otros datos."""
+    metodo = getattr(capability, "crear_contrato", None)
+    if metodo is None:
+        return None
+    return await metodo(
+        customer_id=customer_id,
+        referencia=referencia,
+        concepto=concepto,
+        valor=valor,
+        inicio=inicio,
+        dia_pago=dia_pago,
+        fin=fin,
+        moneda=moneda,
+        periodicidad=periodicidad,
+        cobrar_periodo_inicial=cobrar_periodo_inicial,
+        autogestion=autogestion,
+        pack_duenio=pack_duenio,
+    )
+
+
+async def programar_valor(
+    capability: SubscriptionCapability,
+    subscription_id: uuid.UUID,
+    *,
+    valor: Any,
+    desde: Any,
+    solicitante: str,
+) -> SubscriptionView | None:
+    """Nuevo valor del período desde `desde`, sin prorrateo (reutiliza `cambio_programado`). Solo el pack dueño o
+    el panel; None si el proveedor no lo implementa."""
+    metodo = getattr(capability, "programar_valor", None)
+    if metodo is None:
+        return None
+    return await metodo(subscription_id, valor=valor, desde=desde, solicitante=solicitante)
 
 
 # ------------------------------------------------- cotización del cambio de plan (HU-AOS-08)

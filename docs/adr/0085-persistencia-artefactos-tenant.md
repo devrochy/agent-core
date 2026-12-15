@@ -134,3 +134,13 @@ negocio (URL firmada y borrado). Reglas desde ahora:
   de texto no es una validación.
 - `borrar` solo borra archivos y nunca carpetas; una key hostil ya guardada en la base no se sirve ni se
   borra (no se migran datos: se detectan con una consulta).
+
+## Adenda 2026-12-02 — perfil `factura` y URLs de hasta 24 horas (ADR-0221 §15, HU-FAC-02)
+
+- Perfil nuevo **`factura`** (`core/almacenamiento/perfiles.py`): PDF y XML (firma `%PDF-` y XML bien formado, sin DTD ni
+  entidades), hasta 5 MB, por negocio, carpeta `<slug>/facturas/`, `retencion_dias=None` y nombre físico aleatorio que no
+  lleva número ni nombre del cliente. La retención legal de una factura es política escrita, no un mecanismo: nadie
+  aplica `retencion_dias` hoy.
+- Las URLs firmadas de este perfil pueden vivir **hasta 24 horas** (`firmas.firmar` ya acepta un TTL libre), frente a los
+  15 o 60 minutos del resto: el cliente abre el enlace de su factura horas después del mensaje. Cada reenvío genera un
+  enlace nuevo; el token no se puede revocar (queda documentado en ADR-0221 §15).

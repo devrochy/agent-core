@@ -30,7 +30,13 @@ pytestmark = [
 ]
 
 PASSWORD = "clave-segura-123"
-TODAS = {"agenda": "pack_calendar", "cobranza": "pack_cobranza", "suscripciones": "pack_subscriptions", "ventas": "pack_commerce"}
+TODAS = {
+    "agenda": "pack_calendar",
+    "cobranza": "pack_cobranza",
+    "personal": "pack_personal",
+    "suscripciones": "pack_subscriptions",
+    "ventas": "pack_commerce",
+}
 
 
 async def _sql(tid: uuid.UUID | None, sql: str, **params: Any) -> list[Any]:
@@ -107,7 +113,7 @@ async def _huella(tid: uuid.UUID) -> tuple[int, int, int]:
     return tuple(filas[0])  # type: ignore[return-value]
 
 
-async def test_sin_packs_ve_los_cuatro_tipos_y_crear_habilita_la_habilidad(app_client) -> None:
+async def test_sin_packs_ve_todos_los_tipos_y_crear_habilita_la_habilidad(app_client) -> None:
     tid = await _negocio_sin_packs("basic")
     h = await _usuario(app_client, tid, secciones={"settings": "write", "plugins": "write"}, dueno=True)
     assert await _packs(tid) == set()

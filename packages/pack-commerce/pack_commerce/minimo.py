@@ -15,37 +15,26 @@ from typing import Any, Literal
 FuenteMinimo = Literal["negocio", "pasarela", "ninguna"]
 
 
-async def _capacidad_de_pago() -> Any:
-    from core.agents.instalaciones_agente import packs_del_negocio
-    from core.payments import payment_registry
-
-    return payment_registry.capability_for(await packs_del_negocio())
-
-
 async def minimo_efectivo(config: Any) -> tuple[float | None, FuenteMinimo]:
     """`(minimo, fuente)` del negocio activo. El valor explícito del negocio manda sobre el de la
     pasarela; sin ninguno de los dos, `(None, "ninguna")`."""
     explicito = getattr(config, "pago_en_linea_monto_minimo", None)
     if explicito is not None:
         return float(explicito), "negocio"
-    from core.payments import monto_minimo
+    from core.payments import capacidad_de_pagos, monto_minimo
 
-    declarado = await monto_minimo(await _capacidad_de_pago())
+    declarado = await monto_minimo(await capacidad_de_pagos())
     if declarado is None:
         return None, "ninguna"
     return declarado, "pasarela"
 
 
 async def cuentas_de_transferencia_configuradas() -> int:
-    """Cuántas cuentas de transferencia tiene el negocio (0 si no hay proveedor ni cuentas)."""
-    from core.agents.instalaciones_agente import packs_del_negocio
-    from core.payments.transferencia import transfer_registry
+    """Cuántas cuentas de transferencia activas tiene el negocio (los tipos de transferencia, ADR-0220)."""
+    from core.payments.transferencia import cuentas_del_negocio
 
-    proveedor = transfer_registry.provider_for(await packs_del_negocio())
-    if proveedor is None:
-        return 0
     try:
-        return len(await proveedor.cuentas_de_transferencia())
+        return len(await cuentas_del_negocio())
     except Exception:
         from core.shared.logger import get_logger
 

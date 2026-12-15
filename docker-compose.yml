@@ -154,7 +154,28 @@ services:
       core-api:
         condition: service_healthy
 
+  # Ruteo como servicio de plataforma (ADR-0163, HU-INMO-35): OSRM propio, perfil carro. Apagado por defecto: solo arranca con
+  # `--profile routing`. El extracto de Colombia (`colombia.osrm.*`) se construye FUERA del VPS cada mes (`osrm-extract` tiene un
+  # pico de memoria) y se copia al volumen `osrm-data`. Con `ROUTING_PROVIDER=osrm` y `ROUTING_BASE_URL=http://osrm:5000` en el .env
+  # el core lo usa; sin él, `ROUTING_PROVIDER=fake` da tiempos deterministas SOLO fuera de producción. Bici y a pie son otros
+  # procesos con su dataset (ROUTING_BASE_URL_BICI / ROUTING_BASE_URL_PIE).
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:v5.27.1
+    profiles: ["routing"]
+    command: osrm-routed --algorithm mld --max-table-size 50 /data/colombia.osrm
+    volumes:
+      - osrm-data:/data:ro
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- 'http://127.0.0.1:5000/route/v1/driving/-75.5174,5.0689;-75.4900,5.0700?overview=false' >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
 volumes:
   pgdata:
+  # Mapa de Colombia preprocesado para OSRM (ADR-0163): se reemplaza cada mes.
+  osrm-data:
   # Artefactos de tenant (ADR-0085): persisten entre redeploys y se respaldan.
   tenants-data:

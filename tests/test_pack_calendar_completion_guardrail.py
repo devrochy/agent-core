@@ -127,6 +127,39 @@ async def test_listado_con_list_client_appointments_pasa():
 
 
 @pytest.mark.asyncio
+async def test_negar_las_citas_con_citas_en_la_lista_bloquea():
+    """#412: llamar la tool no basta; el 2026-10-10 el asistente negó una cita del mismo día con la lista en la mano."""
+    module = GoogleCalendarModule()
+    resultados = [
+        _tool_result("list_client_appointments", total=1, proximas=0, appointments=[{"ya_paso": True}])
+    ]
+    for texto in ("No tienes citas agendadas.", "No me aparece ninguna cita a tu nombre."):
+        verdict = await module._completion_guardrail(texto, resultados)
+        assert not verdict.passed, texto
+        assert "listado" in verdict.reason
+
+
+@pytest.mark.asyncio
+async def test_negar_las_citas_con_la_lista_vacia_pasa():
+    module = GoogleCalendarModule()
+    verdict = await module._completion_guardrail(
+        "No me aparece ninguna cita a tu nombre.",
+        [_tool_result("list_client_appointments", total=0, proximas=0, appointments=[])],
+    )
+    assert verdict.passed, verdict.reason
+
+
+@pytest.mark.asyncio
+async def test_enumerar_las_citas_con_citas_en_la_lista_pasa():
+    module = GoogleCalendarModule()
+    verdict = await module._completion_guardrail(
+        "Estas son tus citas: el jueves a las 10:00.",
+        [_tool_result("list_client_appointments", total=1, proximas=1)],
+    )
+    assert verdict.passed, verdict.reason
+
+
+@pytest.mark.asyncio
 async def test_respuesta_sin_claim_siempre_pasa():
     module = GoogleCalendarModule()
     verdict = await module._completion_guardrail(

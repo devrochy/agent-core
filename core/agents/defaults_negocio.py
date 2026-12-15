@@ -80,6 +80,8 @@ class DefaultsDelNegocio(_Modelo):
     memory: MemoriaDelNegocio = Field(default_factory=MemoriaDelNegocio)
     policies: PoliticasDelNegocio = Field(default_factory=PoliticasDelNegocio)
     playbooks: list[PlaybookDelNegocio] = Field(default_factory=_playbooks_base, max_length=60)
+    # Nivel de IA con el que nace un especialista nuevo (ADR-0223 §3). El Coordinador tiene el suyo (ADR-0211).
+    nivel_ia: Literal["estandar", "avanzado"] = "estandar"
 
 
 POR_DEFECTO = DefaultsDelNegocio()

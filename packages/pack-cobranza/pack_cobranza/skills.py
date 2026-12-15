@@ -741,7 +741,7 @@ class CobranzaSkill(BaseSkill):
                 return {"encontrado": False, "mensaje": "No encontré tu registro de cliente."}
             sub = await self._suscripcion_del_cliente(session, cliente.id)
             if sub is None:
-                return {"encontrado": False, "mensaje": "No tenés una suscripción registrada."}
+                return {"encontrado": False, "mensaje": "No tienes una suscripción registrada."}
             cargos = (
                 await session.execute(
                     select(Cuota)
@@ -829,7 +829,7 @@ class CobranzaSkill(BaseSkill):
                 return {"error": "cliente_no_encontrado"}
             sub = await self._suscripcion_del_cliente(session, cliente.id)
             if sub is None:
-                return {"encontrado": False, "mensaje": "No tenés una suscripción registrada."}
+                return {"encontrado": False, "mensaje": "No tienes una suscripción registrada."}
             sub.estado = estado
             if motivo:
                 sub.notas = motivo[:300]
@@ -860,7 +860,7 @@ class CobranzaSkill(BaseSkill):
                 return {"error": "cliente_no_encontrado"}
             sub = await self._suscripcion_del_cliente(session, cliente.id)
             if sub is None:
-                return {"encontrado": False, "mensaje": "No tenés una suscripción registrada."}
+                return {"encontrado": False, "mensaje": "No tienes una suscripción registrada."}
             sub.estado = "activa"
             sub.cancelado_en = None
             if sub.proximo_cargo is None or sub.proximo_cargo < _hoy():
@@ -883,7 +883,7 @@ class CobranzaSkill(BaseSkill):
                 return {"error": "cliente_no_encontrado"}
             sub = await self._suscripcion_del_cliente(session, cliente.id)
             if sub is None:
-                return {"encontrado": False, "mensaje": "No tenés una suscripción registrada."}
+                return {"encontrado": False, "mensaje": "No tienes una suscripción registrada."}
             cuota = (
                 await session.execute(
                     select(Cuota)

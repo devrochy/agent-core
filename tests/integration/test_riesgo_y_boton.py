@@ -260,16 +260,36 @@ async def test_etapa_normal_no_cambia_el_modelo(negocio: uuid.UUID, monkeypatch)
     assert all(p.get("thinking") is not True for p in proveedores.pedidos)
 
 
+def _con_respaldo_en_el_agente(monkeypatch, respaldo: str) -> None:  # type: ignore[no-untyped-def]
+    """Al agente del turno armado por `instalar` le pone `model.fallback` como lo haría una release de nivel Avanzado."""
+    import dataclasses
+
+    from agentcore_contracts import AgentSpecV3
+
+    from core.orchestrator import loop
+
+    original = loop.del_turno
+
+    def del_turno() -> Any:
+        agente = original()
+        if agente is None:
+            return None
+        contenido = agente.v3.model_dump(mode="json", by_alias=True)
+        contenido["model"]["fallback"] = respaldo
+        return dataclasses.replace(agente, v3=AgentSpecV3.model_validate(contenido))
+
+    monkeypatch.setattr(loop, "del_turno", del_turno)
+
+
 async def test_reintento_del_verificador_usa_el_respaldo(negocio: uuid.UUID, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     from _turno_sin_release import instalar
 
     from core.orchestrator import loop
     from core.orchestrator.verificador.verificador import Veredicto
 
-    def con_respaldo(spec: Any) -> Any:
-        return spec.model_copy(update={"model": spec.model.model_copy(update={"fallback": "deepseek-v4-pro"})})
-
-    instalar(monkeypatch, con_respaldo)
+    instalar(monkeypatch)
+    # El respaldo ya no sale de los valores del negocio (ADR-0223): lo fija el release (aquí, el nivel Avanzado).
+    _con_respaldo_en_el_agente(monkeypatch, "deepseek-v4-pro")
 
     veredictos = iter([Veredicto(texto="x", passed=False, motivo="monto_sin_evidencia")])
 

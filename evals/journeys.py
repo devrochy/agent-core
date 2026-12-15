@@ -315,6 +315,9 @@ async def preparar_negocio(
     async with tenant_scope(tenant_id):
         for pack_id, config in (definicion.get("config") or {}).items():
             await plugin_manager.save_config(pack_id, config)
+        if "pack_payments" in (definicion.get("config") or {}):
+            await _registrar_pago_en_linea(definicion["config"]["pack_payments"])
+        await _registrar_transferencias(definicion.get("pagos_del_negocio") or {})
         await _habilidades_de_la_corrida(tenant_id, definicion)
     if replica:
         from core.onboarding import sembrar_artefactos
@@ -337,6 +340,62 @@ async def preparar_negocio(
     await publicar_documentos_legales(tenant_id, definicion.get("documentos_legales") or [])
     pagos.instalar()
     return tenant_id
+
+
+async def _registrar_pago_en_linea(config: dict[str, Any]) -> None:
+    """Como el dueño en Configuración › Pagos (ADR-0220): una cuenta de la pasarela y su tipo de pago en línea."""
+    from pack_payments.cuentas import crear_cuenta
+
+    from core.payments import tipos_servicio
+
+    cuenta = await crear_cuenta(
+        nombre="Cuenta de la corrida",
+        public_key=config["public_key"],
+        private_key=config["private_key"],
+        events_secret=config["events_secret"],
+        sandbox=bool(config.get("sandbox", True)),
+    )
+    await tipos_servicio.crear("pago_en_linea", "Pago en línea", {"cuenta_id": str(cuenta.id)})
+
+
+async def _registrar_transferencias(pagos: dict[str, Any]) -> None:
+    """Las cuentas de transferencia de `pagos_del_negocio`, como tipos de pago (ADR-0220): cada una es un tipo."""
+    from core.payments import tipos_servicio
+
+    for cuenta in pagos.get("cuentas_de_transferencia") or []:
+        config = {
+            **cuenta,
+            "proof_required": bool(pagos.get("pedir_comprobante", True)),
+            "ocr_enabled": bool(pagos.get("leer_comprobante", False)),
+        }
+        await tipos_servicio.crear("transferencia", cuenta["entity"], config)
+
+
+async def seleccionar_formas_de_pago(tenant_id: uuid.UUID, definicion: dict[str, Any]) -> None:
+    """El agente de atención guarda las formas de pago que la definición del negocio dejó encendidas (`pagos_del_negocio.formas`):
+    con una selección propia el prompt lleva la referencia `formas_de_pago` (ADR-0220), como cuando el agente las guardaba."""
+    from sqlalchemy import select
+
+    from core.db.models import AgentRecord
+    from core.db.session import get_session
+    from core.payments import tipos_servicio
+    from core.shared.tenant import tenant_scope
+
+    formas = (definicion.get("pagos_del_negocio") or {}).get("formas")
+    if not formas:
+        return
+    kind_de = {"efectivo_contraentrega": "contra_entrega", "transferencia": "transferencia", "pago_en_linea": "pago_en_linea"}
+    activos = {kind_de[f["method"]] for f in formas if f.get("enabled")}
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            agente = (
+                await session.execute(
+                    select(AgentRecord.id).where(
+                        AgentRecord.tenant_id == tenant_id, AgentRecord.key == KEY_ATENCION, AgentRecord.deleted_at.is_(None)
+                    )
+                )
+            ).scalar_one()
+        await tipos_servicio.guardar_seleccion(agente, [t.id for t in await tipos_servicio.listar() if t.kind in activos and t.enabled])
 
 
 def _exigir_base_local(*urls: str | None, que: str) -> None:
@@ -641,10 +700,21 @@ async def motivo_del_relevo(ctx: Contexto, desde: datetime) -> str:
             afirmacion = datos.get("afirmacion")
             partes.append(f"guardrail={datos.get('guardrail')}" + (f" ({afirmacion})" if afirmacion else ""))
         elif fila.actor == "tool:escalate_to_human":
-            partes.append("tool=escalate_to_human")  # sin el motivo: lo escribe el modelo
+            # El motivo lo escribe el modelo: va entre comillas y recortado (es dato, no instrucción).
+            partes.append(_motivo_de_la_tool(datos))
         elif fila.action == "verificacion" and datos.get("resultado") == "fallo":
             partes.append(f"verificador={','.join(map(str, datos.get('motivos') or []))}")
     return "; ".join(partes)
+
+
+def _motivo_de_la_tool(datos: dict[str, Any]) -> str:
+    """`tool=escalate_to_human(reason=…, resumen=…)`: sin esto un rechazo por relevo no dice por qué escaló el modelo."""
+    entrada = datos.get("args") if isinstance(datos.get("args"), dict) else datos
+    razon = str(entrada.get("reason") or "")[:40]
+    detalle = str(entrada.get("detalle") or "")[:80]
+    resumen = str(entrada.get("summary") or "")[:120]
+    campos = [f"reason={razon}" if razon else "", f"detalle={detalle!r}" if detalle else "", f"resumen={resumen!r}" if resumen else ""]
+    return "tool=escalate_to_human" + (f"({', '.join(c for c in campos if c)})" if any(campos) else "")
 
 
 def _revisar_turno(texto: str, herramientas: list[str], escalo: bool, espera: dict[str, Any]) -> list[str]:
@@ -1032,7 +1102,228 @@ async def paso_accion(ctx: Contexto, paso: dict[str, Any], registro: list[str]) 
         await _poner_tipos_de_cita(ctx.tenant_id, list(datos.get("tipos") or []))
         registro.append(f"    acción tipos_de_cita: {len(datos.get('tipos') or [])} tipo(s)")
         return
+    if accion == "inmueble":
+        await _accion_inmueble(ctx, datos, registro)
+        return
+    if accion == "contrato_de_arriendo":
+        await _accion_contrato_de_arriendo(ctx, datos, registro)
+        return
+    if accion == "aviso_de_datos":
+        await _accion_aviso_de_datos(ctx, datos, registro)
+        return
     raise FallaJourney(f"acción desconocida: {accion!r}")
+
+
+# ------------------------------------------------------------------ vertical inmobiliaria (HU-INMO-25)
+# El stock del negocio lo comparten todos los journeys del set: cada uno crea SUS inmuebles, con un código y una
+# palabra en el título que salen del cliente (`{cliente.celular}`), y los busca por ellos. Así el resultado no depende
+# del orden en que corran ni de los inmuebles de los otros.
+async def _accion_inmueble(ctx: Contexto, datos: dict[str, Any], registro: list[str]) -> None:
+    """Un inmueble publicado de este journey, con su asesor (y la agenda del asesor). Deja `{<guardar_como>.*}`."""
+    from decimal import Decimal
+
+    from pack_calendar.models import Calendar
+    from pack_inmobiliario.models import Inmueble
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    asesor = uuid.uuid4()
+    campos = {
+        "codigo": f"J-{uuid.uuid4().hex[:8]}",
+        "titulo": "Apartamento",
+        "operacion": "arriendo",
+        "tipo": "apartamento",
+        "habitaciones": 3,
+        "barrio_texto": "Palermo",
+        "ciudad": "Manizales",
+        "lat": 5.0689,
+        "lng": -75.5174,
+        "direccion": "Carrera 23 # 45-67 apto 502",
+        "estado_comercial": "publicado",
+        **{k: v for k, v in datos.items() if k not in ("guardar_como", "con_agenda", "tenant_id", "id")},
+    }
+    for clave in ("canon_mensual", "precio_venta"):
+        if campos.get(clave) is not None:
+            campos[clave] = Decimal(str(campos[clave]))
+    async with tenant_scope(ctx.tenant_id):
+        async with get_session() as session:
+            if datos.get("con_agenda", True):
+                session.add(Calendar(tenant_id=ctx.tenant_id, name=f"Asesor {campos['codigo']}", responsable_admin_id=asesor))
+            inmueble = Inmueble(**{**campos, "tenant_id": ctx.tenant_id, "asesor_admin_id": asesor})
+            session.add(inmueble)
+            await session.flush()
+            ctx.variables[str(datos.get("guardar_como") or "inmueble")] = {
+                "id": str(inmueble.id),
+                "codigo": inmueble.codigo,
+                "asesor": str(asesor),
+            }
+    if datos.get("con_agenda", True):
+        from pack_calendar import agendas
+
+        agendas.invalidar(ctx.tenant_id)  # la lista de agendas del negocio se guarda unos segundos en memoria
+    registro.append(f"    acción inmueble {campos['codigo']} ({campos['operacion']})")
+
+
+async def _accion_contrato_de_arriendo(ctx: Contexto, datos: dict[str, Any], registro: list[str]) -> None:
+    """Un inmueble en arriendo y su contrato vigente para el cliente del journey (crea la suscripción de plazo fijo).
+
+    Deja `{contrato.id}`, `{contrato.suscripcion_id}`, `{inmueble.id}` y, con `con_propietario`, `{propietario.id}`; el día de pago es el de hoy en el reloj del
+    journey, para que el primer cargo salga con el primer salto de reloj."""
+    from decimal import Decimal
+
+    from pack_inmobiliario import contratos, inventario
+
+    from core.db.models import Customer
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    canon = Decimal(str(datos.get("canon", 1_500_000)))
+    hoy = ctx.ahora.date()
+    async with tenant_scope(ctx.tenant_id):
+        propietario_id = None
+        if datos.get("con_propietario"):
+            async with get_session() as session:
+                propietario = Customer(
+                    tenant_id=ctx.tenant_id, channel="test", external_id=f"journey:{uuid.uuid4().hex}", name="Propietario"
+                )
+                session.add(propietario)
+                await session.flush()
+                propietario_id = propietario.id
+        inmueble_id = await inventario.crear_inmueble(
+            {
+                "codigo": f"C-{uuid.uuid4().hex[:8]}",
+                "operacion": "arriendo",
+                "tipo": "apartamento",
+                "canon_mensual": canon,
+                **({"propietario_customer_id": propietario_id} if propietario_id else {}),
+            }
+        )
+        borrador = await contratos.crear_borrador(
+            inmueble_id=inmueble_id,
+            arrendatario_customer_id=ctx.customer_id,
+            canon=canon,
+            dia_pago=hoy.day,
+            fecha_inicio=hoy,
+            fecha_fin=hoy + timedelta(days=int(datos.get("dias", 400))),
+        )
+        vigente = await contratos.marcar_vigente(borrador.id)
+    ctx.variables["contrato"] = {"id": str(vigente.id), "suscripcion_id": str(vigente.suscripcion_id)}
+    ctx.variables["inmueble"] = {"id": str(inmueble_id)}
+    if propietario_id is not None:
+        ctx.variables["propietario"] = {"id": str(propietario_id)}
+    registro.append(f"    acción contrato_de_arriendo: vigente, suscripción {vigente.suscripcion_id}")
+
+
+async def _accion_aviso_de_datos(ctx: Contexto, datos: dict[str, Any], registro: list[str]) -> None:
+    """Activa (o apaga) el aviso de tratamiento de datos del negocio: sin él la captación por chat no se envía."""
+    from sqlalchemy import select
+
+    from core.datos_cliente import ajustes
+    from core.db.models import AppSettings
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    activo = bool(datos.get("activo", True))
+    async with tenant_scope(ctx.tenant_id):
+        async with get_session() as session:
+            fila = (
+                await session.execute(
+                    select(AppSettings).where(AppSettings.tenant_id == ctx.tenant_id, AppSettings.deleted_at.is_(None))
+                )
+            ).scalar_one_or_none()
+            if fila is None:
+                fila = AppSettings(tenant_id=ctx.tenant_id)
+                session.add(fila)
+            fila.behavior_config = ajustes.con_aviso(fila.behavior_config, activo, str(datos.get("texto") or ""))
+    registro.append(f"    acción aviso_de_datos: {'activo' if activo else 'apagado'}")
+
+
+async def paso_pin(ctx: Contexto, paso: dict[str, Any], registro: list[str]) -> None:
+    """El cliente comparte su ubicación (el pin de WhatsApp): un mensaje entrante con `ubicacion`, como lo deja el gateway."""
+    from core.db.models import Message
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    pin = ctx.render(paso["pin"])
+    async with tenant_scope(ctx.tenant_id):
+        async with get_session() as session:
+            session.add(
+                Message(
+                    tenant_id=ctx.tenant_id,
+                    conversation_id=ctx.conversation_id,
+                    direction="inbound",
+                    sender_type="customer",
+                    content="",
+                    ubicacion={
+                        "lat": float(pin["lat"]),
+                        "lng": float(pin["lng"]),
+                        "nombre": pin.get("nombre", ""),
+                        "direccion": pin.get("direccion", ""),
+                    },
+                )
+            )
+    registro.append(f"    pin compartido: {pin.get('nombre') or 'sin nombre'}")
+
+
+async def paso_mensaje(ctx: Contexto, paso: dict[str, Any], registro: list[str]) -> None:
+    """Un mensaje del cliente que se guarda sin turno del modelo: las herramientas que leen lo que dijo (por ejemplo
+    `responder_aviso_datos`, que lee su «acepto») lo ven como entrante."""
+    from core.shared.tenant import tenant_scope
+
+    texto = str(ctx.render(paso["mensaje"]))
+    async with tenant_scope(ctx.tenant_id):
+        await _guardar_mensaje(ctx, "inbound", texto)
+    registro.append(f"    mensaje del cliente: {texto!r}")
+
+
+async def paso_herramienta(ctx: Contexto, paso: dict[str, Any], registro: list[str]) -> None:
+    """Llama una herramienta del asistente con el contexto del cliente del journey, sin el modelo.
+
+    Es el mismo `execute_tool` del loop (handler real, RLS y reglas de la tool), con los argumentos que el journey
+    fija. Se usa para recorrer un flujo de punta a punta sin LLM y verificar el estado que deja en las tablas.
+    `espera`: `{campo: valor}` sobre el resultado (ruta con puntos; mismos operadores que `verifica`).
+    `guardar_como` deja el resultado para `{nombre.campo}`."""
+    from core.mcp.host import mcp_host
+    from core.mcp.types import ToolContext
+    from core.shared.tenant import tenant_scope
+
+    nombre = str(paso["herramienta"])
+    if not _IDENT.match(nombre):
+        raise FallaJourney(f"herramienta inválida: {nombre!r}")
+    if mcp_host.get_tool(nombre) is None:
+        raise FallaJourney(f"la herramienta {nombre!r} no está registrada")
+    argumentos = ctx.render(paso.get("datos", {}))
+    contexto = ToolContext(
+        conversation_id=ctx.conversation_id,
+        customer_id=ctx.customer_id,
+        idempotency_key=uuid.uuid4().hex,
+        channel="test",
+    )
+    async with tenant_scope(ctx.tenant_id):
+        resultado = await mcp_host.execute_tool(nombre, argumentos, contexto)
+    ctx.herramientas.append(nombre)
+    registro.append(f"    herramienta {nombre}: {json.dumps(resultado, ensure_ascii=False, default=str)[:300]}")
+    fallas = []
+    for ruta, esperado in (paso.get("espera") or {}).items():
+        real: Any = resultado
+        for parte in ruta.split("."):
+            if isinstance(real, dict) and parte in real:
+                real = real[parte]
+            elif isinstance(real, list) and parte.isdigit() and int(parte) < len(real):
+                real = real[int(parte)]
+            else:
+                real = None
+                break
+        esperado = ctx.render(esperado)
+        ok = _coincide(real, esperado)
+        ctx.aserciones.append({"tabla": f"herramienta:{nombre}", "donde": {}, "campo": ruta, "esperado": esperado, "real": _json(real), "ok": ok})
+        if not ok:
+            fallas.append(f"{nombre}.{ruta} = {real!r}, se esperaba {esperado!r}")
+    if fallas:
+        raise FallaJourney("; ".join(fallas))
+    if paso.get("guardar_como"):
+        ctx.variables[str(paso["guardar_como"])] = _json(resultado)
 
 
 # ------------------------------------------------------------------ journey
@@ -1090,6 +1381,12 @@ async def _correr_pasos(journey: dict[str, Any], nombre: str, ctx: Contexto, ini
                 await paso_simulado(ctx, paso, registro)
             elif "outbox" in paso:
                 await paso_outbox(ctx, paso, registro)
+            elif "herramienta" in paso:
+                await paso_herramienta(ctx, paso, registro)
+            elif "pin" in paso:
+                await paso_pin(ctx, paso, registro)
+            elif "mensaje" in paso:
+                await paso_mensaje(ctx, paso, registro)
             else:
                 raise FallaJourney(f"paso sin tipo conocido: {sorted(paso)}")
         except cassette.ErrorGrabacion:
@@ -1160,8 +1457,14 @@ async def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--k", type=int, default=1, help="Intentos por journey (4 en el nightly, 8 antes de una release)")
     parser.add_argument("--umbral", type=float, default=1.0, help="pass@1 mínimo (0..1) para salir con 0")
+    parser.add_argument("--umbral-k", type=float, default=0.0, help="pass^k mínimo (0..1) además del pass@1; 0 no lo exige")
     parser.add_argument("--reporte", default="", help="Ruta del reporte JSON (opcional)")
     parser.add_argument("--detalle", action="store_true", help="Imprimir la conversación de cada intento")
+    parser.add_argument(
+        "--modelo-asistente",
+        default="",
+        help="Modelo del asistente del negocio (solo él: el cliente simulado sigue con LLM_MODEL). Ej: deepseek-v4-pro",
+    )
     sys.path.insert(0, str(EVALS_DIR))
     import grabaciones
 
@@ -1197,12 +1500,32 @@ async def main(argv: list[str] | None = None) -> int:
         CORREOS.instalar()
         tenant_id = await preparar_negocio(negocio, pagos, slug=slug, replica=carpeta is not None)
         await encender_runtime_v3(tenant_id)
+        await seleccionar_formas_de_pago(tenant_id, negocio)
+        if args.modelo_asistente:
+            await fijar_modelo_del_asistente(tenant_id, args.modelo_asistente)
         return await _correr_set(args, set_id, rutas, k, tenant_id, pagos)
     except cassette.ErrorGrabacion as exc:
         print(f"\n{exc}")
         return grabaciones.SALIDA_GRABACION
     finally:
         shutil.rmtree(raiz, ignore_errors=True)
+
+
+async def fijar_modelo_del_asistente(tenant_id: uuid.UUID, modelo: str) -> None:
+    """El modelo del asistente del negocio de la corrida (`AppSettings.llm_model`, la prioridad más alta de
+    `_resolved_model`). No toca `LLM_MODEL`, que usa el cliente simulado: así solo cambia lo que se mide."""
+    from sqlalchemy import update
+
+    from core.db.models import AppSettings
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            r = await session.execute(update(AppSettings).where(AppSettings.tenant_id == tenant_id).values(llm_model=modelo))
+            if not r.rowcount:
+                raise SystemExit("El negocio de la corrida no tiene AppSettings: no se pudo fijar el modelo del asistente.")
+            await session.commit()
 
 
 async def _correr_set(args: argparse.Namespace, set_id: str, rutas: list[Path], k: int, tenant_id: uuid.UUID, pagos: PagoSimulado) -> int:
@@ -1247,7 +1570,7 @@ async def _correr_set(args: argparse.Namespace, set_id: str, rutas: list[Path], 
         datos = reporte(set_id, resultados, k, simulador)
         escribir_reporte(args.reporte, datos)
     # El gate del 0A no cambia (ADR-0119): se mide sobre pass@1; pass^k se reporta.
-    return 0 if resumen.pass_1 >= args.umbral else 1
+    return 0 if resumen.pass_1 >= args.umbral and resumen.pass_k >= args.umbral_k else 1
 
 
 def _solo_bases_de_prueba() -> None:

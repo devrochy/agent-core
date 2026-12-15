@@ -1,0 +1,32 @@
+{
+  "nombre": "Inmobiliaria Journeys",
+  "descripcion": "Inmobiliaria que vende y arrienda inmuebles por WhatsApp: busca con filtros, agenda visitas con el asesor, capta propietarios y cobra el canon.",
+  "preset": "inmobiliaria",
+  "plan": "premium",
+  "pagos_simulados": {
+    "monto_minimo": 150000
+  },
+  "config": {
+    "pack_payments": {
+      "public_key": "pub_test_journeys_simulado",
+      "private_key": "prv_test_journeys_simulado",
+      "events_secret": "test_events_journeys_simulado",
+      "sandbox": true
+    },
+    "pack_calendar": {
+      "source": "interno",
+      "timezone": "America/Bogota",
+      "slot_minutes": 60,
+      "buffer_minutes": 0,
+      "event_duration_minutes": 60,
+      "business_hours": "{\"mon\": \"09:00-18:00\", \"tue\": \"09:00-18:00\", \"wed\": \"09:00-18:00\", \"thu\": \"09:00-18:00\", \"fri\": \"09:00-18:00\", \"sat\": \"09:00-18:00\", \"sun\": \"09:00-18:00\"}"
+    },
+    "pack_inmobiliario": {
+      "pais": "CO",
+      "moneda": "COP",
+      "revelar_direccion": "tras_agendar",
+      "fotos_minimas": 0,
+      "notificar_propietario_mora": true
+    }
+  }
+}

@@ -96,7 +96,7 @@ async def iniciar(
             raise ConflictoDeRelease("canary_en_curso", "Ya hay una versión en prueba en esta conexión.")
         if release_id == activa:
             raise ConflictoDeRelease("ya_activa", "Esa versión ya es la activa.")
-        await _exigir_utilizable(session, tenant_id, release_id)
+        await _exigir_utilizable(session, tenant_id, release_id, connection_id)
         aprobado, gate, tocados = await gate_aprobado(session, tenant_id, release_id, activa, forzado=forzado)
         if not aprobado and gate == "pendiente":
             raise ConflictoDeRelease(

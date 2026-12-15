@@ -131,3 +131,27 @@ async def test_media_no_se_descarta_por_cuota(
     assert aceptado is True
     assert len(redis_falso.xadds) == 1
     assert json.loads(redis_falso.xadds[0][1]["media"])[0]["type"] == mime
+
+
+@pytest.mark.parametrize(
+    ("sender", "esperado"),
+    [
+        ("573001112233", "whatsapp:+573001112233"),
+        ("+573001112233", "whatsapp:+573001112233"),
+        ("123456789012345", "whatsapp:+123456789012345"),
+        ("988877766655544@lid", "whatsapp:988877766655544@lid"),
+    ],
+)
+async def test_el_id_del_cliente_lleva_el_servidor_solo_si_es_un_lid(
+    redis_falso: FakeRedis, sender: str, esperado: str
+) -> None:
+    """Un teléfono sigue como `whatsapp:+<dígitos>`; un LID sin teléfono conserva `@lid` (HU-CONN-34)."""
+    await inbound_mod.publish_inbound(
+        tenant_id=uuid.uuid4(),
+        connection_external_id="waweb:1",
+        sender=sender,
+        text="hola",
+        wamid="W-1",
+    )
+
+    assert redis_falso.xadds[0][1]["customer_external_id"] == esperado

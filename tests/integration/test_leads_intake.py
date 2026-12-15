@@ -191,6 +191,15 @@ async def test_intake_deshabilitado_y_validacion(app_client, moto_setup) -> None
     )
     assert r.status_code == 422
 
+    # correo o teléfono que caerían en el espacio del chat web (`web:<visitor_id>`) → 422
+    for contacto in ({"email": "web:abc123", "whatsapp": ""}, {"email": "", "whatsapp": "web:abc123"}):
+        r = await app_client.post(
+            f"/api/public/leads/{SLUG}",
+            headers={"X-Intake-Secret": SECRET},
+            json={**_payload(), **contacto},
+        )
+        assert r.status_code == 422, contacto
+
     # intake deshabilitado → 403
     await _configure_intake(moto, enabled=False)
     r = await app_client.post(

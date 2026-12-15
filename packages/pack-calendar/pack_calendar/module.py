@@ -216,8 +216,8 @@ _CLAIMS: dict[str, _Claim] = {
     "listado": _Claim(
         tools=frozenset({"list_client_appointments"}),
         affirm=re.compile(
-            r"no\s+ten\w*\s+(?:ninguna\s+|ningunas\s+)?citas?\s+agendadas|"
-            r"ten\w*\s+\d+\s+(?:citas?|demos?)\s+agendadas|"
+            r"no\s+(?:ten|tien)\w*\s+(?:ninguna\s+|ningunas\s+)?citas?\s+agendadas|"
+            r"(?:ten|tien)\w*\s+\d+\s+(?:citas?|demos?)\s+agendadas|"
             r"no\s+(?:me\s+)?(?:aparece|figura|encontr\w+).{0,50}(?:citas?|demo)|"
             # E2E HU-CAL-06: enumeró citas de memoria sin listar.
             r"\b(?:estas|esta)\s+(?:son|es)\s+tus\s+(?:citas|demos)\b|"
@@ -271,6 +271,19 @@ def _of(results: list[dict[str, Any]], *names: str) -> list[dict[str, Any]]:
 
 def _listed_ok(results: list[dict[str, Any]]) -> bool:
     return any(r.get("_ok") for r in _of(results, "list_client_appointments"))
+
+
+# #412 (3): "no tienes citas" / "no aparece ninguna" solo es verdad si el listado volvió vacío. Haber llamado la tool
+# no basta: el 2026-10-10 el asistente negó una cita del mismo día con la lista en la mano.
+_NEGACION_DE_LISTADO = re.compile(
+    r"no\s+(?:ten|tien)\w*\s+(?:ninguna\s+|ningunas\s+)?citas?\s+agendadas|"
+    r"no\s+(?:me\s+)?(?:aparece|figura|encontr\w+).{0,50}(?:citas?|demo)",
+    re.IGNORECASE,
+)
+
+
+def _listado_vacio(results: list[dict[str, Any]]) -> bool:
+    return any(r.get("_ok") and r.get("total") == 0 for r in _of(results, "list_client_appointments"))
 
 
 def _affirmation_backed(label: str, results: list[dict[str, Any]]) -> bool:
@@ -327,6 +340,19 @@ def _builtin_verdict(label: str, text: str, results: list[dict[str, Any]]) -> Gu
         affirm_text = _sin_oraciones_exentas(affirm_text, claim.affirm, _es_paso_futuro)
     elif label == "disponibilidad":
         affirm_text = _sin_oraciones_exentas(affirm_text, claim.affirm, _es_promesa_de_consultar)
+    if label == "listado" and _NEGACION_DE_LISTADO.search(affirm_text) and _listed_ok(results):
+        if _listado_vacio(results):
+            return None
+        return GuardrailResult(
+            passed=False,
+            reason="Negación de 'listado' con citas en el resultado de la tool",
+            retry_instruction=(
+                "Tu respuesta dice que el cliente no tiene citas, pero list_client_appointments devolvió "
+                "citas (revisá total, proximas y las marcadas con ya_paso). Contale lo que realmente "
+                "devolvió: las próximas y las de las últimas 24 h que ya pasaron, con su estado."
+                + _DONT_MENTION
+            ),
+        )
     if not claim.affirm.search(affirm_text) or _affirmation_backed(label, results):
         return None
 
@@ -429,7 +455,7 @@ class GoogleCalendarModule(BaseModule):
     config_agente = config_de_agente(CalendarConfig, ("multi_agenda_modo", "slot_minutes", "appointments_cancelled_summary", "confirmacion_texto", "completion_claims_disabled", "completion_claims_custom",), "ConfigDeAgenteDeAgenda")
     id = PLUGIN_ID
     name = "Calendario y citas"
-    version = "2.9.0"  # 2.9: el tipo de cita se pregunta antes del horario y es obligatorio con tipos activos (HU-CAL-09). 2.8: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 2.7: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92)
+    version = "2.10.0"  # 2.10: el tipo ya no admite Pagos como habilidad (ADR-0220). 2.9: 2.9: el tipo de cita se pregunta antes del horario y es obligatorio con tipos activos (HU-CAL-09). 2.8: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 2.7: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92)
     description = "Agendamiento con agenda interna (sin Google) o Google Calendar (ADR-0084)"
     display_name = "Agenda"
     category = "Agenda"
@@ -477,10 +503,20 @@ class GoogleCalendarModule(BaseModule):
         from core.shared.events import ON_APPOINTMENT_CHANGED
 
         host.subscribe(ON_APPOINTMENT_CHANGED, _on_cita_cambiada)
+        # HU-INMO-06 (ADR-0159): la agenda como capacidad del core para los packs que agendan.
+        from core.scheduling import scheduling_registry
+        from pack_calendar.capability import PackCalendarScheduling
+
+        scheduling_registry.register(PLUGIN_ID, PackCalendarScheduling())
         # HU-AOS-08: procedimiento `agendar_cita` y sus resolvers (solo los usa el motor).
         from pack_calendar.procedimientos import registrar
 
         registrar(host, PLUGIN_ID)
+
+    def on_deactivate(self) -> None:
+        from core.scheduling import scheduling_registry
+
+        scheduling_registry.unregister(PLUGIN_ID)
 
     async def seed_data(self, tenant_id: uuid.UUID, data: dict[str, Any]) -> list[str]:
         """Datos de ejemplo de la agenda (ADR-0083): tipos de cita, citas y bloqueos.

@@ -63,12 +63,28 @@ async def test_send_email_crea_mensaje_cliente_y_conversacion(monkeypatch):
                 },
                 type_id="email_smtp",
             )
+            # El destino debe ser del cliente de la conversación: aquí, un correo de su perfil.
+            async with get_session() as session:
+                remitente = Customer(
+                    tenant_id=tenant_id,
+                    channel="whatsapp",
+                    external_id=f"whatsapp:+57300{suffix[:6]}",
+                    attributes={"email": to},
+                )
+                session.add(remitente)
+                await session.flush()
+                remitente_id = remitente.id
             ctx = ToolContext(
                 conversation_id=uuid.uuid4(),
-                customer_id=uuid.uuid4(),
+                customer_id=remitente_id,
                 idempotency_key="test",
                 channel="whatsapp",
             )
+            ajeno = await CoreSkill()._send_email(
+                {"to": f"otro-{suffix}@ejemplo.com", "subject": "Hola", "body": "Spam"}, ctx
+            )
+            assert ajeno["error"] == "destinatario_no_permitido"
+            assert queued == [], "un destino que no es del cliente no se encola"
             result = await CoreSkill()._send_email(
                 {"to": to, "subject": "Confirmación", "body": "Tu cita quedó agendada."}, ctx
             )

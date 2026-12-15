@@ -23,8 +23,7 @@
   ],
   "plan_minimo": "free",
   "packs": [
-    "pack_commerce",
-    "pack_payments"
+    "pack_commerce"
   ],
   "playbooks": [
     "ventas",

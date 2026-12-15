@@ -25,6 +25,7 @@ MODULOS: tuple[str, ...] = (
     "Facturación de la plataforma",
     "Suscripciones",
     "Cobranza",
+    "Inmobiliaria",
     "Comercio y CRM",
     "Calendario",
     "Memoria e IA",
@@ -40,6 +41,17 @@ _CAMPO = re.compile(r"^[0-9*/,\-]+$")
 
 
 AMBITOS: tuple[str, ...] = ("plataforma", "negocio")
+
+# Niveles de `features.campanas` del plan, de menor a mayor. Copia de `core.billing.campanas_del_plan.NIVELES`
+# (este módulo no importa `core.billing`); `tests/test_cron_catalogo.py` cierra que no se desincronicen.
+NIVELES_CAMPANAS: tuple[str, ...] = ("recordatorios", "completas")
+# Configuraciones del negocio que un cron puede exigir para mostrarse y correr (HU-CFG-17).
+REQUISITOS_CONFIG: tuple[str, ...] = ("captar_leads",)
+# Grupo con el que el negocio ve los crons de core que no son de un módulo suyo (memoria, avisos). El master sigue
+# viendo `module` en Plataforma › Crons.
+MODULO_GENERAL = "Plataforma"
+# Ajuste en el que el negocio ve y edita el cron (HU-CFG-19): el pack del que cuelga, `captar_leads` o `plataforma`.
+AJUSTE_GENERAL = "plataforma"
 
 
 @dataclass(frozen=True)
@@ -84,6 +96,15 @@ class CronMeta:
     parametros: tuple[str, ...] = ()
     # Pack del que cuelga el cron (para el enlace a su configuración y el default de habilitado).
     pack: str | None = None
+    # ------------------------------------------------------------------ visibilidad por negocio (HU-CFG-17)
+    # Un cron que el negocio no puede usar no se muestra ni corre (ni se deja ver su historial). Una sola regla
+    # para la lista, la política y los endpoints: `disponible_para` del servicio de crons por negocio.
+    # Nivel mínimo de `features.campanas` del plan (`recordatorios` < `completas`).
+    requiere_campanas: str | None = None
+    # Configuración del negocio sin la cual el cron no aplica (`captar_leads`: hay `lead_settings`).
+    requiere_config: str | None = None
+    # Grupo con el que lo ve el negocio, si no es el de `module` (p. ej. memoria y avisos → «Plataforma»).
+    modulo_negocio: str | None = None
 
     def __post_init__(self) -> None:
         if (self.default is None) == (self.interval_s is None):
@@ -102,6 +123,12 @@ class CronMeta:
             raise ValueError(f"{self.name}: los parámetros son de un pack; define `pack`")
         if self.pack is not None and self.ambito != "negocio":
             raise ValueError(f"{self.name}: un cron de pack es de ámbito `negocio`")
+        if self.requiere_campanas is not None and self.requiere_campanas not in NIVELES_CAMPANAS:
+            raise ValueError(f"{self.name}: nivel de campañas desconocido «{self.requiere_campanas}»")
+        if self.requiere_config is not None and self.requiere_config not in REQUISITOS_CONFIG:
+            raise ValueError(f"{self.name}: requisito de configuración desconocido «{self.requiere_config}»")
+        if (self.requiere_campanas or self.requiere_config or self.modulo_negocio) and self.ambito != "negocio":
+            raise ValueError(f"{self.name}: la visibilidad por negocio es de un cron de ámbito `negocio`")
         if self.hora_local and self.hora_local_por_defecto is None:
             raise ValueError(f"{self.name}: `hora_local` exige `hora_local_por_defecto`")
         if self.hora_local_por_defecto is not None:
@@ -109,6 +136,18 @@ class CronMeta:
                 raise ValueError(f"{self.name}: `hora_local_por_defecto` exige `hora_local=True`")
             if not 0 <= self.hora_local_por_defecto <= 23:
                 raise ValueError(f"{self.name}: `hora_local_por_defecto` va de 0 a 23")
+
+    @property
+    def ajuste(self) -> str | None:
+        """Ajuste donde el negocio ve y edita el cron (HU-CFG-19): su pack, `captar_leads` (Captar leads) o
+        `plataforma` (lo general). None si no es de ámbito `negocio`. Derivado: no hay otro campo que mantener."""
+        if self.ambito != "negocio":
+            return None
+        if self.pack is not None:
+            return self.pack
+        if self.requiere_config is not None:
+            return self.requiere_config
+        return AJUSTE_GENERAL if self.modulo_negocio == MODULO_GENERAL else None
 
 
 def _m(
@@ -162,6 +201,9 @@ CATALOGO: dict[str, CronMeta] = dict(
         _m("core.billing_renovacion", "Facturación de la plataforma", "Renovación del plan",
            "Cobra el período siguiente de cada negocio y avisa por su canal preferido.", "0 13 * * *",
            sensitive=True),
+        _m("core.billing_comprobacion", "Facturación de la plataforma", "Comprobación de cobros pendientes",
+           "Le pregunta a la pasarela por los links de pago pendientes: aplica lo aprobado y anula los caducados.",
+           "*/15 * * * *", sensitive=True),
         _m("core.billing_conciliacion", "Facturación de la plataforma", "Conciliación de cobros",
            "Compara los dos canales de cobro y alerta cada diferencia.", "30 5 * * *"),
         # ---- Suscripciones (pack)
@@ -205,29 +247,79 @@ CATALOGO: dict[str, CronMeta] = dict(
            "Avisa al propietario y al gestor de las cuotas por vencer, las del día y los clientes en mora.", "20 * * * *",
            ambito="negocio", configurable=True, pack="pack_cobranza", hora_local=True,
            hora_local_por_defecto=7),
+        # ---- Inmobiliaria (pack, HU-INMO-13)
+        _m("pack_inmobiliario.recalcular_cercanias", "Inmobiliaria", "Recalcular cercanías",
+           "Calcula la distancia de cada inmueble publicado al colegio, transporte, supermercado, parque y demás "
+           "puntos de interés más cercanos.", "30 7 * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.expirar_geocache", "Inmobiliaria", "Vencer la caché de ubicaciones",
+           "Anula las coordenadas guardadas de lugares consultados cuando vence lo que permite la licencia del proveedor "
+           "de mapas.", "30 8 * * *", ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.importar_zonas", "Inmobiliaria", "Importar zonas",
+           "Importa desde OpenStreetMap los barrios y localidades de las ciudades con inmuebles (cada 90 días por negocio).",
+           "0 9 * * *", ambito="plataforma", configurable=False, record_success=False),
+        _m("pack_inmobiliario.refrescar_pois", "Inmobiliaria", "Refrescar puntos de interés",
+           "Actualiza desde OpenStreetMap los puntos de interés de las ciudades con inmuebles (cada 30 días por ciudad).",
+           "0 8 * * *", ambito="plataforma", configurable=False, record_success=False),
+        _m("pack_inmobiliario.cerrar_contratos_vencidos", "Inmobiliaria", "Cerrar contratos vencidos",
+           "Pasa a terminado el contrato de arriendo cuyo fin ya pasó y cuyo cobro del canon ya terminó.", "30 10 * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.procesar_ajustes_canon", "Inmobiliaria", "Incremento anual del canon",
+           "Propone el incremento anual del canon de los contratos que cumplen su aniversario, avisa al arrendatario por "
+           "escrito y aplica el canon nuevo en su fecha.", "0 14 * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.seguimiento_post_visita", "Inmobiliaria", "Encuesta tras la visita",
+           "Manda al cliente la encuesta de satisfacción de las visitas realizadas cuando pasa la espera configurada.",
+           "*/30 * * * *", ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.alertas_coincidencias", "Inmobiliaria", "Alertas de inmuebles nuevos",
+           "Avisa por WhatsApp (plantilla de marketing) a los clientes con alertas activas y consentimiento cuando se publica un "
+           "inmueble que cumple su búsqueda; solo en horario legal de contacto y dentro del tope semanal.", "20 * * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.reenganche_leads", "Inmobiliaria", "Reenganche de leads",
+           "Escribe una vez, con consentimiento y en horario legal de contacto, a los clientes con una oportunidad abierta sin "
+           "actividad en los días configurados.", "0 15 * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
+        _m("pack_inmobiliario.avisos_baja_precio", "Inmobiliaria", "Avisos de baja de precio",
+           "Avisa por WhatsApp (plantilla de marketing) a quienes mostraron interés en un inmueble cuyo precio bajó por encima del umbral; "
+           "solo en horario legal de contacto y dentro del tope semanal.", "50 * * * *",
+           ambito="negocio", configurable=False, pack="pack_inmobiliario"),
         # ---- Comercio y CRM (pack)
+        _m("pack_invoicing.emitir", "Comercio y CRM", "Emisión de facturas",
+           "Emite las facturas y comprobantes listos, reintenta los fallidos y vence el plazo de los datos del cliente.",
+           "*/3 * * * *", ambito="plataforma", configurable=False, reprogramable=False, record_success=False),
+        _m("pack_invoicing.entregar", "Comercio y CRM", "Entrega de facturas",
+           "Envía al cliente, por el mismo chat, el enlace de su factura o comprobante ya emitido.", "*/5 * * * *",
+           sensitive=True, writes_to_customers=True, ambito="negocio", configurable=True, pack="pack_invoicing"),
         _m("pack_commerce.follow_up_quotes", "Comercio y CRM", "Seguimiento de cotizaciones",
            "Escribe a los clientes con cotizaciones sin cerrar.", "30 9,15,20 * * *", sensitive=True,
            writes_to_customers=True, ambito="negocio", configurable=True, pack="pack_commerce",
-           ventana=True),
+           ventana=True, requiere_campanas="completas"),
         # ---- Captar leads (core, ADR-0193): solo en negocios con config de Captar leads. Sus parámetros
         # (horas de espera, recordatorios) se editan en la config de Captar leads (parte 3), no en un pack.
         _m("core.leads_follow_up", "Comercio y CRM", "Seguimiento de leads",
            "Escribe a los leads que quedaron sin respuesta.", "0 * * * *", sensitive=True,
            writes_to_customers=True, ambito="negocio", configurable=True,
-           hora_local=True, hora_local_por_defecto=9),
+           hora_local=True, hora_local_por_defecto=9, requiere_campanas="completas",
+           requiere_config="captar_leads"),
         _m("core.leads_recordar_seguimientos", "Comercio y CRM", "Recordatorios de seguimiento",
            "Avisa al equipo de los seguimientos de leads que vencen.", "*/5 * * * *",
-           ambito="negocio", configurable=True, ventana=True),
+           ambito="negocio", configurable=True, ventana=True, requiere_config="captar_leads"),
         # ---- Calendario (pack)
         _m("pack_calendar.recordatorios_de_citas", "Calendario", "Recordatorios de citas",
            "Envía el recordatorio de las citas próximas.", "*/15 * * * *", sensitive=True,
            writes_to_customers=True, ambito="negocio", configurable=True, pack="pack_calendar",
            ventana=True, parametros=("recordatorios_horas",)),
+        _m("pack_calendar.citas_sin_marcar", "Calendario", "Citas sin marcar",
+           "Avisa al equipo de las citas que ya pasaron sin marcar la asistencia y, a los 3 días, las deja como «sin marcar».",
+           "0 * * * *", ambito="negocio", configurable=True, pack="pack_calendar"),
+        _m("pack_payments.comprobar_pagos_pendientes", "Comercio y CRM", "Comprobar pagos pendientes",
+           "Le pregunta a Wompi por los links de pago pendientes y aplica los que ya se pagaron (por si el aviso se perdió).",
+           "*/15 * * * *", ambito="negocio", configurable=False, pack="pack_payments"),
         # ---- Memoria e IA
         _m("core.memory_consolidation", "Memoria e IA", "Consolidación de la memoria",
            "Convierte los datos de las tareas cerradas en hechos de memoria.", "30 * * * *",
-           ambito="negocio", configurable=True, hora_local=True, hora_local_por_defecto=3),
+           ambito="negocio", configurable=True, hora_local=True, hora_local_por_defecto=3,
+           modulo_negocio=MODULO_GENERAL),
         _m("core.memory_retention", "Memoria e IA", "Retención de la memoria",
            "Purga la memoria semántica vencida (no hace nada si la retención está en 0).", "45 3 * * *"),
         _m("core.playground_cleanup", "Memoria e IA", "Purga de pruebas del panel",
@@ -246,7 +338,7 @@ CATALOGO: dict[str, CronMeta] = dict(
         # ---- Notificaciones
         _m("core.cliente_esperando", "Notificaciones", "Cliente esperando respuesta",
            "Avisa de los clientes con una escalación abierta sin respuesta humana.", "*/5 * * * *",
-           sensitive=True, ambito="negocio", configurable=True, ventana=True),
+           sensitive=True, ambito="negocio", configurable=True, ventana=True, modulo_negocio=MODULO_GENERAL),
         _m("core.notifications_retention", "Notificaciones", "Retención de notificaciones",
            "Da de baja las notificaciones de más de 180 días.", "0 4 * * *"),
         # ---- Acceso y altas

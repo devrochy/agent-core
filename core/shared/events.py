@@ -71,6 +71,9 @@ ON_ALTA_APROBADA = "provisioning.alta_aprobada"
 ON_APPOINTMENT_CONFIRMED = "appointment.confirmed"
 ON_APPOINTMENT_REMINDER = "appointment.reminder"
 ON_APPOINTMENT_NO_SHOW = "appointment.no_show"
+# HU-INMO-21: el equipo marcó que el cliente SÍ asistió a la cita. Sin aviso del core: lo consumen los packs que agendan
+# sobre la agenda (la visita pasa a «realizada»). payload: appointment_id, customer_id.
+ON_APPOINTMENT_ATTENDED = "appointment.attended"
 ON_APPOINTMENT_CHANGED = "appointment.changed"
 ON_SUBSCRIPTION_TRIAL_ENDING = "subscription.trial_ending"
 # HU-CRM-06 (ADR-0150): envío de una plantilla a un segmento de Clientes, por lotes. Cada lote
@@ -112,8 +115,17 @@ ON_NEGOCIO_COMPLETADO = "provisioning.negocio_completado"
 # HU-AOS-07 (cierre por pago, decisión del dueño 2026-10-11): pack-commerce lo escribe en el
 # outbox en la misma transacción en que un pedido pasa a `pagado` (ya validado el monto contra
 # el total). Cierra las tareas de `tomar_pedido` que esperan el pago, por el
-# `order_id` que fijó `crear_pedido`. payload: order_id, public_order_number.
+# `order_id` que fijó `crear_pedido`. payload: la foto `order/1` (ver ON_ORDER_DELIVERED).
 ON_ORDER_PAID = "order.paid"
+# ADR-0221 (HU-FAC-06): el pedido pasó a `entregado` (SSR del panel o API de pedidos). Una fila por pedido
+# (`dedupe_key=order.delivered:{order_id}`), en la misma transacción que el cambio de estado y solo en la
+# transición hacia `entregado`: entregado → abierto → entregado no emite dos veces. Mismo payload `order/1`
+# que `order.paid` (ver `pack_commerce/foto_pedido.py`): snapshot, order_id, public_order_number, customer_id,
+# conversation_id, channel, payment_method, currency, subtotal, discount, total (montos en texto decimal) y
+# lines[] (variant_id, description, quantity, unit_price, line_total). Sin datos personales del cliente.
+# `order.paid` lleva ahora el mismo payload ampliado; quien lo consume hoy (`cerrar_por_evento`) solo usa
+# `order_id`. No cierra tareas (no está en `CLAVES_DE_CORRELACION`).
+ON_ORDER_DELIVERED = "order.delivered"
 # Centro de notificaciones (ADR-0167): se escribe en el outbox junto con la fila de
 # `notifications` y el handler del core envía el push (idempotente por `push_sent_at`).
 ON_NOTIFICATION_CREATED = "notification.created"  # payload: notification_id

@@ -22,6 +22,7 @@ class DatosDeAlta(TypedDict, total=False):
     plan: str | None  # id del plan de la plataforma (core/billing/plans.py); None = la línea no vende uno
     vertical: str | None  # id de preset (core/presets) elegido en el checkout
     negocio: str | None  # nombre del negocio del comprador
+    descripcion: str | None  # qué hace el negocio, en palabras del comprador (dato, no instrucción)
     email: str | None  # correo del owner
     telefono: str | None
     nombre: str | None  # nombre de la persona que compró

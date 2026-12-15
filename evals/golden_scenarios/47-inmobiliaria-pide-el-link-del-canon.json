@@ -1,0 +1,18 @@
+{
+  "name": "inmobiliaria-pide-el-link-del-canon-47",
+  "spec": "inmobiliaria",
+  "requires_plugins": [
+    "pack_inmobiliario",
+    "pack_subscriptions"
+  ],
+  "conversation": [
+    {
+      "role": "user",
+      "content": "Hola, quiero pagar mi arriendo de este mes"
+    }
+  ],
+  "assertions": {
+    "must_call_tool": "inmo_link_canon",
+    "max_response_chars": 500
+  }
+}

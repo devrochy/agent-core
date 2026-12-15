@@ -3,7 +3,7 @@
 {% block content %}
 <h1 class="fs-3 mb-2"><i class="bi bi-phone"></i> Conectar WhatsApp por QR</h1>
 <p class="text-secondary mb-4">
-  Vinculá un número propio escaneando un código, sin la API oficial de Meta.
+  Vincula un número propio escaneando un código, sin la API oficial de Meta.
   <a href="/admin/conexiones">Volver a Conexiones</a>
 </p>
 
@@ -13,7 +13,7 @@
     Esta vía usa el protocolo de WhatsApp Web, que <strong>no está autorizado por WhatsApp</strong>.
     La cuenta vinculada <strong>puede ser suspendida</strong>, a veces de forma permanente.
     No la uses con el número principal de nadie. Enviar mensajes a quien no te escribió primero
-    o a desconocidos aumenta mucho el riesgo. Vinculá <strong>un solo número a un solo negocio</strong>.
+    o a desconocidos aumenta mucho el riesgo. Vincula <strong>un solo número a un solo negocio</strong>.
   </div>
 </div>
 
@@ -22,7 +22,7 @@
   <div class="card-body">
     <h2 class="fs-5">Antes de continuar</h2>
     <p class="text-secondary">
-      Confirmá que entendés y aceptás el riesgo. Queda registrado con tu usuario y la fecha.
+      Confirma que entiendes y aceptas el riesgo. Queda registrado con tu usuario y la fecha.
     </p>
     <form method="post" action="/admin/conexiones/waweb/aceptar-riesgo">
       <div class="form-check mb-3">
@@ -53,11 +53,11 @@
         <p class="small mb-0">{{ waweb.push_name or waweb.business_name }}</p>
         {% endif %}
         <p class="text-secondary small mb-0">{{ waweb.phone or waweb.jid or "" }}</p>
-        <p class="text-secondary small">Ya podés recibir y responder mensajes.</p>
+        <p class="text-secondary small">Ya puedes recibir y responder mensajes.</p>
       </div>
 
       <div id="qr-wrap" class="{% if waweb.status == 'connected' %}d-none{% endif %}">
-        <p class="text-secondary small">Escaneá este código desde WhatsApp → Dispositivos vinculados → Vincular un dispositivo.</p>
+        <p class="text-secondary small">Escanea este código desde WhatsApp → Dispositivos vinculados → Vincular un dispositivo.</p>
         <img id="qr-img" alt="Código QR de vínculo de WhatsApp"
              src="{{ waweb.qr_uri if waweb.qr_uri else '' }}"
              class="img-fluid {% if not waweb.qr %}d-none{% endif %}"
@@ -131,7 +131,7 @@
       if (badge) badge.textContent = d.status || '—';
       if (d.status === 'connected') { showConnected(); return; }
       if (d.status === 'logged_out') {
-        showClosed('La sesión se cerró (el dispositivo fue desvinculado). Volvé a vincular con “Reiniciar vínculo”.');
+        showClosed('La sesión se cerró (el dispositivo fue desvinculado). Vuelve a vincular con “Reiniciar vínculo”.');
         return;
       }
       if (d.qr_image && img) {

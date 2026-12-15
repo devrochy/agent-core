@@ -33,7 +33,6 @@ afectados no hace nada. Sin LLM.
 
 from __future__ import annotations
 
-import copy
 import json
 import uuid
 from collections.abc import Iterable
@@ -54,7 +53,6 @@ log = get_logger(__name__)
 ACTOR = "system:migrar-referencias"
 MOTIVO = "migrar_referencias"
 ETIQUETA = "sin referencias retiradas"
-MARCA = "referencias_retiradas"
 
 Ambito = Literal["version", "borrador", "release"]
 
@@ -510,25 +508,6 @@ async def _migrar_agente(
     version, creada = await versiones.publicar(
         tenant_id, agent_id, catalogo=catalogo, contenido=migracion.contenido, label=ETIQUETA, notes=nota
     )
-    if not creada and version.version != ultima.numero:
-        # El contenido corregido ya existía como una versión anterior (el hash lo repite): publicar
-        # devuelve esa, y el build toma siempre la ÚLTIMA, que seguiría con lo retirado. Una marca en
-        # `extensions` (reservado y sin semántica, ADR-0050) da el hash nuevo y, con él, la versión nueva.
-        marcado = copy.deepcopy(migracion.contenido)
-        marcado["extensions"] = {**(marcado.get("extensions") or {}), MARCA: f"corregida desde la versión {ultima.numero}"}
-        version, creada = await versiones.publicar(
-            tenant_id, agent_id, catalogo=catalogo, contenido=marcado, label=ETIQUETA, notes=nota
-        )
-        if not creada and version.version != ultima.numero:
-            fila.accion = "bloqueado"
-            fila.bloqueos.append(
-                f"el contenido corregido ya existe como la versión {version.version} y no se pudo publicar uno nuevo: "
-                "corrige el agente desde el panel"
-            )
-            return fila
-        fila.avisos.append(
-            f"el contenido corregido era idéntico a una versión anterior; se publicó con la marca `extensions.{MARCA}`"
-        )
     fila.accion = "migrada"
     fila.version_nueva = version.version
     await _auditar(

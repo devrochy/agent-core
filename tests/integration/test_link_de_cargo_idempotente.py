@@ -62,8 +62,10 @@ async def _negocio() -> uuid.UUID:
             {"public_key": "pub_test_x", "private_key": "prv_test_x", "events_secret": "test_x", "sandbox": True},
         )
         from _habilidades import dar_habilidades
+        from _tipos_de_pago import registrar_pago_en_linea
 
         await dar_habilidades(tid, ["pack_payments"])
+        await registrar_pago_en_linea()
     return tid
 
 

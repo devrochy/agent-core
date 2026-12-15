@@ -54,6 +54,10 @@ class ConnectionItem(BaseModel):
         default=None,
         description="Número visible de la conexión (WhatsApp Web); null si no se conoce.",
     )
+    acceso: Literal["publico", "restringido"] | None = Field(
+        default=None,
+        description="Quién puede escribirle (ADR-0228); null en las conexiones de Meta, que no lo tienen.",
+    )
 
 
 class ConnectionsResponse(BaseModel):
@@ -93,6 +97,7 @@ async def list_connections_endpoint(
             created_at=c.created_at,
             display_name=(identidades.get(c.id).display_name if identidades.get(c.id) else None) or bots.get(c.id),
             display_phone_number=(identidades.get(c.id).phone if identidades.get(c.id) else None),
+            acceso="restringido" if getattr(c, "acceso", None) == "restringido" else "publico",
         )
         for c in connections
     ]

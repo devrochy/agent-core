@@ -3,9 +3,8 @@
 Sin LLM ni red. Criterios cubiertos:
 - **Crear instala en el agente:** el agente de Ventas creado por el asistente tiene Comercio instalado.
 - **Acciones agrupadas:** `GET /agents/{id}/actions` trae las acciones de Comercio con su grupo (`pedidos`, `leads`…).
-- **Habilidades transversales:** `GET /agents/{id}/skills` lista Pagos en línea sin instalar; `PUT` con una cuenta
-  Wompi del negocio la deja activa y la config vuelve sin secretos; una cuenta que no existe es 422 sin efectos;
-  quitarla la desinstala.
+- **Pagos ya no es habilidad (ADR-0220):** `GET /agents/{id}/skills` ya no lo lista y `PUT` responde 409
+  `pagos_es_del_negocio`; las cuentas Wompi se usan por los tipos de pago en línea del negocio.
 - **Aislamiento:** el agente de otro negocio es 404.
 """
 
@@ -88,10 +87,6 @@ async def _negocio_con_ventas(app_client) -> tuple[uuid.UUID, dict[str, str], st
 
 
 async def test_acciones_agrupadas_y_pagos_por_agente(app_client) -> None:
-    from pack_payments.cuentas import crear_cuenta
-
-    from core.shared.tenant import tenant_scope
-
     tid, h, agente = await _negocio_con_ventas(app_client)
     instaladas = await _sql(
         tid, "select pack_id from pack_installations where agent_id = :a and scope = 'agent'", a=uuid.UUID(agente)
@@ -115,30 +110,16 @@ async def test_acciones_agrupadas_y_pagos_por_agente(app_client) -> None:
 
     r = await app_client.get(f"{BASE}/{agente}/skills", headers=h)
     assert r.status_code == 200, r.text
-    pagos = next(s for s in r.json()["items"] if s["pack_id"] == "pack_payments")
-    assert pagos == {"pack_id": "pack_payments", "installed": False, "status": None, "config": {}}
+    assert "pack_payments" not in [s["pack_id"] for s in r.json()["items"]]  # Pagos ya no es habilidad
 
-    r = await app_client.put(
-        f"{BASE}/{agente}/skills/pack_payments", headers=h, json={"installed": True, "config": {"cuenta_id": str(uuid.uuid4())}}
+    for cuerpo in ({"installed": True}, {"installed": True, "config": {"cuenta_id": str(uuid.uuid4())}}, {"installed": False}):
+        r = await app_client.put(f"{BASE}/{agente}/skills/pack_payments", headers=h, json=cuerpo)
+        assert r.status_code == 409, r.text
+        assert r.json()["error"]["code"] == "pagos_es_del_negocio"
+    instaladas = await _sql(
+        tid, "select pack_id from pack_installations where agent_id = :a and scope = 'agent'", a=uuid.UUID(agente)
     )
-    assert r.status_code == 422, r.text
-    assert r.json()["error"]["fields"] == {"cuenta_id": "Valor inválido."}
-
-    async with tenant_scope(tid):
-        cuenta = await crear_cuenta(nombre="Principal", public_key="pub_test_x", private_key="prv_test_x", events_secret="e")
-    r = await app_client.put(
-        f"{BASE}/{agente}/skills/pack_payments", headers=h, json={"installed": True, "config": {"cuenta_id": str(cuenta.id)}}
-    )
-    assert r.status_code == 200, r.text
-    assert r.json() == {"pack_id": "pack_payments", "installed": True, "status": "active", "config": {"cuenta_id": str(cuenta.id)}}
-    assert "prv_test_x" not in r.text
-    from core.agents.editor import habilitados_del_negocio
-
-    async with tenant_scope(tid):
-        assert "pack_payments" in await habilitados_del_negocio(tid)  # el negocio la tiene porque un agente la tiene
-
-    r = await app_client.put(f"{BASE}/{agente}/skills/pack_payments", headers=h, json={"installed": False})
-    assert r.status_code == 200 and r.json()["installed"] is False
+    assert [f[0] for f in instaladas] == ["pack_commerce"]  # nada se instaló
 
 
 async def test_agente_de_otro_negocio_es_404(app_client) -> None:
@@ -154,7 +135,7 @@ async def test_agente_de_otro_negocio_es_404(app_client) -> None:
 
 
 async def test_cuentas_wompi_por_api(app_client) -> None:
-    _tid, h, agente = await _negocio_con_ventas(app_client)
+    _tid, h, _agente = await _negocio_con_ventas(app_client)
     cuerpo = {"name": "Principal", "public_key": "pub_test_abcdefgh", "private_key": "prv_test_abcdefgh", "events_secret": "evsecreto"}
     r = await app_client.post("/api/v1/pack/payments/accounts", headers=h, json=cuerpo)
     assert r.status_code == 201, r.text
@@ -163,17 +144,21 @@ async def test_cuentas_wompi_por_api(app_client) -> None:
     assert cuenta["events_url"].endswith(f"/webhooks/payments/wompi/{cuenta['events_url'].split('/')[-2]}/{cuenta['id']}")
     assert (await app_client.post("/api/v1/pack/payments/accounts", headers=h, json=cuerpo)).status_code == 409
 
-    r = await app_client.put(
-        f"{BASE}/{agente}/skills/pack_payments", headers=h, json={"installed": True, "config": {"cuenta_id": cuenta["id"]}}
+    # La cuenta la usa un tipo de pago en línea del negocio (no una instalación por agente).
+    r = await app_client.post(
+        "/api/v1/pack/payments/types", headers=h, json={"kind": "pago_en_linea", "nombre": "Wompi", "config": {"cuenta_id": cuenta["id"]}}
     )
-    assert r.status_code == 200, r.text
+    assert r.status_code == 201, r.text
+    tipo = r.json()["id"]
     (listada,) = (await app_client.get("/api/v1/pack/payments/accounts", headers=h)).json()
-    assert listada["agent_ids"] == [agente]
-
-    r = await app_client.delete(f"/api/v1/pack/payments/accounts/{cuenta['id']}", headers=h)
-    assert r.status_code == 409 and r.json()["error"]["details"]["agent_ids"] == [agente]
+    assert listada["agent_ids"] == []
+    assert (await app_client.delete(f"/api/v1/pack/payments/accounts/{cuenta['id']}", headers=h)).status_code == 409
     r = await app_client.patch(f"/api/v1/pack/payments/accounts/{cuenta['id']}", headers=h, json={"public_key": "pub_test_rotadaxx"})
     assert r.status_code == 200 and r.json()["public_key"] == "pub_test_rotadaxx"
+
+    # Sin el tipo, la cuenta se puede borrar.
+    assert (await app_client.delete(f"/api/v1/pack/payments/types/{tipo}", headers=h)).status_code == 204
+    assert (await app_client.delete(f"/api/v1/pack/payments/accounts/{cuenta['id']}", headers=h)).status_code == 204
 
 
 async def test_catalogo_de_opciones_por_agente(app_client) -> None:

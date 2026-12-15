@@ -171,6 +171,49 @@ async def test_borrador_publicacion_concurrencia_y_validacion(app_client) -> Non
     assert r.json()["latest_version"] == 2
 
 
+async def test_volver_al_contenido_de_una_version_anterior_es_una_version_nueva(app_client) -> None:
+    """HU-AOS-67: v1 (acción encendida), v2 (apagada) y otra vez el contenido de v1 → v3 vigente, no la v1."""
+    tid = await _negocio()
+    h = await api_headers(app_client, tid)
+    r = await app_client.post("/api/v1/admin/agents", headers=h, json={"key": "reversion", "kind": "specialist", "name": "Reversión"})
+    aid = r.json()["id"]
+    r = await app_client.put(f"/api/v1/admin/agents/{aid}/draft", headers=h, json={"content": ventas_sin_secretos(), "lock_version": 0})
+    assert r.status_code == 200, r.text
+    r = await app_client.post(f"/api/v1/admin/agents/{aid}/versions", headers=h, json={})
+    v1 = r.json()
+    assert v1["created"] and v1["version"]["version"] == 1
+
+    from core.admin.plantillas_opciones_service import _bindings_de_los_especialistas
+    from core.shared.tenant import tenant_scope
+
+    async def enabled_de(tool: str) -> bool:
+        async with tenant_scope(tid):
+            return next(b.enabled for b in await _bindings_de_los_especialistas(tid) if b.tool == tool)
+
+    otro = copy.deepcopy(ventas_sin_secretos())
+    tool = otro["tools"][0]["tool"]
+    otro["tools"][0]["enabled"] = False
+    r = await app_client.put(f"/api/v1/admin/agents/{aid}/draft", headers=h, json={"content": otro, "lock_version": 1})
+    assert r.status_code == 200, r.text
+    r = await app_client.post(f"/api/v1/admin/agents/{aid}/versions", headers=h, json={})
+    assert r.json()["created"] and r.json()["version"]["version"] == 2
+    assert not await enabled_de(tool)  # lo que lee `validar` (sin agent_id): la última publicada
+
+    r = await app_client.put(f"/api/v1/admin/agents/{aid}/draft", headers=h, json={"content": ventas_sin_secretos(), "lock_version": 2})
+    assert r.status_code == 200, r.text
+    r = await app_client.post(f"/api/v1/admin/agents/{aid}/versions", headers=h, json={})
+    v3 = r.json()
+    assert v3["created"] and v3["version"]["version"] == 3
+    assert v3["version"]["content_hash"] == v1["version"]["content_hash"]
+    assert v3["version"]["id"] != v1["version"]["id"]
+    assert await enabled_de(tool)  # la acción vuelve a verse encendida: `validar` da true
+    # Y publicar otra vez lo mismo sigue siendo idempotente contra la más reciente.
+    r = await app_client.post(f"/api/v1/admin/agents/{aid}/versions", headers=h, json={})
+    assert not r.json()["created"] and r.json()["version"]["id"] == v3["version"]["id"]
+    r = await app_client.get(f"/api/v1/admin/agents/{aid}", headers=h)
+    assert r.json()["latest_version"] == 3
+
+
 async def test_kernelspec_del_coordinador_y_keys_reservadas(app_client) -> None:
     tid = await _negocio()
     h = await api_headers(app_client, tid)

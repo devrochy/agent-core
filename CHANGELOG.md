@@ -1,5 +1,605 @@
 # Changelog
 
+## v0.6.0 — Personal, InmoAgent, alta con descripción y correos con plantilla (2026-12-14)
+
+### Qué tiene que hacer el operador
+
+- Respaldo de la BD de producción antes de migrar (`pg_dump`, ver skill `release`).
+- Migraciones nuevas, en este orden: `0168_payment_types`, `0169_agent_versions_sin_unicidad_de_contenido`, `0170_acceso_restringido_a_una_conexion`, `0171_messages_ubicacion`.
+- Variables nuevas, todas con valor por defecto: `FACTURACION_SIMULADA_PERMITIDA` (apagada) y `VERIFICACION_CORREO_EN_CHAT` (apagada) con sus topes `VERIFICACION_CORREO_*`. No hay que cargar nada para que arranque igual que hoy.
+- Desplegar app, worker y beat (cambió código de tareas).
+
+### La supresión del titular borra su pin de ubicación; el vínculo no registra el teléfono (2026-12-14)
+
+- `suprimir_titular_del_negocio` pone en NULL `messages.ubicacion` (pin del cliente, HU-INMO-02) de las conversaciones del titular y lo informa en `ubicaciones`. El mensaje queda; la columna es del core y ningún pack la limpiaba (Ley 1581). Sin migración.
+- `acceso_vinculo_fallido` registra solo el tipo del error: el DETAIL de Postgres de un `IntegrityError` trae el `external_id` (teléfono o id de Telegram).
+
+### Rechazos recientes y `acceso` en las conexiones (HU-PERS-04 backend, agent-core#1115, ADR-0228)
+
+- `GET /admin/connections/{id}/access/rejections?limit=` devuelve los últimos remitentes rechazados de la conexión (canal, remitente y hora, nunca el contenido), del más reciente al más antiguo (tope 50, por defecto 20; solo los últimos 30 días). Sale de `audit_log` y solo del negocio y la conexión pedidos: como el remitente no recibe respuesta, es la única pista de un número mal escrito.
+- `GET /admin/connections` trae `acceso` (`publico` o `restringido`) en cada conexión; el panel y la APK lo usan para la pestaña «Acceso». Las conexiones de Meta devuelven `null`.
+- El paso «publicar» del asistente de creación (`GET /admin/agents/{id}/publish-targets`) trae el `acceso` de cada destino, y publicar un asistente personal en una conexión pública se rechaza antes de escribir nada, con el motivo por campo (422 `invalid_connections`) y no con un 409 a mitad de la publicación.
+- Sin migración.
+
+### Alta de contactos autorizados y vínculo por código (HU-PERS-03, agent-core#1112, ADR-0228 §6 y adenda)
+
+- **API.** `POST /admin/connections/{id}/access/contacts` autoriza un número de WhatsApp (Meta o Twilio): E.164 estricto (exige `+` y indicativo, sin país por defecto), 409 si ya está autorizado, 409 `usar_codigo` en QR y Telegram. `DELETE …/contacts/{contact_id}` es baja lógica (`deleted_at`). Cada alta y baja queda en `audit_log` (`connection.contact_added`, `connection.contact_removed`). Cuerpo cerrado y permiso de conexiones del dueño o del master.
+- **Código de vínculo (Telegram y QR).** `POST …/access/link-code` devuelve un código de 8 caracteres, de un solo uso, que vence a los 10 minutos y se guarda en Redis solo como HMAC (nunca en claro ni en la base). Solo hay uno vivo por conexión y solo se genera en una conexión restringida.
+- **Vínculo.** Un remitente no autorizado que envía el código (o `/start <código>` en Telegram) queda autorizado con el id EXACTO que entrega el canal (id de Telegram, teléfono o LID de QR). No se crea cliente, conversación, mensaje ni cuota, y no se le responde. Un código malo, vencido o usado es un rechazo normal. Tope de 5 intentos por remitente y hora y 100 por conexión y hora, antes de tocar el código; con Redis caído no se vincula.
+- **Dónde se intercepta.** En el `except InboundRestringido` del consumer, no dentro de `_resolve_conversation`: esa sesión hace rollback al lanzar la excepción y el alta se perdería con el código ya gastado. La comprobación es por tipo de conexión (`telegram`, `whatsapp_waweb`), no por canal, porque Meta, Twilio y QR llegan todos como `whatsapp`. Esto desvía de la ubicación que menciona la adenda de ADR-0228 (conector): los paquetes de canal no tienen estado.
+- **Robustez.** El código se gasta (GETDEL) solo cuando el alta ya está hecha y por confirmarse: si la base falla antes sigue vivo, y dos mensajes simultáneos dejan un solo contacto. Pedir un código nuevo invalida el anterior de forma atómica, y pasar la conexión a pública invalida el vigente. Sentry oculta `content`, `fields` y `effective_message`.
+- Sin migración.
+
+### HU-PERS-09: el asistente personal solo vive en conexiones restringidas (agent-core#1110, ADR-0228 §9)
+
+- El build de la release falla con `personal_en_conexion_publica` si una conexión pública tiene un agente de tipo
+  `personal` habilitado (por defecto o destino de ruteo). Con la conexión restringida el build pasa; un asistente
+  personal deshabilitado no bloquea.
+- `PUT /admin/connections/{id}/access` rechaza (409 `personal_en_conexion_publica`) pasar a `publico` una conexión que
+  tiene un asistente personal habilitado; el mensaje dice qué hacer.
+- `POST` y `PATCH /admin/connections/{id}/agents` rechazan agregar o habilitar un asistente personal en una conexión
+  pública (mismo 409). Quitarlo o deshabilitarlo sigue funcionando.
+- Promover, volver atrás (rollback) y lanzar un canary rechazan una release que lleva un asistente personal si la
+  conexión es pública; el `PUT` a `publico` también mira la release activa y el canary (cada turno corre sobre la
+  release congelada, no sobre las instancias) y bloquea la fila de la conexión para no cruzarse con un alta.
+- Clonar instancias hacia una conexión pública omite al asistente personal, y este nunca es el especialista por defecto
+  del negocio (heredado por las conexiones nuevas, que nacen públicas).
+- Regla en `core/agents/personal.py`. Sin migración ni cambios en `packages/contracts`.
+- El asistente de creación del panel y de la APK y el aviso del Centro de pruebas van en PRs aparte.
+- Con esto se puede desplegar HU-PERS-05: ya no se puede publicar el tipo en una conexión pública.
+
+### HU-PERS-05: `pack_personal` y el tipo de agente «Asistente personal» (agent-core#1108, ADR-0227)
+
+- Pack nuevo y delgado `pack_personal`: declara el tipo `personal` («Asistente personal») con la habilidad obligatoria
+  `pack_personal`, `pack_calendar` como opcional y `pack_knowledge` como transversal. Sin tablas ni tools todavía.
+- Playbook `personal.md` dentro del pack (una sola persona; no vende ni cobra) y procedimiento por defecto
+  `pack_personal.crear_recordatorio` 1.0.0, solo de conversación. HU-PERS-06 le suma la acción en 1.1.0.
+- El tipo no capta leads y no lleva reglas de enrutado: ninguna palabra clave manda clientes de una conexión pública a él.
+- Registrado en `packages/pack-versions.lock.json`, `packages/catalogo-nombres.lock.json` y `.importlinter`.
+- Sin cambios en `packages/contracts`, en el Coordinador ni en el cupo del plan (cuenta como un agente más).
+- **No desplegar a ningún ambiente hasta mergear HU-PERS-09**: el tipo aparece en el asistente de creación de todos los
+  negocios y aún nada impide publicarlo en una conexión pública (ADR-0228 §9).
+
+### Pack inmobiliario: mercado e inventario (2026-12-14)
+
+- HU-INMO-41 (SPEC-28, REQ-INMO-15). API de solo lectura `GET /api/v1/pack/inmobiliario/mercado` y `/mercado/estancados` (sección de permiso `pack_inmobiliario:mercado`, entrada «Mercado» del menú). Por zona, operación y tipo: mediana de precio/m², número de inmuebles, mediana de días en el mercado y tendencia mensual (precio publicado al cierre de cada mes reconstruido con `precio_historial`, y precio por m² de los cierres del mes). Estancados: publicados hace más de `mercado_dias_estancado` (60) sin visitas no canceladas, con su precio frente al último rango del CMA de la operación.
+- Las agregaciones corren como consultas bajo RLS en la sesión del negocio, solo sobre tablas del pack (sin vistas SQL ni materializadas) y sin migración: los índices existentes bastan. El rol que no es propietario (asesor) ve solo cifras de sus inmuebles.
+- Importación CSV: un precio/m² fuera de 1,5 × IQR o con |z| > 3 de su zona, tipo y operación sale como `advertencias` del informe (`mercado_min_muestra_atipicos`, 8); la fila se importa igual. `ReporteImportacionOut` suma el campo `advertencias` (aditivo). Pack 0.22.0.
+
+### Correos con plantilla de marca (2026-12-14)
+
+- La confirmación del alta desde la landing, el código de verificación del chat, la invitación a testers y el aviso de reportes de clientes salían en texto plano. Ahora llevan el HTML de `html_generico`, como el resto de correos del sistema.
+
+### Alta desde la landing: descripción del negocio en lugar del tipo
+
+- El formulario público de alta acepta una **descripción** del negocio (10–500 caracteres; el formulario nuevo la exige, el servidor la deja opcional para la landing anterior) y el tipo de negocio pasa a ser opcional.
+- La descripción se guarda en `business_description` del negocio nuevo (dato del dueño, nunca instrucción); sin tipo no se aplica preset y el alta sigue igual (`sin_vertical`).
+
+### Alerta cuando falta el SMTP de sistema en producción (2026-12-14)
+
+- En producción (también test), si faltan `SYSTEM_SMTP_HOST` o `SYSTEM_SMTP_FROM` la API lo avisa al arrancar y cada vez que un correo de sistema no se envía: `send_alert_once` crítico (Slack + log de error), una vez al día. Antes solo quedaba un `warning` y la recuperación de contraseña respondía 202 como si hubiera funcionado.
+- Si el SMTP rechaza el correo de recuperación de contraseña, además del log `password_reset_email_failed` se envía una alerta crítica (máximo una por hora).
+- No cambia el contrato de la API: `forgot-password` sigue respondiendo 202 sin revelar si la cuenta existe.
+
+### HU-PERS-01: acceso restringido a una conexión (ADR-0228, 2026-12-12)
+
+- **Acceso restringido a una conexión (HU-PERS-01, ADR-0228, SPEC-61).** Una conexión puede ser `publico` (como hasta ahora) o `restringido`: solo atiende a sus contactos autorizados. El corte va al inicio de `_resolve_conversation`, antes de crear cliente, conversación, mensaje, cuota de clientes o llamada al LLM; el remitente rechazado no recibe respuesta y queda un `acceso_rechazado` en `audit_log` con tope por remitente (3/h) y por conexión (200/h, falla cerrado). La media que el conector dejó en Redis se borra. Un contacto autorizado atiende, cuenta en la cuota de clientes y no genera lead base. Migración `0170`: `channel_connections.acceso` y la tabla `connection_authorized_contacts` (RLS forzada, clave foránea compuesta, sin borrado físico). API: `GET|PUT /admin/connections/{id}/access` (solo propietario o master, auditado, solo tipos con remitente identificable). WhatsApp Web publica ahora el `connection_id` en el stream.
+
+### Pedido de mostrador y puerta única de stock (HU-MOS-01) (2026-12-12)
+
+**Añadido**
+- **Pedido de mostrador (HU-MOS-01, ADR-0230/0231).** `POST /api/v1/pack/commerce/orders` crea una venta presencial: precios y totales salen del catálogo en el servidor, descuento por pedido, cabecera `Idempotency-Key`, cliente existente, nuevo o genérico «mostrador / sin datos», y el pedido nace `abierto` con pago `pendiente` (métodos `efectivo`, `datafono`, `transferencia`). `OrderOut` gana `origin` y `created_by`.
+- Interruptor `vender_sin_stock` en la configuración de Comercio (apagado por defecto; solo afecta al mostrador).
+- La factura de una venta de mostrador al cliente genérico sale a consumidor final de inmediato si el negocio lo permite.
+
+**Cambiado**
+- **Puerta única del stock** (`pack_commerce.stock.descontar`): descuento atómico con `UPDATE` condicional; el agente la usa con piso en 0 y ya no pierde descuentos concurrentes. `crear_pedido` descuenta antes de pedir el consecutivo y guarda `stock_descontado` por renglón.
+- `pack_commerce_orders.conversation_id` es opcional; la foto `order/1` publica `conversation_id: ""` y `channel: "mostrador"` en esos pedidos y toma el descuento de `orders.discount`.
+- El cliente genérico del mostrador no aparece en Clientes, ni cuenta como cliente nuevo.
+
+**Migraciones**
+- `crm_0023` (origen, autor, descuento, `stock_descontado`, `conversation_id` nullable; reversible solo sin pedidos de mostrador) y `crm_0024` (único `(tenant_id, variant_id)` en inventario, falla con la lista si hay duplicados; CHECK `stock_quantity >= 0` NOT VALID).
+
+### Historial de precio y aviso de baja de precio (HU-INMO-39)
+
+- `pack-inmobiliario` 0.21.0. Migración `pack_inmobiliario_0017`: tabla append-only `pack_inmobiliario_precio_historial` (RLS forzada, `tenant_id` en la PK, índice `(tenant_id, inmueble_id, created_at)`) y trigger `SECURITY DEFINER` sobre los inmuebles publicados: una fila por campo (`precio_venta`, `canon_mensual`) con valor anterior, nuevo y quién lo cambió. `app_runtime` solo tiene `SELECT`: el runtime no escribe ni retoca el historial. Dos columnas nullable en inmuebles (`precio_bajo_revisado_at`, `precio_bajo_avisado_at`).
+- Aviso de marketing `inmobiliario.precio_bajo` (plantilla de Meta `precio_bajo_para_ti`, solo declarada; cada negocio la crea). Cron `avisos_baja_precio` (cada hora, minuto 50, solo en horario legal de contacto): compara la baja NETA (un ajuste y su corrección no avisan), con el umbral `umbral_baja_precio_pct` (5 %) y un reposo `espera_baja_precio_min` (60 min); dos bajas en 24 h dan un solo aviso. Destinatarios: interés en el inmueble («me interesa»/visita en una recomendación, visita no cancelada u oportunidad abierta) + perfil con alertas activas de la misma operación + consentimiento y tope `alertas_max_por_semana`. Texto editable `texto_precio_bajo`.
+
+### Preguntas sobre documentos: la regla del inmueble sale de sus características (HU-INMO-38, parcial)
+
+- `pack-inmobiliario` 0.18.0: el playbook `documentos-inmobiliarios` indica que la regla de un inmueble (p. ej. mascotas) solo se afirma si consta en las `caracteristicas` que devuelve `inmo_ver_ficha`; si no está, no consta y se ofrece al asesor. Un documento del negocio no la sustituye (en v1 no hay documentos por inmueble).
+- Tests: la ficha entrega `caracteristicas` estructuradas al modelo (sin la descripción libre) y el pack no importa `pack_knowledge` (invariante 5).
+- **La HU sigue abierta**: declarar `buscar_conocimiento`, el playbook `conocimiento` y `pack_knowledge` en el tipo de agente depende de HU-INMO-30 (no hay `tipo_de_agente.json` del pack ni agente v3 de la vertical); el golden de punta a punta (cubiertas, no cubiertas, de otro inmueble) necesita ese agente y cassettes grabados con OK del dueño. Sin migración ni cambios de API.
+
+### Pack inmobiliario: comparar inmuebles lado a lado (2026-12-12)
+
+- HU-INMO-36 (SPEC-28, ADR-0162). Herramienta nueva `inmo_comparar(indices)` (lectura): compara 2 o 3 inmuebles ya mostrados con precio o canon, precio/m², administración, área, habitaciones, baños, parqueaderos, estrato, las cercanías pedidas y, si hay destino confirmado, el tiempo. El servidor calcula las diferencias (Δ precio, Δ minutos, Δ área) y arma el bloque (`_safe_append`); el modelo no ve cifras. Bloques por inmueble en WhatsApp y tabla en el chat web.
+- Un índice no mostrado, repetido, un inmueble de otro negocio o ya no publicado rechaza la comparación. Sin dirección (solo barrio) y distancias a 100 m.
+- Textos de las diferencias en la configuración del negocio (`texto_comparar_*`). Playbook `entorno-y-desplazamiento` ampliado. Pack 0.14.0. Sin migración.
+- Pendiente: golden con el modelo (requiere regrabar cassettes, las descripciones de tools del agente cambian).
+
+### Precio sugerido por comparables, CMA (2026-12-12)
+
+- HU-INMO-33 (pack-inmobiliario 0.8.0). Rango orientativo (bajo, medio, alto) de canon o precio de venta con inmuebles parecidos del MISMO negocio: preselección sobre PostGIS (operación, tipo igual o alternativo, área ±50 %, radio o misma zona, publicados o cierres de los últimos 18 meses), puntaje de 100 con pesos configurables, ajustes con tope por factor y total (±30 %), P25 / mediana / P75 ponderados por puntaje, dispersión y confianza. Si hay menos de `cma_min_comparables` con puntaje ≥ `cma_puntaje_min`, no hay rango.
+- Migración `0011_cma`: tablas append-only `cma_calculos` y `cma_comparables` (RLS forzada, FK compuestas `(tenant_id, …)`, así un comparable de otro negocio lo impide el esquema) y las columnas opcionales `precio_cierre` y `cerrado_at` de `inmuebles` (editables desde el panel).
+- Tool `inmo_precio_sugerido()` (sin argumentos: la captación en curso del cliente del turno). Solo habla de precio si el negocio activa `mostrar_precio_sugerido_al_propietario` (apagado por defecto); entonces el servidor agrega, en bloque determinista, el rango, el número de comparables, la confianza y el aviso «no es un avalúo», nunca la lista de comparables ni precios de cierre.
+- API del panel: `POST /api/v1/pack/inmobiliario/captaciones/{id}/cma` y `/inmuebles/{id}/cma` con el detalle (cada comparable con puntaje y ajustes) solo para el asesor, y `radio_m` opcional para ampliar la búsqueda.
+- Fuera de esta entrega: el informe PDF (necesita decidir la librería de PDF y un perfil de almacenamiento `informe` en el core) y la pantalla del panel. `informe_storage_key` ya existe en el esquema.
+
+### Pack inmobiliario: KPIs de la vertical (2026-12-12)
+
+- HU-INMO-26 (SPEC-28, REQ-INMO-12). `GET /api/v1/pack/inmobiliario/kpis?mes=AAAA-MM` (sección nueva `pack_inmobiliario:kpis`, menú «KPIs», solo lectura): consulta → visita, búsquedas sin resultado (y cuántas se rescataron al relajar), precisión de las recomendaciones, asistencia y no-show de visitas, embudo con conversión y mediana de días por etapa, recaudo a tiempo, cartera en mora y captaciones aprobadas. Cada indicador trae su definición.
+- Todas las cifras salen de tablas del pack (el recaudo y la mora, del espejo de cargos de `contratos`); el mes se corta en la zona horaria del negocio. Sin base, la proporción es `null` (el panel muestra «—»), no 0 %. La mora es una foto de hoy.
+- Pack 0.16.0. Sin migración. Tests: unitarios de las partes puras e integración que compara cada cifra con una cuenta hecha a mano sobre filas sembradas (más aislamiento entre negocios y mes vacío).
+- Fuera de esta HU: duplicados de captación (hoy se calculan en vivo al validar, no se guardan), tiempo de respuesta, CSAT de encuesta, calidad de la IA y costo (otras fuentes del design.md, a cargo de sus HU).
+
+### Preset inmobiliaria, golden y journeys de la vertical (2026-12-12)
+
+- HU-INMO-25. Preset `inmobiliaria` (`core/presets/inmobiliaria.json`, v1): activa `pack_inmobiliario`, `pack_calendar`, `pack_subscriptions` (proveedor de cobro del canon) y `pack_payments` (queda pendiente de las llaves de Wompi del negocio), con persona cercana, COP y los pasos de activación. Fragmentos por pack: agenda interna con recordatorios a 24 h y 2 h y el tipo de cita «Visita a inmueble» (45 min), suscripciones con varias por cliente y 5 días de gracia, e inmobiliario con su configuración base. Pack inmobiliario sube a 0.17.0.
+- Golden `inmobiliaria-base`: escenarios 42 a 52 (`evals/golden_scenarios/*-inmobiliaria-*.json`) con el spec `evals/specs/inmobiliaria.json`: búsqueda con lugar confirmado, dirección reservada, visita solo en horarios ofrecidos, link del canon sin inventar monto, captación sin autorización y descripción del aviso como dato. Llaman al LLM real: fuera del gate de replay hasta grabarlos con `scripts/grabar_inmo25.sh` (con OK del dueño).
+- Journeys `inmobiliaria` (sin LLM, en el gate de replay): búsqueda → visita, captación de propietario, canon con pago y canon en mora con pago; verifican el estado en las tablas y no dependen del orden. El runner de journeys suma los pasos `herramienta`, `pin` y `mensaje` y las acciones `inmueble`, `contrato_de_arriendo` y `aviso_de_datos`.
+- `evals/runner.py` y `evals/journeys.py` aceptan `--umbral-k` (pass^k mínimo). El nightly corre la vertical con k = 4: pass@1 ≥ 95 % y pass^4 ≥ 0,85.
+
+### Pack inmobiliario: mora e incremento anual del canon (2026-12-12)
+
+- HU-INMO-24 (SPEC-28, ADR-0156 §8, ADR-0160). Migración `pack_inmobiliario` 0012: `contratos` gana `uso` (vivienda / comercial), la regla de incremento pactada (`regla_incremento`, `puntos_adicionales`) y `en_mora_desde`; tabla nueva `ajustes_canon` (propuesto → aprobado → notificado → aplicado, o descartado) con RLS forzada, únicos con `tenant_id` al frente y sin DELETE. Los contratos que ya existen quedan como vivienda con regla `ipc`.
+- Mora: al entrar un contrato en mora (`subscription.past_due`, una sola vez por transición) el asesor del inmueble recibe un push y, si el negocio activó `notificar_propietario_mora`, el propietario recibe el aviso `inmobiliario.contrato_en_mora` por el outbox, sin datos del arrendatario. El cobro al arrendatario sigue siendo de pack-subscriptions, en horario legal; este pack no le escribe.
+- Incremento anual: el cron diario `procesar_ajustes_canon` (09:00 hora de Colombia) propone, notifica y aplica. Vivienda: nunca por encima del IPC del año calendario anterior (`tope = canon × (1 + IPC)`, redondeado hacia abajo; sin IPC cargado no se propone). Comercial: la regla pactada, sin el tope. El canon solo cambia tras la aprobación de un asesor (o sin ella si el negocio lo configura) y el aviso escrito `inmobiliario.canon_ajuste_notificado` con `aviso_incremento_dias` de anticipación; el valor se programa en la suscripción al notificar, no al aplicar, con `core.subscriptions.programar_valor`.
+- Configuración nueva del pack (todo con valor por defecto): `ipc_por_anio` (0–30 %), `incremento_requiere_aprobacion`, `aviso_incremento_dias` (mínimo 5), `notificar_propietario_mora`, `texto_mora_propietario` y `texto_ajuste_canon`.
+- API en `/api/v1/pack/inmobiliario/contratos`: `uso`, `regla_incremento` y `puntos_adicionales` en el alta y la edición del borrador; `GET /ajustes`, `POST /ajustes/{id}/aprobar` y `/descartar`. Pack 0.9.0. Ninguna herramienta del asistente cambia.
+
+### Alertas de coincidencias y reenganche de leads (HU-INMO-22)
+
+- `pack-inmobiliario` 0.20.0: dos avisos de **marketing** declarados (`inmobiliario.alerta_coincidencia`, `inmobiliario.reenganche_lead`) sobre la categoría de HU-CHAN-03: el core exige consentimiento `promociones`, plan, plantilla MARKETING y el tope `alertas_max_por_semana` (2 por defecto; alertas y reenganche comparten cupo). El pack no guarda consentimiento propio.
+- Cron `alertas_coincidencias` (cada hora): cruza los perfiles con alertas con lo publicado desde su marca de agua con los mismos filtros duros de `inmo_buscar` (`construir_consulta(publicados_desde=…)`); una alerta por cliente y corrida, solo título, barrio y precio (nunca la dirección). Cron `reenganche_leads` (diario): oportunidades abiertas sin actividad en `dias_reenganche` (14), una vez por enfriamiento y sin molestar a quien escribió en ese lapso.
+- Tool nueva `inmo_activar_alertas` (grupo `busqueda`): el cliente prende o apaga sus alertas; no otorga el consentimiento (lo registra el equipo y la baja `BAJA` manda).
+- Solo se emite en horario legal de contacto (lunes–viernes 7–19, sábado 8–15, sin domingos ni festivos de Colombia, hora del negocio). Los perfiles inactivos se cierran en el mismo cron.
+- Migración `pack_inmobiliario_0016`: `perfiles_busqueda.alertas_revisadas_at` y `oportunidades.reenganche_at` (columnas nullable, sin tabla nueva) con dos índices parciales. Textos nuevos editables (`texto_alerta_coincidencia`, `texto_reenganche`, `texto_alertas_*`) y `core/tasks/cron_catalog.py` con los dos crons.
+- Pendiente: plantilla MARKETING aprobada por negocio y golden con el agente (HU-INMO-30, cassettes del dueño).
+
+### Seguimiento post-visita y encuesta (2026-12-12)
+
+- HU-INMO-21. `pack_inmobiliario` 0.18.0: la asistencia la marca el equipo en la Agenda (HU-SH-02) y la visita la sigue. `pack-calendar` emite el evento nuevo `appointment.attended` (`ON_APPOINTMENT_ATTENDED`, sin cambio de versión: no toca el manifiesto) y el pack consume ese y `appointment.no_show`, cruzando por `visitas.reserva_id`: la visita pasa a `realizada` / `no_asistio` y emite `inmobiliario.visita_realizada` / `visita_no_asistida` (eventos de dominio planos, no avisos al cliente).
+- Cron `seguimiento_post_visita` (cada 30 min, entrada en el catálogo de crons): las visitas realizadas hace `horas_encuesta_post_visita` (2 h por defecto, configurable) o más reciben la encuesta como aviso declarado `inmobiliario.visita_encuesta` (HU-INMO-04), emitido por el outbox en la misma transacción que `encuesta_enviada_at`. El payload lleva solo el título del inmueble, nunca la dirección. Texto: `texto_encuesta_post_visita` (con `{cliente.nombre}` e `{inmueble.titulo}`).
+- Tool nueva `inmo_registrar_encuesta` (grupo `visitas`, `flow.json`): calificación 1-5 y/o «me interesa». La visita sale del cliente del contexto; la primera respuesta de cada dato es la que vale. «Me interesa» deja una nota en la línea de tiempo de la oportunidad abierta del cliente y manda un push al asesor. **No cambia la etapa**: «oferta» es una oferta hecha (HU-INMO-42), no un interés; si el dueño quiere que «me interesa» mueva la etapa es un cambio de una línea en `oportunidades.registrar_interes`.
+- No asistió: el aviso que ofrece reagendar sigue siendo el del core (`appointment.no_show`, ADR-0108). El pack anota `reprogramacion_ofrecida_at` solo en la primera falta de ese cliente a ese inmueble, y `inmo_disponibilidad_visita` / `inmo_agendar_visita` aceptan `perdida: true` para reprogramar esa visita (el inmueble sale del servidor, vale 14 días y una sola vez). Limitación conocida: el texto genérico del core sale también en una segunda falta, pero el pack ya no la deja reprogramar por esta vía.
+- Migración `0015`: `resultado_at`, `encuesta_enviada_at`, `reprogramacion_ofrecida_at` en `pack_inmobiliario_visitas` (nullable, sin reescritura) e índice parcial para el cron.
+- Categoría de la plantilla `visita_encuesta`: **por verificar con Meta antes de producción** (design.md la deja pendiente; no se puede comprobar desde el repo). El aviso sale como texto con la ventana de 24 h abierta y como plantilla mapeada si está cerrada; sin plantilla aprobada queda `sin_plantilla` en el panel, nunca se pierde en silencio.
+- Sin pantalla nueva en el panel: no hay API nueva (la asistencia se marca en la Agenda). Seguimiento de producto: mostrar la calificación en la ficha de la visita.
+
+### Visitas con el asesor del inmueble (2026-12-12)
+
+- HU-INMO-19. `pack_inmobiliario` 0.13.0: cuatro tools nuevas (`inmo_disponibilidad_visita`, `inmo_agendar_visita`, `inmo_reprogramar_visita`, `inmo_cancelar_visita`, grupo `visitas`, sección `visitas` de `flow.json`) sobre la `SchedulingCapability` del core (ADR-0159). El cliente solo ve horarios libres de la agenda del asesor del inmueble; agendar exige un inmueble mostrado y un horario ofrecido en la conversación (entran por número, nunca como hora ni id) y deja una visita y una cita con `referencia`; la dirección exacta se revela según `revelar_direccion` (`ficha.tiene_visita_confirmada` ya consulta la visita real). Reprogramar y cancelar solo alcanzan las visitas del cliente. Un choque devuelve alternativas del servidor.
+- Migración `0014`: `pack_inmobiliario_visitas` (RLS forzada, una visita viva por cliente e inmueble, único por `reserva_ref`).
+- Eventos `inmobiliario.visita_agendada|reprogramada|cancelada` por el outbox; el pack consume `appointment.changed` para que una cita movida o cancelada por el asesor en la Agenda se refleje en la visita. La oportunidad del cliente pasa a «visita» (`registrar_visita`).
+- Config del pack: `duracion_visita_min`, `dias_ventana_visitas`, `max_horarios_visita` (la zona es la del negocio, `app_settings.timezone`) y los textos de la lista y de las confirmaciones.
+
+### Formulario público de captación (2026-12-12)
+
+- HU-INMO-18 (parte 2: formulario). `pack_inmobiliario` 0.13.0: `POST /api/pack/pack_inmobiliario/captaciones/{slug}` (multipart). El negocio sale solo del slug, exige el pack habilitado y `formulario_activo`, y Turnstile obligatorio y fail-closed (secreto del widget del negocio; valida `hostname` ∈ `formulario_origenes` y la acción `captacion_inmueble`). Cupo por slug e IP. El propietario es un cliente de canal `web` (no se fusiona con el de WhatsApp), la autorización queda en `customer_consents` con origen `formulario`, las fotos pierden el EXIF (GPS) y se guardan bajo `<slug>/captaciones/<id>/`. La captación nace `enviada`, con posibles duplicados y el asesor de la zona avisado. Siempre responde `{"ok": true}`: nunca devuelve datos existentes.
+- Core: `core/security/turnstile.py` reemplaza las dos copias de la verificación (`core/leads/intake.py` y `web_chat.py`, que ahora también sale por `plugin_http`) y suma `hostnames`/`action` opcionales. `core.consentimiento.ORIGEN_FORMULARIO`.
+- Sin migración nueva.
+
+### Captación de inmuebles por conversación (2026-12-12)
+
+- HU-INMO-18 (parte 1: chat). `pack_inmobiliario` 0.12.0: tres tools nuevas (`inmo_iniciar_captacion`, `inmo_actualizar_captacion`, `inmo_enviar_captacion`) sobre un borrador por propietario. La ubicación sale del lugar confirmado (pin o dirección geocodificada), las fotos se copian de los mensajes entrantes de la conversación y la autorización de datos se exige al core (`tratamiento_datos`, versión del aviso): sin ella no se envía. Enviar marca posibles duplicados (mismo tipo a ≤ `distancia_duplicado_m`), abre la oportunidad de captación y avisa por push al asesor de la zona.
+- Config del pack: `fotos_minimas`, `fotos_maximas`, `distancia_duplicado_m`, `formulario_activo`, `formulario_origenes` (el formulario público llega en la parte 2).
+- Core: `aviso_chat.mostrar_aviso_pendiente` (función pública para que una habilidad deje el aviso pendiente de respuesta). Supresión del titular: retira también su borrador de captación abierto.
+- Sin migración nueva.
+
+### Pack inmobiliario: fichas en el chat y verificación de hechos (2026-12-12)
+
+- HU-INMO-17 (SPEC-28, ADR-0156 §5, ADR-0165, ADR-0119). Herramienta nueva `inmo_ver_ficha(indice)` (solo lectura): entra por el
+  número de un inmueble ya mostrado y entrega la portada (`_image_url`, URL firmada con la vigencia de los canales) y la ficha del
+  servidor (`_safe_append`: precio, área, habitaciones, cercanías a 100 m). Solo inmuebles PUBLICADOS del negocio. Sin migración.
+- Verificación: los montos de la ficha van numéricos bajo `precio` y `monto` (también la administración, anidada), que el
+  verificador del core ya compara; un precio que ninguna acción del turno devolvió falla y se aplica `guardrail_fail_action`. El pack
+  declara dos afirmaciones (`afirmaciones.py`): `ficha_enviada` y `link_inmueble`. Sin guardrail heurístico propio.
+- Dirección reservada (D-SPEC-28-8): `revelar_direccion = siempre` la entrega; `nunca`, jamás; `tras_agendar`, solo con una visita
+  confirmada de ese cliente a ese inmueble. **`ficha.tiene_visita_confirmada` es hoy un punto de extensión que devuelve siempre
+  `False`** (las visitas llegan con HU-INMO-19): con `tras_agendar` la dirección no sale todavía. Mientras no se revela, tampoco
+  sale la descripción (puede traerla) ni un mapa.
+- Texto nuevo del negocio: `texto_ficha_direccion_reservada`. Playbook `fichas-y-hechos-del-inmueble`. Pack 0.10.0.
+- Pendiente: golden con el modelo para los hechos (requiere el preset de HU-INMO-25 y grabar cassettes); ningún journey grabado
+  incluye aún el pack inmobiliario, así que no hay cassettes viejas.
+- La portada solo se adjunta si el canal envía imágenes (`soporta_imagenes`; web y correo no). Los estados de fallo de la tool (`sin_inmuebles_mostrados`, `indice_no_mostrado`, `no_disponible`) llevan `error`, así que no respaldan «te envié la ficha».
+- Límites conocidos (adenda en ADR-0156): el verificador comprueba que un monto pertenece al conjunto de montos de la conversación, no que sea del inmueble citado; con `revelar_direccion = tras_agendar` (el valor por defecto) ningún negocio revela la dirección hasta HU-INMO-19; título, barrio y POI son texto libre del negocio y salen en la ficha; las fotos conservan su EXIF (GPS) porque `almacenamiento.guardar` no lo limpia; `inmo_buscar(texto=)` indexa título y descripción y puede servir de oráculo de la dirección reservada; con varias fichas en un turno solo sale la última foto. El playbook no lo carga ningún agente hasta el tipo de agente de HU-INMO-30.
+
+### Pack inmobiliario: perfil de búsqueda persistente y preferencias implícitas (2026-12-12)
+
+- HU-INMO-16 (SPEC-28, ADR-0156). Migración 0013 `pack_inmobiliario_perfiles_busqueda` (RLS forzada, un perfil activo por cliente y operación, borrado lógico, sin DELETE). El servidor lo actualiza en cada `inmo_buscar` con lo que el cliente pidió; no guarda el pin del cliente: solo la zona o una celda de ~1 km (más el nombre del lugar si es público).
+- Herramienta nueva `inmo_perfil_actual` (sin parámetros): devuelve la línea de confirmación («Retomo tu búsqueda: …») y los argumentos para `inmo_buscar`, y re-siembra el lugar confirmado desde la celda. `inmo_buscar` y `inmo_registrar_feedback` no cambian de firma. Playbook `recomendaciones-y-relajacion` con la regla de retomar.
+- Preferencias implícitas: varios «no me interesa» cuyo motivo nombra un atributo que el inmueble no tiene (parqueadero o una característica del vocabulario) suben su peso en el puntaje (factor `implicitas`, 0,05), con tope por atributo. Configuración nueva: `peso_implicitas`, `implicitas_umbral`, `implicitas_paso`, `implicitas_tope`, `sinonimos_atributos`, `perfil_inactivo_meses`, `texto_confirmar_perfil`.
+- El resumen corto de la búsqueda va al perfil del cliente (`busqueda_inmuebles`) por `guardar_datos`. La supresión por titular retira el perfil. Pack 0.10.0.
+- Pendiente: `inmo_guardar_perfil` y las alertas (`alertas_activas`) llegan con HU-INMO-22 y el consentimiento de HU-CHAN-03. No hay cassettes de replay que referencien las herramientas del pack: nada que regrabar.
+
+### Pack inmobiliario: recomendaciones explicadas y relajación de filtros (2026-12-12)
+
+- HU-INMO-15 (SPEC-28, ADR-0156, design.md «Recomendación»). `inmo_buscar` ahora puntúa y explica: sobre hasta 200 candidatos de los filtros duros el servidor calcula `score = Σ wₖ·sₖ` (precio, ubicación, tamaño y habitaciones, características deseables, cercanías pedidas, calidad del aviso; pesos por negocio, `peso_*`) y devuelve en cada inmueble 2 o 3 `razones` con valores del servidor (precio, distancia redondeada a 100 m). Los textos de las razones y de los ajustes son configuración (ADR-0017), no del modelo.
+- Parámetros nuevos de `inmo_buscar` (los existentes no cambian): `caracteristicas_deseables` (solo puntúan), `indispensables` (presupuesto, radio, habitaciones, cercanías, tipo: nunca se relajan) y `relajar` (el ajuste que el cliente eligió). Cambia la descripción de la tool; no hay journeys ni cassettes de replay de la vertical todavía, así que no hay nada que regrabar.
+- Relajación con 0 resultados: escalera configurable (`orden_relajacion`: presupuesto +10 %, radio × 1,5 o zonas vecinas con `ST_Touches`, una habitación menos, quitar cercanías (`cercanias`), tipo alternativo). Cada paso se mide aparte con su conteo real, se detiene en el primero que da `min_sin_relajar` (3) o más y se manda como lista `rel:<paso>`. Nunca se relaja la operación, las características indispensables, el texto ni lo declarado indispensable. Lo que entra por un ajuste puntúa frente a lo que el cliente pidió originalmente. `busquedas.relajaciones` guarda lo ofrecido y lo aplicado.
+- Tool nueva `inmo_registrar_feedback(indice, feedback, motivo?)`: «me interesa» o «no me interesa» sobre un inmueble mostrado. Lo descartado no vuelve a salir en las búsquedas de ese cliente (lo de otro cliente no cambia).
+- Migración `pack_inmobiliario` 0010: `recomendaciones` (RLS forzada, FK compuestas a `busquedas` e `inmuebles`, sin borrado ni vaciado; solo cambian `feedback`, `motivo` y `feedback_at`). `suprimir_titular` anula el `motivo` (texto libre del cliente) y conserva el puntaje.
+- Playbook `recomendaciones-y-relajacion` (aún no lo carga ningún agente: llega con el tipo de agente, HU-INMO-30) y `apartaestudio` entre los tipos por defecto (alternativo de apartamento). Pack 0.7.0.
+- Pendiente de HU-INMO-16: preferencias implícitas (el factor `implicitas` del puntaje) y el perfil persistente; de HU-CHAN-03: ofrecer una alerta con consentimiento tras una búsqueda vacía; de HU-INMO-17: redondear la distancia solo mientras el cliente no tenga visita al inmueble (hoy siempre se redondea).
+- Adenda de ADR-0156 con las decisiones (puntaje normalizado, escalera independiente por paso, `relajar` solo si el servidor lo ofreció).
+
+### Avisos de marketing de los packs: consentimiento, plantilla y tope en el core (2026-12-12)
+
+- HU-CHAN-03 (SPEC-17, ADR-0229), mínimo que destraba HU-INMO-22/39/41. Un aviso declarado por un pack puede ser `categoria="marketing"` (con `tope_semanal` opcional): sale solo si el cliente tiene consentimiento `promociones` vigente (una sola fuente, `customer_consents`), el plan incluye campañas completas y no pasó el tope de plantillas de marketing por cliente en 7 días (cuenta también los envíos a segmento); siempre como plantilla `MARKETING` aprobada, nunca texto libre aunque la ventana esté abierta.
+- Sin consentimiento, fuera de la lista de test o pasado el tope no sale ni deja un mensaje `failed`. Los avisos de utilidad no cambian (ni su hash de manifiesto).
+- Nuevo `core/marketing.py` con las reglas que estaban en `core/admin/envios_segmento.py` (que las importa de vuelta). Sin migración, sin tablas.
+- Pendiente de HU-CHAN-03: campañas programadas, segmentos guardados, límite por minuto configurable y ventas atribuidas (D-SPEC-17-1 sigue pendiente). HU-BILL-06: el envío no bloquea por créditos (hueco documentado en el ADR).
+
+### Horario legal de contacto del marketing, en el core (2026-12-12)
+
+- HU-GTM-02 (adenda de ADR-0229). `core/horario_contacto.py`: lunes a viernes 7:00–19:00, sábados 8:00–15:00, nunca domingos ni festivos de Colombia (Ley 51 de 1983), en la zona del negocio (`app_settings.timezone`, por defecto `America/Bogota`). Una sola implementación para los avisos de pack de categoría `marketing` y el envío a un segmento (HU-CRM-06).
+- Fuera de ventana el mensaje no sale ni falla: se difiere hasta la siguiente apertura volviendo a emitirlo al outbox con `entregar_desde` (`send_event_notice` devuelve `fuera_de_horario`; sin `failed`). Al abrir se evalúan de nuevo consentimiento, tope y pausas. Un lote de segmento fuera de ventana queda `confirmado`/`enviando`, sin omitidos.
+- Los avisos de utilidad no cambian. Alcance legal sobre marketing por confirmar con el abogado (HU-GTM-02). Sin migración ni cambio de API.
+- Seguimiento: retirar `horario.py` del pack inmobiliario y `horario_legal.py` de pack-subscriptions.
+
+### Volver a encender una acción y republicar deja vigente esa versión (HU-AOS-67, migración 0169)
+
+- `versiones.publicar` solo deduplica contra la versión más reciente del agente. Antes, apagar una acción (v2) y volver a encenderla devolvía la v1 con `created: false` y dejaba vigente la v2: el lint de opciones (`validar`) y el build de la release seguían viendo la acción apagada. Ahora esa publicación crea la v3 con el contenido de la v1.
+- Migración 0169: `uq_agent_versions_contenido_flujo_horario` deja de ser único (mismo nombre y columnas, solo índice). El downgrade lo vuelve único solo si no hay contenido repetido.
+
+### Preflight de arranque de las claves de cifrado (2026-12-11)
+
+- Con `APP_ENV=production` (también test), la API, el worker y el beat no arrancan si
+  `TOKEN_ACTIVE_KEY_ID` no está entre las claves de `TOKEN_MASTER_KEYS`, o si estas están vacías o
+  mal formadas (JSON inválido, no es un objeto, o una clave que no es base64 de 32 bytes).
+- El mensaje nombra la variable y el `key_id`, nunca el valor de una clave.
+- Fuera de producción no cambia nada. Vive junto a la guarda de `APP_SECRET_KEY`
+  (`verificar_claves_de_cifrado` en `core/config.py`). HU-ARCH-43 / ADR-0027.
+
+### Preguntas sobre documentos de la inmobiliaria: preparación (HU-INMO-38, parcial)
+
+Trabajo preparatorio: la HU **sigue abierta**, porque aún no hay tipo de agente, preset ni agente v3 de la vertical (HU-INMO-25/29/30) que declaren la tool.
+
+- `pack-inmobiliario` 0.2.0: playbook `documentos-inmobiliarios`. Solo reparte los temas (requisitos, políticas y reglamentos van a `buscar_conocimiento`; precio, área, ubicación y reglas de un inmueble salen del inventario) y complementa a `conocimiento` sin repetirlo. Nadie lo carga todavía: lo nombrará el tipo de agente de HU-INMO-30 en `playbooks_por_defecto`, junto con `conocimiento`, y `pack_knowledge` en `habilidades_transversales` y `buscar_conocimiento` en `tools`.
+- Sin alcance por inmueble (v1): la regla de un inmueble (mascotas, PH) solo se afirma si consta en sus datos verificables; si no consta, se ofrece al asesor. HU-INMO-17 debe distinguir «no consta» de «no».
+- `setup_guide` avisa que los documentos los sube el negocio y que no van contratos firmados ni datos personales (Ley 1581).
+- Golden de recuperación inmobiliario ficticio en `evals/conocimiento-inmobiliario/`; `evals/conocimiento.py` acepta `--carpeta` (por defecto sigue el del café) y `scripts/grabar_conocimiento.sh` acepta `EVAL_ARGS`. Corre sin llave con `--hash`; **la grabación de embeddings queda pendiente del OK del dueño**.
+- Sin migración, sin cambios en `buscar_conocimiento` (descripción y parámetros intactos: los cassettes no cambian).
+
+### Pack inmobiliario: entorno del barrio y tiempo de desplazamiento (2026-12-11)
+
+- HU-INMO-35 (SPEC-28, ADR-0162, ADR-0163). Servicio de plataforma `core.routing`: tiempo de viaje con un OSRM propio (un servidor por perfil carro, bici y pie), minutos a 5, sin tráfico en tiempo real. `ROUTING_PROVIDER=none|osrm|fake`; `fake` (determinista, para desarrollo y tests) se ignora en producción. Servicio `osrm` en `docker-compose.yml` bajo el perfil `routing`.
+- Herramientas nuevas del pack (sin tocar ninguna existente): `inmo_entorno` (lo más cercano de cada categoría con su distancia a 100 m y el conteo en el radio; `categoria=transporte_masivo` para transporte público, sin tiempo en bus; `tema=seguridad` sin puntaje ni juicio), `inmo_desplazamiento` (tiempo a 5 min desde los inmuebles mostrados al destino) e `inmo_guardar_destino`. Las cifras salen en un bloque del servidor (`_safe_append`); el modelo no ve distancias ni minutos.
+- Privacidad: el origen de la ruta es el centro de la celda gruesa del inmueble (0,005°), nunca su punto; el destino solo vive en Redis (nombre y celda, 24 h) y lo borra `suprimir_titular`; tope de destinos por conversación; caché `inmo:{negocio}:ruta:…` de 24 h. Sin migración.
+- Textos del bloque en la configuración del negocio (`texto_sin_trafico`, `texto_ruteo_no_disponible`, `texto_seguridad`…). Playbook `entorno-y-desplazamiento`. Pack 0.5.0.
+- Pendiente: golden con el modelo (requiere grabar cassettes); script del extracto de OSRM; las tools dependen de `inmuebles_mostrados` que escribe HU-INMO-14.
+
+### Pack inmobiliario: contrato de arriendo y cobro del canon (2026-12-11)
+
+- HU-INMO-23 (SPEC-28, ADR-0156 §8 y ADR-0160). Migración `pack_inmobiliario` 0009: `contratos` (un único vigente por inmueble) y `contrato_cargos` (espejo de los cargos alimentado por eventos), con RLS forzada, PK y únicos con `tenant_id` al frente y sin DELETE. Sin FK ni lectura hacia `pack_subscriptions`.
+- Marcar un contrato vigente crea su suscripción de plazo fijo con `core.subscriptions.crear_contrato` (referencia `contrato:<id>`, sin autogestión, pack dueño `pack_inmobiliario`): el cobro, los recordatorios en horario legal y la mora siguen siendo de pack-subscriptions. Los eventos `subscription.charge_created`, `charge_paid` y `past_due` actualizan el espejo y el estado de cobro del contrato (`al_dia`, `pendiente`, `en_mora`).
+- Herramienta nueva `inmo_link_canon` (no cambia ninguna existente): el link de pago del canon solo para el arrendatario del contrato, con el monto y el link del cargo pendiente.
+- API `/api/v1/pack/inmobiliario/contratos` (sección de permiso `pack_inmobiliario:contratos`): lista, alta en borrador, edición del borrador, ficha con cargos, marcar vigente y terminar. Cron diario `cerrar_contratos_vencidos`.
+- Supresión del titular: los contratos vigentes y terminados se conservan y se informan; los borradores se retiran. Pack 0.4.0.
+
+### InmoAgent: oportunidades, asesores y leads (2026-12-11)
+
+- HU-INMO-20. Pipeline comercial del pack inmobiliario: tablas `pack_inmobiliario_oportunidades` y `pack_inmobiliario_oportunidad_eventos` (append-only), migración `0006`, RLS forzada y trigger de anonimización.
+- Asignación automática por zona o por rotación (`FOR UPDATE … SKIP LOCKED`); etapas `nuevo → contactado → visita → oferta → separado → cerrado` con historia; `registrar_visita` para la visita confirmada (la usa HU-INMO-21).
+- El relevo al asesor (HU-INMO-07) prefiere al asesor de la oportunidad abierta del cliente.
+- Contribución a leads globales (`inmo_etapa`, `inmo_asesor`, `inmo_interes`, ADR-0056) y API `/api/v1/pack/inmobiliario/oportunidades` para el tablero (sección `pack_inmobiliario:oportunidades`).
+- La supresión del titular vacía el detalle de la historia. Adenda a ADR-0156 §7.
+
+### Pack inmobiliario: búsqueda con filtros y consultas geoespaciales (2026-12-11)
+
+- HU-INMO-14 (SPEC-28, ADR-0156 §2). Herramienta nueva `inmo_buscar` (no cambia ninguna existente): inmuebles PUBLICADOS por operación (obligatoria), tipo, precio, habitaciones, baños, área, características indispensables, texto libre (español sin tildes), zona (con sus zonas hijas), radio, rango («entre 1 y 3 km») y cercanía a categorías de POI. Todos los filtros se cumplen; ≤ 5 resultados con el total encontrado y lista interactiva (`inm:N`).
+- El punto de referencia sale del lugar que el CLIENTE confirmó con `inmo_resolver_ubicacion`; el modelo no escribe coordenadas. «Cerca» sin cifra usa el radio del contexto de la zona (urbano 500 m, suburbano 1000 m, máximo 10 km, configurables).
+- Presupuesto con la tolerancia del negocio (10 % por defecto) como filtro duro; lo que pasa del máximo del cliente sale marcado `sobre_presupuesto` y va después de lo que cabe.
+- Bajo RLS (`app_runtime`, sin evadirla): la consulta acota con `lat`/`lng` antes de medir con PostGIS (`ST_DWithin` no es LEAKPROOF). Con 10⁴ inmuebles (y otro negocio de 5·10³) el p95 medido es ~15 ms.
+- Privacidad: las distancias salen redondeadas a 100 m y los radios se ajustan a múltiplos de 100 m; el orden usa la distancia redondeada; nunca salen coordenadas, dirección ni ids. Tope diario de búsquedas por conversación (30) contra la triangulación.
+- Migración `pack_inmobiliario` 0008: `busquedas` (append-only, RLS forzada, PK con `tenant_id`). Sin coordenada cruda (zona o celda de ~1 km) ni texto libre (indicador y hash). `suprimir_titular` anonimiza `customer_id`, `conversation_id` y `parametros`; la estadística se conserva.
+- Los ids reales de lo mostrado quedan en Redis (`inmuebles_mostrados`) con numeración acumulada en la conversación: contrato con la ficha de HU-INMO-17.
+- Pack 0.4.0. Sin puntaje, explicación ni relajación (HU-INMO-15) y sin `recomendaciones` ni `perfiles_busqueda` (HU-INMO-15/16).
+
+### Pack inmobiliario: puntos de interés y cercanías precalculadas (2026-12-11)
+
+- HU-INMO-13 (SPEC-28, ADR-0156 §2). Migración `pack_inmobiliario` 0005: `pois` (colegio, universidad, transporte masivo, supermercado, parque, hospital y centro comercial por negocio) y `cercanias` (el POI más cercano de cada categoría por inmueble, dentro de 2 km, y cuántos hay en 500 m). RLS forzada, PK y únicos con `tenant_id` al frente, FK compuestas, sin DELETE. `cercanias` es una tabla derivada: «sin POI cerca» es una fila con `poi_id` y `distancia_m` en NULL (invariante 8).
+- Cron `pack_inmobiliario.recalcular_cercanias` (nocturno, incremental: solo inmuebles sin cálculo, editados después o con algún POI cambiado) y `pack_inmobiliario.refrescar_pois` (diario, solo las ciudades con más de 30 días): baja OpenStreetMap (Overpass, host fijo, `plugin_http`) UNA vez por ciudad y cada negocio escribe su copia en su `tenant_scope`. Upsert por `(tenant_id, fuente, fuente_id)`: no duplica; lo que OSM ya no trae se marca con `deleted_at`. Presupuesto de tiempo por corrida (200 s) por el límite de Celery. Nuevo módulo «Inmobiliaria» en el catálogo de crons.
+- Con RLS forzada `ST_DWithin` no sirve de condición de índice: el recálculo acota por rango de `lat`/`lng` (columnas planas, índice `(tenant_id, categoria, lat)`) y mide con `ST_DWithin`. Medido: 250 inmuebles × 7 categorías contra 5.000 POI, ~3 s en un solo SQL.
+- Seed del piloto de Manizales: 12 puntos de ejemplo y 5 por barrio (fuente `osm`, `fuente_id` `ejemplo/…`: el primer refresco real los retira) y cálculo de las cercanías.
+- Datos © OpenStreetMap contributors (ODbL): quien muestre nombres de POI debe atribuir (HU-INMO-14/17).
+
+### Pack inmobiliario: geocodificación con confirmación y zonas (2026-12-11)
+
+- HU-INMO-12 (SPEC-28, ADR-0156 §2 y §3). Migración `pack_inmobiliario` 0007: `zonas` (barrios, localidades y municipios como multipolígonos, con padre y búsqueda por trigramas) y `geocache` (respuesta del geocodificador por negocio; la consulta solo se guarda como HMAC con llave derivada por negocio). RLS forzada, PK y únicos con `tenant_id` al frente, sin DELETE. FK compuesta `inmuebles.zona_id → zonas` y trigger que fija la zona más específica con `ST_Contains` al cambiar las coordenadas (una zona corregida a mano no se pisa).
+- Core: `core.geocoding.geocodificar_candidatos` (hasta 3 lugares; `geocodificar` del perfil no cambia), `huella_de_consulta` (HMAC por negocio) y `vigencia_licencia` (lista cerrada, fail-closed: Mapbox *temporary* no se guarda, Google ≤ 30 días, LocationIQ 90 días).
+- Herramienta nueva `inmo_resolver_ubicacion` (no cambia ninguna existente): pin primero, luego zonas y POI del negocio, luego `geocache` y por último el geocodificador de la plataforma con su cuota. El cliente confirma con una lista (`ubi:N`); la elección la lee el SERVIDOR del último mensaje del cliente, nunca la aporta el modelo, y el modelo no ve coordenadas. Geocodificador caído, sin cuota o sin configurar: se pide el pin o el barrio, sin inventar. Al proveedor solo va el lugar (sin correos ni teléfonos) y hay un tope de 10 consultas por conversación al día.
+- Crons: `expirar_geocache` (anula coordenadas vencidas y marca `deleted_at`) e `importar_zonas` (OpenStreetMap por Overpass, cada 90 días por negocio; retira lo que OSM ya no trae sin borrar y recalcula `zona_id`).
+- Seed del piloto de Manizales: 2 municipios y 10 barrios de ejemplo (rectángulos aproximados, `fuente_id` `ejemplo/…`); «Villamaría» existe como barrio y como municipio para ver la lista.
+- Textos de la lista de lugares en la configuración del negocio. Datos © OpenStreetMap contributors (ODbL).
+
+### Pack inmobiliario: inventario y captaciones en el panel (2026-12-11)
+
+- HU-INMO-11 (SPEC-28, ADR-0156). API admin del pack en `/api/v1/pack/inmobiliario` (permisos `pack_inmobiliario:inventario` y `:captaciones`): lista paginada con filtros y total, ficha, alta y edición, cambio de estado, pin en el mapa (`ubicacion_fuente = panel`, confirmada), fotos (portada y quitar, con borrado lógico) y asesores.
+- Importación CSV con vista previa (`importacion/vista-previa` e `importacion`): valida cada fila e informa lo inválido una por una, es idempotente por `codigo` (reimportar no duplica; una fila con cambios actualiza) y nunca pisa un pin confirmado ni el estado comercial. El panel convierte el Excel a CSV en el navegador.
+- Captaciones por validar: tabla `pack_inmobiliario_captaciones` (migración `0004`, RLS forzada, FK compuesta desde `inmuebles`), posibles duplicados a ≤ 30 m con PostGIS, aprobar (crea el inmueble en `borrador` con sus fotos copiadas a su carpeta y emite `inmobiliario.captacion_aprobada` por el outbox, idempotente y con la fila bloqueada) y rechazar con motivo. Un colaborador que no es propietario solo ve las captaciones suyas o sin asignar.
+- Perfiles de almacenamiento `inmueble` y `captacion` (`<slug>/inmuebles/<id>/` y `<slug>/captaciones/<id>/`).
+- Pendiente: la HU-FWK-07 (`DescriptorView`) sigue en borrador, así que el panel usa páginas propias como el resto de las secciones; la captación por WhatsApp y el formulario público siguen en HU-INMO-18.
+
+### Pack inmobiliario: inventario geoespacial (2026-12-11)
+
+- HU-INMO-10 (SPEC-28, ADR-0156). Pack nuevo `pack_inmobiliario` 0.1.0 con árbol Alembic propio: `inmuebles`, `medios` y `asesores` con RLS forzada, PK compuesta `(tenant_id, id)`, únicos parciales con `tenant_id` al frente, sin borrado físico, `geom` por trigger con GIST `(tenant_id, geom)`, `tsv` en español sin tildes y CHECK de coherencia precio/operación.
+- Servicio `pack_inmobiliario.inventario` (alta, estado, retiro, asesores validados contra `tenant_user` y medios restringidos a la carpeta del inmueble) y seed de ejemplo de Manizales: 250 inmuebles (180 arriendo y 70 venta) y 4 asesores.
+- Pendiente a propósito: `partes` (documento cifrado) llega con HU-INMO-18/09, tras la supresión por titular (ADR-0164).
+
+### Supresión de datos del titular en la vertical (2026-12-11)
+
+- HU-INMO-09 (ADR-0164). Core: `BaseModule.suprimir_titular(tenant_id, customer_id) -> ResumenSupresion` (hook opcional, por defecto no hace nada) y el servicio `core.memory.supresion.suprimir_titular_del_negocio`, que olvida la memoria del cliente y llama al hook de cada pack, cada uno aislado, y deja en `audit_log` quién, cuándo y los conteos (nunca datos). Pack inmobiliario: el hook quita el vínculo de propietario de los inmuebles de la persona y borra `inmo:{tenant}:{conversación}:*` de cada conversación suya; migración `pack_inmobiliario_0002` con la función de trigger `pack_inmobiliario_solo_anonimizar` para las tablas append-only (solo deja anonimizar las columnas personales; nunca una RULE, `purge_tenant` apaga los triggers con `session_replication_role`). La acción del panel/API con confirmación del propietario y el disparo al revocar `tratamiento_datos` quedan para su HU.
+
+### HU-INMO-08 · Suscripciones de plazo fijo (ADR-0160)
+
+- `pack-subscriptions` gana contratos de plazo fijo: operación opcional `crear_contrato` (identidad por `referencia_externa`, sin plan, con inicio, día de pago y fin, sin autogestión) y `programar_valor` (valor nuevo sin prorrateo). Migración `pack_subscriptions_0017` (aditiva; `plan_id` admite NULL solo en plazo fijo).
+- El cron no cobra después del `fin`, no pausa un contrato por mora y lo termina (`cancelada`, `fin_de_plazo`) cuando ya no tiene cobros pendientes.
+- `pause`, `cancel` y `change_plan` rechazan (`sin_autogestion`, con escalamiento) lo que no es del cliente; solo el panel o el pack dueño las ejecutan. Las tools `sub_pausar`, `sub_cancelar` y `sub_cambiar_plan` excluyen esos contratos y, con varias suscripciones, piden cuál (`numero_publico`).
+- El alta automática (HU-SH-03) ignora los eventos de plazo fijo. `inscribir` y los planes no cambian.
+- ADR-0160 aceptado con adenda de mapeo al contrato v2; adenda en ADR-0177.
+
+### Relevo al asesor del caso (2026-12-11)
+
+- HU-INMO-07. El pack inmobiliario se suscribe a `escalation.triggered` (bus en proceso, `host.subscribe`): si la persona de la conversación tiene un inmueble a su nombre con asesor, la escalación se asigna a ese asesor (`escalations.assigned_admin_id`, solo si nadie la tomó) y se le avisa con `send_push_batch`. El asesor se valida contra `tenant_user` del negocio; sin asesor o con uno de otro negocio no se asigna y el aviso del core a los dueños sigue como hoy. Sin cambios en el core ni migración.
+
+### HU-INMO-06 · Agenda como capacidad del core (ADR-0159)
+
+- Nuevo `core/scheduling` con `scheduling_registry` y `SchedulingCapability` (`disponibilidad`, `reservar`, `reagendar`, `cancelar`). `scheduling_registry.para(solicitante=<pack>)` resuelve la agenda del negocio actual (nunca `capability_for(None)`) y devuelve un envoltorio que compone la `referencia` `<pack>:<ref>`; sin agenda devuelve `None`.
+- `pack_calendar` la implementa (`capability.py`, solo agendas internas): `reservar` es idempotente por `idempotency_key`, un choque devuelve horarios alternativos y la cita, el historial y los avisos se escriben en una sola transacción. `appointment.changed` agrega `referencia` y `customer_id`; `reservar` emite `appointment.confirmed` con `origen=asistente`. Migración `0008` de pack-calendar (`idempotency_key` + único parcial).
+
+### HU-INMO-05 · Agenda con referencia y correo opcional (ADR-0158)
+
+- **Agenda (HU-INMO-05, ADR-0158):** el tipo de cita tiene `correo_obligatorio` (por defecto sí): con `false` el asistente agenda sin correo y no sale el correo de la cita. La cita guarda una `referencia` opaca `<pack>:<ref>`. `appointment.confirmed` lleva `origen` y `referencia_cita`, y no se manda un segundo aviso de texto si el origen es el asistente. Migración `0007` de pack-calendar.
+
+### Avisos por evento abiertos a las habilidades (2026-12-11)
+
+- HU-INMO-04 (ADR-0157). Un pack declara sus avisos por evento en `declared_avisos` (evento con prefijo del pack,
+  esquema del payload, variables, clave de idempotencia y texto de respaldo en su config). El core los registra al
+  activar el pack y los atiende con un handler genérico (`core/events/avisos_de_pack.py`): plantilla o texto según
+  la ventana, dedupe por clave, solo WhatsApp. «Plantillas por evento» muestra los avisos de las habilidades
+  instaladas y guardar no borra el mapeo de los que el negocio no ve. `provides.avisos` en el manifiesto solo si el
+  pack los declara (el hash de los demás no cambia). Sin migración. `subscription.*` y `appointment.*` no cambian.
+
+### Ubicación entrante de WhatsApp (2026-12-11)
+
+- **Ubicación entrante de WhatsApp (HU-INMO-02, ADR-0165 adenda).** El pin que el cliente comparte ya no se descarta del todo: el adaptador lo parsea (latitud, longitud, nombre, dirección) y, con la bandera `canal_ubicacion_entrante` encendida por el master (`PUT /api/v1/admin/platform/tenants/{id}/ubicacion-entrante`), se guarda en `messages.ubicacion` (migración 0171) y abre turno con un texto fijo. Apagada (por defecto) se descarta como hasta hoy. `core.mcp.ubicacion.ultima_ubicacion(context)` lo lee acotado a la conversación, el episodio y 24 h. La fila de lista ya llegaba como `interactive_id`; ahora hay pruebas con las formas reales de Meta.
+
+### HU-CONN-34: el canal QR responde a quien WhatsApp identifica con un LID (2026-12-11)
+
+- **Qué fallaba.** Un cliente que escribe por QR y que WhatsApp identifica con un LID (id interno, no un teléfono) no recibía respuesta: el id perdía su servidor y el envío salía a `<dígitos>@s.whatsapp.net`. En test, los 10 envíos a esos clientes fallaron.
+- **Qué cambia.** El conector intenta pasar el LID a teléfono (`SenderAlt`, y si falta, `get_pn_from_lid` con tope de espera). Si no se puede, el id del cliente queda `whatsapp:<dígitos>@lid` y la respuesta sale al mismo identificador. Un LID se distingue por el servidor, no por el largo.
+- `contact_phone` queda nulo para esos clientes y las tools que piden `customer_phone` no se ejecutan; el adaptador de Meta rechaza un destino que no es un teléfono.
+- Adenda al ADR-0074; retoque del ADR-0228. Sin migración ni cambio de contrato.
+- **No incluido:** reescribir el `external_id` de los clientes que ya llegaron como LID (migración de datos, con OK aparte) ni unir al mismo cliente con LID y con teléfono.
+
+### ADR-0228 (adenda): canal QR solo con vínculo por código
+
+- **Solo documentación, sin código.** Comprobado en `develop` y en test: ≈ 19 % de los remitentes del canal QR llega como LID (14 o 15 dígitos, no un teléfono) porque falta `SenderAlt`, y el conector los guarda como si fueran teléfono.
+- Decisión del dueño (2026-12-10): en una conexión restringida el canal QR se admite solo con vínculo por código; el alta por número se rechaza en QR. Meta, Twilio y Telegram no cambian.
+
+### Enmienda propuesta del ADR-0155: lo bloqueante cierra «Publicar» (2026-12-11)
+
+- ADR-0155, sección «Enmienda 2026-12-11» (propuesta, HU-UX-34 de SPEC-52): un requisito que impide que algo
+  que el dueño encendió funcione desactiva «Publicar» en el panel; lo opcional sigue siendo un aviso.
+- Propone `bloqueante: bool` aditivo en los requisitos (primera lista cerrada: cobro en línea sin cuenta
+  Wompi). El backend no rechaza `publish` por esto. Solo documentación: sin código ni migraciones.
+
+### ADR-0155: enmienda de lo obligatorio aceptada y corregida (2026-12-11)
+
+- El dueño aceptó la enmienda: «Publicar» se desactiva en el panel por lo obligatorio (el agente ofrece pago en
+  línea y el negocio ya no lo tiene encendido); el backend no rechaza `publish`.
+- Corrige agent-core#1069: no hay campo `bloqueante` en la API (el cobro en línea es un tipo de pago desde
+  ADR-0220, no un requisito). Solo documentación: sin código ni migraciones.
+
+### Wompi: el alias sin slug reenvía al pack de pagos del negocio (ADR-0224, enmienda)
+
+- **`/webhooks/payments/wompi` y `/webhooks/billing/wompi/*` ya no pierden los pagos del negocio.** Con la cuenta de Wompi compartida, un pago del pack de pagos de `solvershub` que llegaba a un alias se ignoraba con 200 y quedaba `pendiente` sin aviso. Ahora el alias responde como `/webhooks/billing/wompi`: aplica lo de la plataforma y reenvía el resto a `BILLING_WOMPI_EVENTOS_TENANT`. Sin bucle (las rutas del pack no reenvían).
+- **Alerta de URL equivocada** también cuando el reenvío por un alias procesa un pago del negocio (una por día y ruta). Sin migración ni cambios de API.
+
+### Script de re-cifrado a la clave activa (HU-ARCH-43, ADR-0027)
+
+- **`scripts/recifrar_claves.py`** pasa todo secreto guardado con una clave vieja de `TOKEN_MASTER_KEYS` a la activa, para poder rotar o retirar claves sin perder datos. Dry-run por defecto, `--apply` para escribir, `--tenant <uuid>` para un negocio. Idempotente, por negocio bajo RLS, sin valores en la salida ni en los logs, y con salida 1 si alguna fila no se puede descifrar.
+- Cubre las 10 columnas cifradas (incluidas las de facturación y cuentas de pago, que usan AAD por fila) y los tokens de Meta (`recifrar_tokens` en `meta_token_store`). El registro es explícito: `tests/test_recifrado.py` falla si aparece una columna cifrada nueva sin registrar.
+- Runbook: `docs/runbooks/rotar-claves-de-cifrado.md`. Sin migración ni cambios de API.
+
+### Pack de pagos: comprobación activa de los links pendientes (consulta a Wompi)
+
+- **Un pago cuyo webhook se perdió ya se recupera.** El link de Wompi es de un solo uso: si el cliente pagó y el aviso llegó a otra URL (pasó en test el 2026-12-10), la transacción se quedaba `pendiente` para siempre y el link no se podía pagar otra vez. Ahora `pack_payments.comprobacion` le pregunta a Wompi (`GET /transactions`, `transacciones_de_links` en el proveedor del pack) y aplica lo aprobado por la misma puerta que el webhook: mismo estado, mismo evento `payment.confirmed` (idempotente por `dedupe_key`) y misma comparación de monto (un monto distinto no confirma y alerta).
+- **Cuándo corre:** cron nuevo `pack_payments.comprobar_pagos_pendientes` (cada 15 min, en «Comercio y CRM» del catálogo de crons) y, al pedir un link para una referencia con una transacción pendiente, antes de devolver el mismo link o crear otro (si ya pagó responde «ya está pagado»).
+- Si Wompi no responde no se concluye nada. Los rechazos no se aplican. Sin migración ni cambios de API.
+
+### `buscar_conocimiento` llega al modelo de un especialista con flujo
+
+- **Causa:** con un flujo resuelto, el loop solo ofrece las tools de las secciones del flujo y las `always_available`. `buscar_conocimiento` no está en ningún `flow.json`, así que un especialista con flujo (Ventas, Agenda...) con Conocimiento activado y documentos listos nunca la recibía: el modelo intentaba `load_playbook("buscar_conocimiento")` y respondía «no tengo ese dato». Visto en test el 2026-12-10 con el negocio QA.
+- **Cambio:** la tool queda `always_available`, como las del core. El predicado `_disponible` sigue exigiendo que el agente la declare en `tools` y tenga documentos `listo`, así que un agente sin documentos no la ve.
+- Sin migración y sin cambios de contrato.
+
+### ADR-0228: acceso restringido a una conexión (contactos autorizados)
+
+- **Solo documentación, sin código.** Aceptado por el dueño el 2026-12-10: una conexión puede ser `publico` (como hoy) o `restringido`; en la restringida solo escriben los contactos autorizados de esa conexión (tabla `connection_authorized_contacts`). Quien no está autorizado se descarta en silencio antes de crear cliente, gastar cuota o llamar a un modelo.
+- Primera versión solo para WhatsApp y Telegram (sin chat web). En Telegram el contacto se vincula con un código de un solo uso. Los contactos autorizados sí cuentan en la cuota de clientes.
+- Enmienda ADR-0205 §7 y §9 (sin lead base ni aviso de lead nuevo en conexiones restringidas). Resuelve el punto «Qué no decide» de ADR-0227: el tipo `personal` solo se publica en conexiones restringidas.
+
+### ADR-0227: asistente personal como tipo de agente con su propio pack
+
+- **Solo documentación, sin código.** Aceptado por el dueño el 2026-12-10: un tipo de agente `personal` («Asistente personal») declarado por un pack nuevo y delgado, `pack_personal`, que aporta los recordatorios de pago propios y compone por id la agenda (`pack_calendar`) y el conocimiento (`pack_knowledge`). No se reintroduce el General y el Coordinador no cambia.
+- Enmienda ADR-0207 §1 (cuántos tipos hay y quién los declara). Cuenta como un agente más en el cupo del plan; vive dentro de un negocio existente.
+- Queda fuera, para un ADR aparte, cómo se reconoce a la persona en un canal (conexión con acceso restringido a contactos autorizados).
+
+### Citas pasadas: aviso al equipo, cierre a los 3 días y listado con las ya marcadas (#412)
+
+- **Job nuevo `pack_calendar.citas_sin_marcar` (cada hora).** Una cita solo salía de `scheduled` si alguien marcaba su asistencia a mano, así que `scheduled` mezclaba pendientes con pasadas. Ahora, `AVISO_HORAS` (6) después del fin de la cita, avisa por el centro de notificaciones (`calendar.cita_sin_marcar`, categoría `agenda`, a la persona asignada y al equipo con acceso a las notificaciones del calendario), una sola vez por cita. A los `CIERRE_DIAS` (3) la deja en `sin_marcar`, un estado neutro: no es `no_asistio`, que ofrece reagendar al cliente. No escribe a clientes; el catálogo de crons lo trae en «Calendario › Citas sin marcar». Sin migración (`status` es texto libre).
+- **El equipo sigue pudiendo marcar tarde:** `POST /appointments/{id}/asistencia` acepta también las `sin_marcar`.
+- **El listado del asistente conserva la cita ya marcada.** `list_client_appointments` incluye en las últimas 24 h las `asistio` y `no_asistio` con un campo `estado` (`asistio`, `no_asistio`, `por_marcar`) en la respuesta y sin índice (la descripción de la tool no cambia, para no invalidar las grabaciones de evals). Cancelar y reagendar siguen mirando solo las `scheduled`.
+- **Guardrail `listado`:** «no tienes citas» o «no me aparece ninguna» solo pasa si la tool devolvió `total == 0`; antes bastaba con haberla llamado. El patrón reconoce también «tienes/no tienes» (tuteo), que `ten\w*` no cubría.
+- **Ficha del cliente:** nombres de estado para `asistio`, `no_asistio` y `sin_marcar`.
+- **Panel:** nada cambia en este PR. Queda por hacer mostrar «Sin marcar» como estado en la agenda y en los reportes de asistencia.
+
+### Permisos: «Guardar permisos» ya no vuelve explícito lo heredado y «Sin acceso» a un pack quita sus sub-secciones (#708)
+
+- `set_permissions` solo escribe filas que difieren de lo que el rol ya hereda (antes escribía las 36 secciones explícitas). Con un pack en `none`, las sub-secciones que la grilla manda con su valor heredado no se escriben, así caen a la denegación del pack: el colaborador deja de ver `/pack/cobranza/*` (antes seguían en `read` y la API respondía 200). Una sub-sección con valor distinto al heredado sigue siendo excepción explícita. Sin cambio de contrato ni de esquema.
+
+### Mensajes del backend en tú, sin voseo (2026-12-08)
+
+- Los errores de colaboradores e invitaciones, los avisos de suscripción, los textos por defecto de cancelación de citas y algunas pantallas del panel clásico decían «podés», «tenés», «querés»; ahora van en tú, como el resto del producto (#693).
+- Los playbooks y las descripciones de tools (instrucciones al modelo) no se tocaron: cambiarlos exige replay de evals.
+
+### Suscripciones: plantilla de importación de planes (HU-QA-12, #695)
+
+- El agente de Suscripciones ya ofrece «Importar datos»: plantilla `planes` (`sku`, `nombre`, `precio`, `periodicidad`, `dias_de_prueba`, `descripcion`). Crea con `planes.crear` (misma validación del catálogo, D-16 incluida y auditoría), omite los códigos que ya existen (sin distinguir mayúsculas) y registra lo creado como lote para retirarlo. `pack-subscriptions` ahora declara `plantillas_de_importacion` e `importar_filas`.
+
+### Gate: el cliente simulado de contratar_plan conoce el nombre y el tipo de su negocio (HU-AOS-106)
+
+- Los escenarios `procedimientos/01-contratar-premium-mensual` y `02-cambia-de-plan-antes-de-confirmar` ahora llevan `negocio` y `tipo_de_negocio` en los datos del cliente simulado. El gate mide con la configuración real de suscripciones del negocio (en solvershub pide negocio, tipo de negocio y cédula) y el cliente simulado no tenía esos datos: el asistente escalaba a una persona y el resultado cambiaba entre corridas (la misma release dio pass^k 0,33 y 1,00 el 2026-12-08). Solo datos de prueba, sin cambio de código; estos dos escenarios no tienen grabaciones de replay.
+
+### Calendario: eliminar una agenda cuyas citas chocan en el destino responde 409 (#709)
+
+- `POST /pack/calendar/calendars/{id}/delete` con `move_to` revisa antes si alguna cita futura choca con una del destino (la base lo prohíbe por solape) y responde 409 `citas_en_conflicto` con las horas que chocan, sin mover ni perder nada. Antes: 500. Si el choque aparece por carrera, también 409 y se revierte todo.
+
+### Planes: el código es único sin distinguir mayúsculas (#673)
+
+- Crear `BASICO-QA` con `basico-qa` ya existente responde 409 `codigo_duplicado` en vez de aceptarlo y dejar la inscripción en 500 (`MultipleResultsFound`). Migración `pack_subscriptions_0016`: el índice único pasa a `lower(codigo)` (mismo nombre); los repetidos previos por capitalización se desambiguan con sufijo `-2`, `-3`.
+
+### Panel clásico: sin enlaces a rutas que ya no existen (2026-12-08)
+
+- En Conexiones del panel clásico se quitaron «Probar asistente» y «Conectar con Embedded Signup» (ambos daban 404); la tarjeta de WhatsApp del selector queda como «Solo en el panel nuevo». Salud de conexiones, Plantillas y Números ya no enlazan a la carga manual ni al asistente retirados; «Volver» lleva a Conexiones (#694).
+
+### Automatizaciones: filtro por ajuste (2026-12-07)
+
+- HU-CFG-19 (SPEC-37). `GET /api/v1/admin/automatizaciones` acepta `?modulo=` (un pack, `captar_leads` o `plataforma`) y devuelve solo las de ese ajuste; un valor que no existe responde 400 `invalid_module`. Cada automatización trae su `ajuste`. Sin el parámetro devuelve todo, como antes.
+- El `ajuste` se deriva del catálogo (el pack, `captar_leads` o `plataforma`); un test exige que todo cron de negocio tenga uno.
+
+### Tests de Comercio: la precondición de contra entrega se declara en el test (CI)
+
+- `test_pack_commerce_idor_cliente` y `test_pack_commerce_order_confirmation` aseguran contra entrega encendida justo antes de cada test (`asegurar_contra_entrega_vigente`). Con la base compartida entre workers de xdist, otro worker (un test de migración que baja y sube la 0168) dejaba al negocio sin tipos entre el reset y el test, y `integracion` fallaba con «Esa forma de pago no está habilitada» (visto en develop el 2026-12-03 y 2026-12-04 y en el PR #1042). Solo tests: sin cambio de código ni de esquema.
+
+### HU-AOS-106: cambiar un dato antes de confirmar con cualquier modelo (ADR-0226)
+
+- El error `argumento_ligado` del motor ahora nombra `actualizar_tarea` para guardar un cambio pedido por el cliente. `contratar_plan` 2.5.0 (`pack_subscriptions` 0.15.0): la etapa `confirmar` indica el comando y pide `sub_inscribir` en el mismo turno, y `claims` frena «inscripción quedó confirmada» sin `subscription_id`. Solo texto, sin cambios en el motor. Pendiente la medición de Avanzado en el gate.
+
+### Gate de pass^k: los intentos fallidos dejan su traza (HU-CFG-18, ADR-0225)
+
+- El gate guarda la conversación de hasta dos intentos fallidos por escenario en `eval_results.simulator` (`trazas_de_fallos`), y el motivo de un relevo incluye el `reason`, el `detalle` y el resumen que el modelo puso en `escalate_to_human`. Sin esto, el rechazo de Avanzado en `suscripciones` (2026-12-05) no se pudo diagnosticar: la base efímera se purga y el subproceso no deja salida.
+- `evals/journeys.py --modelo-asistente <modelo>` fija el modelo solo del asistente del negocio de la corrida (el cliente simulado sigue con `LLM_MODEL`).
+- Sin cambio de comportamiento del agente ni de esquema (`eval_results.simulator` ya existía).
+
+### ADR-0226: cambiar un dato antes de confirmar (2026-12-05)
+
+- Documento solamente, sin código. ADR propuesto (HU-AOS-106): el rechazo de Avanzado por el gate en `suscripciones` se debe a que el error `argumento_ligado` no nombra `actualizar_tarea`; propone cambiar el texto del error, el objetivo de la etapa `confirmar` de `contratar_plan` (2.5.0) y la frase de estado en `claims`, con medición local y en el gate antes de aceptarlo.
+
+### ADR-0225: adenda de la medición en test (2026-12-05)
+
+- Documento solamente, sin código. Adenda propuesta al ADR-0225 con lo medido en test (2 corridas del gate, 0,1514 USD): Avanzado fue rechazado por el gate en `suscripciones` (pass^k 0,33), el gate aprobó sin cobertura un cambio en `agenda`, el gate y el canary son opcionales por defecto y el build toma la versión de número más alto. Propone tres cambios a §3 y un requisito antes de encender `NIVEL_IA_NEGOCIO_ENABLED` (HU-CFG-18).
+
+### ADR-0225: adenda con el diagnóstico del rechazo de Avanzado en el gate (HU-CFG-18)
+
+- Segunda adenda del 2026-12-05: el fallo es un relevo (`escalate_to_human`), la traza no se guardaba (agent-core#1042), una corrida local no reprodujo el relevo y mostró otro fallo (inscripción anunciada sin ejecutarse). El requisito de la bandera `NIVEL_IA_NEGOCIO_ENABLED` se reformula (propuesta). Solo documentación.
+
+### Pago con transferencia: QR, tipo de documento y sugerencias (2026-12-04)
+
+- ADR-0220, SPEC-59, HU-PAG-09. Una cuenta de transferencia puede llevar un código QR opcional (por tipo de pago) que se envía junto a los datos de la cuenta al confirmar un pedido por transferencia: acompaña al texto, no lo reemplaza.
+- API nueva (compatible, solo agrega): `GET /api/v1/pack/payments/types/catalogo` (bancos, billeteras, tipos de cuenta y de documento, lista estática de `core/payments/entidades.py`); `PUT|GET|DELETE /api/v1/pack/payments/types/{tipo_id}/qr` (subir o reemplazar, ver con URL firmada de 15 min, quitar). Escribir el QR exige propietario o admin de plataforma; leer, `settings`.
+- `TipoDePagoOut` suma `tiene_qr`. La `config` de una transferencia acepta `documentType` (opcional, CC, NIT, CE…); `formatear_cuentas` lo imprime junto al documento del titular (sin él sigue diciendo «CC»). La key del archivo nunca sale de la API y un `qr_key` enviado por el cliente se ignora: solo los endpoints de QR la fijan, y editar la cuenta la conserva.
+- Perfil de almacenamiento `qr_pago` (PNG, JPEG o WEBP, 2 MB, `<negocio>/qr-pago/<tipo_id>.<ext>`). Reemplazar, quitar el QR o borrar el tipo borran el archivo.
+- `crear_pedido` por transferencia devuelve `_image_url` (URL firmada de canal, 60 min) si la cuenta ofrecida tiene QR y el archivo existe. En el chat web y el correo (`core/gateway/channels/capacidades.py`) no se adjunta imagen —su `send_image` lanza `NotImplementedError` y la burbuja con la cuenta no llegaría— y el texto añade una línea que ofrece el QR por WhatsApp.
+
+### Automatizaciones: solo las que el negocio puede usar (2026-12-04)
+
+- HU-CFG-17 (SPEC-37). `GET /api/v1/admin/automatizaciones` ya no lista lo que el plan o la configuración del negocio no admiten: el seguimiento de cotizaciones y el de leads exigen campañas completas, y el de leads y sus recordatorios exigen Captar leads. El detalle, la escritura y el historial de un cron oculto responden 404 y no escriben nada.
+- Una sola regla (`disponible_para`) para la lista, la política de los jobs, la escritura y el historial. Un cron oculto no corre y ya no deja «Sin enviar: tu plan no incluye…» en una tarjeta que el dueño no ve; el motivo queda en el log (`cron_negocio_no_disponible`). Si no se puede leer el plan o la configuración, la lista deja pasar y el job no corre.
+- El negocio ve la consolidación de memoria y «Cliente esperando respuesta» en el grupo «Plataforma» (el master sigue viéndolas en su módulo). Sin cambios de contrato: `module` ya era un texto libre y el esquema no cambia.
+- Los recordatorios de citas no se ocultan por plan: en Free siguen dejando cada recordatorio como `failed` con su motivo (HU-BILL-26).
+- Los jobs de leads y de cotizaciones dejan de comprobar el plan por su cuenta (`plan_que_frena`); lo hace la política.
+
+### ADR-0225: nivel de IA del negocio (2026-12-04)
+
+- Documento solamente, sin código. Propone que el nivel de IA (`estandar` o `avanzado`) sea del negocio y mande sobre todos sus agentes especialistas; aplicar un cambio publica cada agente y arma una release candidata por conexión con gate y canary, sin exención. Solo el master fija excepciones por agente. Enmienda ADR-0210 §1, §3 y §5 y ADR-0223 §1 y §3, y matiza ADR-0191 §4. Estado: propuesto (HU-CFG-18).
+
+### ADR-0225: aceptado (2026-12-04)
+
+- Documento solamente, sin código. El dueño acepta el ADR-0225 (nivel de IA del negocio) con la regla de migración del punto 5. Queda pendiente la medición del costo de aplicar un cambio de nivel antes del primer PR de código (HU-CFG-18).
+
+### Se retira el camino viejo de formas de pago (2026-12-03)
+
+- ADR-0220, SPEC-59, HU-PAG-08. Quedan solo los tipos de pago por negocio; se quita el camino anterior, sin ventana de adopción.
+- **Cambio incompatible de la API:** desaparecen `GET` y `PUT /api/v1/pack/commerce/agents/{agent_id}/payment-forms` (y su 409 `payment_accounts_moved`) y los esquemas `FormasDePagoOut`, `FormasDePagoIn`, `FormaDePagoOut`, `FormaDePagoIn` y `CuentaDeTransferencia`. Las apps viejas (panel y APK anteriores a los tipos) que los llamen reciben 404. Lo reemplazan `/pack/payments/types` y `/pack/commerce/agents/{id}/payment-types`.
+- La config de Comercio deja de tener `payment_forms`, `transfer_accounts`, `transfer_proof_required` y `transfer_ocr_enabled` (tampoco son ya campos propios del agente). Una config guardada que aún los traiga carga igual: se ignoran. Comercio 4.11.0.
+- Se retiran el job de migración ya cumplido (`scripts/migrar_tipos_de_pago.py`, `core/payments/migracion.py`) y sus pruebas.
+- Se conserva `/pack/payments/accounts` (cuentas Wompi a las que apunta el tipo «Pago en línea»).
+- Los journeys siembran los mismos tipos y selecciones desde la clave `pagos_del_negocio` de `negocio.json`, ya no desde la config de Comercio; el replay no cambia.
+
+### CI: integración con 5 workers y `cliente_esperando` acotado en tests (2026-12-03)
+
+- `integracion` corre con `-n 5` (antes 3) en sus tres variantes; `rapido` queda en 4.
+- `avisar_clientes_esperando` acepta `tenant_ids` opcional para acotar la pasada; el beat sigue revisando todos los negocios. Los tests de `test_cliente_esperando.py` lo usan: la base de integración acumula cientos de negocios y cada pasada tardaba hasta 30 s.
+
+### Fix — el simulado de facturación usa la clave guardada del negocio (HU-QA-23)
+
+La emisión con el proveedor simulado usaba una credencial fija y no la clave que el negocio guarda en Facturación › Configuración,
+así que `rechazo` y `caido` solo cambiaban el resultado de «Probar conexión». Ahora la emisión usa la clave guardada: `rechazo`
+deja el comprobante «Rechazada» y `caido` lo deja «Emitiendo» con reintentos hasta «Requiere revisión», sin gastar número.
+Sin clave guardada o con otro proveedor sigue la credencial fija. `pack_invoicing` 0.6.2.
+
+### Pagos del plan: aplicar los eventos de Wompi que llegan a la URL equivocada (ADR-0224)
+
+- Nueva `core/billing/evento_plataforma.py`: la lógica del webhook `/webhooks/billing/wompi` (firma de la plataforma, `apply_payment`, reenvío R-05) sale a una función común. La ruta no cambia de comportamiento.
+- Alias tolerantes: `POST /webhooks/payments/wompi` (sin slug, la URL a la que Wompi llamó el 2026-12-02 y respondía 404) y `POST /webhooks/billing/wompi/{resto}` aplican el pago del plan igual.
+- Fallback `pack → billing`: las rutas `/webhooks/payments/wompi/{slug}` y `/{slug}/{cuenta_id}` del pack de pagos, si el evento no es de un pedido del negocio (sin transacción, firma de otra cuenta, sin configuración, negocio inexistente o inactivo), lo prueban como pago del plan. Siempre con la firma de la plataforma, idempotente por la transacción (0158) y sin reenviar de vuelta al pack.
+- Cada pago aplicado por una ruta alterna deja `billing_webhook_ruta_alterna` y una alerta por día y ruta para corregir la URL del dashboard de Wompi (que debe ser `/webhooks/billing/wompi`).
+
+### ADR-0224 (propuesto): eventos de Wompi que llegan a la URL equivocada
+
+- Propone que un pago del plan que llegue a `/webhooks/payments/wompi[/{slug}[/{id}]]` (ruta mal puesta en el dashboard de Wompi) se aplique igual, con la firma de la plataforma y sin relajar ninguna verificación, y que se alerte para corregir la URL. Una función común para la ruta de billing y el fallback del pack de pagos; sin migración.
+- Enmienda ADR-0123 / R-05. Solo texto: no hay código ni cambios de comportamiento. Pendiente de la firma del dueño.
+
+### Procedimiento `contratar_plan` 2.4.0: etapa «verificar correo» (ADR-0219)
+
+- Nueva etapa `verificar_correo` entre `datos` y `confirmar`, con los datos `pide_verificar_correo` (lo calcula la cotización) y `correo_verificado` (lo fija `sub_verificar_correo`). Si el negocio no exige verificar (bandera `VERIFICACION_CORREO_EN_CHAT` apagada o negocio no vendedor), la etapa no aplica y el recorrido es el de siempre.
+- `sub_verificar_correo` también está en la etapa `pagar`, por si el cliente cambia de correo y `sub_inscribir` responde `correo_sin_verificar`.
+- `sub_verificar_correo` devuelve `correo_verificado: true` solo cuando el código es correcto.
+- Playbook `planes.md`: el paso de verificación y la regla de no dar por verificado un correo sin la tool.
+- `pack_subscriptions` 0.13.0. La bandera sigue apagada: hay que republicar las releases de los agentes de ventas antes de encenderla (ver el runbook).
+
+### Verificación del correo por código en el chat de un vendedor (2026-12-02)
+
+- ADR-0219, parte backend. Nueva tool `sub_verificar_correo` (enviar un código de 6 dígitos al correo del cliente y
+  confirmarlo), con cupos por cliente, por correo normalizado y por vendedor, y estado solo en Redis.
+- `sub_inscribir` exige el correo verificado en un negocio vendedor; `sub_cotizar_inscripcion` devuelve el slot
+  `pide_verificar_correo`. **Todo apagado por defecto** (`VERIFICACION_CORREO_EN_CHAT=false`): sin efecto hasta que se
+  publique el procedimiento con la etapa nueva y se encienda la bandera por entorno (ver
+  `docs/runbooks/verificacion-correo-chat.md`).
+- En el canal de pruebas no sale correo y el código `000000` verifica.
+
+### Validaciones por módulo y verificador siempre activo (2026-12-02)
+
+- HU-CFG-14 (SPEC-37). Nuevo `GET/PUT /api/v1/admin/settings/guardrails`: lista las validaciones de los módulos del
+  negocio (nombre, explicación, si están apagadas) y apaga o enciende las de UN módulo (`plugin_id`) sin reenviar la
+  identidad completa ni tocar las de otros módulos. Bloquea la fila para que dos módulos guardando a la vez no se
+  pisen; rechaza (422) un módulo no activo o una validación que no es de ese módulo; deja rastro en `audit_log`.
+- Los tres interruptores del verificador (`verificador_cierre`, `verificador_links`, `verificador_montos`) dejan de
+  ser del negocio: el turno los aplica siempre, aunque una fila antigua los traiga en `disabled_guardrails`, y ya no
+  se ofrecen en `available_guardrails` ni en el catálogo. Guardar la identidad los limpia de lo guardado.
+  **Efecto en negocios que los tenían apagados:** pasan a aplicarse desde el despliegue.
+- Tests: `tests/test_cfg14_validaciones_siempre_activas.py` y `tests/integration/test_cfg14_validaciones_modulo.py`.
+
+### Tipos de pago por negocio (2026-12-02)
+
+- ADR-0220, SPEC-59, HU-PAG-01..03 (parcial). Tablas `payment_types` y `agent_payment_selection` (migración 0168, solo esquema y contra entrega por defecto), tope de plan `tipos_de_pago` (free 2, basic 4, premium 8, empresarial 20; contra entrega no cuenta), servicio `core.payments.tipos_servicio` y API `/pack/payments/types` y `/pack/commerce/agents/{id}/payment-types` (permiso `settings`).
+- Comercio lee las formas y las cuentas de transferencia de los tipos del negocio. `payment-forms` queda como shim deprecado: el GET se deriva de los tipos y el PUT solo traduce los interruptores (409 `payment_accounts_moved` si intenta editar cuentas).
+- **Antes de desplegar:** correr la migración de datos (HU-PAG-04); sin ella, un negocio con cuentas de transferencia o Wompi en los agentes dejaría de ofrecerlas.
+- **Permiso:** crear, editar contenido, predeterminar o borrar una transferencia o un pago en línea exige propietario o master (403 a un colaborador con `settings`); apagar o encender, contra entrega y la selección por agente siguen con `settings` de escritura.
+- **Cuenta compartida de eventos:** el reenvío del webhook de la plataforma (`BILLING_WOMPI_EVENTOS_TENANT`) toma la cuenta de la transacción del link y verifica la firma con el secreto de esa cuenta; antes dejaba sin confirmar un pago de un link creado con la cuenta de un tipo de pago.
+
+### Tests de calendario: la cita cae en día hábil (2026-12-02)
+
+- Tres tests de integración de `test_calendar_interno.py` creaban la cita para «hoy + N días» sin mirar el día de la
+  semana: cuando caía en domingo la API respondía 400 `fuera_de_horario` y el CI de cualquier PR se ponía rojo ese día
+  (pasó el miércoles 2 de diciembre con `test_tipos_con_color_y_codigo_api`, +4 días; ya había pasado el 2026-10-08).
+  Ahora avanzan hasta un día entre lunes y viernes. Solo cambian los tests.
+
+
 ## v0.5.0 — Créditos, referidos, feedback y pruebas del agente (2026-12-01)
 
 ### Operador

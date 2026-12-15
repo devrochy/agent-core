@@ -9,6 +9,19 @@
 
 Con k > 1 se reportan pass@1, pass^k y los escenarios inestables (ADR-0119).
 
+## Golden de la vertical inmobiliaria (`inmobiliaria-base`)
+
+Los escenarios `42` a `52` (`evals/golden_scenarios/*-inmobiliaria-*.json`, spec `evals/specs/inmobiliaria.json`) son el golden
+set del preset `inmobiliaria` (HU-INMO-25). Se corren por el patrón del nombre y con el umbral de consistencia:
+
+```bash
+python evals/runner.py inmobiliaria --k 4 --umbral 0.95 --umbral-k 0.85   # pass@1 ≥ 95 % y pass^4 ≥ 0,85
+```
+
+`--umbral-k` exige además el pass^k mínimo (por defecto 0: solo mira pass@1). Llaman al LLM real, así que NO están en el gate
+de replay (`scripts/gate_evals.sh`) hasta que el dueño los grabe: `bash scripts/grabar_inmo25.sh` (con su OK, gasta saldo).
+El nightly los corre con k = 4. Los journeys de la vertical (sin LLM) sí van en el gate: ver `journeys/README.md`.
+
 ## Campos del escenario del golden
 
 Además de `conversation` y `assertions`, un escenario puede declarar:

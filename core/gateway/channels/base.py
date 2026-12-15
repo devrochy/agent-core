@@ -92,6 +92,9 @@ class InboundMessage:
     # Teléfono que el cliente compartió de SÍ MISMO por el canal (Telegram `request_contact`, ADR-0199 §8), en E.164.
     # Solo lo llena un adaptador que pudo comprobar que es del propio remitente; el consumer lo guarda sin pisar otro.
     shared_phone: str | None = None
+    # Pin que el cliente compartió (HU-INMO-02, ADR-0165 §1): `{"lat", "lng", "nombre", "direccion"}`. Es dato no
+    # confiable: el servidor lo usa solo como candidato a confirmar, nunca lo copia el LLM.
+    ubicacion: dict[str, Any] | None = None
 
 
 class InboundAdapter(ABC):
@@ -169,3 +172,23 @@ class OutboundAdapter(ABC):
         ya saneado por el kernel. Solo WhatsApp Cloud lo implementa: el sender decide la capacidad del canal antes de
         encolar, así que los demás canales reciben la confirmación como texto y nunca llegan aquí."""
         raise ChannelError(f"El canal {self.provider or '?'} no envía mensajes interactivos")
+
+
+def ubicacion_valida(crudo: Any) -> dict[str, Any] | None:
+    """Pin ya validado y acotado (HU-INMO-02): `{"lat", "lng", "nombre", "direccion"}`, o None si faltan coordenadas o
+    no son números finitos dentro de rango. Recibe la forma de Meta (`latitude`, `longitude`, `name`, `address`); lo usan
+    el adaptador de entrada y el consumer (que revalida lo que llega por el stream: es dato de fuera)."""
+    if not isinstance(crudo, dict):
+        return None
+    try:
+        lat, lng = float(crudo["latitude"]), float(crudo["longitude"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0):  # también descarta NaN
+        return None
+    return {
+        "lat": lat,
+        "lng": lng,
+        "nombre": str(crudo.get("name") or "")[:200],
+        "direccion": str(crudo.get("address") or "")[:300],
+    }

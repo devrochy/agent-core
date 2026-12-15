@@ -27,12 +27,12 @@ DEFAULT_MOVED_MESSAGE = (
 
 # Mensaje por defecto al cliente cuando se cancela su cita (WhatsApp).
 DEFAULT_CANCELLED_MESSAGE = (
-    "Tu cita quedó cancelada. Si querés reagendarla, avisanos y lo ajustamos. 💬"
+    "Tu cita quedó cancelada. Si quieres reagendarla, avísanos y lo ajustamos. 💬"
 )
 
 # Mensaje resumen por defecto al cancelar varias citas (WhatsApp).
 DEFAULT_CANCELLED_SUMMARY = (
-    "Se cancelaron {cantidad} citas. Si querés reagendarlas, avisanos. 💬"
+    "Se cancelaron {cantidad} citas. Si quieres reagendarlas, avísanos. 💬"
 )
 
 # --- Correo determinista de agendamiento (HU-CAL-02) -------------------------
@@ -43,22 +43,22 @@ DEFAULT_EMAIL_SUBJECT_CONFIRMED = "Tu cita quedó agendada — {negocio}"
 DEFAULT_EMAIL_BODY_CONFIRMED = (
     "Hola {cliente},\n\n"
     "Tu cita \"{titulo}\" quedó agendada para el {fecha} a las {hora}.\n\n"
-    "Agregá la cita a tu calendario: {link}\n\n"
-    "Si necesitás cambiarla, respondé a este correo.\n\n"
+    "Agrega la cita a tu calendario: {link}\n\n"
+    "Si necesitas cambiarla, responde a este correo.\n\n"
     "— {negocio}"
 )
 DEFAULT_EMAIL_SUBJECT_MOVED = "Tu cita fue reagendada — {negocio}"
 DEFAULT_EMAIL_BODY_MOVED = (
     "Hola {cliente},\n\n"
     "Tu cita \"{titulo}\" fue reagendada para el {fecha} a las {hora}.\n\n"
-    "Agregá la cita a tu calendario: {link}\n\n"
+    "Agrega la cita a tu calendario: {link}\n\n"
     "— {negocio}"
 )
 DEFAULT_EMAIL_SUBJECT_CANCELLED = "Tu cita fue cancelada — {negocio}"
 DEFAULT_EMAIL_BODY_CANCELLED = (
     "Hola {cliente},\n\n"
     "Tu cita \"{titulo}\" del {fecha} a las {hora} quedó cancelada.\n"
-    "Si querés reagendarla, avisanos.\n\n"
+    "Si quieres reagendarla, avísanos.\n\n"
     "— {negocio}"
 )
 
@@ -150,7 +150,7 @@ class CalendarConfig(BasePluginConfig):
         description=(
             "Cuerpo del correo de confirmación. Placeholders: {cliente}, {titulo}, "
             "{fecha}, {hora}, {negocio}, {link} (link para agregar la cita al calendario; "
-            "si no lo ponés, se agrega al final)"
+            "si no lo pones, se agrega al final)"
         ),
         json_schema_extra={"mensaje": "email", "format": "textarea"},
     )
@@ -205,7 +205,7 @@ class CalendarConfig(BasePluginConfig):
     no_asistio_texto: str = Field(
         default=(
             "Hola {cliente.nombre}, te esperábamos en tu cita «{cita.titulo}» del {cita.fecha}. "
-            "¿Querés que la reagendemos? Decime qué día te queda bien."
+            "¿Quieres que la reagendemos? Dime qué día te queda bien."
         ),
         max_length=1000,
         json_schema_extra={"mensaje": "whatsapp", "format": "textarea"},

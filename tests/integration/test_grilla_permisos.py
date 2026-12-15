@@ -110,17 +110,18 @@ async def test_grilla_aplica_en_bloque_y_lee_efectivo(app_client) -> None:
     assert por_seccion["tenants"]["access"] == "none"
     assert por_seccion["collaborators"]["access"] == "none"
 
-    # Aplicar en bloque: write en conversaciones, none en cobranza, read en costs.
+    # Aplicar en bloque: write en conversaciones, none en cobranza, write en costs.
+    # (Un `read` en un colaborador es lo que ya hereda: no se guarda como fila, #708.)
     r = await app_client.post(
         PERMISOS.format(cid=cid),
         headers=h_owner,
-        json={"permissions": {"conversations": "write", "pack_cobranza": "none", "costs": "read"}},
+        json={"permissions": {"conversations": "write", "pack_cobranza": "none", "costs": "write"}},
     )
     assert r.status_code == 204, r.text
 
     me = (await app_client.get(ME, headers=await _headers(app_client, colab, tid))).json()
     assert me["permissions"]["conversations"] == "write"
-    assert me["permissions"]["costs"] == "read"
+    assert me["permissions"]["costs"] == "write"
     assert all(
         me["permissions"][k] is None for k in me["permissions"] if k.startswith("pack_cobranza")
     ), "denegar el pack saca sus sub-secciones"
@@ -129,7 +130,7 @@ async def test_grilla_aplica_en_bloque_y_lee_efectivo(app_client) -> None:
     por_seccion = {e["section"]: e for e in estado}
     assert por_seccion["conversations"] == {"section": "conversations", "access": "write", "heredado": False}
     assert por_seccion["pack_cobranza"] == {"section": "pack_cobranza", "access": "none", "heredado": False}
-    assert por_seccion["costs"] == {"section": "costs", "access": "read", "heredado": False}
+    assert por_seccion["costs"] == {"section": "costs", "access": "write", "heredado": False}
     assert por_seccion["leads"]["access"] == "read" and por_seccion["leads"]["heredado"], "lo ausente hereda"
 
 
@@ -145,17 +146,24 @@ async def test_grilla_reemplaza_las_filas_del_negocio(app_client) -> None:
     await app_client.post(
         PERMISOS.format(cid=cid),
         headers=h_owner,
-        json={"permissions": {"conversations": "write", "costs": "read"}},
+        json={"permissions": {"conversations": "write", "costs": "write"}},
     )
     # Un segundo guardado sin `costs`: la fila de costs desaparece (vuelve al default).
     r = await app_client.post(
         PERMISOS.format(cid=cid),
         headers=h_owner,
-        json={"permissions": {"conversations": "read"}},
+        json={"permissions": {"conversations": "write"}},
     )
     assert r.status_code == 204, r.text
     filas = await _filas_explicitas(cid)
-    assert [(s, a) for s, a, _ in filas] == [("conversations", "read")], filas
+    assert [(s, a) for s, a, _ in filas] == [("conversations", "write")], filas
+
+    # Guardar lo que el rol ya hereda (colaborador → read) no crea fila: borra la explícita (#708).
+    r = await app_client.post(
+        PERMISOS.format(cid=cid), headers=h_owner, json={"permissions": {"conversations": "read"}}
+    )
+    assert r.status_code == 204, r.text
+    assert await _filas_explicitas(cid) == []
 
 
 async def test_dueno_no_toca_otro_negocio_ni_secciones_de_plataforma(app_client) -> None:

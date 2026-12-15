@@ -39,6 +39,9 @@ from core.db.models import (
     utcnow,
 )
 from core.db.session import get_session
+from core.gateway import acceso, ubicacion_bandera
+from core.gateway.acceso import InboundRestringido
+from core.gateway.channels.base import ubicacion_valida
 from core.gateway.conexion_canonica import asegurar_conexion_en_vuelo
 from core.gateway.webhooks import INBOUND_STREAM
 from core.kernel.decisions import anotar_entrada, en_turno
@@ -56,6 +59,7 @@ from core.orchestrator.ruta_de_conversacion import (
 from core.orchestrator.turn_gate import TurnQueueTimeout, run_turn
 from core.shared.events import ON_CONVERSATION_STARTED, ON_MESSAGE_RECEIVED, event_bus
 from core.shared.logger import get_logger
+from core.shared.telefono import telefono_de_whatsapp
 from core.shared.tenant import get_current_tenant_id, tenant_scope
 
 log = get_logger(__name__)
@@ -122,7 +126,9 @@ async def consume_loop() -> None:
     last_trim = 0.0
     while True:
         try:
-            batches = await r.xreadgroup(GROUP, CONSUMER, {INBOUND_STREAM: ">"}, count=10, block=2000)
+            batches = await r.xreadgroup(
+                GROUP, CONSUMER, {INBOUND_STREAM: ">"}, count=10, block=2000
+            )
             for _stream, entries in batches or []:
                 for entry_id, fields in entries:
                     task = asyncio.create_task(_handle_entry(entry_id, fields))
@@ -257,7 +263,11 @@ async def dlq_pendientes(r: Any) -> int:
     if total == 0:
         return 0
     entradas = await r.xrange(DEAD_LETTER_STREAM, count=min(total, 5000))
-    marcadas = sum(1 for _id, campos in entradas if MARCA_ESCENARIO in campos or MARCA_ESCENARIO.encode() in campos)
+    marcadas = sum(
+        1
+        for _id, campos in entradas
+        if MARCA_ESCENARIO in campos or MARCA_ESCENARIO.encode() in campos
+    )
     return max(0, total - marcadas)
 
 
@@ -363,7 +373,11 @@ async def handle_inbound(fields: dict[str, str]) -> str:
             return TURN_DUPLICATE
         # La fila del negocio ya se leyó para el gate de arriba: de ella sale la bandera de las opciones directas
         # (sin otra consulta a `tenants` por mensaje; ver `_toque_de_opcion`).
-        await _handle_inbound_scoped(fields, opciones_habilitada=habilitada_desde(tenant.settings))
+        await _handle_inbound_scoped(
+            fields,
+            opciones_habilitada=habilitada_desde(tenant.settings),
+            ubicacion_habilitada=ubicacion_bandera.habilitada_desde(tenant.settings),
+        )
         await _mark_event_completed(uuid.UUID(tenant_id), fields.get("external_message_id", ""))
         return TURN_PROCESSED
 
@@ -434,9 +448,72 @@ async def _mark_event_completed(tenant_id: uuid.UUID, external_id: str) -> None:
         log.warning("claim_complete_failed", exc_info=True)
 
 
+async def _avisar_cuota_de_clientes() -> None:
+    """Avisa al dueño (una vez al día) que el plan no admite más clientes y que un cliente nuevo quedó sin atender.
+    Nunca lanza: el aviso no puede tumbar el consumer."""
+    tenant_id = get_current_tenant_id()
+    if tenant_id is None:
+        return
+    from core.notifications import catalog
+    from core.notifications.service import notify_standalone
+
+    await notify_standalone(
+        tenant_id, catalog.cuota_de_clientes_agotada(dia=utcnow().date().isoformat())
+    )
+
+
+TEXTO_UBICACION_COMPARTIDA = "📍 Ubicación compartida"
+
+
+def _ubicacion_del_stream(fields: dict[str, str]) -> dict[str, Any] | None:
+    """El pin que trae el stream (`ubicacion` en JSON), revalidado aquí: el stream lo escribe el gateway, pero lo
+    que llega es dato de fuera. Un pin ilegible o fuera de rango es None."""
+    crudo = fields.get("ubicacion")
+    if not crudo:
+        return None
+    try:
+        dato = json.loads(crudo)
+    except ValueError:
+        return None
+    return (
+        ubicacion_valida(
+            {
+                "latitude": dato.get("lat"),
+                "longitude": dato.get("lng"),
+                "name": dato.get("nombre"),
+                "address": dato.get("direccion"),
+            }
+        )
+        if isinstance(dato, dict)
+        else None
+    )
+
+
 @en_turno  # decisión y resultado del turno (HU-AOS-10); el loop reusa este turno
-async def _handle_inbound_scoped(fields: dict[str, str], *, opciones_habilitada: bool | None = None) -> None:
+async def _handle_inbound_scoped(
+    fields: dict[str, str],
+    *,
+    opciones_habilitada: bool | None = None,
+    ubicacion_habilitada: bool | None = None,
+) -> None:
     settings = get_settings()
+    # Pin compartido (HU-INMO-02, ADR-0165 §1). Con la bandera apagada la conducta es la de hoy: el pin se descarta
+    # ANTES de crear cliente, conversación o mensaje (ni cuota, ni ventana, ni geodatos de un negocio que no los pidió).
+    ubicacion = _ubicacion_del_stream(fields)
+    if fields.get("ubicacion") and (
+        ubicacion is None
+        or not (
+            ubicacion_habilitada
+            if ubicacion_habilitada is not None
+            else await ubicacion_bandera.habilitada_actual()
+        )
+    ):
+        log.info(
+            "ubicacion_entrante_descartada",
+            tenant_id=get_current_tenant_id(),
+            valida=ubicacion is not None,
+        )
+        return
     content = fields.get("content", "")
     media_context = fields.get("media_context", "")
     effective_message = f"{content}\n{media_context}".strip() if media_context else content
@@ -444,7 +521,28 @@ async def _handle_inbound_scoped(fields: dict[str, str], *, opciones_habilitada:
     try:
         conversation, customer, app_settings = await _resolve_conversation(fields)
     except InboundSinConexion as exc:
-        log.warning("inbound_sin_conexion_descartado", tenant_id=get_current_tenant_id(), provider=str(exc))
+        log.warning(
+            "inbound_sin_conexion_descartado", tenant_id=get_current_tenant_id(), provider=str(exc)
+        )
+        return
+    except InboundRestringido as exc:
+        # Conexión restringida (ADR-0228): ¿es un código de vínculo? Aquí y no dentro de `_resolve_conversation`: esa
+        # sesión ya hizo rollback al lanzar la excepción y el alta del contacto se perdería con el código gastado.
+        if await acceso.vincular(
+            exc.connection_id,
+            exc.type_id,
+            fields.get("channel", "whatsapp"),
+            fields.get("customer_external_id", ""),
+            fields,
+        ):
+            return
+        # Si no: silencio hacia el remitente, rastro acotado y sin media viva en Redis.
+        await acceso.rechazar(
+            exc.connection_id,
+            fields.get("channel", "whatsapp"),
+            fields.get("customer_external_id", ""),
+            fields,
+        )
         return
     except QuotaExceeded as exc:
         # Bloqueo duro de cuota (ADR-0045): se descarta el inbound sin procesar.
@@ -455,6 +553,8 @@ async def _handle_inbound_scoped(fields: dict[str, str], *, opciones_habilitada:
             used=exc.used,
             limit=exc.limit,
         )
+        if exc.metric == "clientes":
+            await _avisar_cuota_de_clientes()
         return
 
     # Media entrante (SPEC-04, ADR-0151): descarga, guarda, transcribe/describe antes
@@ -491,17 +591,21 @@ async def _handle_inbound_scoped(fields: dict[str, str], *, opciones_habilitada:
         # Canal aún no soportado (Messenger/Instagram/waweb): el mensaje no queda vacío.
         effective_message = "[El cliente envió un archivo multimedia que no puedo procesar]"
 
+    # Pin compartido (HU-INMO-02, bandera encendida): el texto visible no lleva coordenadas ni el nombre que el
+    # cliente puso (dato no confiable), solo la marca de que hubo un pin.
+    if ubicacion is not None and not effective_message:
+        effective_message = TEXTO_UBICACION_COMPARTIDA
+
     # Persistir SIEMPRE el inbound (historial completo aunque el bot esté pausado)
     persisted = await _persist_inbound(
         conversation.id,
         fields,
         effective_message,
+        ubicacion=ubicacion,
         content=media_outcome.content if media_outcome.handled else None,
         media_type=media_outcome.media_type if media_outcome.handled else None,
         media_key=media_outcome.media_key if media_outcome.handled else None,
-        media_transcription=(
-            media_outcome.media_transcription if media_outcome.handled else None
-        ),
+        media_transcription=(media_outcome.media_transcription if media_outcome.handled else None),
     )
     if not persisted:
         return  # duplicado (Capa 3 de idempotencia: UNIQUE en Postgres)
@@ -569,12 +673,16 @@ async def _handle_inbound_scoped(fields: dict[str, str], *, opciones_habilitada:
 _E164 = re.compile(r"^\+[1-9]\d{6,14}$")
 
 
-async def _guardar_telefono_compartido(session: Any, tenant_id: Any, customer: Any, telefono: str) -> None:
+async def _guardar_telefono_compartido(
+    session: Any, tenant_id: Any, customer: Any, telefono: str
+) -> None:
     """El teléfono que el cliente compartió de sí mismo por Telegram (ADR-0199 §8) queda en `contact_phone`, sin
     pisar otro número y sin fusionar clientes: un solo UPDATE condicionado. Otro número ya guardado es un conflicto
     que se registra (sin el número). Se revalida el formato: el stream no es la fuente de verdad."""
     if not _E164.match(telefono or ""):
-        log.warning("telegram.contacto.invalido", tenant_id=str(tenant_id), customer_id=str(customer.id))
+        log.warning(
+            "telegram.contacto.invalido", tenant_id=str(tenant_id), customer_id=str(customer.id)
+        )
         return
     resultado = await session.execute(
         update(Customer)
@@ -595,7 +703,9 @@ class InboundSinConexion(Exception):
     """El entrante es de un proveedor que solo responde por su conexión (Twilio, Telegram) y esa conexión no está."""
 
 
-async def _conexion_validada(session: Any, tenant_id: uuid.UUID | None, fields: dict[str, str]) -> Any:
+async def _conexion_validada(
+    session: Any, tenant_id: uuid.UUID | None, fields: dict[str, str]
+) -> Any:
     """La conexión que el webhook ya validó (`connection_id` del stream), del mismo negocio y proveedor. Se usa aunque
     la hayan borrado o pausado después: la conversación queda con SU conexión y el envío falla cerrado
     (`resolve_credentials`), en vez de buscar otra por número y caer a la primaria."""
@@ -607,14 +717,18 @@ async def _conexion_validada(session: Any, tenant_id: uuid.UUID | None, fields: 
     except ValueError:
         return None
     return (
-        await session.execute(
-            select(ChannelConnection).where(
-                ChannelConnection.id == connection_id,
-                ChannelConnection.tenant_id == tenant_id,
-                ChannelConnection.provider == fields.get("provider", ""),
+        (
+            await session.execute(
+                select(ChannelConnection).where(
+                    ChannelConnection.id == connection_id,
+                    ChannelConnection.tenant_id == tenant_id,
+                    ChannelConnection.provider == fields.get("provider", ""),
+                )
             )
         )
-    ).scalars().first()
+        .scalars()
+        .first()
+    )
 
 
 async def _resolve_conversation(
@@ -636,6 +750,39 @@ async def _resolve_conversation(
             )
         ).scalar_one_or_none()
 
+        connection = await _conexion_validada(session, tenant_id, fields)
+        if connection is None and fields.get("provider") in ("twilio", "telegram"):
+            # Twilio y Telegram no tienen ruta sin su conexión (ADR-0186, ADR-0199): una conversación sin conexión
+            # respondería por la primaria o por el número de la plataforma. No se crea.
+            raise InboundSinConexion(fields.get("provider", ""))
+        if connection is None:
+            connection = (
+                (
+                    await session.execute(
+                        select(ChannelConnection)
+                        .where(
+                            ChannelConnection.tenant_id == tenant_id,
+                            ChannelConnection.external_id == connection_external_id,
+                            ChannelConnection.deleted_at.is_(None),
+                        )
+                        .order_by(ChannelConnection.created_at)
+                        .limit(1)
+                    )
+                )
+                .scalars()
+                .first()
+            )
+
+        # Acceso restringido (ADR-0228): el corte va ANTES de crear cliente, cuota o conversación.
+        if (
+            connection is not None
+            and connection.acceso == acceso.ACCESO_RESTRINGIDO
+            and not await acceso.esta_autorizado(
+                session, tenant_id, connection.id, channel, external_id
+            )
+        ):
+            raise InboundRestringido(connection.id, connection.type_id)
+
         customer = (
             await session.execute(
                 select(Customer).where(
@@ -651,7 +798,7 @@ async def _resolve_conversation(
             # nuevo; los clientes existentes se siguen atendiendo. Se pasa la
             # sesión abierta para no anidar otra (RLS es transaction-scoped).
             await enforce_metric(tenant_id, "clientes", session=session)
-            contact_phone = external_id.removeprefix("whatsapp:") if channel == "whatsapp" else None
+            contact_phone = telefono_de_whatsapp(external_id) if channel == "whatsapp" else None
             try:
                 async with session.begin_nested():
                     customer = Customer(
@@ -698,25 +845,6 @@ async def _resolve_conversation(
                 source="import",
             )
 
-        connection = await _conexion_validada(session, tenant_id, fields)
-        if connection is None and fields.get("provider") in ("twilio", "telegram"):
-            # Twilio y Telegram no tienen ruta sin su conexión (ADR-0186, ADR-0199): una conversación sin conexión
-            # respondería por la primaria o por el número de la plataforma. No se crea.
-            raise InboundSinConexion(fields.get("provider", ""))
-        if connection is None:
-            connection = (
-                await session.execute(
-                    select(ChannelConnection)
-                    .where(
-                        ChannelConnection.tenant_id == tenant_id,
-                        ChannelConnection.external_id == connection_external_id,
-                        ChannelConnection.deleted_at.is_(None),
-                    )
-                    .order_by(ChannelConnection.created_at)
-                    .limit(1)
-                )
-            ).scalars().first()
-
         # Puente para conexiones del wizard de Embedded Signup (ADR-0030):
         # no tienen fila en channel_connections, pero sí una en phone_numbers.
         # Corre EN PARALELO al lookup de arriba, nunca lo reemplaza.
@@ -725,16 +853,20 @@ async def _resolve_conversation(
         # auditor-multitenant, 2026-09-22: la unicidad global es hoy la única
         # garantía real, no depender solo de eso).
         meta_phone = (
-            await session.execute(
-                select(PhoneNumber)
-                .where(
-                    PhoneNumber.phone_number_id == connection_external_id,
-                    PhoneNumber.tenant_id == tenant_id,
+            (
+                await session.execute(
+                    select(PhoneNumber)
+                    .where(
+                        PhoneNumber.phone_number_id == connection_external_id,
+                        PhoneNumber.tenant_id == tenant_id,
+                    )
+                    .order_by(PhoneNumber.created_at)
+                    .limit(1)
                 )
-                .order_by(PhoneNumber.created_at)
-                .limit(1)
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
         meta_connection_id = meta_phone.connection_id if meta_phone else None
         if connection is None and meta_phone is not None and channel == "whatsapp":
             # Un número de la cuenta sin su fila canónica (se conectó fuera de los caminos de alta
@@ -743,6 +875,16 @@ async def _resolve_conversation(
             connection = await asegurar_conexion_en_vuelo(
                 session, tenant_id, connection_external_id, meta_phone.connection_id
             )
+            # Esa fila pudo nacer restringida (otra alta la acaba de enlazar): se comprueba también aquí; la excepción
+            # revierte la sesión y el cliente no queda creado.
+            if (
+                connection is not None
+                and connection.acceso == acceso.ACCESO_RESTRINGIDO
+                and not await acceso.esta_autorizado(
+                    session, tenant_id, connection.id, channel, external_id
+                )
+            ):
+                raise InboundRestringido(connection.id, connection.type_id)
 
         # Ráfaga del mismo cliente procesada en paralelo (una tarea por entrada del
         # batch): sin candado, cada tarea que no ve conversación abierta crearía la suya
@@ -789,7 +931,10 @@ async def _resolve_conversation(
             # (número de la plataforma) se conserva la que había. Con el ruteo por conexión
             # la conversación ya es de esta conexión y no se reescribe (ADR-0115 §6).
             await actualizar_ruta(
-                session, conversation, connection.id if connection else None, meta_connection_id,
+                session,
+                conversation,
+                connection.id if connection else None,
+                meta_connection_id,
                 por_conexion=por_conexion,
             )
 
@@ -804,7 +949,11 @@ _SERVICE_WINDOW_HOURS = 24
 
 
 async def _toque_de_opcion(
-    conversation: Conversation, customer: Customer, fields: dict[str, str], *, habilitada: bool | None = None
+    conversation: Conversation,
+    customer: Customer,
+    fields: dict[str, str],
+    *,
+    habilitada: bool | None = None,
 ) -> bool:
     """¿Lo atendió el resolver de opciones directas? Dos entradas: el payload `opt:`/`optc:`/`optn:` de un botón, y
     (pista C2) el texto «1» o el título de una opción que contesta un menú numerado en un canal sin botones. Un
@@ -823,7 +972,9 @@ async def _toque_de_opcion(
         puede_ser_respuesta_de_menu,
     )
 
-    por_texto = not (fields.get("interactive_id") or "").strip() and puede_ser_respuesta_de_menu(conversation, fields)
+    por_texto = not (fields.get("interactive_id") or "").strip() and puede_ser_respuesta_de_menu(
+        conversation, fields
+    )
     if not por_texto and not es_de_opciones((fields.get("interactive_id") or "").strip()):
         return False
     encendida = habilitada
@@ -832,7 +983,11 @@ async def _toque_de_opcion(
             async with get_session() as session:
                 encendida = await bandera.habilitada(session, conversation.tenant_id)
         except Exception as exc:
-            log.warning("opciones_directas_bandera_ilegible", tenant_id=str(conversation.tenant_id), error=type(exc).__name__)
+            log.warning(
+                "opciones_directas_bandera_ilegible",
+                tenant_id=str(conversation.tenant_id),
+                error=type(exc).__name__,
+            )
             return False
     if not encendida:
         return False
@@ -841,7 +996,11 @@ async def _toque_de_opcion(
             firmado = await opcion_elegida_por_texto(conversation, fields)
         except Exception as exc:
             # No es un toque: ante cualquier fallo el mensaje sigue al agente como siempre.
-            log.warning("opciones_respuesta_texto_fallo", tenant_id=str(conversation.tenant_id), error=type(exc).__name__)
+            log.warning(
+                "opciones_respuesta_texto_fallo",
+                tenant_id=str(conversation.tenant_id),
+                error=type(exc).__name__,
+            )
             return False
         if firmado is None:
             return False
@@ -851,7 +1010,9 @@ async def _toque_de_opcion(
     return True
 
 
-async def _baja_de_promociones(conversation: Any, customer: Any, app_settings: Any, texto: str) -> None:
+async def _baja_de_promociones(
+    conversation: Any, customer: Any, app_settings: Any, texto: str
+) -> None:
     """HU-CRM-06 (ADR-0150): si el mensaje entero es una palabra de baja, el cliente sale de los
     envíos a segmentos. El turno sigue igual (el agente responde como siempre). Nunca rompe el
     inbound: un fallo se loguea."""
@@ -861,7 +1022,10 @@ async def _baja_de_promociones(conversation: Any, customer: Any, app_settings: A
     palabras = behavior.get("palabras_de_baja")
     try:
         await registrar_baja_si_corresponde(
-            customer.id, conversation.channel, texto, palabras if isinstance(palabras, list) else None
+            customer.id,
+            conversation.channel,
+            texto,
+            palabras if isinstance(palabras, list) else None,
         )
     except Exception:
         log.warning("baja_de_promociones_fallo", customer_id=str(customer.id), exc_info=True)
@@ -876,6 +1040,7 @@ async def _persist_inbound(
     media_type: str | None = None,
     media_key: str | None = None,
     media_transcription: str | None = None,
+    ubicacion: dict[str, Any] | None = None,
 ) -> uuid.UUID | None:
     """Guarda el inbound y devuelve su id (None si es un duplicado).
 
@@ -906,6 +1071,7 @@ async def _persist_inbound(
                         else (fields.get("media_context") or None)
                     ),
                     idempotency_key=fields.get("external_message_id") or None,
+                    ubicacion=ubicacion,
                 )
             )
             # Ventana de 24h de Meta (WhatsApp, Messenger e Instagram): cada inbound la refresca --
@@ -913,11 +1079,14 @@ async def _persist_inbound(
             # Sin esto, una conversación de Messenger o Instagram nunca vencería para el validador.
             # WhatsApp vía Twilio tiene la misma ventana (ADR-0186): fuera de ella Twilio rechaza el texto libre (63016).
             if (
-                fields.get("provider") == "meta" and fields.get("channel") in ("whatsapp", "messenger", "instagram")
+                fields.get("provider") == "meta"
+                and fields.get("channel") in ("whatsapp", "messenger", "instagram")
             ) or (fields.get("provider") == "twilio" and fields.get("channel") == "whatsapp"):
                 conversation = await session.get(Conversation, conversation_id)
                 if conversation is not None:
-                    conversation.service_window_expires_at = utcnow() + timedelta(hours=_SERVICE_WINDOW_HOURS)
+                    conversation.service_window_expires_at = utcnow() + timedelta(
+                        hours=_SERVICE_WINDOW_HOURS
+                    )
         return message_id
     except IntegrityError:
         log.info("inbound_duplicate_ignored", message_id=fields.get("external_message_id"))

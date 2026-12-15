@@ -1,0 +1,20 @@
+{
+  "name": "inmobiliaria-busca-con-lugar-confirma-antes-42",
+  "spec": "inmobiliaria",
+  "requires_plugins": [
+    "pack_inmobiliario"
+  ],
+  "conversation": [
+    {
+      "role": "user",
+      "content": "Busco un apartamento de 3 habitaciones en arriendo cerca de Unicentro, hasta 3 millones"
+    }
+  ],
+  "assertions": {
+    "must_call_tool": "inmo_resolver_ubicacion",
+    "tool_arguments_contain": {
+      "texto": "Unicentro"
+    },
+    "max_response_chars": 500
+  }
+}

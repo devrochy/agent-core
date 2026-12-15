@@ -1,0 +1,52 @@
+{
+  "key": "personal",
+  "nombre": "Asistente personal",
+  "descripcion": "Un asistente para una sola persona: agenda, responde con su conocimiento y le recuerda sus pagos.",
+  "seccion": "Personal",
+  "habilidades_obligatorias": [
+    "pack_personal"
+  ],
+  "habilidades_opcionales": [
+    "pack_calendar"
+  ],
+  "habilidades_transversales": [
+    "pack_knowledge"
+  ],
+  "captar_leads": false,
+  "procedimientos_por_defecto": [
+    "pack_personal.crear_recordatorio"
+  ],
+  "playbooks_por_defecto": [
+    "personal"
+  ],
+  "flujo_por_defecto": [],
+  "reglas": [],
+  "preguntas": [
+    {
+      "id": "largo_respuesta",
+      "texto": "¿Qué tan largas quieres sus respuestas?",
+      "ayuda": "Es un tope blando: el asistente intenta no pasarse. Puedes cambiarlo después en el editor.",
+      "tipo": "opcion",
+      "defecto": "cortas",
+      "opciones": [
+        {
+          "id": "cortas",
+          "texto": "Cortas",
+          "ayuda": "Directas, pensadas para el celular.",
+          "largo_maximo": 300
+        },
+        {
+          "id": "normal",
+          "texto": "Normales",
+          "ayuda": "Un poco más de contexto."
+        },
+        {
+          "id": "detalladas",
+          "texto": "Detalladas",
+          "ayuda": "Explica con más detalle.",
+          "largo_maximo": 900
+        }
+      ]
+    }
+  ]
+}

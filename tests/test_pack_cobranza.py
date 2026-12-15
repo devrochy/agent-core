@@ -322,6 +322,20 @@ def test_pago_qr_informativo_y_ruta() -> None:
     assert "/api/pack/pack_cobranza/gestor/carteras/{cartera_id}/cuotas/{cuota_id}/link-pago" in rutas
 
 
+def test_la_cuenta_informativa_sale_del_tipo_de_transferencia_y_gana_a_la_config_vieja() -> None:
+    """ADR-0220: la cuenta de cobranza es un tipo de transferencia del negocio; la config vieja es solo respaldo."""
+    from pack_cobranza.config import CobranzaConfig
+    from pack_cobranza.pagos import datos_informativos
+
+    cuenta = {"entity": "Davivienda", "accountType": "corriente", "accountNumber": "999", "holderName": "Tienda"}
+    cfg = CobranzaConfig(pago_titular="Viejo", pago_banco="BancoViejo", pago_numero_cuenta="1", pago_alias="@x")
+    data = datos_informativos(cfg, 500.0, cuenta)
+    assert (data["banco"], data["numeroCuenta"], data["titular"], data["tipoCuenta"]) == ("Davivienda", "999", "Tienda", "corriente")
+    assert data["alias"] == "@x"  # el alias y el QR siguen siendo de la config de cobranza
+    llave = datos_informativos(CobranzaConfig(), 500.0, {"entity": "Llave", "accountNumber": "@tienda"})
+    assert llave["alias"] == "@tienda" and llave["banco"] == "" and llave["numeroCuenta"] == ""  # una llave no es una cuenta
+
+
 def test_api_gestor_par_de_tokens() -> None:
     import uuid
 

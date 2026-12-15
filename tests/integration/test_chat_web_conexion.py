@@ -180,7 +180,7 @@ async def test_endpoint_publico_resuelve_por_la_conexion_del_negocio_correcto(ap
         "marca_propia": False,
     }
 
-    visitante = uniq("vis")
+    visitante = uniq("vis") + uuid.uuid4().hex[:8]
     r = await app_client.post(
         _publico(key_a, "messages"), headers={"Origin": ORIGEN}, json={"content": "hola", "visitor_id": visitante}
     )
@@ -212,7 +212,7 @@ async def test_turnstile_lo_lee_solo_el_post_y_falla_cerrado(app_client, monkeyp
     monkeypatch.setattr(web_chat, "_verify_turnstile", _verificar)
     config = (await app_client.get(_publico(key, "config"))).json()
     assert config["turnstile"] is True and config["turnstile_site_key"] == SITE_KEY
-    cuerpo = {"content": "hola", "visitor_id": uniq("vis")}
+    cuerpo = {"content": "hola", "visitor_id": uniq("vis") + uuid.uuid4().hex[:8]}
     r = await app_client.post(_publico(key, "messages"), headers={"Origin": ORIGEN}, json=cuerpo | {"turnstile_token": "malo"})
     assert r.status_code == 403
     r = await app_client.post(_publico(key, "messages"), headers={"Origin": ORIGEN}, json=cuerpo | {"turnstile_token": "bueno"})
@@ -266,7 +266,7 @@ async def test_dos_widgets_un_visitante_no_ve_la_conversacion_del_otro(app_clien
         "values (:id, :t, 'web', 'web', 'webchat', 'comunicacion', :k, cast(:s as jsonb))",
         id=id_b, t=tid, k=key_b, s=json.dumps({"allowed_origins": [ORIGEN]}),
     )
-    visitante = uniq("vis")
+    visitante = uniq("vis") + uuid.uuid4().hex[:8]
     await _conversacion_web(tid, visitante, connection_id=fila_a.id)
 
     def _get(key: str):
@@ -280,7 +280,7 @@ async def test_sin_conexion_cae_a_app_settings_como_antes(app_client) -> None:
     tid = await _negocio()
     key = uniq("legacy") + "y" * 24
     await _config_legacy(tid, {"enabled": True, "key": key, "allowed_origins": [ORIGEN]})
-    visitante = uniq("vis")
+    visitante = uniq("vis") + uuid.uuid4().hex[:8]
     await _conversacion_web(tid, visitante)
     r = await app_client.get(_publico(key, "messages"), params={"visitor_id": visitante}, headers={"Origin": ORIGEN})
     assert r.status_code == 200 and len(r.json()["items"]) == 1
@@ -293,7 +293,7 @@ async def test_backfill_convierte_el_widget_y_liga_las_conversaciones_web() -> N
     tid = await _negocio()
     key = uniq("legacy") + "z" * 24
     await _config_legacy(tid, {"enabled": True, "key": key, "allowed_origins": [ORIGEN], "turnstile_secret": "ts-viejo"})
-    abierta = await _conversacion_web(tid, uniq("vis"))
+    abierta = await _conversacion_web(tid, uniq("vis") + uuid.uuid4().hex[:8])
 
     previo = await backfill_conexiones(dry_run=True, tenant_id=tid)
     assert (previo.chat_web["creada"], previo.conversaciones_web_ligadas) == (1, 1)
@@ -313,7 +313,7 @@ async def test_backfill_convierte_el_widget_y_liga_las_conversaciones_web() -> N
 # ---------------------------------------------------------------- ruteo
 async def test_ruteo_web_adopta_la_abierta_sin_conexion_del_visitante(app_client, monkeypatch) -> None:
     tid = await _negocio()
-    visitante = uniq("vis")
+    visitante = uniq("vis") + uuid.uuid4().hex[:8]
     vieja = await _conversacion_web(tid, visitante)  # de antes de la conexión
     key = (await _guardar(app_client, tid))["key"]
     (fila,) = await _webchat(tid)
@@ -323,7 +323,7 @@ async def test_ruteo_web_adopta_la_abierta_sin_conexion_del_visitante(app_client
     assert (conversacion.id, conversacion.connection_id) == (vieja, fila.id)
     assert (await _entrada_web(tid, key, visitante)).id == vieja
     # Un visitante nuevo nace con la conexión del widget.
-    otro = uniq("vis")
+    otro = uniq("vis") + uuid.uuid4().hex[:8]
     conversacion = await _entrada_web(tid, key, otro)
     assert conversacion.connection_id == fila.id
 

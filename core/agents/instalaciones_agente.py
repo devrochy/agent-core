@@ -396,7 +396,7 @@ async def backfill_habilidades_por_agente(
                 quiere &= del_negocio | set(plantilla.habilidades)
                 if aplicar:
                     for pack in sorted(quiere):
-                        await instalar_en_agente(tid, agente.id, pack, requiere_config=pack == "pack_payments")
+                        await instalar_en_agente(tid, agente.id, pack)
                 filas.append({"negocio": slug, "agente": agente.key, "instaladas": sorted(quiere), "ya": sorted(propias)})
     log.info("habilidades_por_agente_backfill", aplicar=aplicar, agentes=len(filas))
     return filas
@@ -455,7 +455,7 @@ async def precheck_packs_del_negocio(
                     continue
                 if aplicar:
                     for agent_id in especialistas:
-                        await instalar_en_agente(tid, agent_id, pack, requiere_config=pack == "pack_payments")
+                        await instalar_en_agente(tid, agent_id, pack)
                 instalo.append(pack)
             if quitar_sobrantes:
                 for pack in sobran:

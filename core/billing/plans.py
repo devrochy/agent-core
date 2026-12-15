@@ -86,6 +86,7 @@ PLANS: tuple[Plan, ...] = (
             # Topes estructurales de canales (ADR-0208 §8, HU-BILL-19).
             "conexiones": 1,
             "correos": 0,
+            "tipos_de_pago": 2,
             # Pack de conocimiento (ADR-0145 §2): documentos vivos y MB subidos.
             "documentos": 3,
             "conocimiento_mb": 10,
@@ -115,6 +116,7 @@ PLANS: tuple[Plan, ...] = (
             "colaboradores": 5,
             "conexiones": 2,
             "correos": 1,
+            "tipos_de_pago": 4,
             "documentos": 20,
             "conocimiento_mb": 100,
         },
@@ -143,6 +145,7 @@ PLANS: tuple[Plan, ...] = (
             "colaboradores": 15,
             "conexiones": 6,
             "correos": 3,
+            "tipos_de_pago": 8,
             "documentos": 100,
             "conocimiento_mb": 500,
         },
@@ -171,6 +174,7 @@ PLANS: tuple[Plan, ...] = (
             "colaboradores": 50,
             "conexiones": 20,
             "correos": 10,
+            "tipos_de_pago": 20,
             "documentos": 500,
             "conocimiento_mb": 2_000,
         },

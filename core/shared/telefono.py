@@ -69,7 +69,9 @@ def _pais_del_numero(digitos: str) -> tuple[PaisTelefono | None, str]:
     return None, digitos
 
 
-def dividir_telefono(valor: object, pais_por_defecto: str = PAIS_POR_DEFECTO) -> dict[str, str | None]:
+def dividir_telefono(
+    valor: object, pais_por_defecto: str = PAIS_POR_DEFECTO
+) -> dict[str, str | None]:
     """Separa un teléfono en E.164, país, indicativo y número local.
 
     Acepta `+57 300 123 4567`, `3001234567`, `573001234567` y separadores. Si no se
@@ -105,3 +107,26 @@ def dividir_telefono(valor: object, pais_por_defecto: str = PAIS_POR_DEFECTO) ->
 def normalizar_telefono(valor: object, pais_por_defecto: str = PAIS_POR_DEFECTO) -> str | None:
     """El teléfono en E.164, o `None` si no hay dígitos."""
     return dividir_telefono(valor, pais_por_defecto)["e164"]
+
+
+_ID_WHATSAPP_CON_TELEFONO = re.compile(r"^whatsapp:(\+\d+)$")
+
+
+def telefono_de_whatsapp(external_id: str) -> str | None:
+    """`+<dígitos>` de un id `whatsapp:+<dígitos>`; `None` si el id no es un teléfono.
+
+    Un cliente de QR que WhatsApp identifica con un LID tiene id `whatsapp:<id>@lid` y no tiene teléfono
+    conocido: tomar sus dígitos como número daría uno falso (HU-CONN-34).
+    """
+    coincide = _ID_WHATSAPP_CON_TELEFONO.match(external_id or "")
+    return coincide.group(1) if coincide else None
+
+
+_E164_ESTRICTO = re.compile(r"^\+[1-9]\d{7,14}$")
+
+
+def e164_estricto(valor: object) -> str | None:
+    """El teléfono en E.164 o `None`. Sin país por defecto: exige el `+` y el indicativo, porque en una lista de acceso
+    adivinar un país autorizaría a otra persona. Ignora espacios, guiones, puntos y paréntesis."""
+    texto = re.sub(r"[\s().-]", "", str(valor or ""))
+    return texto if _E164_ESTRICTO.fullmatch(texto) else None

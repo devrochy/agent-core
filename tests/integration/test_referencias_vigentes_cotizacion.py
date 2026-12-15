@@ -61,6 +61,9 @@ async def _negocio(con_basic: bool = False) -> tuple[uuid.UUID, str]:
         name=f"Referencias {slug}", slug=slug, packs=["pack_commerce"], sembrar_ejemplos=False
     )
     async with tenant_scope(tid):
+        from _tipos_de_pago import registrar_transferencia
+
+        await registrar_transferencia()  # el pedido de estos tests se paga por transferencia
         async with get_session() as s:
             producto = Product(tenant_id=tid, name="Plan Premium")
             s.add(producto)

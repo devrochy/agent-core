@@ -75,7 +75,7 @@ def _separar_enlace_calendario(cuerpo: str) -> tuple[str, str]:
             lineas.append(linea)
             continue
         resto = linea.replace(enlace, "").strip().rstrip(":").strip()
-        # Si la línea era solo el rótulo del enlace ("Agregá la cita a tu calendario:"), se va.
+        # Si la línea era solo el rótulo del enlace ("Agrega la cita a tu calendario:"), se va.
         if not resto or resto.lower().startswith(_ROTULOS_DE_ENLACE):
             continue
         lineas.append(resto)
@@ -214,10 +214,10 @@ def html_cita(
     )
     if accion == "cancelled":
         preview = f"Tu cita «{cita}» del {fecha} a las {hora} quedó cancelada."
-        nota = "Si querés reagendarla, avisanos."
+        nota = "Si quieres reagendarla, avísanos."
     else:
         preview = f"Tu cita «{cita}» es el {fecha} a las {hora}."
-        nota = "Si necesitás cambiarla, respondé a este correo."
+        nota = "Si necesitas cambiarla, responde a este correo."
     return render(
         "appointment",
         logo_url=LOGO_URL,

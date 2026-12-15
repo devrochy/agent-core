@@ -17,16 +17,17 @@ import pytest
 from pack_calendar.skills import _RECENT_PAST, CalendarSkill
 
 
-def _cita(title: str, start_at: datetime) -> SimpleNamespace:
-    return SimpleNamespace(id=uuid.uuid4(), google_event_id=None, title=title, start_at=start_at)
+def _cita(title: str, start_at: datetime, status: str = "scheduled") -> SimpleNamespace:
+    return SimpleNamespace(id=uuid.uuid4(), google_event_id=None, title=title, start_at=start_at, status=status)
 
 
 def _skill(rows: list[SimpleNamespace], visto: dict) -> CalendarSkill:
     skill = CalendarSkill()
 
-    async def _client_appointments(arguments, context, *, since=None):
+    async def _client_appointments(arguments, context, *, since=None, estados=("scheduled",)):
         visto["since"] = since
-        return [r for r in rows if since is None or r.start_at >= since]
+        visto["estados"] = estados
+        return [r for r in rows if r.status in estados and (since is None or r.start_at >= since)]
 
     async def _timezone_name() -> str:
         return "America/Bogota"
@@ -48,6 +49,7 @@ async def test_cita_de_hoy_ya_pasada_aparece_marcada():
     assert listed["proximas"] == 0
     (cita,) = listed["appointments"]
     assert cita["ya_paso"] is True
+    assert cita["estado"] == "por_marcar", "pasó y nadie marcó la asistencia"
     assert cita["event_id"] == str(pasada.id)
     assert "index" not in cita
     assert cita["hora"] == pasada.start_at.astimezone(_tz()).strftime("%H:%M")
@@ -88,3 +90,20 @@ def _tz():
     from zoneinfo import ZoneInfo
 
     return ZoneInfo("America/Bogota")
+
+
+@pytest.mark.asyncio
+async def test_la_cita_ya_marcada_sigue_en_el_listado_con_su_estado():
+    """#412: marcar `asistio` / `no_asistio` no la saca del listado de las últimas 24 h; el asistente no puede negarla."""
+    ahora = datetime.now(UTC)
+    vino = _cita("Vino", ahora - timedelta(hours=3), status="asistio")
+    falto = _cita("Faltó", ahora - timedelta(hours=2), status="no_asistio")
+    cancelada = _cita("Cancelada", ahora - timedelta(hours=2), status="cancelled")
+    visto: dict = {}
+
+    listed = await _skill([vino, falto, cancelada], visto).list_appointments({}, object())
+
+    assert {c["title"]: c["estado"] for c in listed["appointments"]} == {"Vino": "asistio", "Faltó": "no_asistio"}
+    assert all("index" not in c for c in listed["appointments"]), "una cita pasada no se numera: no se cancela"
+    assert listed["total"] == 2 and listed["proximas"] == 0
+    assert set(visto["estados"]) == {"scheduled", "asistio", "no_asistio"}

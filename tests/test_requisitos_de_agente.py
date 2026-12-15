@@ -14,7 +14,7 @@ INFO = {
     "pack_payments": InfoDeHabilidad("Cobro en línea", "Pega tus llaves de Wompi."),
     "pack_calendar": InfoDeHabilidad("Agenda"),
     "pack_cobranza": InfoDeHabilidad("Cobranza"),
-    "pack_subscriptions": InfoDeHabilidad("Suscripciones", requiere=("pack_payments",)),
+    "pack_subscriptions": InfoDeHabilidad("Suscripciones"),
 }
 
 
@@ -29,10 +29,9 @@ def _claves(rs: list[requisitos.Requisito]) -> list[tuple[str, str]]:
 def test_ventas_sin_cobro_ni_catalogo() -> None:
     pl = load_plantilla("ventas")
     rs = requisitos.calcular(pl, {"pack_commerce"}, {"pack_commerce": _contenido("catalogo", 0)}, INFO)
-    assert _claves(rs) == [("pack_payments", "habilidad_sin_configurar"), ("pack_commerce", "sin_contenido")]
-    cobro = rs[0]
-    assert (cobro.titulo, cobro.explicacion, cobro.seccion) == ("Cobro en línea", "Pega tus llaves de Wompi.", "plugins")
-    assert (rs[1].contenido, rs[1].seccion) == ("catalogo", "pack_commerce:productos")
+    # El cobro en línea ya no es una habilidad del agente (ADR-0220): solo falta el catálogo.
+    assert _claves(rs) == [("pack_commerce", "sin_contenido")]
+    assert (rs[0].contenido, rs[0].seccion) == ("catalogo", "pack_commerce:productos")
 
 
 def test_ventas_completo_no_avisa_nada() -> None:
@@ -43,11 +42,9 @@ def test_ventas_completo_no_avisa_nada() -> None:
     assert rs == []
 
 
-def test_suscripciones_pide_cobro_en_linea_por_la_habilidad_que_lo_requiere() -> None:
+def test_suscripciones_ya_no_pide_pagos_como_habilidad() -> None:
     pl = load_plantilla("suscripciones")
-    rs = requisitos.calcular(pl, {"pack_subscriptions"}, {}, INFO)
-    assert _claves(rs) == [("pack_payments", "habilidad_sin_configurar")]
-    assert requisitos.calcular(pl, {"pack_subscriptions", "pack_payments"}, {}, INFO) == []
+    assert requisitos.calcular(pl, {"pack_subscriptions"}, {}, INFO) == []  # el cobro es un tipo de pago del negocio (ADR-0220)
 
 
 def test_agenda_no_avisa_del_catalogo_de_comercio_acotado_a_crear_lead() -> None:

@@ -18,7 +18,7 @@ from agentcore_contracts import ToolBindingV3
 
 from core.agents.base import contenido_base, kernel_del_negocio
 from core.agents.claves import KEY_COORDINADOR
-from core.agents.defaults_negocio import DefaultsDelNegocio
+from core.agents.defaults_negocio import POR_DEFECTO, DefaultsDelNegocio
 from core.agents.turno import (
     AgenteDelTurno,
     VistaInvalida,
@@ -143,8 +143,10 @@ def test_el_agente_del_turno_devuelve_lo_que_el_loop_lee(catalogo) -> None:
     )
     assert (vista.persona.maxLength, list(vista.persona.forbiddenPhrases)) == (p.maxLength, list(p.forbiddenPhrases))
     m = original.model
+    # El agente nuevo nace con el modelo de la plataforma, sin router ni respaldo propios (ADR-0223 §2); la
+    # temperatura sí viene de los valores por defecto del negocio.
     assert (vista.model.primary, vista.model.fallback, vista.model.router, vista.model.temperature) == (
-        m.primary, m.fallback, m.router, m.temperature,
+        POR_DEFECTO.model.primary, None, None, m.temperature,
     )
     assert vista.memory.shortTermTurns == original.memory.shortTermTurns
     assert [p.name for p in vista.playbooks] == [p.name for p in original.playbooks]

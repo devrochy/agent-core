@@ -334,7 +334,7 @@ async def revocar_invitacion(
         if invitacion is None:
             return "invitación no encontrada"
         if invitacion.tenant_id != tenant_id and not is_master:
-            return "no podés revocar esa invitación"
+            return "no puedes revocar esa invitación"
         # Un tester habilitado actúa como dueño del negocio activo (ADR-0134).
         if not is_master and not actua_como_master(actor):
             link = (

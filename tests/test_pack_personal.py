@@ -1,0 +1,133 @@
+"""HU-PERS-05 (ADR-0227): `pack_personal` y el tipo de agente «Asistente personal». Sin base de datos ni red."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from core.agents.tipos_de_agente import tipos_de_agente
+from core.kernel.procedures.catalogo import validar_catalogo
+from core.kernel.procedures.de_pack import cargar
+from core.plugin_manager import plugin_manager
+from core.presets import load_plantilla
+from core.releases.packs import es_de_plataforma
+
+RAIZ = Path(__file__).resolve().parents[1]
+PACK = RAIZ / "packages" / "pack-personal"
+PLAYBOOK = PACK / "playbooks" / "personal.md"
+PROCEDIMIENTO = "pack_personal.crear_recordatorio"
+
+
+@pytest.fixture(scope="module")
+def modulos() -> list:
+    return [m for m in plugin_manager.scan() if es_de_plataforma(m)]
+
+
+@pytest.fixture(scope="module")
+def tipo(modulos):
+    return tipos_de_agente(modulos)["personal"]
+
+
+# --------------------------------------------------------------------------- pack y tipo
+def test_el_tipo_personal_esta_en_el_catalogo_con_su_nombre(tipo) -> None:
+    """Gherkin «Pack y tipo» y «Nombre»: se llama `personal` / «Asistente personal», nunca «general»."""
+    assert tipo.nombre == "Asistente personal"
+    textos = f"{tipo.key} {tipo.nombre} {tipo.descripcion}".lower()
+    assert "general" not in textos
+
+
+def test_el_pack_personal_es_de_especialidad_y_no_necesita_configuracion(modulos) -> None:
+    modulo = next(m for m in modulos if m.id == "pack_personal")
+    assert modulo.tipo == "especialidad"
+    assert modulo.tipo_de_agente is not None and modulo.tipo_de_agente.key == "personal"
+    # Sin esto el pack queda en `detected` y el panel lo marca «falta configurar» (precedente: pack_invoicing).
+    assert modulo.requires_config is False
+
+
+def test_el_manifiesto_compone_las_habilidades_por_id(tipo) -> None:
+    """Gherkin «Manifiesto válido»: obligatoria pack_personal, opcional pack_calendar, transversal pack_knowledge."""
+    assert tipo.habilidades_obligatorias == ["pack_personal"]
+    assert tipo.habilidades_opcionales == ["pack_calendar"]
+    assert tipo.habilidades_transversales == ["pack_knowledge"]
+    assert tipo.procedimientos_por_defecto == [PROCEDIMIENTO]
+    assert tipo.playbooks_por_defecto == ["personal"]
+
+
+def test_la_persona_no_es_un_lead_y_ninguna_palabra_clave_la_enruta(tipo) -> None:
+    """El Coordinador es uno para todas las conexiones: una regla por palabra clave mandaría clientes de una
+    conexión pública a este agente (revisión del arquitecto, ADR-0228 §9)."""
+    assert tipo.captar_leads is False
+    assert tipo.reglas == []
+
+
+def test_el_catalogo_valida_y_el_procedimiento_pasa_el_linter(modulos) -> None:
+    errores = validar_catalogo(modulos)
+    assert [e for e in errores if "personal" in str(e)] == []
+    procedimiento = next(p for p in cargar("pack_personal") if p.id == PROCEDIMIENTO)
+    # Versión 1.0.0: el agente lo declara con `^1.0`; un 0.x no resolvería su propio rango (core/releases/procedimientos.py).
+    assert procedimiento.version == "1.0.0"
+
+
+def test_el_procedimiento_es_solo_conversacion_y_no_promete_guardar_nada() -> None:
+    """Los recordatorios (tabla y tools) son HU-PERS-06: aquí ninguna etapa usa acciones ni hay claims."""
+    datos = json.loads((PACK / "procedures" / "crear_recordatorio.json").read_text(encoding="utf-8"))
+    assert all(etapa["actions"] == [] for etapa in datos["stages"])
+    assert not datos.get("claims")
+
+
+def test_la_plantilla_trae_un_guion_corto_y_valido() -> None:
+    plantilla = load_plantilla("personal")
+    assert 1 <= len(plantilla.preguntas) <= 8
+    assert len(plantilla.preguntas) + 4 <= 10
+    assert plantilla.habilidades == ["pack_personal"]
+
+
+# --------------------------------------------------------------------------- playbook
+def test_el_playbook_sirve_a_una_persona_y_no_vende_ni_cobra() -> None:
+    """Gherkin «Playbook»: vive en el pack (nunca en código), cabe en 8 KB y habla de una sola persona."""
+    texto = PLAYBOOK.read_text(encoding="utf-8")
+    assert len(texto.encode("utf-8")) <= 8 * 1024
+    minuscula = texto.lower()
+    assert "una sola persona" in minuscula
+    assert re.search(r"no vend", minuscula) and re.search(r"no cobr", minuscula)
+
+
+def test_no_hay_prompts_del_asistente_en_el_codigo_del_pack() -> None:
+    codigo = "\n".join(p.read_text(encoding="utf-8") for p in (PACK / "pack_personal").glob("*.py"))
+    assert "eres " not in codigo.lower() and "tu rol" not in codigo.lower()
+
+
+# --------------------------------------------------------------------------- independencia y contratos
+def test_el_pack_no_importa_de_otro_pack() -> None:
+    """Invariante 5: solo depende del core."""
+    for archivo in (PACK / "pack_personal").glob("*.py"):
+        for linea in archivo.read_text(encoding="utf-8").splitlines():
+            if linea.startswith(("import ", "from ")):
+                assert not re.match(r"(?:from|import)\s+pack_(?!personal)", linea), (archivo.name, linea)
+
+
+def test_pack_personal_esta_en_los_contratos_de_importlinter() -> None:
+    texto = (RAIZ / ".importlinter").read_text(encoding="utf-8")
+    assert texto.count("pack_personal") >= 2
+
+
+def test_los_contratos_compartidos_no_cambian() -> None:
+    """Gherkin «Sin contratos»: `agentspec/3` y `kernelspec/1` no se tocan."""
+    cambios = subprocess.run(
+        ["git", "diff", "--name-only", "origin/develop", "--", "packages/contracts"],
+        cwd=RAIZ, capture_output=True, text=True, check=False,
+    )
+    if cambios.returncode != 0:
+        pytest.skip("sin origin/develop para comparar")
+    assert cambios.stdout.strip() == ""
+
+
+def test_el_modulo_se_registra_con_su_entry_point() -> None:
+    texto = (PACK / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'pack_personal = "pack_personal.module:PersonalModule"' in texto
+    assert sys.version_info >= (3, 12)

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.gateway.channels.base import InboundAdapter, InboundMessage
+from core.gateway.channels.base import InboundAdapter, InboundMessage, ubicacion_valida
 
 
 class WhatsAppMetaInbound(InboundAdapter):
@@ -59,6 +59,7 @@ class WhatsAppMetaInbound(InboundAdapter):
 
                     content = ""
                     interactive_id = ""
+                    ubicacion: dict[str, Any] | None = None
                     media: list[dict[str, str]] = []
                     msg_type = msg.get("type", "text")
 
@@ -84,8 +85,12 @@ class WhatsAppMetaInbound(InboundAdapter):
                         button = msg.get("button") or {}
                         content = str(button.get("text") or "")
                         interactive_id = str(button.get("payload") or "")[:256]
+                    elif msg_type == "location":
+                        ubicacion = ubicacion_valida(msg.get("location"))
+                        if ubicacion is None:
+                            continue  # pin sin coordenadas válidas: no hay nada que guardar
                     else:
-                        continue  # tipos no soportados: sticker, location, etc.
+                        continue  # tipos no soportados: sticker, contacts, etc.
 
                     messages.append(
                         InboundMessage(
@@ -98,6 +103,7 @@ class WhatsAppMetaInbound(InboundAdapter):
                             connection_external_id=phone_number_id,
                             media=media,
                             interactive_id=interactive_id,
+                            ubicacion=ubicacion,
                         )
                     )
         return messages

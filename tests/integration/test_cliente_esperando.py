@@ -90,16 +90,17 @@ async def _avisos(tid: uuid.UUID):
             ).scalars().all()
 
 
-async def _correr() -> None:
+async def _correr(*negocios: uuid.UUID) -> None:
+    """Una pasada del beat sobre esos negocios: la base de integración acumula cientos y recorrerlos todos tarda."""
     from core.tasks.cliente_esperando import avisar_clientes_esperando
 
-    await avisar_clientes_esperando(ahora=AHORA)
+    await avisar_clientes_esperando(ahora=AHORA, tenant_ids=list(negocios))
 
 
 async def test_avisa_una_vez_al_pasar_el_umbral_sin_respuesta_humana(app_client) -> None:
     tid, conv, esc = await _escalada(hace=30)
-    await _correr()
-    await _correr()  # otra pasada del beat: mismo episodio, sin repetir
+    await _correr(tid)
+    await _correr(tid)  # otra pasada del beat: mismo episodio, sin repetir
 
     avisos = await _avisos(tid)
     assert len(avisos) == 1
@@ -113,7 +114,7 @@ async def test_no_avisa_antes_del_umbral_ni_de_escalaciones_resueltas_o_abandona
     reciente, _, _ = await _escalada(hace=5)
     resuelta, _, _ = await _escalada(hace=30, estado="resuelta")
     abandonada, _, _ = await _escalada(hace=3 * 24 * 60)
-    await _correr()
+    await _correr(reciente, resuelta, abandonada)
     assert await _avisos(reciente) == []
     assert await _avisos(resuelta) == []
     assert await _avisos(abandonada) == []
@@ -122,15 +123,15 @@ async def test_no_avisa_antes_del_umbral_ni_de_escalaciones_resueltas_o_abandona
 async def test_una_respuesta_humana_corta_la_espera_y_un_mensaje_nuevo_abre_otro_episodio(app_client) -> None:
     tid, conv, _ = await _escalada(hace=60)
     await _mensaje(tid, conv, direccion="outbound", hace=40)  # el equipo respondió
-    await _correr()
+    await _correr(tid)
     assert await _avisos(tid) == []  # nadie espera
 
     await _mensaje(tid, conv, direccion="inbound", hace=20)  # el cliente vuelve a escribir
-    await _correr()
+    await _correr(tid)
     assert len(await _avisos(tid)) == 1
 
     await _mensaje(tid, conv, direccion="inbound", hace=18)  # otro mensaje del mismo episodio
-    await _correr()
+    await _correr(tid)
     assert len(await _avisos(tid)) == 1
 
 
@@ -144,6 +145,6 @@ async def test_asignada_va_dirigida_a_la_persona(app_client) -> None:
         await session.flush()
         persona_id = persona.id
     tid, _, _ = await _escalada(hace=45, estado="asignada", admin_id=persona_id)
-    await _correr()
+    await _correr(tid)
     avisos = await _avisos(tid)
     assert len(avisos) == 1 and avisos[0].audience_admin_id == persona_id

@@ -38,9 +38,8 @@ from core.db.session import get_session
 from core.gateway.webhook_verify import constant_time_equal
 from core.leads import config as config_leads
 from core.leads import servicio as leads_core
-from core.mcp.types import plugin_http
 from core.memory import entity as entity_memory
-from core.security import rate_limit
+from core.security import rate_limit, turnstile
 from core.security.login_lockout import client_ip
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
@@ -52,10 +51,10 @@ router = APIRouter(prefix="/api/public/leads", tags=["leads"])
 # Alias de la ruta vieja de commerce (ADR-0193 §5): las landings que no han cambiado su variable siguen entrando.
 alias_router = APIRouter(prefix="/api/pack/pack_commerce", tags=["leads"])
 
-TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+TURNSTILE_VERIFY_URL = turnstile.TURNSTILE_VERIFY_URL
 # Hosts a los que sale el intake (solo el `siteverify` de Turnstile).
-NETWORK = ("challenges.cloudflare.com",)
-TURNSTILE_TIMEOUT = 8.0
+NETWORK = turnstile.NETWORK
+TURNSTILE_TIMEOUT = turnstile.TURNSTILE_TIMEOUT
 
 # Rate limit en Redis (`core.security.rate_limit`), compartido entre instancias.
 # Corre ANTES de tocar la base: resolver el tenant primero costaría una query
@@ -143,21 +142,23 @@ def _norm(value: Any) -> str:
     return str(value).strip() if value is not None else ""
 
 
+# El correo o el teléfono del formulario es el `external_id` del Customer del canal web, el mismo espacio donde el chat
+# web guarda a sus visitantes (`web:<visitor_id>`). Con un valor libre, el formulario podía enganchar el cliente de un
+# visitante del chat. Un correo con forma de correo (sin `:`) y un teléfono sin `:` nunca caen en ese espacio.
+_EMAIL_RE = re.compile(r"[^@\s:]+@[^@\s:]+\.[^@\s:]+")
+_EMAIL_MAX = 254
+
+
+def contacto_valido(email: str, phone: str) -> bool:
+    """El correo (si viene) tiene forma de correo y el teléfono (si viene) no lleva `:`. Ver `_EMAIL_RE`."""
+    if email and (len(email) > _EMAIL_MAX or not _EMAIL_RE.fullmatch(email)):
+        return False
+    return ":" not in phone
+
+
 async def _verify_turnstile(token: str, secret: str, ip: str | None) -> bool:
-    """Valida un token de Cloudflare Turnstile (`siteverify`). Fail-closed."""
-    if not token:
-        return False
-    result = await plugin_http(NETWORK).request(
-        "POST",
-        TURNSTILE_VERIFY_URL,
-        data={"secret": secret, "response": token, "remoteip": ip or ""},
-        timeout=TURNSTILE_TIMEOUT,
-    )
-    if "error" in result:
-        log.warning("turnstile_verify_error", error=result["error"])
-        return False
-    data = result["data"]
-    return isinstance(data, dict) and bool(data.get("success"))
+    """Valida un token de Cloudflare Turnstile (`siteverify`). Fail-closed. Ver `core.security.turnstile`."""
+    return await turnstile.verificar(token, secret, ip)
 
 
 async def intake_config(slug: str, request: Request) -> JSONResponse:
@@ -209,7 +210,7 @@ async def intake_lead(
     optin = bool(body.get("optin"))
     turnstile_token = _norm(body.get("turnstile_token") or body.get("cf_turnstile_response"))
 
-    if not nombre or not (email or phone):
+    if not nombre or not (email or phone) or not contacto_valido(email, phone):
         return JSONResponse({"error": "validation"}, status_code=422)
 
     tenant_id = await _resolver(slug, ip)
@@ -299,3 +300,12 @@ router.add_api_route("/intake-config/{slug}", intake_config, methods=["GET"])
 router.add_api_route("/{slug}", intake_lead, methods=["POST"])
 alias_router.add_api_route("/intake-config/{slug}", intake_config, methods=["GET"])
 alias_router.add_api_route("/leads/{slug}", intake_lead, methods=["POST"])
+
+
+# Piezas que usan otros formularios públicos (p. ej. la captación inmobiliaria): el mismo slug, el mismo cupo de slugs
+# inexistentes por IP y el mismo chequeo de contacto, sin importar nombres privados.
+slug_valido = _slug_valido
+resolver_negocio = _resolver
+cupo_de_fallos = _miss_bucket
+llave_de_slug_conocido = _known_key
+

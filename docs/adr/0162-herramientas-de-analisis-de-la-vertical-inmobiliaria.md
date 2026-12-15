@@ -61,3 +61,24 @@ Las herramientas de análisis son tools **deterministas** del pack (de lectura, 
 
 - `packages/pack-inmobiliario/` (tools `inmo_simular_credito`, `inmo_gastos_compra`, `inmo_arrendar_vs_comprar`, `inmo_rentabilidad`, `inmo_precio_sugerido`, `inmo_entorno`, `inmo_desplazamiento`, `inmo_comparar`, `inmo_registrar_oferta`).
 - Sin cambios en el core: el bloque usa `_safe_append` (`core/orchestrator/safe_renderer.py`) tal cual.
+
+## Adenda — HU-INMO-33, precio sugerido por comparables (2026-12-12)
+
+- **`inmo_precio_sugerido` es `side_effect="write"`** (como `inmo_buscar`): registra el cálculo en `cma_calculos` (append-only). Sigue siendo determinista y el modelo solo ve `estado`; el rango, el número de comparables, la confianza y el aviso salen en `_safe_append`.
+- **Parámetros `cma_*` en la raíz de `InmobiliarioConfig`**, no en `analisis`: son coeficientes que se calibran con los cierres del propio negocio, no tasas externas con fuente y fecha. Pisos de privacidad no configurables a la baja: `cma_min_comparables ≥ 3` (con menos se deduciría el precio de otro propietario) y aviso «no es un avalúo» no vacío.
+- **Datos nuevos:** `inmuebles.precio_cierre` y `cerrado_at` (captura manual desde el panel, opcionales). Para arriendos queda abierto leer los cierres de `contratos` (HU-INMO-23) en vez de la captura manual: decisión pendiente del dueño.
+- **`cma_calculos` no tiene anonimizador:** `atributos_usados` guarda solo atributos del inmueble (con las características filtradas al vocabulario del negocio), sin dirección, coordenadas ni propietario; `parametros` guarda solo coeficientes.
+- **Pendientes:** informe PDF (`informe_storage_key` ya existe, sin librería de PDF ni perfil `informe` en el core todavía), pantalla del panel y el golden de «el modelo no repite cifras» (deuda compartida con HU-INMO-35).
+
+
+## Adenda — HU-INMO-36, comparar inmuebles (2026-12-12)
+
+- **`inmo_comparar(indices[2..3])` es de solo lectura** (`side_effect="read"`) y entra por el índice de lo mostrado, como `inmo_entorno`: un índice no mostrado (o repetido) rechaza toda la consulta; un inmueble ya no publicado o de otro negocio también (se lee con `ficha.cargar`, bajo RLS).
+- **Todo es del servidor.** La tabla (precio o canon, precio/m², administración, área, habitaciones, baños, parqueaderos, estrato, cercanías pedidas en `categorias`, tiempo al destino) y las diferencias (Δ precio, Δ minutos, Δ área: el mejor frente al peor de cada medida) salen en `_safe_append`; el modelo solo recibe `estado` y los títulos. No emite montos con `MONEY_KEYS`. El verificador compara los montos del borrador con los de toda la conversación, así que un precio repetido de una ficha anterior pasa y los minutos y m² no los verifica nadie: «el modelo no repite cifras» depende de la descripción de la tool y del playbook, y su golden queda como deuda (junto a HU-INMO-33 y HU-INMO-35).
+- **Operación.** Los precios se restan solo en una misma operación (venta si todos tienen precio de venta, si no arriendo; o la que pase el cliente en `operacion`). Con operaciones mezcladas cada uno muestra la suya y no hay Δ precio ni precio/m².
+- **Tiempo.** Solo si el cliente ya confirmó un destino (`inmo_guardar_destino`); reutiliza `desplazamiento.tiempos_a_destino` (origen en la celda gruesa, caché, redondeo a 5 min). Si el ruteo falla se dice con `texto_ruteo_no_disponible`; nunca un tiempo de memoria.
+- **Cercanías.** Un inmueble sin cercanías calculadas (recién publicado, sin ubicación) muestra `texto_entorno_sin_datos`, no «ninguno a menos de X m».
+- **Áreas.** `area_m2` es el área privada o, si falta, la construida (`ficha.py`); la fila «Área», su diferencia y el precio/m² pueden mezclar ambas. Pendiente: comparar solo áreas del mismo tipo.
+- **Varios destinos.** Sin `destino_indice` la comparación sale sin tiempos y devuelve los destinos para que el modelo ofrezca añadirlos; nunca bloquea.
+- **Formato por canal.** Bloques cortos por inmueble (WhatsApp y demás) y tabla markdown en el canal `web`. Sin dirección ni descripción (D-SPEC-28-8); distancias a 100 m.
+- **Textos de las diferencias** en la configuración del negocio (`texto_comparar_dif_*`, canal `whatsapp` en `json_schema_extra`). Sin migración.

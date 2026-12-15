@@ -25,7 +25,7 @@ from core.admin.views import router as admin_router
 from core.api import api_router
 from core.api.errors import ApiError, api_error_handler, validation_error_handler
 from core.billing.enforcement import PlanNoIncluye, QuotaExceeded
-from core.config import get_settings, verificar_clave_secreta
+from core.config import get_settings, verificar_clave_secreta, verificar_claves_de_cifrado
 from core.gateway.telegram.webhook import router as telegram_webhook_router
 from core.gateway.twilio.webhook import router as twilio_webhook_router
 from core.gateway.webhooks import router as webhooks_router
@@ -50,6 +50,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     log.info("starting", app=settings.app_name, env=settings.app_env)
     verificar_clave_secreta(settings)
+    verificar_claves_de_cifrado(settings)
+
+    from core.gateway.system_email import alertar_si_smtp_sin_configurar
+
+    await alertar_si_smtp_sin_configurar("revisión al arrancar la API")
 
     from core.observability.sentry_setup import configure_sentry
 

@@ -288,6 +288,10 @@ class PublishTarget(BaseModel):
     covers_skills: bool
     missing_skills: list[str]
     active_release_id: uuid.UUID | None
+    acceso: Literal["publico", "restringido"] = Field(
+        default="publico",
+        description="Quién puede escribir a la conexión (ADR-0228); el asistente personal solo va en `restringido`.",
+    )
 
 
 class EditorPublishIn(BaseModel):
@@ -737,6 +741,7 @@ async def list_publish_targets(
             covers_skills=d.covers_skills,
             missing_skills=list(d.missing_skills),
             active_release_id=d.active_release_id,
+            acceso="restringido" if d.acceso == "restringido" else "publico",
         )
         for d in destinos
     ]
@@ -1020,6 +1025,10 @@ async def put_agent_skill(
         raise plan_limit_error(exc) from None
     except HabilitacionError as exc:
         raise ApiError(409, exc.code, str(exc)) from None
+    except hda.PagosEsDelNegocio:
+        raise ApiError(
+            409, "pagos_es_del_negocio", "Los pagos se configuran en la sección Pagos de la configuración del negocio, no por agente."
+        ) from None
     except hda.HabilidadNoDisponible:
         raise ApiError.not_found("Habilidad no disponible para agentes.") from None
     except InstalacionNoEncontrada:

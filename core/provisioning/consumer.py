@@ -140,6 +140,10 @@ async def on_subscription_activated(**payload: Any) -> None:
 
     El tenant actual es el del evento (lo fijó la RLS al insertarlo): un negocio no puede
     emitir eventos a nombre de otro. Si no es vendedor, no lee ni escribe nada."""
+    if payload.get("plazo_fijo"):
+        # HU-INMO-08 (ADR-0160 §5): un contrato de plazo fijo no es un plan de la plataforma: no da de alta un negocio.
+        log.info("provisioning_omitido_plazo_fijo", subscription_id=str(payload.get("subscription_id")))
+        return
     vendedor = get_current_tenant_id()
     if vendedor is None or not await es_vendedor(vendedor):
         return
@@ -520,7 +524,10 @@ async def _dar_de_alta(
     tenant_id = id_del_negocio(vendedor, registro.referencia)
     slug = await _slug_propio(negocio, vendedor, registro.referencia, tenant_id)
     await _sin_estado_heredado(vendedor, registro, tenant_id)
-    creado, pasos = await onboard_tenant(name=negocio, slug=slug, tenant_id=tenant_id, language="es")
+    descripcion = _limpio(datos.get("descripcion"))[:500]
+    creado, pasos = await onboard_tenant(
+        name=negocio, slug=slug, tenant_id=tenant_id, language="es", business_description=descripcion
+    )
     if creado != tenant_id:  # pragma: no cover - `_slug_propio` ya lo descartó
         raise AltaEnRevision(f"el slug {slug} quedó asociado a otro negocio")
     # Desde acá la fila apunta al negocio, aunque después el alta quede en revisión.

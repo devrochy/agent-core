@@ -91,3 +91,12 @@ def test_los_avisos_del_canary_solo_llevan_ids_y_un_motivo_fijo() -> None:
     otra = catalog.canary_revertido(CID, rid, 5, motivo="senal_dura", episodio=2)
     assert otra.dedupe_key != raro.dedupe_key
 
+
+
+def test_el_aviso_de_cuota_de_clientes_es_valido_y_se_repite_una_vez_al_dia() -> None:
+    hoy = catalog.cuota_de_clientes_agotada(dia="2026-12-02")
+    hoy.validate()
+    assert hoy.section in CORE_SECTIONS and hoy.severity == "critical"
+    assert hoy.data == {"type": "core.clientes_quota"}  # sin PII: ni ids ni datos del cliente
+    assert hoy.dedupe_key == catalog.cuota_de_clientes_agotada(dia="2026-12-02").dedupe_key
+    assert hoy.dedupe_key != catalog.cuota_de_clientes_agotada(dia="2026-12-03").dedupe_key

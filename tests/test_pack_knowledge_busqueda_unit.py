@@ -201,3 +201,12 @@ def test_grabacion_prohibida_en_produccion(tmp_path, monkeypatch) -> None:
             pass
     finally:
         get_settings.cache_clear()
+
+
+# ------------------------------------------------------------------ oferta con flujo
+def test_buscar_conocimiento_se_ofrece_aunque_el_flujo_no_la_nombre() -> None:
+    """Con flujo resuelto el loop solo ofrece las tools del flujo y las `always_available`
+    (core/orchestrator/loop.py). La tool no está en ninguna sección de ningún flujo, así que sin esta marca
+    un especialista con flujo (Ventas, Agenda...) nunca la recibiría (visto en test 2026-12-10)."""
+    por_nombre = {t.name: t for t in skills.KnowledgeSkill().get_tools()}
+    assert por_nombre[skills.TOOL].always_available is True

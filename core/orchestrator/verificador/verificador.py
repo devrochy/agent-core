@@ -94,6 +94,12 @@ def normalizar_desactivados(nombres: Iterable[Any] | None) -> list[str]:
     return sorted({ALIAS.get(n, n) for n in nombres or [] if isinstance(n, str) and n})
 
 
+def desactivados_del_negocio(nombres: Iterable[Any] | None) -> set[str]:
+    """Lo que el turno trata como apagado: los guardrails de pack que el negocio apagó, sin los interruptores
+    del verificador. Esos se aplican siempre (HU-CFG-14), aunque una fila antigua los traiga en la lista."""
+    return set(normalizar_desactivados(nombres)) - set(TOGGLES)
+
+
 @dataclass
 class Veredicto:
     texto: str

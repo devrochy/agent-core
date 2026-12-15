@@ -7,8 +7,10 @@ root_packages =
     pack_calendar
     pack_cobranza
     pack_commerce
+    pack_inmobiliario
     pack_knowledge
     pack_payments
+    pack_personal
     pack_subscriptions
     agentcore_contracts
 # Incluye lo que esté instalado (por ejemplo, para `forbidden` con `cli`).
@@ -24,8 +26,10 @@ modules =
     pack_calendar
     pack_cobranza
     pack_commerce
+    pack_inmobiliario
     pack_knowledge
     pack_payments
+    pack_personal
     pack_subscriptions
 
 [importlinter:contract:packs-sin-cli]
@@ -35,8 +39,10 @@ source_modules =
     pack_calendar
     pack_cobranza
     pack_commerce
+    pack_inmobiliario
     pack_knowledge
     pack_payments
+    pack_personal
     pack_subscriptions
 forbidden_modules =
     cli
@@ -52,8 +58,10 @@ forbidden_modules =
     pack_calendar
     pack_cobranza
     pack_commerce
+    pack_inmobiliario
     pack_knowledge
     pack_payments
+    pack_personal
     pack_subscriptions
 
 # ADR-0121 (HU-SH-03, «Sin el LLM»): crear negocios es solo del master (panel, API de
@@ -69,8 +77,10 @@ source_modules =
     pack_calendar
     pack_cobranza
     pack_commerce
+    pack_inmobiliario
     pack_knowledge
     pack_payments
+    pack_personal
     pack_subscriptions
     core.tools
     core.mcp

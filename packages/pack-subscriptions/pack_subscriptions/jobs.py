@@ -16,7 +16,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select, text
+from sqlalchemy import and_, or_, select, text
 
 from core.db.session import get_session
 from core.events.outbox import emit_domain
@@ -90,11 +90,10 @@ async def _config_del_negocio():  # type: ignore[no-untyped-def]
 
 async def _datos_de_transferencia() -> str:
     """Bloque de transferencia del negocio activo (HU-SUB-24), o `""` si no tiene cuentas. Lo ofrece
-    otro pack por el core (`core.payments.transferencia`); este pack no lo importa."""
-    from core.agents.instalaciones_agente import packs_del_negocio
+    el core (`core.payments.transferencia`, tipos de transferencia del negocio)."""
     from core.payments.transferencia import datos_de_transferencia
 
-    return await datos_de_transferencia(await packs_del_negocio())
+    return await datos_de_transferencia()
 
 
 async def _avisar_sin_forma_de_pago(tenant_id: uuid.UUID, sub: Subscription, cargo: SubscriptionCharge) -> None:
@@ -301,11 +300,10 @@ async def _generar_cargos(now: datetime) -> int:
 
 
 async def _generar_cargos_del_negocio(tenant_id: uuid.UUID, now: datetime) -> int:
-    from core.agents.instalaciones_agente import packs_del_negocio
-    from core.payments import payment_registry
+    from core.payments import capacidad_de_pagos
 
     async with tenant_scope(tenant_id):
-        cap = payment_registry.capability_for(await packs_del_negocio(tenant_id))
+        cap = await capacidad_de_pagos()
         config = await _config_del_negocio()
         # HU-SUB-05: el cargo se genera `dias_anticipacion` antes del vencimiento
         # para que el link llegue antes (su vencimiento sigue siendo el inicio del
@@ -319,10 +317,15 @@ async def _generar_cargos_del_negocio(tenant_id: uuid.UUID, now: datetime) -> in
                     select(Subscription)
                     .where(
                         Subscription.tenant_id == tenant_id,
-                        Subscription.estado.in_(("trialing", "activa")),
+                        # Un contrato de plazo fijo en mora (`vencida`) sigue acumulando su canon (HU-INMO-08).
+                        or_(
+                            Subscription.estado.in_(("trialing", "activa")),
+                            and_(Subscription.plazo_fijo.is_(True), Subscription.estado == "vencida"),
+                        ),
                         Subscription.deleted_at.is_(None),
                         Subscription.proximo_cargo.isnot(None),
                         Subscription.proximo_cargo <= horizonte,
+                        or_(Subscription.fin.is_(None), Subscription.proximo_cargo <= Subscription.fin),
                     )
                     .with_for_update(skip_locked=True)
                 )
@@ -331,6 +334,9 @@ async def _generar_cargos_del_negocio(tenant_id: uuid.UUID, now: datetime) -> in
             for sub in subs:
                 if await generar_cargo_de(session, tenant_id, sub, now, cap=cap, config=config) is not None:
                     generadas += 1
+            from pack_subscriptions.contratos import finalizar_vencidos
+
+            await finalizar_vencidos(session, tenant_id, now)
     return generadas
 
 
@@ -397,6 +403,8 @@ async def generar_cargo_de(session, tenant_id: uuid.UUID, sub: Subscription, now
 
     await _anular_cambios_pendientes(session, sub)
     siguiente = sumar_periodo(inicio, sub.periodicidad, sub.dia_ancla)
+    if sub.fin is not None and siguiente > sub.fin:
+        siguiente = None  # HU-INMO-08: el último cobro del contrato; después no se genera ninguno
     if not Decimal(sub.valor_periodo or 0):
         sub.periodo_actual_inicio = inicio
         sub.proximo_cargo = siguiente
@@ -598,6 +606,12 @@ async def _aplicar_cambio_programado(session, sub: Subscription, inicio: datetim
     """Downgrade programado (HU-SUB-07): el período que empieza en `inicio` ya va con el
     plan nuevo, así que su cargo sale con el precio nuevo."""
     cambio = sub.cambio_programado or {}
+    if cambio.get("valor_periodo") and "plan_id" not in cambio:
+        # Valor programado de un contrato (HU-INMO-08): sin plan, sin prorrateo.
+        from pack_subscriptions.contratos import aplicar_valor_programado
+
+        aplicar_valor_programado(sub, inicio)
+        return
     desde = cambio.get("desde")
     if not cambio or not desde or datetime.fromisoformat(desde) > inicio:
         return
@@ -698,6 +712,7 @@ async def _avisos_de_cobro(now: datetime) -> dict[str, int]:
                         config.pausar_tras_dias_mora
                         and dias_mora >= config.pausar_tras_dias_mora
                         and sub.estado in ("activa", "vencida")
+                        and not sub.plazo_fijo  # un contrato en mora no se pausa: sigue cobrando (HU-INMO-24)
                         and sub.id not in pausadas
                     ):
                         if not await reservar_aviso_del_dia(

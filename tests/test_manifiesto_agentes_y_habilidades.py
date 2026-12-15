@@ -24,7 +24,7 @@ from core.mcp.types import AgentTypeManifest, MCPTool
 from core.presets import load_plantilla
 from core.releases.packs import es_de_plataforma, manifiesto_de_pack
 
-ESPECIALIDADES = {"pack_commerce", "pack_calendar", "pack_cobranza", "pack_subscriptions"}
+ESPECIALIDADES = {"pack_commerce", "pack_calendar", "pack_cobranza", "pack_subscriptions", "pack_personal"}
 CAMPOS_DEL_TIPO = {
     "key", "nombre", "descripcion", "seccion", "habilidades_obligatorias", "habilidades_opcionales",
     "procedimientos_por_defecto", "playbooks_por_defecto", "flujo_por_defecto",
@@ -51,7 +51,7 @@ def test_cada_pack_de_especialidad_expone_su_tipo(modulos) -> None:
     """Gherkin «El pack de especialidad declara su tipo de agente»."""
     por_pack = {m.id: m.tipo_de_agente for m in modulos if m.tipo == "especialidad"}
     assert set(por_pack) == ESPECIALIDADES
-    assert {t.key for t in por_pack.values() if t is not None} == {"ventas", "agenda", "cobranza", "suscripciones"}
+    assert {t.key for t in por_pack.values() if t is not None} == {"ventas", "agenda", "cobranza", "suscripciones", "personal"}
     for pack, tipo in por_pack.items():
         assert isinstance(tipo, AgentTypeManifest), pack
         assert CAMPOS_DEL_TIPO <= set(tipo.model_dump()), pack
@@ -67,7 +67,7 @@ def test_el_registro_de_archivos_y_el_de_modulos_coinciden(modulos) -> None:
 def test_load_plantilla_conserva_la_forma_de_antes() -> None:
     """Los lectores de `PlantillaAgente` no cambian: el tipo de `ventas` se traduce 1:1."""
     ventas = load_plantilla("ventas")
-    assert ventas.habilidades == ["pack_commerce"] and ventas.opcionales == ["pack_payments"]
+    assert ventas.habilidades == ["pack_commerce"] and ventas.opcionales == []
     assert ventas.procedimientos[0] == "pack_commerce.tomar_pedido" and ventas.captar_leads
 
 
@@ -149,6 +149,11 @@ def test_registro_valido_al_arrancar(modulos) -> None:
 def test_validacion_detecta_tool_sin_efecto_o_sin_grupo(modulos, monkeypatch) -> None:
     import dataclasses
 
+    import core.kernel.procedures.catalogo as catalogo_mod
+
+    # El catálogo se cachea por identidad de módulos: sin esto, lo armado con la tool rota quedaría en la caché y
+    # envenenaría a los tests que corren después en el mismo worker (el fallo dependía del orden de ejecución).
+    monkeypatch.setattr(catalogo_mod, "_cache", None)
     calendar = next(m for m in modulos if m.id == "pack_calendar")
     skill_cls = calendar.declared_skills[0]
     originales = skill_cls.get_tools
@@ -217,7 +222,7 @@ def test_los_procedimientos_publicados_siguen_validos_sin_subir_version(modulos)
     puede dejar una irreversible sin confirmar en un procedimiento de pack."""
     catalogo = catalogo_de_acciones(modulos)
     publicados = [p for m in modulos for p in cargar(m.id)]
-    assert len(publicados) == 7
+    assert len(publicados) == 9  # + pack_invoicing.facturacion (HU-FAC-04), + pack_personal.crear_recordatorio (HU-PERS-05)
     for proc in publicados:
         assert lint(proc, catalogo) == [], proc.id
 

@@ -560,7 +560,7 @@ async def _instalar_plantilla(
         ya_en_el_agente = set(await instaladas_en_agente(tenant_id, agent_id, solo_activas=False))
         await asegurar_habilidades(tenant_id, sorted(propias - ya_en_el_agente), actor=None)
         for pack in sorted(propias):
-            await instalar_en_agente(tenant_id, agent_id, pack, requiere_config=pack == "pack_payments")
+            await instalar_en_agente(tenant_id, agent_id, pack)
     previas = await _instancias_previas(tenant_id, agent_id) if agent_id is not None else {}
     for cid in efectivas:
         if cid in previas:

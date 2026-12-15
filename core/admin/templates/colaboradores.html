@@ -9,7 +9,7 @@
 </div>
 
 {% if not is_master %}
-<p class="text-muted small">Administrás las cuentas del negocio activo. Para ver otros negocios, cambiá el selector de arriba.</p>
+<p class="text-muted small">Administras las cuentas del negocio activo. Para ver otros negocios, cambia el selector de arriba.</p>
 {% endif %}
 
 <div class="collapse mb-4" id="nuevo-colaborador">
@@ -90,11 +90,11 @@
       <span class="badge text-bg-{{ 'success' if a.active else 'warning' }} ms-1">
         {{ 'activo' if a.active else 'inactivo' }}
       </span>
-      {% if a.is_self %}<span class="badge text-bg-info ms-1">vos</span>{% endif %}
+      {% if a.is_self %}<span class="badge text-bg-info ms-1">tú</span>{% endif %}
     </div>
     <form method="post" action="/admin/colaboradores/{{ a.id }}/toggle">
       <button class="btn btn-sm btn-outline-{{ 'warning' if a.active else 'success' }}"
-              {% if a.is_self %}disabled title="No podés desactivarte"{% endif %}>
+              {% if a.is_self %}disabled title="No puedes desactivarte"{% endif %}>
         {{ 'Desactivar' if a.active else 'Reactivar' }}
       </button>
     </form>

@@ -65,6 +65,19 @@ async def hay_canal_que_pide_contacto(tipos_de_conexion: set[str]) -> bool:
     )
 
 
+_TOP_K_POR_DEFECTO = 3
+_TOP_K_MAXIMO = 10
+
+
+def _top_k(valor: Any) -> int:
+    """`top_k` que pidió el modelo, acotado: lo que vuelve entra al prompt y va al `LIMIT` de la búsqueda."""
+    try:
+        pedido = int(valor or _TOP_K_POR_DEFECTO)
+    except (TypeError, ValueError, OverflowError):
+        return _TOP_K_POR_DEFECTO
+    return max(1, min(pedido, _TOP_K_MAXIMO))
+
+
 async def _pedido_de_contacto_en_cola(id_mensaje: str) -> bool:
     """Ya hay un pedido de teléfono de esta llamada que salió o está en cola (un reintento no lo duplica). Uno
     `failed` no salió: se puede volver a intentar."""
@@ -168,7 +181,7 @@ class CoreSkill(BaseSkill):
         query = str(args.get("query", "")).strip()
         if not query:
             return {"error": "query vacío"}
-        top_k = int(args.get("top_k", 3) or 3)
+        top_k = _top_k(args.get("top_k"))
         results = await vector_memory.recall(
             query, customer_id=ctx.customer_id, conversation_id=ctx.conversation_id, top_k=top_k
         )
@@ -227,11 +240,22 @@ class CoreSkill(BaseSkill):
         encola. La tool solo llega al modelo si hay una conexión email activa
         (`requires_connection_types`).
         """
+        from core.gateway.channels.email import single_recipient
         from core.gateway.outbound_email import EmailOutboxError, queue_outbound_email
+        from core.tools.destino_correo import correo_es_del_cliente
 
         to = str(args.get("to", "")).strip()
         body = str(args.get("body", "")).strip()
         subject = str(args.get("subject", "") or "").strip()
+        # `to` lo arma el LLM: solo se envía a una dirección del cliente de esta conversación (invariante 7).
+        destino = single_recipient(to)
+        if destino is not None and not await correo_es_del_cliente(destino, ctx.customer_id, ctx.conversation_id):
+            return {
+                "status": "rejected",
+                "error": "destinatario_no_permitido",
+                "detalle": "Solo puedo enviar el correo a una dirección que el cliente escribió en esta "
+                "conversación o que ya tiene en su perfil. Pídele que te la escriba.",
+            }
         try:
             message_id = await queue_outbound_email(to, subject, body)
         except EmailOutboxError as exc:

@@ -188,10 +188,10 @@ async def payments_config_save(
             )
         except PaymentRequestRejected as exc:
             log.warning("payments_config_test_rejected", error=str(exc)[:200])
-            return _back("Wompi rechazó la prueba de conexión. Verificá las llaves.", "danger")
+            return _back("Wompi rechazó la prueba de conexión. Verifica las llaves.", "danger")
         except Exception as exc:  # red/infra
             log.warning("payments_config_test_failed", error=type(exc).__name__)
-            return _back("No se pudo validar la llave contra Wompi (revisá la conexión).", "danger")
+            return _back("No se pudo validar la llave contra Wompi (revisa la conexión).", "danger")
 
     try:
         await plugin_manager.save_config(PLUGIN_ID, values)

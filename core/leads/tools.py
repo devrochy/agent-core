@@ -229,7 +229,7 @@ class LeadSkill(BaseSkill):
             # El turno ya aseguró el lead (vacío): registrar el prospecto es darle sus primeros datos de contacto. Así la
             # procedencia (HU-AOS-47) atribuye el lead al agente que lo captó, no al turno que lo aseguró.
             primer_registro = creado or not any((lead.name, lead.phone, lead.email))
-            servicio.fijar_contacto(lead, **contacto, interest=arguments.get("interest"))
+            servicio.fijar_contacto(lead, **contacto, interest=_limpio("interest", arguments.get("interest")))
             lead_id = str(lead.id)
             if creado:
                 await avisar_lead_nuevo(session, lead.id, lead.customer_id)
@@ -276,7 +276,7 @@ class LeadSkill(BaseSkill):
                 except ValueError as exc:  # nota de la pérdida demasiado larga
                     return {"error": str(exc), "etapa_actual": lead.status}
             contacto = {k: _limpio(k, arguments.get(k)) for k in ("name", "email", "phone")}
-            servicio.fijar_contacto(lead, **contacto, interest=arguments.get("interest"))
+            servicio.fijar_contacto(lead, **contacto, interest=_limpio("interest", arguments.get("interest")))
             negocio = _limpio("negocio", arguments.get("negocio"))
             servicio.fijar_negocio(lead, negocio)
             lead.last_activity_at = datetime.now(UTC)

@@ -218,6 +218,11 @@ async def on_appointment_notice(topic: str, payload: dict[str, Any]) -> None:
 
 
 async def on_appointment_confirmed(**payload: Any) -> None:
+    # HU-INMO-05: la cita que creó el asistente ya la confirmó en la conversación (ventana
+    # abierta): un segundo aviso de texto sería una confirmación doble.
+    if payload.get("origen") == "asistente":
+        log.info("event_notice_confirmacion_ya_dada", appointment_id=payload.get("appointment_id"))
+        return
     await on_appointment_notice(ON_APPOINTMENT_CONFIRMED, payload)
 
 

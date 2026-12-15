@@ -135,3 +135,21 @@ def test_guardrails_reemplazan_solo_su_campo() -> None:
     contenido = preparar_guardrails({**BORRADOR, "guardrails": [{"name": "vieja"}]}, reglas)
     assert contenido["guardrails"] == reglas
     assert contenido["model"] == BORRADOR["model"]
+
+
+def test_un_patron_que_puede_congelar_el_servidor_no_se_guarda() -> None:
+    """HU-AOS-97 + ADR-0218: un `pattern` con repeticiones anidadas se rechaza al guardar, con el campo y sin valores."""
+    malo = _tool(
+        parameters={"type": "object", "properties": {"guia": {"type": "string", "pattern": "^(a+)+$"}}}
+    )
+    with pytest.raises(ErroresDeContrato) as exc:
+        preparar_declarativas(BORRADOR, [malo], {"token_envios": SecretStr("x")}, {}, {})
+    assert _campos(exc) == {"declarativeTools[0].parameters": "patron_inseguro"}
+
+
+def test_un_patron_normal_si_se_guarda() -> None:
+    bueno = _tool(
+        parameters={"type": "object", "properties": {"guia": {"type": "string", "pattern": "^[A-Z0-9-]{1,20}$"}}}
+    )
+    r = preparar_declarativas(BORRADOR, [bueno], {"token_envios": SecretStr("x")}, {}, {})
+    assert r.contenido["declarativeTools"][0]["parameters"]["properties"]["guia"]["pattern"] == "^[A-Z0-9-]{1,20}$"

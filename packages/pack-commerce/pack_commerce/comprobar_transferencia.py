@@ -185,8 +185,10 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
     duplicado = bool(previos)
 
     config = await config_del_agente(context.agent_id)
-    cuentas = list(getattr(config, "transfer_accounts", None) or [])
-    if getattr(config, "transfer_ocr_enabled", True):
+    from .formas_de_pago import cuentas_del_agente, leer_comprobante_del_agente
+
+    cuentas = await cuentas_del_agente(context.agent_id)  # los tipos de transferencia del negocio (ADR-0220)
+    if await leer_comprobante_del_agente(context.agent_id):
         try:
             extraido = await leer_comprobante(
                 tenant_id,

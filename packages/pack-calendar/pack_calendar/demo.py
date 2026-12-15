@@ -61,10 +61,16 @@ async def emitir_cambio(session, *, appointment_id: uuid.UUID, accion: str, titu
     from core.events.outbox import emit_domain
     from core.shared.events import ON_APPOINTMENT_CHANGED
     from core.shared.tenant import get_current_tenant_id
+    from pack_calendar.models import Appointment
 
     tenant_id = get_current_tenant_id()
     if tenant_id is None:
         return
+    # HU-INMO-06 (ADR-0159): `referencia` y `customer_id` (aditivo) para que el pack dueño de la cita
+    # se entere si el asesor la cambia o la cancela en la Agenda.
+    cita = await session.get(Appointment, appointment_id)
+    if cita is not None and cita.tenant_id != tenant_id:
+        cita = None
     await emit_domain(
         session,
         tenant_id=tenant_id,
@@ -75,6 +81,8 @@ async def emitir_cambio(session, *, appointment_id: uuid.UUID, accion: str, titu
             "accion": accion,
             "titulo": titulo,
             "inicio": inicio.isoformat() if inicio else None,
+            "referencia": cita.referencia if cita is not None else None,
+            "customer_id": str(cita.customer_id) if cita is not None and cita.customer_id else None,
         },
     )
 

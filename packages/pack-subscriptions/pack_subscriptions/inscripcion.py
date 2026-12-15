@@ -70,8 +70,8 @@ _VIVOS = (PENDIENTE_PAGO, "trialing", "activa", "pausada", "vencida")
 
 # Lo que recoge el formulario público de la landing (`core/provisioning/landing.py::_validar` ya lo exige todo). Una
 # lista del negocio con más campos (p. ej. `documento`) no puede bloquear un alta que el formulario no tiene cómo pedir.
-_CAMPOS_DE_LA_LANDING = frozenset({"nombre", "email", "telefono", "negocio", "vertical"})
-_LIMITES_DATOS = {"nombre": 120, "email": 254, "telefono": 40, "negocio": 120, "vertical": 60}
+_CAMPOS_DE_LA_LANDING = frozenset({"nombre", "email", "telefono", "negocio"})
+_LIMITES_DATOS = {"nombre": 120, "email": 254, "telefono": 40, "negocio": 120, "vertical": 60, "descripcion": 500}
 # Cómo se le nombra al cliente cada dato que falta (el mensaje de `faltan_datos` lo lee el modelo).
 _ROTULO_DE_DATO = {
     "nombre": "nombre completo",
@@ -80,6 +80,7 @@ _ROTULO_DE_DATO = {
     "documento": "documento de identidad",
     "negocio": "nombre del negocio",
     "vertical": "tipo de negocio",
+    "descripcion": "descripción del negocio",
 }
 
 
@@ -122,6 +123,8 @@ def validar_datos(
         "telefono": _texto(crudos.get("telefono"), _LIMITES_DATOS["telefono"]),
         "negocio": _texto(crudos.get("negocio"), _LIMITES_DATOS["negocio"]),
         "vertical": str(crudos.get("vertical") or "").strip()[: _LIMITES_DATOS["vertical"]],
+        # Lo que el dueño cuenta de su negocio: es dato, nunca instrucción (invariante 7).
+        "descripcion": _texto(crudos.get("descripcion"), _LIMITES_DATOS["descripcion"]),
     }
     documento = _texto(crudos.get("documento"), 40) or None
     if origen != "panel":  # agente y landing exigen campos y validan; el operador del panel completa lo que sabe
@@ -209,6 +212,7 @@ async def _vivas_del_cliente(session, customer_id: uuid.UUID, *, bloquear: bool)
             Subscription.customer_id == customer_id,
             Subscription.estado.in_(_VIVOS),
             Subscription.deleted_at.is_(None),
+            Subscription.plazo_fijo.is_(False),  # HU-INMO-08: un contrato no es una inscripción a un plan
         )
         .order_by(Subscription.created_at.desc())
     )

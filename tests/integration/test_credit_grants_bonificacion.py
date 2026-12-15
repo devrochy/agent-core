@@ -444,6 +444,9 @@ async def _borrar_bonificaciones() -> None:
 
 
 async def test_la_migracion_0161_sube_y_baja() -> None:
+    from _tipos_de_pago import vaciar_tipos_de_pago_como_dueno
+
+    await vaciar_tipos_de_pago_como_dueno()  # 0168 no baja con tipos guardados
     antes = await _definiciones()
     assert all("bonificacion" in d for d in antes.values()), antes
     tid = await _negocio("basic")
