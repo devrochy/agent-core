@@ -247,7 +247,6 @@ async def test_la_respuesta_es_la_misma_con_o_sin_cliente_previo(mundo) -> None:
         ({"negocio": ""}, "negocio"),
         ({"vertical": "inventado"}, "vertical"),
         ({"descripcion": "corta"}, "descripcion"),
-        ({"descripcion": ""}, "descripcion"),
         ({"plan_code": ""}, "plan_code"),
     ],
 )
@@ -571,13 +570,19 @@ async def test_un_correo_con_separadores_o_no_ascii_no_pasa(mundo, email: str) -
     assert r.status_code == 422 and r.json()["campo"] == "email" and not mundo.correos
 
 
+async def test_la_landing_anterior_sin_descripcion_sigue_entrando(mundo) -> None:
+    cuerpo = {k: v for k, v in BODY.items() if k != "descripcion"}
+    r = await _solicitar(mundo, cuerpo)
+    assert r.status_code == 202 and mundo.correos
+
+
 async def test_el_tipo_de_negocio_es_opcional(mundo) -> None:
     cuerpo = {k: v for k, v in BODY.items() if k != "vertical"}
     r = await _solicitar(mundo, cuerpo)
     assert r.status_code == 202 and mundo.correos
 
 
-@pytest.mark.parametrize("campo", ["nombre", "negocio", "descripcion", "plan_code", "whatsapp"])
+@pytest.mark.parametrize("campo", ["nombre", "negocio", "plan_code", "whatsapp"])
 async def test_un_valor_que_no_es_texto_no_se_convierte_en_texto(mundo, campo: str) -> None:
     r = await _solicitar(mundo, {**BODY, campo: {"x": 1}})
     assert r.status_code == 422 and not mundo.correos

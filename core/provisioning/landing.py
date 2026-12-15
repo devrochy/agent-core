@@ -194,7 +194,7 @@ async def planes(
                 for p in catalogo
             ],
             "verticales": _verticales(),
-            "campos_requeridos": ["nombre", "email", "whatsapp", "negocio", "descripcion"],
+            "campos_requeridos": ["nombre", "email", "whatsapp", "negocio"],
             "documentos": documentos,
             "version_legal": version,
         }
@@ -231,7 +231,9 @@ def _validar(body: dict[str, Any]) -> tuple[dict[str, str], str | None]:
     # El tipo de negocio es opcional (HU-UX-06 mejora): sin él no se aplica preset y el alta sigue igual.
     if vertical and vertical not in {v["id"] for v in _verticales()}:
         return {}, "vertical"
-    if len(descripcion) < 10:
+    # Opcional en el servidor para no romper la landing anterior (que aún manda `vertical` y no la descripción);
+    # el formulario nuevo la exige. Si llega, que diga algo.
+    if descripcion and len(descripcion) < 10:
         return {}, "descripcion"
     if not plan_code:
         return {}, "plan_code"
