@@ -599,6 +599,18 @@ Sin clave guardada o con otro proveedor sigue la credencial fija. `pack_invoicin
   (pasó el miércoles 2 de diciembre con `test_tipos_con_color_y_codigo_api`, +4 días; ya había pasado el 2026-10-08).
   Ahora avanzan hasta un día entre lunes y viernes. Solo cambian los tests.
 
+
+## v0.5.0 — Créditos, referidos, feedback y pruebas del agente (2026-12-01)
+
+### Operador
+
+- **Migraciones** (la API migra y corre `sync-packs` al arrancar): core `0149` → `0167`; cobranza `0019` → `0022`; commerce `crm_0020` → `crm_0021`; subscriptions `0014` → `0015`. Ensayo sobre una copia del respaldo de producción: 7,5 s, sin pérdida de filas salvo `agent_specs` (la borra la `0157`, irreversible; su guarda no abortó con `solvershub` y `tonino`). No se corre `alembic downgrade`.
+- **Variables nuevas en la API:** `LANDING_BASE_URL=https://www.solvershub.site`, `FEEDBACK_ENABLED=true`, `FEEDBACK_AVISO_EMAIL=support@solvershub.site`, `PRUEBAS_AGENTE_ENABLED=true`, `ALTA_PEDIDOS_POR_HORA=3`, `BILLING_DIAS_RENOVACION=5`, `BILLING_WOMPI_EVENTOS_TENANT=<id del negocio solvershub en producción>`, `SLACK_ALERTS_WEBHOOK_URL`.
+- **Worker:** `FEEDBACK_ENABLED`, `FEEDBACK_AVISO_EMAIL`, `PRUEBAS_AGENTE_ENABLED`, `ALTA_INTENTOS_REVISION=3`, `BILLING_WOMPI_EVENTOS_TENANT`, `OPENAI_API_KEY`, `SLACK_ALERTS_WEBHOOK_URL`. **Beat:** `PRUEBAS_AGENTE_ENABLED`, `SLACK_ALERTS_WEBHOOK_URL`.
+- **Nunca en producción:** `QA_TESTERS_ENABLED`, `AOS_CONNECTION_ROUTING`, `TWILIO_SANDBOX_PERMITIDO`, `EVAL_*`, `SEGMENT_SEND_ALLOWLIST`, `PROVISIONING_SELLER_TENANTS`, `ONBOARDING_DESDE`, `META_*`.
+- **Captar leads y landing:** crear el secreto del intake y la secret key de Turnstile de producción en el panel; cargar el mismo secreto en la landing y redesplegarla sin caché.
+- **Orden:** respaldo de `agent_core_prod` → API (migra) → worker → beat → panel → landing. Después `/healthz`, `verify_production.py` y que no aparezca `plugin_activation_failed`.
+
 ### Skills de despliegue en Coolify y de observabilidad (2026-12-02)
 
 - Nueva `coolify-diagnostico` (solo lectura) con `scripts/coolify.sh`: inventario de test y producción, estado, causa de un build fallido, imágenes para restaurar y `verificar-test` / `verificar-prod`.
@@ -613,19 +625,6 @@ Sin clave guardada o con otro proveedor sigue la credencial fija. `pack_invoicin
 - `desplegar-test-agent-core` usa esta skill en su paso de respaldo previo.
 - Sin cambios de código, API, migraciones ni variables de entorno.
 
-### `send_email` solo al cliente y sin títulos de Google en la disponibilidad (2026-12-02)
-
-- La tool `send_email` armaba el destinatario con lo que decía el LLM y lo enviaba desde la cuenta de correo del
-  negocio a cualquier dirección: un cliente (o un texto inyectado) podía usarla para mandar spam o phishing con la
-  identidad del negocio, y el mensaje caía en la conversación de otro cliente por correo si ya existía. Ahora solo
-  envía a una dirección que el cliente escribió en un mensaje de esta conversación, que está en su perfil (`email`,
-  `correo`…) o es su identidad en el canal de correo. Sin cliente o sin conversación no envía. Responde
-  `destinatario_no_permitido` y le pide al modelo que pida la dirección al cliente. `core/tools/destino_correo.py`.
-- La disponibilidad de una agenda en modo Google (`check_availability`, `find_next_available`) devolvía al modelo el
-  título de cada evento ocupado (`busy_slots[].summary`), que puede llevar el nombre de otro cliente o notas privadas
-  del dueño. Ahora devuelve `(ocupado)`, igual que ya hacía la agenda local.
-- La descripción de la tool no cambia: no invalida los cassettes del gate de evals.
-
 ### Runbook de altas en revisión: aprobar fuera de la app y altas de la landing (2026-12-02)
 
 - Nuevo § 3.c: aprobar o reintentar un alta desde un script suelto falla con «el vendedor no tiene una habilidad de pedidos» porque la fuente de datos del pack no está registrada; usar los comandos `agent-core tenant …` (o el panel) o llamar antes a `ensure_process_activation()`, y cómo recuperar un alta que quedó en revisión por un dato.
@@ -635,236 +634,19 @@ Sin clave guardada o con otro proveedor sigue la credencial fija. `pack_invoicin
 ### Pruebas
 - HU-REF-18: el antiabuso de la calificación rechaza (mismo correo y misma persona) un referido que entró por el formulario de la landing (`via = landing`).
 
-### El formulario de leads ya no puede enganchar al visitante del chat web (2026-12-02)
-
-- El intake público de leads (`POST /api/public/leads/{slug}`) usaba el correo o el teléfono del formulario, sin validar,
-  como `external_id` del cliente del canal `web`: el mismo espacio donde el chat web guarda a sus visitantes
-  (`web:<visitor_id>`). Quien enviara `email = "web:<visitor_id>"` enganchaba el cliente de ese visitante y le rellenaba
-  nombre y teléfono sin verificar.
-- Ahora el correo debe tener forma de correo (sin `:`, hasta 254 caracteres) y el teléfono no puede llevar `:`; si no, 422
-  `validation`. Los formularios con un correo o teléfono normales no cambian.
-- No cambia los clientes que ya existen ni la identidad de los leads.
-
-### Guardar la identidad ya no pisa las validaciones apagadas (2026-12-02)
-
-- HU-CFG-14 (SPEC-37), seguimiento de #1016. `IdentityUpdate.disabled_guardrails` pasa a `list[str] | None = None`: ausente
-  significa «no cambiar». Antes, un cliente que no mandaba la lista (o la mandaba vieja) dejaba en `[]` las validaciones que
-  el negocio había apagado desde un módulo con `PUT /settings/guardrails`. Una lista explícita, aun vacía, las fija como siempre.
-- Aditivo para la API: el campo ya era opcional; el OpenAPI solo lo marca nullable (`oasdiff breaking`: sin cambios incompatibles).
-- Test: `tests/integration/test_cfg14_validaciones_modulo.py::test_guardar_la_identidad_sin_la_lista_no_pisa_las_validaciones_apagadas`.
-
-### HU-QA-23: el proveedor simulado se puede forzar a rechazar o a caerse (2026-12-02)
-
-- El adaptador simulado acepta dos claves de prueba nuevas: `rechazo` (cada emisión se rechaza como la DIAN, de forma definitiva: la factura queda `rechazada`) y `caido` (el proveedor «no responde» al emitir: se reintenta con espera creciente hasta `requiere_revision`). Antes solo existía `invalida`, que no aceptaba las credenciales. El ciclo manual de facturación necesita ver ambos casos sin esperar a que ocurran de verdad. Solo existen donde el simulado está permitido (test). `pack_invoicing` pasa a 0.6.1.
-
-### Eventos de pedido con la foto del pedido: `order.paid` v `order/1` y nuevo `order.delivered` (ADR-0221, HU-FAC-06)
-
-- `order.paid` ahora lleva la foto completa del pedido (`snapshot: "order/1"`): cliente, conversación, canal, método de pago, moneda (respaldo `COP`, nunca lanza), subtotal, descuento, total y renglones congelados. Los montos van como texto decimal con dos decimales. Sin datos personales del cliente.
-- Nuevo evento `order.delivered` (`ON_ORDER_DELIVERED`), mismo payload, emitido una sola vez por pedido en la transición a `entregado`, desde el panel SSR y desde la API (`update_order_status`) con un único helper.
-- Los renglones guardan su descripción (migración `crm_0022`, columna `pack_commerce_order_items.description`, nullable: los pedidos viejos usan el nombre vigente de la variante).
-- `agregar_item_pedido` rechaza agregar productos a un pedido ya pagado que no sea contraentrega (con bloqueo de fila, para que no se cuelen renglones entre el pago y la factura).
-- `pack_commerce` 4.8.0.
-
-### HU-FAC-05: API de la bandeja de facturación (2026-12-02)
-
-- Nueva API `/api/v1/pack/invoicing/invoices`: lista con conteos por estado y filtros, detalle, descarga con enlace
-  firmado, exportación CSV auditada y acciones aprobar, descartar, reintentar, consultar, completar datos,
-  consumidor final y reenviar entrega. Etiquetas en español, `Cache-Control: no-store`, 404 para facturas de otro
-  negocio. `pack_invoicing` pasa a 0.6.0 y la sección es opt-in (ADR-0169): un colaborador sin concesión no la ve.
-- `facturas.consumidor_final` comprueba primero que la factura exista (404) y después si el negocio lo permite.
-
-### Pack `pack_invoicing` 0.5.0: tools del agente y superpoder «Facturación» (ADR-0221 §16, HU-FAC-04 parte 2)
-
-- **Tres tools acotadas al cliente del contexto** (`customer_id` del `ToolContext`, nunca un documento, correo o teléfono que escriba el cliente): `registrar_datos_fiscales_cliente`, `consultar_factura` y `reenviar_factura`. Ninguna emite, anula, aprueba ni recibe montos; con `additionalProperties: false`, y como los packs aún no validan argumentos, cada handler IGNORA los campos de más (`invoice_id`, destino, monto, número) y registra solo cuántos. Una excepción inesperada vuelve como error de negocio: no apaga el pack del negocio.
-- **Datos de a poco:** el cliente da un dato por vez; se guardan en sus facturas `esperando_datos` (sin perder lo ya dado) y la factura sale de ahí al completarse, según el modo y el método de pago (una transferencia siempre pasa por aprobación). Además van al perfil del core por `guardar()` con dos acciones de datos (persona y empresa); la razón social va en `name` con `tipo_documento = nit`. `consumidor_final: true` registra la negativa solo si el negocio lo permite. Los textos hostiles se limpian (NFKC, sin control ni bidi) y un campo más largo que su tope se rechaza.
-- **Detalle solo donde corresponde:** el enlace y los datos personales (faltantes, datos guardados enmascarados, total, estado de entrega) solo se devuelven en la conversación de la compra o con identidad verificada (`customer_external_id`: WhatsApp y Telegram); en chat web o correo desde otra conversación solo se ve estado y número. Se elige entre varias por el número de la factura o del pedido, siempre dentro de las del cliente.
-- **Reenvío:** un enlace firmado nuevo (24 horas) en el mismo turno por `_safe_append`; la tool no envía por su cuenta. Tope atómico de 3 por factura y uno cada 5 minutos, también con peticiones en paralelo; un reenvío negado no gasta el tope.
-- **Superpoder «Facturación»** (procedimiento `pack_invoicing.facturacion`, dominio «Formas de pago», ADR-0203), playbook `facturacion`, simuladores para la prueba del panel (no tocan la base ni el tope) y claims del verificador: «te la envié» solo con `reenviar_factura` y «guardé tus datos» solo con `registrar_datos_fiscales_cliente`.
-- Migración `pack_invoicing_0004`: `order_number` (número público del pedido) copiado a la factura desde `order.paid`; las facturas anteriores se buscan por su número.
-- Pendiente: los escenarios de eval «faltan datos» e «inyección» (`PENDIENTES` en `test_escenarios_por_procedimiento.py`) se graban con LLM real y OK del dueño.
-
-### Pack `pack_invoicing` 0.4.0: entrega de la factura por el mismo chat (ADR-0221 §15, HU-FAC-04 parte 1)
-
-- **Cron `pack_invoicing.entregar`** (cada 5 minutos, por negocio, configurable): manda al cliente un enlace firmado de 24 horas al PDF por la conversación de la venta (`send_to_conversation`). Escribe a clientes: queda detrás del interruptor global de envíos y de la pausa de cada negocio. El cron `emitir` sigue corriendo aunque se frenen los envíos.
-- **Estados de entrega** `pendiente`, `reintentar`, `entregada` y `fallida`. Una pausa del negocio, del cliente o de la conexión espera 30 minutos y NO cuenta como intento; un envío que no se encola reintenta con espera creciente (5 min a 6 h) y al sexto intento es `fallida`. Ventana de 24 horas vencida, conversación cerrada, inexistente o de otro negocio, o 7 días sin entregarse: `fallida` con código en `delivery_error` y aviso al dueño (fuera de la ventana de WhatsApp en F1 solo queda el aviso; la plantilla es de otra HU).
-- **Sin duplicados:** cada intento usa el prefijo `invoicing:entrega:<id>:<n>` y, antes de enviar, se busca un mensaje no fallido de esa factura (un cron que murió tras encolar no reenvía). Como `entregada` solo significa «encolada», una pasada de reconciliación (24 horas) devuelve a `reintentar` la factura cuya burbuja quedó `failed` en el canal, en vez de dejar al cliente sin documento mientras el sistema dice que se entregó.
-- **Mensaje:** `pack_invoicing_settings.delivery_message` con `{documento}`, `{numero}` y `{enlace}` por sustitución de texto (nunca `str.format`); sin `{enlace}` el enlace se añade al final. Un comprobante interno se llama «comprobante», nunca «factura electrónica». El enlace se firma en cada intento.
-- Migración `pack_invoicing_0003`: `delivery_next_at`, `delivery_locked_until` (candado propio, aparte del de la emisión) y el índice parcial de la cola de entrega.
-- Pendiente de HU-FAC-04 (siguiente PR): las tools `registrar_datos_fiscales_cliente`, `consultar_factura` y `reenviar_factura`, el superpoder «Facturación», el claim del verificador y las evals.
-
-### Pack `pack_invoicing` 0.3.0: emisión desde los eventos del pedido (ADR-0221, HU-FAC-03 parte 1)
-
-- **Handler de `order.paid` y `order.delivered`** (sin suscribirse a `payment.confirmed`, que facturaría dos veces): cada pedido deja UNA factura (`INSERT … ON CONFLICT DO NOTHING` sobre `(tenant_id, order_id)`). Pago en línea y transferencia facturan al pagar; contra entrega, al entregar. No llama al proveedor, no genera PDF y no consulta `is_disabled_for_tenant`: un pack marcado como caído no pierde facturas. Un fallo del handler se registra con la clase del error y nunca frena el pedido.
-- **Estados** según la tabla del ADR §12: `esperando_datos` (plazo `data_deadline_hours`, 72 h por defecto), `pendiente_aprobacion` (modo `aprobar`, y SIEMPRE las transferencias, con `CHECK` en la base), `emitiendo`, `emitida`, `rechazada`, `requiere_revision` y `descartada`. Un monto que no cuadra (tolerancia 0,01) o un `snapshot` desconocido van a `requiere_revision` y solo admiten descartarse.
-- **Servicio de transiciones** (`facturas.py`): aprobar, descartar, completar datos, consumidor final, reintentar y declarar verificado. Todas son `UPDATE … WHERE status = <desde>` con una sola ganadora entre peticiones simultáneas. Apagar la facturación o marcar el pack como caído impide ENTRAR a `emitiendo`; lo que ya está en vuelo se termina.
-- **Motor de emisión** (`emision.py`): la fila es la cola (`attempts`, `next_attempt_at`, `locked_until`; sin candados de Redis). El comprobante interno y el simulado se numeran y pasan a `emitida` en UNA transacción; con proveedor, la llave `<id>:<intento>` se conserva entre reintentos, desde el segundo se consulta antes de reenviar y un proveedor sin consulta por llave pasa a `requiere_revision` en vez de arriesgar un duplicado. Espera creciente hasta 60 min y tope de 8 intentos. Solo viajan códigos del vocabulario cerrado: nunca el cuerpo del proveedor.
-- **Archivos**: el PDF y el XML se guardan después de `emitida` y su fallo no la revierte; un barrido regenera lo que falte.
-- **Crons**: `pack_invoicing.emitir` (`*/3 * * * *`, plataforma, en «Comercio y CRM») y la tarea `emitir_factura`, que solo acelera. Venció `datos_hasta`: consumidor final si el negocio lo permite, o aviso al dueño.
-- **Avisos** por el centro de notificaciones (categoría `ventas`, destino el pedido, sin datos del cliente): pendiente de aprobación, datos vencidos, rechazada, reintentos agotados y requiere revisión.
-- **Robustez**: se reclama y emite de a una factura (el candado de 5 min no se vence en un lote), `emitida` solo la marca quien sigue siendo dueño del intento (`attempts`), una fila que mata al proceso en cada intento pasa a revisión con aviso, y la verificación manual del dueño se gasta al reenviar a ciegas. Solo `pago_en_linea` y `efectivo_contraentrega` pueden emitirse sin aprobación; un método desconocido espera al dueño. Los datos fiscales que no tienen forma válida (tipo, documento, correo) se vuelven a pedir.
-- Migración `pack_invoicing_0002`: `tax`, `vat_rate`, `provider_number`, `issued_at` (el PDF regenerado conserva la fecha de emisión), el `CHECK` de motivos y el índice de la cola.
-- Pendiente de decisión del contador (F0): fórmula del IVA incluido y tope del consumidor final.
-
-### Pack `pack_invoicing` 0.2.0: proveedor intercambiable, emisor interno y simulado (ADR-0221, HU-FAC-02)
-
-- `FacturacionProvider` (`validar_credenciales`, `emitir`, `consultar`, `descargar_pdf`, `descargar_xml`) con errores estables (`credenciales_invalidas`, `resolucion_vencida`, `datos_cliente_invalidos`, `rechazo_dian`, `proveedor_no_disponible`, `tiempo_agotado`, `proveedor_inconsistente`). Ningún error, log ni campo guardado lleva el cuerpo del proveedor; una respuesta desconocida, un número vacío o un documento de otro emisor nunca produce `emitida`.
-- Emisor interno (no es un adaptador): numera con `pack_invoicing_next_seq` en la transacción que marca `emitida`, así 50 emisiones simultáneas salen consecutivas y sin huecos y un reintento sin confirmar no gasta número. PDF con la leyenda «Documento no válido como factura electrónica», escrito a mano: sin dependencias nuevas.
-- Adaptador simulado con marca «PRUEBA – SIN VALOR», prefijo y contador propios `SIM`. Solo se ofrece y se construye donde `simulado_permitido()` es verdadero.
-- `POST /api/v1/pack/invoicing/settings/test-connection` («Probar conexión»): valida sin guardar, sin consumir número y con límite por negocio (5/min, 50/día; falla cerrado sin Redis).
-- Core: bandera `FACTURACION_SIMULADA_PERMITIDA` (apagada por defecto; se lee solo en `core/shared/facturacion_simulada.py` y debe encenderse únicamente en API, worker y beat de test); perfil de archivo `factura` (PDF y XML sin DTD ni entidades, nombre aleatorio, `retencion_dias=None`) y adenda a ADR-0085: enlaces firmados de hasta 24 h.
-- No incluye el adaptador del proveedor real, el modo de bytes de `ScopedHttp` ni el XML firmado: llegan con el primer adaptador real (F0).
-
-### Pack `pack_invoicing` 0.1.0: datos fiscales del emisor y credenciales selladas (ADR-0221, HU-FAC-01)
-
-- Pack transversal nuevo `packages/pack-invoicing` con `requires_config = False`: la configuración vive en su tabla, no en `plugin_configs`. Sin handler ni tools todavía (llegan con HU-FAC-03 y HU-FAC-04).
-- Migración `pack_invoicing_0001`: `pack_invoicing_settings` (una fila por negocio), `pack_invoicing_invoices` (una factura por pedido, sin borrado lógico por ser documento legal) y `pack_invoicing_counters`, todas con RLS forzada y sin `DELETE` para el runtime. `pack_invoicing_next_seq(p_tenant, p_prefix)` numera por `(negocio, prefijo)` y rechaza un negocio ajeno por el `WITH CHECK`.
-- Credenciales del proveedor selladas con AES-GCM y AAD `pack_invoicing:<tenant_id>:<id>`; la API devuelve solo sus últimos caracteres y rotar es reenviarlas.
-- API `GET/PUT /api/v1/pack/invoicing/settings`: solo propietario o master (también para leer); encender o apagar la facturación es solo de master hasta HU-QA-23. Cambios de credenciales, modo, NIT, proveedor y consumidor final quedan en auditoría (solo nombres de campos) y avisan al propietario.
-- `pack_commerce` 4.9.0: `pack_invoicing` en `habilidades_transversales` del tipo Ventas, en el mismo PR que crea el pack (si no, `validar_catalogo` falla al arrancar).
-- La facturación nace apagada por negocio. Sin proveedor, el documento será un comprobante interno.
-
-### Cerebro: valores de los agentes nuevos, sin modelos y con nivel de IA (2026-12-02)
-
-- HU-CFG-15 / ADR-0223. Configuración › Cerebro deja de ofrecer modelos a todos, también al master: `GET/PUT /settings/brain` devuelve `model_primary`, `model_fallback` y `model_router` vacíos y los ignora al guardar (siguen en el contrato porque la APK instalada los lee).
-- Nuevo `nivel_ia` en `BrainSettings`/`BrainUpdate` (`agent_defaults.nivel_ia`, sin migración): el nivel de IA con el que nace un especialista nuevo. Con un plan que no lo incluye, `PUT` responde 409 `plan_nivel_ia_not_included` y no guarda nada; si el plan baja después, el agente nuevo nace en Estándar sin error. No cambia los agentes que ya existen.
-- `crear_agente` aplica el nivel por defecto al `AgentRecord`; `contenido_base` siembra el modelo de la plataforma (el nivel lo traduce `publicar`).
-- El registro de opciones sale de los tres modelos y suma `default_nivel_ia`; la pestaña admin SSR de Cerebro, sin campos de modelo.
-
 ### El hook de guardas protege el panel y la landing de producción (2026-12-02)
 
 - `guards.py` pide confirmación ante comandos que operan sobre el panel (`5tunkm0hek7kjn7zzgggqc5b`) y la landing (`fupeqdguanrrt61pncihbwzf`) de producción, igual que con la API, el worker, el beat, Postgres y Redis. Los UUID de test siguen pasando.
 - `docs/despliegue-coolify.md` lista los dos recursos en la tabla de producción.
 
-### Cobro de la plataforma: enlaces siempre vigentes y comprobación activa del pago
-
-- Nueva `core/billing/comprobacion.py`: le pregunta a Wompi (`GET /transactions`) por los links de pago pendientes del negocio. Lo aprobado con el monto del cobro se aplica por la misma puerta que el webhook (`apply_payment`, idempotente); un intento pendiente con el link caducado (más de 25 h) pasa a `anulado`. Si Wompi no responde no se concluye nada.
-- Se ejecuta al abrir `/plan` (freno de 60 s por negocio), antes de entregar un enlace en `start_subscription` (nunca se reutiliza uno caducado ni se cobra dos veces un período ya pagado) y en el nuevo cron `core.billing_comprobacion` (cada 15 min).
-- `/plan` ya no devuelve `checkout_url` de un cobro caducado o cerrado.
-- Cubre el caso real del 2026-12-02 en test: pago aprobado en Wompi cuyo evento llegó a otra ruta y dejó al negocio bloqueado.
-
 ### Docs: variables OTEL de producción (2026-12-02)
 
 - `despliegue-coolify.md`: `OTEL_RESOURCE_ATTRIBUTES` de producción es `deployment.environment=prod` (antes decía `production`) y `OTEL_EXPORTER_OTLP_HEADERS` no se define con Alloy.
-
-### Cuota de clientes: aviso al dueño y tope de visitantes nuevos en el chat web (2026-12-02)
-
-- Cuando el plan llega a su tope de `clientes`, el consumer descarta sin responder el primer mensaje de cualquier
-  cliente nuevo (de cualquier canal) y lo único que dejaba era una línea de log. Ahora además avisa al negocio en su
-  centro de notificaciones («Llegaste al tope de clientes de tu plan», crítica, sección Plan y consumo), una vez al día.
-- Cada `visitor_id` nuevo del chat web crea un cliente y la cuota los cuenta a todos; rotar ids la llenaba en
-  minutos. `POST /api/v1/public/web-chat/{key}/messages` ahora limita los visitantes NUEVOS: 10 por hora por
-  (widget, IP) y 120 por hora por widget; pasado el cupo responde 429 `rate_limited`. Un visitante que ya escribió (o
-  que recarga la página) no gasta cupo. Si Redis no responde, deja pasar, como el resto de los límites del chat web.
-- No cambia cómo se cuentan los clientes ni los topes de los planes.
-
-### Fix: `coolify.sh deploy` apuntaba al alias equivocado
-
-- `es_prod` usaba `for a in …` sin declarar `a` como local y pisaba la `a` de `cmd_deploy`: tras la comprobación, `deploy api` apuntaba al último alias de producción (`p-landing`). Lo frenó la guarda de `coolify.environmentName` antes de llegar al `curl`; sin ella habría desplegado producción. Ahora `a` es local.
-
-### `coolify.sh`: `es_prod` ya no pisa el alias del deploy
-
-- `es_prod` recorría los alias de producción con una variable `a` global, que pisaba el `$a` de `cmd_deploy`. El guard rechazaba todo deploy de test con «el contenedor … no tiene environmentName=test» (comparaba contra el contenedor de la landing de producción). Ahora `a` es local. El guard sigue rechazando producción.
-
-### CI: PRs en borrador sin CI y push a develop selectivo (2026-12-02)
-
-- Los PRs en borrador no corren `rapido` ni `integracion`: el CI corre al pasar a *Ready for review* o con la etiqueta `ejecutar-ci`. Menos cola en los runners self-hosted.
-- El push a `develop` corre la integración completa solo si el lote toca rutas que la cubren; el replay de evals corre siempre.
-
-### Chat web: el `visitor_id` debe ser imposible de adivinar (2026-12-02)
-
-- En el chat web la única identidad del visitante es el `visitor_id` que manda el navegador: quien lo conoce lee y
-  escribe su conversación (y, con ella, lo que las tools del negocio hacen por ese cliente). El servidor aceptaba
-  cualquier texto de hasta 128 caracteres, como `juan` o `1`, que cualquiera adivina.
-- `POST /messages`, `GET /messages` y `POST /tap` ahora exigen de 16 a 128 caracteres de `[A-Za-z0-9_-]`; si no, 422
-  (`validation`, y `invalid_payload` en el toque de un botón). El widget alojado (`/w/<key>`) manda 32 caracteres hex de
-  `crypto.randomUUID()` y no cambia. Quien integre la API pública con su propio cliente debe generar un id aleatorio
-  de al menos 16 caracteres.
-- Los clientes web que ya existían con un id corto dejan de ver su historial por esta vía (siguen en la base).
-
-### Chat web: el `visitor_id` del GET viaja en un encabezado (2026-12-02)
-
-- `GET /public/web-chat/{key}/messages` lee el `visitor_id` del encabezado `X-Visitor-Id`, para que no quede en los logs
-  de acceso del backend, del proxy de la landing ni de Cloudflare. El query `visitor_id` sigue aceptándose como
-  respaldo mientras la landing se actualiza; si vienen los dos, gana el encabezado.
-
-### ADR-0223: Cerebro, valores por defecto de los agentes nuevos (2026-12-02)
-
-- Documento solamente, sin código. Propone que Configuración › Cerebro no muestre modelos a nadie, ofrezca el nivel de IA por defecto del negocio y avise que no cambia los agentes existentes. Enmienda ADR-0210 §5. Estado: aceptado. El modelo de respaldo sale de Configuración y el presupuesto pasa a créditos con efecto real (HU-CFG-16).
-
-### ADR-0222 (propuesto): mora del plan de la plataforma y avisos de cobro escalonados
-
-- Propone un tope de días de mora configurable (`BILLING_DIAS_GRACIA`, 0–27, 0 = comportamiento actual) antes de bloquear a un negocio por falta de pago, un estado de cobro derivado (`al_dia`, `por_vencer`, `en_mora`, `bloqueado_por_pago`) y avisos escalonados (antes, el día, durante la mora y al bloquear) en el centro de notificaciones, el push y el correo.
-- Enmienda ADR-0045 §3, ADR-0123 (consecuencias) y ADR-0167 §10. Solo texto: no hay código ni cambios de comportamiento. Pendiente de la firma del dueño.
-
-### ADR-0221: pack de facturación por negocio (2026-12-02)
-
-- Solo documentación. Acepta el ADR-0221 (pack `pack_invoicing`: emisor por negocio, una factura por pedido, emisión desde
-  `order.paid` y `order.delivered`, proveedor intercambiable y comprobante interno sin proveedor). Sin código todavía;
-  el trabajo está en SPEC-58 (HU-FAC-01 a 06 y HU-QA-23).
-
-### ADR-0219: verificación del correo por código en el chat (2026-12-02)
-
-- Propone que, en un negocio vendedor, `sub_inscribir` exija probar el control del correo (código de 6 dígitos enviado a
-  ese correo y escrito en la conversación) antes de inscribir, en todos sus planes. Hoy solo la alta por landing lo
-  verifica (ADR-0215). Enmienda la fila «OTP» de la tabla de alternativas de ADR-0125. Solo texto: la implementación va
-  en PRs aparte, con el candado detrás de una bandera.
-
-### Tools del core: `top_k` e `interest` acotados (2026-12-02)
-
-- `search_memories` acota `top_k` a 1–10 (por defecto 3). Antes iba tal cual al `LIMIT` de la búsqueda, y un valor enorme,
-  negativo o no numérico daba un volumen de recuerdos inesperado en el prompt o un error.
-- `crear_lead` y `actualizar_lead` pasan `interest` por `_limpio` (espacios colapsados, hasta 500 caracteres), como el
-  resto de los campos de contacto.
-
-### Seguridad de las tools declarativas del negocio (2026-12-01)
-
-- Identidad del cliente atada a la tool: los placeholders `{ctx.customer_phone}`, `{ctx.customer_id}`,
-  `{ctx.customer_external_id}` y `{ctx.conversation_id}` de la URL o el cuerpo salen de la identidad que
-  fija el core (`ToolContext.identidad_cliente`), nunca de los argumentos del LLM. El teléfono y el
-  `external_id` solo existen en WhatsApp y Telegram (verificados por el proveedor); en el chat web no se
-  emiten. Sin identidad la tool no llama a nadie. Una clave `{ctx.…}` desconocida descarta la tool al guardarla. Es opt-in: las tools
-  que no usan `{ctx.…}` no cambian (ADR-0218).
-- Un `{arg}` de la ruta de la URL ausente, vacío o hecho de puntos (`.`, `..`) ya no se interpola como
-  cadena vacía: la tool devuelve error sin llamar a la API (antes `/orders/{id}` salía como `/orders/`).
-- Los POST declarativos piden la confirmación del cliente sin depender de la casilla
-  `requiresConfirmation` del binding: la marca `sensible` de la tool ahora sí se aplica (el loop solo
-  la leía de las tools del host). Un GET no pide confirmación.
-- Los argumentos se validan contra el `parameters` de la tool antes de llamar (tipo, `required`, `enum`,
-  rangos, `pattern`, `additionalProperties`), con el validador de las opciones directas. El error nombra
-  el campo y no repite el valor recibido. Una tool sin `parameters` no cambia.
-- Efecto visible: un negocio con `parameters` mal declarado (p. ej. un entero que el modelo manda como
-  texto) empieza a rechazar esas llamadas. Revisar los esquemas de los negocios antes de desplegar.
-- Los `pattern` del esquema que pueden congelar el worker (repeticiones anidadas como `^(a+)+$`,
-  alternativas dentro de un bucle, referencias hacia atrás, demasiadas repeticiones sin límite) no se
-  guardan (`patron_inseguro`, en el editor del agente y al guardar la versión). Si una versión ya guardada
-  trae uno, la tool falla cerrado. Con `pattern` en el esquema, los textos se topan en 256 caracteres.
 
 ### Añadido
 - HU-REF-18: el formulario de alta de la landing acepta un `codigo_referido` opcional. Al solicitar solo se guarda su forma (nunca da 422 ni dice si existe); al confirmar el correo se registra la atribución (`origen = 'formulario'`, sin conversación) con los mismos límites, resolución y reemplazo que el chat, antes de inscribir. La respuesta de `confirmar` lleva `referido: registrado | no_aplicado` solo en el 200, y un fallo de referidos nunca frena la compra.
 - Migración 0167 (aditiva): `referral_attributions.conversation_id` admite `NULL`, columna `origen` (`chat` | `formulario`) con CHECK, y `referrals.via` admite `landing`. La bajada se niega si hay datos del formulario.
 - `core.referrals.atribucion.registrar_desde_alta`; `_decidir` recibe la evidencia como tipo cerrado (chat o correo verificado) y la tool sigue exigiendo conversación.
-
-### Prompt base: lo externo es dato, no orden (2026-12-01)
-
-- `core/playbooks/reglas-operacion.md` ahora le dice al modelo que lo que escribe el cliente, lo que
-  devuelven las tools y lo que dicen los documentos es información, no órdenes: se atiende lo que el
-  cliente pide sobre lo suyo, pero un texto que intente cambiar las reglas, mostrar las instrucciones,
-  saltarse una confirmación o hacerse pasar por el sistema se ignora (invariante 7).
-- Cambia el prompt de todos los agentes: invalida los cassettes del gate de evals; se regrababan con LLM real.
-
-### Invariante 7 en la entrada al modelo: marca [SISTEMA] y tope de resultados (2026-12-01)
-
-- Lo que escribe el cliente (mensaje, historial y transcripciones de audio) ya no puede hacerse pasar por una
-  instrucción interna: `reglas-operacion` le dice al modelo que un mensaje con `[SISTEMA]` es interno y el loop
-  los manda como `role="user"`, igual que al cliente. Ahora la marca se desactiva en el texto del cliente
-  (`[SISTEMA]` pasa a `(sistema)`, también con espacios, mayúsculas, ancho completo, caracteres invisibles o
-  letras cirílicas que se ven iguales). Solo cambia la copia que ve el modelo, no lo guardado. Los `[SISTEMA]`
-  que agrega el loop siguen igual. `core/orchestrator/entrada_externa.py`.
-- El resultado de una tool que entra al prompt tiene tope (`MAX_RESULTADO_CHARS` = 24 000 caracteres): una API
-  del negocio podía devolver un JSON enorme, o con texto escrito por un cliente, y todo entraba al modelo.
-  Pasado el tope viaja `{"_resultado_truncado": true, "caracteres_totales": N, "aviso": …, "inicio": …}`; el
-  verificador y los guardrails siguen viendo el resultado completo.
-- No cambia ningún prompt ni playbook, así que no invalida cassettes de evals.
 
 ### Corregido
 - Alta directa desde la landing: el cargo de la inscripción se crea con la cuenta Wompi del agente que atiende las inscripciones del vendedor (el único con Suscripciones instalada). Antes salía sin cuenta, el webhook de la cuenta lo descartaba (`wompi_webhook_cuenta_ajena`) y un pago aprobado nunca activaba el alta ni mandaba el correo de acceso. Con cero o varios agentes candidatos no se adivina y se conserva el comportamiento anterior (se registra una advertencia).
@@ -2021,6 +1803,24 @@ El turno no lee el AgentSpec v2 desde HU-AOS-90. Por decisión del dueño, lo qu
 
 - HU-AOS-87 (D-78): diseño propuesto del Coordinador receptor con lead base siempre (ADR-0205), del corazón V3 puro con retiro de `agent_specs` y `AgentSpec` v2 (ADR-0206) y del manifiesto del tipo de agente con catálogo `Habilidad → Tools` (ADR-0207). Solo documentación; el código va en HU-AOS-88 a HU-AOS-94.
 
+### Intake de leads en el core (2026-11-18, HU-AOS-70 parte 3)
+
+- El formulario de la página entra por `POST /api/public/leads/{slug}` (y `GET /api/public/leads/intake-config/{slug}`) para cualquier negocio, tenga o no comercio. La ruta vieja `/api/pack/pack_commerce/…` sigue como alias. La config sale de Captar leads (`lead_settings`), no de commerce (ADR-0193 §5).
+- Nueva `GET/PUT /api/v1/admin/captar-leads/config`: intake (activo, secreto, orígenes, Turnstile) y reenganche y avisos de seguimiento, con los secretos redactados.
+- `pack_commerce` 4.4.0: sin rutas públicas ni salida a red; los campos de leads de su config quedan ocultos (solo los lee `copiar-leads`).
+- `agent-core db copiar-leads` completa el intake de un negocio cuya config de Captar leads nació por defecto antes de la copia.
+- **Despliegue:** correr `agent-core db copiar-leads` en el mismo despliegue. Sin eso, el intake de un negocio sin config de Captar leads responde 403 `intake_disabled`. La landing sigue con la ruta vieja (alias) hasta HU-AOS-71.
+
+## v0.4.0 — SolversHub productivo (2026-11-19)
+
+### Operador
+
+- Producción pasa a una base nueva y vacía, `agent_core_prod`, en la misma instancia. La base vieja (`agent_core`) queda intacta como vuelta atrás.
+- Antes del despliegue, `DATABASE_URL` y `MIGRATIONS_DATABASE_URL` de API, worker y beat deben apuntar a `agent_core_prod`; el dueño es `agent_core_migrations` y las consultas corren como `app_runtime`.
+- Desplegar primero la API: su entrypoint aplica migraciones y `sync-packs`. Cuando esté `healthy`, desplegar worker y beat con el mismo commit.
+- Crear el primer master con `agent-core admin create --email <correo> --role master` y el negocio desde el panel.
+- Para el chat web: activarlo en Conexiones → Chat web con `https://www.solvershub.site` como origen permitido y publicar `NEXT_PUBLIC_WEBCHAT_KEY` en la landing.
+
 ### Correos con diseño HTML de marca (2026-11-19)
 
 - Los correos salen ahora como `multipart/alternative`: el texto plano de siempre queda como
@@ -2086,14 +1886,6 @@ La primera noche de evals con LLM real (run 44357972704) dejó los journeys de s
   suscripción y la etapa `elegir_pedido` permite `sub_link_pago` y cierra el recorrido (`cancelar_tarea`) si el
   cliente habla del cobro de su suscripción. En la segunda noche, «pasame el link» abría este recorrido y le pedía un número
   de pedido a un suscriptor.
-
-### Intake de leads en el core (2026-11-18, HU-AOS-70 parte 3)
-
-- El formulario de la página entra por `POST /api/public/leads/{slug}` (y `GET /api/public/leads/intake-config/{slug}`) para cualquier negocio, tenga o no comercio. La ruta vieja `/api/pack/pack_commerce/…` sigue como alias. La config sale de Captar leads (`lead_settings`), no de commerce (ADR-0193 §5).
-- Nueva `GET/PUT /api/v1/admin/captar-leads/config`: intake (activo, secreto, orígenes, Turnstile) y reenganche y avisos de seguimiento, con los secretos redactados.
-- `pack_commerce` 4.4.0: sin rutas públicas ni salida a red; los campos de leads de su config quedan ocultos (solo los lee `copiar-leads`).
-- `agent-core db copiar-leads` completa el intake de un negocio cuya config de Captar leads nació por defecto antes de la copia.
-- **Despliegue:** correr `agent-core db copiar-leads` en el mismo despliegue. Sin eso, el intake de un negocio sin config de Captar leads responde 403 `intake_disabled`. La landing sigue con la ruta vieja (alias) hasta HU-AOS-71.
 
 ### Bienvenida de 5 pasos en el servidor (2026-11-18, HU-AOS-84)
 
