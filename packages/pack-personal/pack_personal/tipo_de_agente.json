@@ -15,7 +15,8 @@
   "captar_leads": false,
   "procedimientos_por_defecto": [
     "pack_personal.crear_recordatorio",
-    "pack_personal.cambiar_recordatorio"
+    "pack_personal.cambiar_recordatorio",
+    "pack_personal.cancelar_recordatorio"
   ],
   "playbooks_por_defecto": [
     "personal"

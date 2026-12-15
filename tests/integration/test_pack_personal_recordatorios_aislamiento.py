@@ -226,3 +226,29 @@ async def test_una_moneda_mal_escrita_en_la_configuracion_no_rompe_el_alta() -> 
         await s.commit()
     creado = await _crear(tid, agente, monto=5000)
     assert creado["registrado"] is True and creado["moneda"] == "COP"
+
+
+async def test_el_mismo_pago_en_la_misma_fecha_con_otra_clave_no_se_duplica() -> None:
+    tid, agente = await _negocio(), uuid.uuid4()
+    primero = await _crear(tid, agente, clave="turno-1")
+    reintento = await _crear(tid, agente, clave="turno-2", titulo="LA LUZ")
+    otro_dia = await _crear(tid, agente, clave="turno-3", fecha="2999-02-05")
+    assert reintento["recordatorio_id"] == primero["recordatorio_id"] and reintento["ya_existe"] is True
+    assert otro_dia["registrado"] is True
+    assert len(await _listar(tid, agente)) == 2
+
+
+async def test_el_resumen_de_cancelar_sale_de_la_base_y_solo_del_propio_asistente() -> None:
+    from pack_personal.procedimientos import resumen_de_cancelar
+
+    from core.shared.tenant import tenant_scope
+
+    tid, agente, otro = await _negocio(), uuid.uuid4(), uuid.uuid4()
+    creado = await _crear(tid, agente, monto=120000)
+    args = {"recordatorio_id": creado["recordatorio_id"]}
+    async with tenant_scope(tid):
+        propio = await resumen_de_cancelar(args, _ctx(agente))
+        ajeno = await resumen_de_cancelar(args, _ctx(otro))
+        titulo = await resumen_de_cancelar({"recordatorio_id": "la luz"}, _ctx(agente))
+    assert [d.nombre for d in propio] == ["titulo", "fecha", "monto"] and propio[2].es_monto is True
+    assert ajeno is None and titulo is None

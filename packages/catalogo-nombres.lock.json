@@ -97,6 +97,7 @@
     "pack_inmobiliario.atender_consulta",
     "pack_invoicing.facturacion",
     "pack_personal.cambiar_recordatorio",
+    "pack_personal.cancelar_recordatorio",
     "pack_personal.crear_recordatorio",
     "pack_subscriptions.cambiar_plan",
     "pack_subscriptions.contratar_plan"

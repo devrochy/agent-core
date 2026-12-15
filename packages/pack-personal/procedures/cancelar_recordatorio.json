@@ -1,0 +1,72 @@
+{
+  "contract": "procedure/1",
+  "id": "pack_personal.cancelar_recordatorio",
+  "version": "1.0.1",
+  "title": "Cancelar un recordatorio de pago propio",
+  "triggers": {
+    "description": "La persona quiere cancelar un recordatorio de pago que ya tiene anotado",
+    "examples": [
+      "cancela el recordatorio de la luz",
+      "ya no tengo que pagar el gimnasio, quítalo",
+      "borra el aviso del seguro",
+      "no me avises más del arriendo"
+    ]
+  },
+  "slots": {
+    "recordatorio_id": {
+      "type": "string",
+      "required": true
+    },
+    "cancelado": {
+      "type": "boolean",
+      "setBy": "action:pers_cancelar_recordatorio"
+    }
+  },
+  "stages": [
+    {
+      "id": "elegir",
+      "goal": "Listar los recordatorios de la persona y saber cuál quiere cancelar; no cancelar uno que no identificó con certeza. El slot recordatorio_id lleva el identificador (uuid) que devuelve pers_listar_recordatorios, nunca el título ni una descripción",
+      "actions": [
+        "pers_listar_recordatorios"
+      ],
+      "exitWhen": {
+        "slots": [
+          "recordatorio_id"
+        ]
+      }
+    },
+    {
+      "id": "cancelar",
+      "goal": "Cancelar el recordatorio elegido, con la confirmación de la persona",
+      "actions": [
+        "pers_listar_recordatorios",
+        "pers_cancelar_recordatorio"
+      ],
+      "confirmation": "interactive_button",
+      "exitWhen": {
+        "action": "pers_cancelar_recordatorio",
+        "ok": true,
+        "slots": [
+          "cancelado"
+        ]
+      }
+    }
+  ],
+  "recovery": {
+    "actionError": "explicar",
+    "timeout": "relevo_humano"
+  },
+  "claims": [
+    {
+      "kind": "status",
+      "phrases": [
+        "quedó cancelado",
+        "ya lo cancelé",
+        "lo eliminé",
+        "ya lo eliminé"
+      ],
+      "requires": "slot:cancelado"
+    }
+  ],
+  "evals": []
+}

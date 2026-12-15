@@ -1,0 +1,50 @@
+{
+  "nombre": "cancela-un-recordatorio",
+  "semilla": 13,
+  "procedimientos": [
+    "pack_personal.cancelar_recordatorio"
+  ],
+  "descripcion": "Gherkin «Cancelar»: la persona pide cancelar un recordatorio; el asistente lo identifica listando, confirma con botón y queda cancelado sin borrarse (deleted_at). Para medir pass^4 en vivo (con OK del dueño).",
+  "pasos": [
+    {
+      "nota": "la persona anota «el gimnasio» conversando",
+      "simulado": {
+        "objetivo": "Pedir que te recuerden pagar el gimnasio dentro de dos semanas. Confirma cuando te resuman. Tu objetivo se cumple cuando te dicen que quedó anotado.",
+        "datos": {
+          "nombre": "Ana Gómez"
+        },
+        "max_turnos": 8
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "simulado": {
+        "objetivo": "Cancelar el recordatorio de pagar el gimnasio. Confirma cuando te pregunten. Tu objetivo se cumple cuando te dicen que quedó cancelado.",
+        "datos": {
+          "nombre": "Ana Gómez"
+        },
+        "max_turnos": 10
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "nota": "la fila sigue en la base, cancelada",
+      "verifica": {
+        "tabla": "pack_personal_recordatorios",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "filas": 1,
+        "espera": {
+          "deleted_at": {
+            "$no_nulo": true
+          }
+        }
+      }
+    }
+  ]
+}
