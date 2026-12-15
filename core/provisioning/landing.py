@@ -38,6 +38,7 @@ from core.agents import instalaciones_agente
 from core.config import get_settings
 from core.db.models import Customer
 from core.db.session import get_session
+from core.gateway.email_templates import html_generico
 from core.gateway.webhook_verify import constant_time_equal
 from core.leads import config as config_leads
 from core.leads.intake import _known_key, _miss_bucket, _resolver, _slug_valido, _verify_turnstile
@@ -364,7 +365,7 @@ async def solicitar(
     url = f"{ajustes.landing_base_url.rstrip('/')}/comprar/confirmar#t={token}"
     asunto, cuerpo = _cuerpo_del_correo(url)
     try:
-        enviado = await send_system_email(datos["email"], asunto, cuerpo)
+        enviado = await send_system_email(datos["email"], asunto, cuerpo, html_generico(asunto=asunto, cuerpo=cuerpo))
     except (OSError, smtplib.SMTPException, ValueError) as exc:
         # Solo el tipo: el mensaje de `SMTPRecipientsRefused` trae la dirección (PII en logs).
         log.warning("alta_landing_correo_fallo", tenant_id=str(vendedor), error=type(exc).__name__)

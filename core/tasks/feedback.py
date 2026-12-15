@@ -31,6 +31,7 @@ async def enviar_aviso(tenant_id: uuid.UUID, report_id: uuid.UUID) -> str:
     from core.config import get_settings
     from core.db.models import Tenant
     from core.db.session import get_session
+    from core.gateway.email_templates import html_generico
     from core.gateway.system_email import send_system_email
 
     settings = get_settings()
@@ -57,7 +58,8 @@ async def enviar_aviso(tenant_id: uuid.UUID, report_id: uuid.UUID) -> str:
         f"Área: {fila.area}\n\n"
         + (f"Revísalo en la bandeja: {enlace}\n" if enlace else "Revísalo en la bandeja de reportes del panel.\n")
     )
-    enviado = await send_system_email(destino, f"Reporte nuevo de cliente ({fila.tipo})", cuerpo)
+    asunto = f"Reporte nuevo de cliente ({fila.tipo})"
+    enviado = await send_system_email(destino, asunto, cuerpo, html_generico(asunto=asunto, cuerpo=cuerpo))
     return "enviado" if enviado is not None else "sin_smtp"
 
 

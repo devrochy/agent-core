@@ -148,6 +148,7 @@ async def invitar_tester(actor: Admin, email: str) -> tuple[dict[str, Any], str,
 
 
 async def _enviar_correo(correo: str, url: str) -> bool:
+    from core.gateway.email_templates import html_generico
     from core.gateway.system_email import send_system_email
 
     cuerpo = (
@@ -157,7 +158,9 @@ async def _enviar_correo(correo: str, url: str) -> bool:
         "Es un entorno de pruebas: los negocios y los datos son de prueba.\n"
     )
     try:
-        return await send_system_email(correo, "Invitación para probar SolversHub", cuerpo) is not None
+        asunto = "Invitación para probar SolversHub"
+        html = html_generico(asunto=asunto, cuerpo=cuerpo)
+        return await send_system_email(correo, asunto, cuerpo, html) is not None
     except Exception as exc:  # el enlace vuelve al master para compartirlo a mano
         log.warning("qa_tester_correo_fallo", error=type(exc).__name__)
         return False

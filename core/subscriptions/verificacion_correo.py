@@ -29,6 +29,7 @@ from typing import Any
 from redis.exceptions import RedisError
 
 from core.config import get_settings
+from core.gateway.email_templates import html_generico
 from core.gateway.system_email import send_system_email
 from core.memory.working import get_redis
 from core.security import rate_limit
@@ -230,7 +231,8 @@ async def enviar(cliente: uuid.UUID, correo_pedido: Any) -> Resultado:
         enviado = False
         try:
             cuerpo = _cuerpo(codigo, ajustes.verificacion_correo_ttl_codigo_s // 60)
-            enviado = (await send_system_email(correo, _ASUNTO, cuerpo)) is not None
+            html = html_generico(asunto=_ASUNTO, cuerpo=cuerpo)
+            enviado = (await send_system_email(correo, _ASUNTO, cuerpo, html)) is not None
         except Exception as exc:
             # Solo el tipo: el texto de `SMTPRecipientsRefused` lleva la dirección completa.
             log.warning("verificacion_correo_envio_fallo", error=type(exc).__name__)
