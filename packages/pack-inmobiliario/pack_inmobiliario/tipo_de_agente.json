@@ -1,0 +1,78 @@
+{
+  "key": "inmobiliaria",
+  "nombre": "Inmobiliaria",
+  "descripcion": "Vende y arrienda inmuebles: busca en tu inventario, recomienda, capta propietarios y coordina visitas.",
+  "seccion": "Inmobiliaria",
+  "habilidades_obligatorias": [
+    "pack_inmobiliario"
+  ],
+  "habilidades_opcionales": [
+    "pack_calendar",
+    "pack_subscriptions",
+    "pack_payments"
+  ],
+  "habilidades_transversales": [
+    "pack_knowledge",
+    "pack_voice"
+  ],
+  "captar_leads": true,
+  "procedimientos_por_defecto": [
+    "pack_inmobiliario.atender_consulta"
+  ],
+  "playbooks_por_defecto": [
+    "recomendaciones-y-relajacion",
+    "fichas-y-hechos-del-inmueble",
+    "entorno-y-desplazamiento",
+    "documentos-inmobiliarios"
+  ],
+  "flujo_por_defecto": [
+    "inventario",
+    "arriendo",
+    "visitas"
+  ],
+  "reglas": [
+    {
+      "id": "preset_inmobiliaria_palabras",
+      "when": {
+        "keywordAny": [
+          "arriendo",
+          "arrendar",
+          "comprar",
+          "apartamento",
+          "casa",
+          "inmueble",
+          "visita",
+          "canon"
+        ]
+      }
+    }
+  ],
+  "preguntas": [
+    {
+      "id": "largo_respuesta",
+      "texto": "¿Qué tan largas quieres sus respuestas?",
+      "ayuda": "Es un tope blando: el agente intenta no pasarse. Puedes cambiarlo después en el editor.",
+      "tipo": "opcion",
+      "defecto": "normal",
+      "opciones": [
+        {
+          "id": "cortas",
+          "texto": "Cortas",
+          "ayuda": "Directas, pensadas para el celular.",
+          "largo_maximo": 300
+        },
+        {
+          "id": "normal",
+          "texto": "Normales",
+          "ayuda": "Lo habitual de tu negocio."
+        },
+        {
+          "id": "detalladas",
+          "texto": "Detalladas",
+          "ayuda": "Explica con más detalle.",
+          "largo_maximo": 900
+        }
+      ]
+    }
+  ]
+}

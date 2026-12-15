@@ -90,6 +90,7 @@
     "pack_commerce.comprobar_transferencia",
     "pack_commerce.pago_en_linea",
     "pack_commerce.tomar_pedido",
+    "pack_inmobiliario.atender_consulta",
     "pack_invoicing.facturacion",
     "pack_personal.crear_recordatorio",
     "pack_subscriptions.cambiar_plan",

@@ -203,12 +203,12 @@ AVISOS: list[AvisoDeclarado] = [
 
 
 class InmobiliarioModule(BaseModule):
-    # Sin `tipo` mientras no haya habilidades ni tipo de agente (como pack_payments): el tipo `inmobiliaria` lo
-    # define HU-INMO-30/25 junto con sus procedimientos y presets (HU-AOS-64).
-    tipo = ""
+    # Pack de especialidad: `tipo_de_agente.json` declara el tipo `inmobiliaria` (HU-INMO-43). Los procedimientos y los
+    # especialistas llegan con HU-INMO-29/30 (HU-AOS-64).
+    tipo = "especialidad"  # ADR-0190 §1; declara el tipo `inmobiliaria` (HU-INMO-43)
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.22.0"
+    version = "0.23.0"
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"
