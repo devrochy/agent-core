@@ -52,6 +52,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     verificar_clave_secreta(settings)
     verificar_claves_de_cifrado(settings)
 
+    from core.gateway.system_email import alertar_si_smtp_sin_configurar
+
+    await alertar_si_smtp_sin_configurar("revisión al arrancar la API")
+
     from core.observability.sentry_setup import configure_sentry
 
     configure_sentry()  # no-op sin SENTRY_ENABLED/SENTRY_DSN

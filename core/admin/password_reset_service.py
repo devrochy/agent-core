@@ -94,6 +94,16 @@ async def solicitar_reset(identifier: str) -> None:
         )
     except Exception:
         log.warning("password_reset_email_failed", admin_id=str(admin.id), exc_info=True)
+        from core.shared.alerts import send_alert_once
+
+        await send_alert_once(
+            "password_reset_email_failed",
+            "Falló el envío del código de recuperación",
+            "El SMTP de sistema rechazó o no pudo enviar el correo de recuperación de contraseña "
+            "(revisa SYSTEM_SMTP_* y los envíos en Resend). Detalle en el log `password_reset_email_failed`.",
+            severity="critical",
+            window_s=3600,
+        )
         return
     log.info(
         "password_reset_requested",
