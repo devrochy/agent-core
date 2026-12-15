@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.6.1 — Tipo de agente Inmobiliaria (2026-12-15)
+
+### Qué tiene que hacer el operador
+
+- Sin migraciones ni variables nuevas.
+- Desplegar app, worker y beat (cambia la versión del pack inmobiliario, 0.23.1).
+- Tras desplegar, el tipo «Inmobiliaria» aparece en «Nuevo agente» de todos los negocios.
+
+### HU-INMO-43: tipo de agente «Inmobiliaria» (pack_inmobiliario 0.23.1)
+
+- `pack_inmobiliario` pasa a `tipo = "especialidad"` y declara el tipo `inmobiliaria` en `tipo_de_agente.json`:
+  habilidad obligatoria `pack_inmobiliario`; opcional `pack_calendar` (visitas);
+  transversales `pack_knowledge` y `pack_voice`; capta leads; playbooks de la vertical y flujo `inventario`, `arriendo`,
+  `visitas`. El asistente «Nuevo agente» ya lo ofrece.
+- Procedimiento por defecto `pack_inmobiliario.atender_consulta` 1.0.0, solo de conversación (sin acciones): el modelo
+  exige al menos un procedimiento por tipo. HU-INMO-29 lo reemplaza por los procedimientos tipados.
+- Registrado en `packages/pack-versions.lock.json` y `packages/catalogo-nombres.lock.json`. Sin cambios en la API ni en
+  el esquema de base de datos; los otros cuatro tipos no cambian.
+- **Al desplegar:** el tipo aparece en el asistente de creación de todos los negocios.
+
 ## v0.6.0 — Personal, InmoAgent, alta con descripción y correos con plantilla (2026-12-14)
 
 ### Qué tiene que hacer el operador
