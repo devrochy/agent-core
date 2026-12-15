@@ -9,9 +9,10 @@ y los canales sin remitente estable no se pueden restringir.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
@@ -19,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from core.agents import personal
 from core.api.deps import Principal, require, require_owner_or_master
 from core.api.errors import ApiError
-from core.db.models import ChannelConnection, ConnectionAuthorizedContact, utcnow
+from core.db.models import AuditLog, ChannelConnection, ConnectionAuthorizedContact, utcnow
 from core.db.session import get_owned, get_session
 from core.gateway import acceso
 from core.gateway.acceso import ACCESO_PUBLICO, ACCESO_RESTRINGIDO
@@ -27,6 +28,8 @@ from core.gateway.connection_types import TELEGRAM, WHATSAPP_META
 from core.shared.audit import record_audit
 from core.shared.telefono import e164_estricto
 from core.shared.tenant import tenant_scope
+
+VENTANA_RECHAZOS_DIAS = 30  # `audit_log` solo crece: sin cota, la consulta recorrería todo el historial del negocio
 
 router = APIRouter(prefix="/admin/connections", tags=["admin · conexiones"])
 
@@ -58,6 +61,16 @@ class ContactoNuevo(BaseModel):
 class CodigoDeVinculo(BaseModel):
     codigo: str
     expira_en_s: int
+
+
+class Rechazo(BaseModel):
+    canal: str
+    remitente: str
+    at: datetime
+
+
+class RechazosRecientes(BaseModel):
+    items: list[Rechazo]
 
 
 class CambiarAcceso(BaseModel):
@@ -106,6 +119,37 @@ async def leer_acceso(
     async with get_session() as session:
         conexion = await _conexion(principal, connection_id, session)
         return await _respuesta(session, conexion.tenant_id, conexion)
+
+
+@router.get("/{connection_id}/access/rejections", response_model=RechazosRecientes)
+async def rechazos_recientes(
+    connection_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require("connections"))],
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> RechazosRecientes:
+    """Quién intentó escribir sin estar autorizado (canal, remitente y hora; nunca el contenido). Como el remitente no
+    recibe respuesta, esta lista es la única pista de un número mal escrito (ADR-0228 §3)."""
+    async with get_session() as session:
+        conexion = await _conexion(principal, connection_id, session)
+        filas = (
+            await session.execute(
+                select(AuditLog.input, AuditLog.created_at)
+                .where(
+                    AuditLog.tenant_id == conexion.tenant_id,
+                    AuditLog.action == acceso.ACCION_RECHAZO,
+                    AuditLog.input["connection_id"].astext == str(connection_id),
+                    AuditLog.created_at >= utcnow() - timedelta(days=VENTANA_RECHAZOS_DIAS),
+                )
+                .order_by(AuditLog.created_at.desc())
+                .limit(limit)
+            )
+        ).all()
+    return RechazosRecientes(
+        items=[
+            Rechazo(canal=str((i or {}).get("canal", "")), remitente=str((i or {}).get("remitente", "")), at=creado)
+            for i, creado in filas
+        ]
+    )
 
 
 @router.put("/{connection_id}/access", response_model=AccesoConexion)

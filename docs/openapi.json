@@ -54243,6 +54243,95 @@
         }
       }
     },
+    "/api/v1/admin/connections/{connection_id}/access/rejections": {
+      "get": {
+        "tags": [
+          "api",
+          "admin · conexiones"
+        ],
+        "summary": "Rechazos Recientes",
+        "description": "Quién intentó escribir sin estar autorizado (canal, remitente y hora; nunca el contenido). Como el remitente no\nrecibe respuesta, esta lista es la única pista de un número mal escrito (ADR-0228 §3).",
+        "operationId": "rechazos_recientes_api_v1_admin_connections__connection_id__access_rejections_get",
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RechazosRecientes"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/connections/{connection_id}/access/contacts": {
       "post": {
         "tags": [
@@ -67749,6 +67838,22 @@
             ],
             "title": "Display Phone Number",
             "description": "Número visible de la conexión (WhatsApp Web); null si no se conoce."
+          },
+          "acceso": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "publico",
+                  "restringido"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acceso",
+            "description": "Quién puede escribirle (ADR-0228); null en las conexiones de Meta, que no lo tienen."
           }
         },
         "type": "object",
@@ -90622,6 +90727,16 @@
               }
             ],
             "title": "Active Release Id"
+          },
+          "acceso": {
+            "type": "string",
+            "enum": [
+              "publico",
+              "restringido"
+            ],
+            "title": "Acceso",
+            "description": "Quién puede escribir a la conexión (ADR-0228); el asistente personal solo va en `restringido`.",
+            "default": "publico"
           }
         },
         "type": "object",
@@ -93089,6 +93204,30 @@
           "status"
         ],
         "title": "RecentOrder"
+      },
+      "Rechazo": {
+        "properties": {
+          "canal": {
+            "type": "string",
+            "title": "Canal"
+          },
+          "remitente": {
+            "type": "string",
+            "title": "Remitente"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "canal",
+          "remitente",
+          "at"
+        ],
+        "title": "Rechazo"
       },
       "RecorridoOut": {
         "properties": {
@@ -104536,6 +104675,22 @@
           "motivo"
         ],
         "title": "RechazoIn"
+      },
+      "RechazosRecientes": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Rechazo"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "RechazosRecientes"
       },
       "Page_InmuebleResumen_": {
         "properties": {
