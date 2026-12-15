@@ -555,3 +555,20 @@ def verificar_claves_de_cifrado(settings: Settings | None = None) -> None:
         raise ClavesDeCifradoInvalidas("TOKEN_ACTIVE_KEY_ID no configurada en producción")
     if activa not in crudo:
         raise ClavesDeCifradoInvalidas(f"TOKEN_ACTIVE_KEY_ID={activa!r} no está entre las claves de TOKEN_MASTER_KEYS")
+
+
+def smtp_del_sistema_faltantes(settings: Settings | None = None) -> list[str]:
+    """Variables del SMTP de sistema que faltan en producción (también test). Sin ellas no sale
+    ningún correo de la plataforma: ni el código de recuperación de contraseña ni el acceso del
+    alta (ADR-0098, ADR-0175). Vacía fuera de producción: ahí nunca se envía correo real."""
+    settings = settings or get_settings()
+    if settings.app_env != "production":
+        return []
+    return [
+        nombre
+        for nombre, valor in (
+            ("SYSTEM_SMTP_HOST", settings.system_smtp_host),
+            ("SYSTEM_SMTP_FROM", settings.system_smtp_from),
+        )
+        if not valor.strip()
+    ]
