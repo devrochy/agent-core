@@ -13,13 +13,14 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import select, text
 
+from core.agents import personal
 from core.api.deps import Principal, require, require_owner_or_master
 from core.api.errors import ApiError
 from core.db.models import ChannelConnection, ConnectionAuthorizedContact
 from core.db.session import get_owned, get_session
-from core.gateway.acceso import ACCESO_RESTRINGIDO
+from core.gateway.acceso import ACCESO_PUBLICO, ACCESO_RESTRINGIDO
 from core.gateway.connection_types import TELEGRAM, WHATSAPP_META
 from core.shared.audit import record_audit
 from core.shared.tenant import tenant_scope
@@ -100,6 +101,21 @@ async def cambiar_acceso(
         conexion = await _conexion(principal, connection_id, session)
         if payload.acceso == ACCESO_RESTRINGIDO and conexion.type_id not in TIPOS_RESTRINGIBLES:
             raise ApiError(409, "no_restringible", "Este tipo de conexión no admite acceso restringido.")
+        if payload.acceso == ACCESO_PUBLICO:
+            # Serializa con las altas de instancias (`_abrir_escritura`): sin esto, un asistente personal agregado a
+            # la vez que este cambio quedaría habilitado en una conexión que ya es pública.
+            await session.execute(text("set local lock_timeout = '5s'"))
+            await session.execute(
+                text(
+                    "SELECT 1 FROM channel_connections WHERE tenant_id = :t AND id = :c FOR NO KEY UPDATE"
+                ),
+                {"t": conexion.tenant_id, "c": connection_id},
+            )
+            # También los que siguen atendiendo por la release activa o el canary aunque su instancia ya esté apagada.
+            if await personal.personales_habilitados(
+                session, conexion.tenant_id, connection_id
+            ) or await personal.personales_en_releases_vigentes(session, conexion.tenant_id, connection_id):
+                raise ApiError(409, personal.CODIGO, personal.MENSAJE)
         previo = conexion.acceso
         conexion.acceso = payload.acceso
         respuesta = await _respuesta(session, conexion.tenant_id, conexion)
