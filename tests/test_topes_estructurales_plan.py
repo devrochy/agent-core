@@ -48,7 +48,7 @@ def test_conexiones_y_correos_son_topes_estructurales() -> None:
         ("instagram", "conexiones"),
         ("messenger", "conexiones"),
         ("telegram", "conexiones"),
-        ("web", "conexiones"),
+        ("web", None),  # chat web: activo por defecto, fuera del tope
         ("email", "correos"),
         ("test", None),  # Centro de pruebas
         ("", None),  # Google Calendar
@@ -143,7 +143,7 @@ async def test_sin_suscripcion_o_sin_plan_no_se_bloquea(monkeypatch, plan_id) ->
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("canal", "metrica"),
-    [("whatsapp", "conexiones"), ("web", "conexiones"), ("telegram", "conexiones"), ("email", "correos"), ("test", None)],
+    [("whatsapp", "conexiones"), ("web", None), ("telegram", "conexiones"), ("email", "correos"), ("test", None)],
 )
 async def test_cada_alta_exige_su_metrica(monkeypatch, canal, metrica) -> None:
     from core.billing import canales_del_plan

@@ -353,21 +353,29 @@ class DejarListoOut(BaseModel):
 
 
 async def _asegurar_conexion_de_pruebas(tid: uuid.UUID) -> tuple[uuid.UUID, bool]:
-    """La conexión `webchat` del negocio; si no existe, la crea **cerrada** (`enabled=false`: nadie de
-    fuera puede escribirle). 409 `canal_en_vivo` si ya atiende clientes: ahí el agente se publica
-    desde Agentes, no desde el primer uso."""
+    """La conexión `webchat` del negocio; si no existe, la crea **activa** (decisión del dueño 2026-12-16:
+    el chat web nace activo). Sin dominios permitidos nadie de fuera puede escribirle (`origin_allowed`
+    rechaza todo): queda para probar hasta que el dueño agregue su dominio. Una creada por el flujo anterior
+    (pausada y sin dominios) se reactiva. 409 `canal_en_vivo` si ya atiende clientes (tiene dominios
+    permitidos): ahí el agente se publica desde Agentes, no desde el primer uso."""
     from core.gateway import chat_web_conexion
 
     async with get_session() as session:
         conexion = await chat_web_conexion.conexion_del_negocio(session, tid)
         creada = False
         if conexion is None:
-            await chat_web_conexion.guardar_widget(session, tid, enabled=False, allowed_origins=[])
+            await chat_web_conexion.guardar_widget(session, tid, enabled=True, allowed_origins=[])
             conexion = await chat_web_conexion.conexion_del_negocio(session, tid)
             creada = True
         if conexion is None:  # no debería pasar: guardar_widget la acaba de crear
             raise ApiError(500, "conexion_no_creada", "No se pudo preparar el chat de pruebas.")
-        if conexion.active and not creada:
+        sin_dominios = not chat_web_conexion.config_de_conexion(conexion).allowed_origins
+        if not creada and sin_dominios and not conexion.active:
+            try:
+                await chat_web_conexion.establecer_habilitado(session, tid, conexion.id, enabled=True)
+            except chat_web_conexion.WidgetDesincronizado:
+                raise ApiError(409, "widget_desincronizado", "El chat web necesita repararse antes de usarse.") from None
+        elif not creada and not sin_dominios and conexion.active:
             raise ApiError(
                 409,
                 "canal_en_vivo",
@@ -381,8 +389,8 @@ async def dejar_listo(
     payload: DejarListoIn,
     principal: Annotated[Principal, Depends(require("settings", write=True))],
 ) -> DejarListoOut:
-    """Deja el agente del asistente listo para probar, de una vez y sin abrirlo a clientes: prepara un
-    chat web cerrado, publica el agente ahí y activa su versión. Es idempotente y se puede
+    """Deja el agente del asistente listo para probar, de una vez y sin abrirlo a clientes: prepara el
+    chat web (activo, sin dominios: nadie de fuera le escribe), publica el agente ahí y activa su versión. Es idempotente y se puede
     reintentar. Si el gate de pass^k del negocio está cerrado, la activación queda
     `pendiente_de_revision` (no es un error: el agente queda publicado). Dueño o master."""
     from core.api.routers.agent_editor import _error, _ve_conexiones

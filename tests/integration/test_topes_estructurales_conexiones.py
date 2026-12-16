@@ -4,7 +4,7 @@
   `{metric, used, limit}` y no escribe nada (servicio, reanudar desde la consola y habilitar el chat web).
 - Basic con un correo conectado: conectar otro da 409 `plan_limit_correos` (`POST /connections/manual`).
 - Basic no conecta Instagram ni Messenger y Free no conecta Telegram: 409 `plan_channel_not_included`.
-- WhatsApp y el chat web se permiten en todos los planes.
+- WhatsApp se permite en todos los planes y el chat web está fuera del plan (no cuenta en el tope).
 - Basic no habilita un pack que pide Premium (aquí Cobranza simulado; hoy todos son Free): 409 `plan_plugin_not_included` y nada queda escrito.
 - Un negocio por encima del tope conserva sus conexiones (edita y pausa) y solo no crece.
 - Concurrencia: dos altas simultáneas con un solo cupo, entra una (`enforce_growth` y su lock).
@@ -127,7 +127,7 @@ async def test_free_con_una_conexion_no_crea_otra() -> None:
     assert await _vivas(tid) == 1  # no se escribió nada
 
 
-async def test_free_al_tope_no_reanuda_otra_ni_habilita_el_chat_web(app_client) -> None:
+async def test_free_al_tope_no_reanuda_otra_pero_el_chat_web_si_se_habilita(app_client) -> None:
     tid = await _negocio("free")
     await _conexion(tid, "instagram")
     pausada = await _conexion(tid, "whatsapp", active=False)
@@ -140,8 +140,9 @@ async def test_free_al_tope_no_reanuda_otra_ni_habilita_el_chat_web(app_client) 
     assert error["details"] == {"metric": "conexiones", "used": 1, "limit": 1}
     assert (await _sql(tid, "select active from channel_connections where id = :i", i=pausada))[0][0] is False
 
+    # El chat web está fuera del plan: se habilita aunque Free esté al tope y no cuenta como conexión.
     r = await app_client.put("/api/v1/admin/settings/web-chat", headers=h, json={"enabled": True, "allowed_origins": []})
-    assert (r.status_code, r.json()["error"]["code"]) == (409, "plan_limit_conexiones"), r.text
+    assert r.status_code == 200, r.text
     assert await _contar(tid, "conexiones") == 1
 
 
@@ -152,11 +153,10 @@ async def test_whatsapp_y_chat_web_en_todos_los_planes(app_client, plan) -> None
 
     r = await app_client.put("/api/v1/admin/settings/web-chat", headers=h, json={"enabled": True, "allowed_origins": []})
     assert r.status_code == 200, r.text
+    assert await _contar(tid, "conexiones") == 0  # el chat web no cuenta en el tope
+    conexion, creada = await _guardar(tid, "whatsapp_meta", _wa())
+    assert creada and conexion.channel == "whatsapp"
     assert await _contar(tid, "conexiones") == 1
-    if plan != "free":  # Free ya está al tope con el chat web
-        conexion, creada = await _guardar(tid, "whatsapp_meta", _wa())
-        assert creada and conexion.channel == "whatsapp"
-        assert await _contar(tid, "conexiones") == 2
 
 
 async def test_por_encima_del_tope_conserva_y_solo_no_crece(app_client) -> None:
