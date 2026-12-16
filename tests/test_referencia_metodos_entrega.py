@@ -80,14 +80,15 @@ async def test_el_sandbox_tambien_la_lleva(monkeypatch) -> None:  # type: ignore
         release_vigente, "agente_del_turno", lambda: SimpleNamespace(agent_id=uuid.uuid4())
     )
 
-    async def _sin_formas(_agent):  # type: ignore[no-untyped-def]
-        return None
+    async def _contra_entrega(_agent):  # type: ignore[no-untyped-def]
+        return ["efectivo_contraentrega"]
 
     from pack_commerce import formas_de_pago
 
-    monkeypatch.setattr(formas_de_pago, "metodos_configurados", _sin_formas)
+    monkeypatch.setattr(formas_de_pago, "metodos_ofrecidos", _contra_entrega)
     _politica(monkeypatch, {"metodos_entrega": ["domicilio"]})
     refs = await skills._referencias_del_sandbox(uuid.uuid4())
     assert [renderizar(r) for r in refs] == [
-        "- metodos_entrega: domicilio=si, recoger_en_tienda=no"
+        "- formas_de_pago: efectivo_contraentrega=si, transferencia=no, pago_en_linea=no",
+        "- metodos_entrega: domicilio=si, recoger_en_tienda=no",
     ]
