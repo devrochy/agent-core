@@ -394,24 +394,24 @@
       },
       "respuestas": [
         {
-          "content": "",
+          "content": "¡Hola! Gracias por escribir. Déjame verificar tu cuenta.",
           "model": "deepseek-flash",
           "stop_reason": "tool_use",
           "tool_calls": [
             {
               "arguments": {
                 "etiqueta": "Compartir mi teléfono",
-                "texto": "¿Me compartes tu teléfono para buscar tu cuenta en la cartera?"
+                "texto": "Para consultar tu saldo y tu próxima cuota, necesito encontrar tu cuenta. ¿Me compartes tu teléfono con un toque?"
               },
-              "id": "call_00_w536T18zQiNNIfmCJAqh8474",
+              "id": "call_00_TCIYgGPhhGbfQKp4Rv9Q8102",
               "name": "pedir_telefono"
             }
           ],
           "usage": {
             "cache_read_tokens": 4992,
             "cache_write_tokens": 0,
-            "input_tokens": 5304,
-            "output_tokens": 80
+            "input_tokens": 5305,
+            "output_tokens": 111
           }
         }
       ],
