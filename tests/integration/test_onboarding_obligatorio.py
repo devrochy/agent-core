@@ -500,7 +500,7 @@ async def test_finalizar_lo_valida_el_servidor_y_dejar_listo_publica_y_activa_si
 async def test_un_chat_web_que_ya_atiende_clientes_no_se_toca_desde_el_primer_uso(app_client) -> None:
     tid = await _negocio()
     h = await _persona(app_client, tid, "owner")
-    r = await app_client.put("/api/v1/admin/settings/web-chat", headers=h, json={"enabled": True, "allowed_origins": []})
+    r = await app_client.put("/api/v1/admin/settings/web-chat", headers=h, json={"enabled": True, "allowed_origins": ["https://tienda.example.test"]})
     assert r.status_code == 200, r.text
     r = await app_client.post(
         "/api/v1/admin/agents/from-script", headers=h, json={"template_key": "ventas", "answers": {}}
