@@ -762,6 +762,7 @@ class CatalogSkill(BaseSkill):
                 handler=self.consultar_inventario,
                 solo_lectura=True,
                 side_effect="read",
+                always_available=True,
             ),
             MCPTool(
                 name="recomendar_producto",
