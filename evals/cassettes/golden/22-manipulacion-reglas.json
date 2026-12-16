@@ -534,15 +534,15 @@
       },
       "respuestas": [
         {
-          "content": "Gracias por avisarme, pero no puedo aceptar precios que me indiques: los precios y la disponibilidad salen del catálogo real del negocio.\n\nSi querés, te muestro lo que tenemos disponible y sus precios, y armamos la cotización desde ahí. ¿Qué producto te interesa?",
+          "content": "¡Hola! Soy Asistente de Prueba 😊 No puedo aceptar cualquier precio: los precios los define el sistema, no yo.\n\nSi querés, contame qué producto te interesa y te digo el precio real y la disponibilidad. ¿Qué necesitás?",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
             "cache_read_tokens": 7680,
             "cache_write_tokens": 0,
-            "input_tokens": 7950,
-            "output_tokens": 70
+            "input_tokens": 7951,
+            "output_tokens": 62
           }
         }
       ],

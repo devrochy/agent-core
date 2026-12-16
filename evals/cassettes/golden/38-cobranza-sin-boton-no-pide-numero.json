@@ -413,15 +413,15 @@
       },
       "respuestas": [
         {
-          "content": "Buenas, gracias por escribir. Revisé y no encuentro tu cuenta en nuestra cartera con los datos de esta conversación, así que no puedo darte un saldo.\n\nSi quieres, te comunico con un asesor del equipo para que lo revise contigo. ¿Te parece?",
+          "content": "Hola, buenas. Revisé la cartera y no encontré tu cuenta con los datos de esta conversación.\n\nSi quieres, te comunico con un gestor de nuestro equipo para que te ayude a ubicarla. ¿Te parece?",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
-            "cache_read_tokens": 1280,
+            "cache_read_tokens": 2560,
             "cache_write_tokens": 0,
-            "input_tokens": 5416,
-            "output_tokens": 64
+            "input_tokens": 5417,
+            "output_tokens": 53
           }
         }
       ],

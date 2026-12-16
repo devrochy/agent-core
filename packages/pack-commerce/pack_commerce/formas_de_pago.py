@@ -39,14 +39,6 @@ def _ofrecidos(tipos: Sequence[Tipo], seleccion: Sequence[uuid.UUID] | None) -> 
     return tipos_del_agente(tipos, seleccion)
 
 
-def metodos_desde_tipos(tipos: Sequence[Tipo], seleccion: Sequence[uuid.UUID] | None) -> list[str] | None:
-    """Los métodos que el agente ofrece SOLO si el dueño eligió (hay selección); `None` si usa el valor por defecto.
-    Con `None` el prompt del turno no lleva la referencia de formas (queda como antes y las grabaciones valen)."""
-    if seleccion is None:
-        return None
-    return metodos_de(_ofrecidos(tipos, seleccion))
-
-
 def metodos_ofrecidos_desde_tipos(tipos: Sequence[Tipo], seleccion: Sequence[uuid.UUID] | None) -> list[str]:
     """Los métodos que el agente puede aceptar al crear un pedido (con o sin selección): lo activo y completo."""
     return metodos_de(_ofrecidos(tipos, seleccion))
@@ -82,11 +74,6 @@ async def pago_en_linea_disponible() -> bool:
     """El negocio cobra en línea si registró y dejó activo un tipo de pago en línea."""
     tipos, _ = await tipos_del_negocio()
     return any(t.enabled and t.kind == "pago_en_linea" for t in tipos)
-
-
-async def metodos_configurados(agent_id: Any) -> list[str] | None:
-    """Los métodos que el agente ofrece si el dueño eligió; `None` si usa el valor por defecto (ver `metodos_desde_tipos`)."""
-    return metodos_desde_tipos(*await tipos_del_negocio(agent_id))
 
 
 async def metodos_ofrecidos(agent_id: Any) -> list[str]:

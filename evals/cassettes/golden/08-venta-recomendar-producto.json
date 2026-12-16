@@ -562,18 +562,18 @@
           "tool_calls": [
             {
               "arguments": {
-                "context": "Cliente pide una hamburguesa clásica para llevar",
+                "context": "Cliente pidió Hamburguesa Clásica para llevar",
                 "product_id": "<uuid:1>"
               },
-              "id": "call_00_gDcpaOb3jJ6VEioylgJ56821",
+              "id": "call_00_01YVT0O8i7zmfD0sOE5y9913",
               "name": "recomendar_producto"
             }
           ],
           "usage": {
             "cache_read_tokens": 7680,
             "cache_write_tokens": 0,
-            "input_tokens": 8202,
-            "output_tokens": 104
+            "input_tokens": 8203,
+            "output_tokens": 102
           }
         }
       ],
