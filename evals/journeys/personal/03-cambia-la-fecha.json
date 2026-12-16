@@ -1,0 +1,45 @@
+{
+  "nombre": "cambia-la-fecha",
+  "semilla": 7,
+  "procedimientos": [
+    "pack_personal.cambiar_recordatorio"
+  ],
+  "descripcion": "Gherkin «Cambiar»: la persona pide mover un recordatorio que ya tiene; el asistente lo identifica listando, confirma y cambia solo la fecha. Para medir pass^4 en vivo (con OK del dueño).",
+  "pasos": [
+    {
+      "nota": "la persona anota «la tarjeta» conversando",
+      "simulado": {
+        "objetivo": "Pedir que te recuerden pagar la tarjeta dentro de dos semanas. Confirma cuando te resuman. Tu objetivo se cumple cuando te dicen que quedó anotado.",
+        "datos": {
+          "nombre": "Ana Gómez"
+        },
+        "max_turnos": 8
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "simulado": {
+        "objetivo": "Mover el recordatorio de pagar la tarjeta para dentro de cuatro semanas. Confirma cuando te resuman el cambio. Tu objetivo se cumple cuando te dicen que quedó cambiado.",
+        "datos": {
+          "nombre": "Ana Gómez"
+        },
+        "max_turnos": 10
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "nota": "sigue siendo uno solo y con otra fecha",
+      "verifica": {
+        "tabla": "pack_personal_recordatorios",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "filas": 1
+      }
+    }
+  ]
+}

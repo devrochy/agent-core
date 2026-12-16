@@ -54,7 +54,11 @@ def test_el_manifiesto_compone_las_habilidades_por_id(tipo) -> None:
     assert tipo.habilidades_obligatorias == ["pack_personal"]
     assert tipo.habilidades_opcionales == ["pack_calendar"]
     assert tipo.habilidades_transversales == ["pack_knowledge"]
-    assert tipo.procedimientos_por_defecto == [PROCEDIMIENTO]
+    assert tipo.procedimientos_por_defecto == [
+        PROCEDIMIENTO,
+        "pack_personal.cambiar_recordatorio",
+        "pack_personal.cancelar_recordatorio",
+    ]
     assert tipo.playbooks_por_defecto == ["personal"]
 
 
@@ -69,15 +73,17 @@ def test_el_catalogo_valida_y_el_procedimiento_pasa_el_linter(modulos) -> None:
     errores = validar_catalogo(modulos)
     assert [e for e in errores if "personal" in str(e)] == []
     procedimiento = next(p for p in cargar("pack_personal") if p.id == PROCEDIMIENTO)
-    # Versión 1.0.0: el agente lo declara con `^1.0`; un 0.x no resolvería su propio rango (core/releases/procedimientos.py).
-    assert procedimiento.version == "1.0.0"
+    # Versión 2.0.0 (HU-PERS-06: ahora anota con confirmación). El agente lo declara con `^2.0`
+    # (core/releases/procedimientos.py); las releases congeladas con 1.0.0 siguen con su copia.
+    assert procedimiento.version == "2.0.0"
 
 
-def test_el_procedimiento_es_solo_conversacion_y_no_promete_guardar_nada() -> None:
-    """Los recordatorios (tabla y tools) son HU-PERS-06: aquí ninguna etapa usa acciones ni hay claims."""
+def test_la_accion_que_escribe_va_en_la_misma_etapa_que_la_confirmacion() -> None:
+    """HU-PERS-06: una etapa «confirmar» sin acción no protege nada; el motor confirma la acción de la etapa."""
     datos = json.loads((PACK / "procedures" / "crear_recordatorio.json").read_text(encoding="utf-8"))
-    assert all(etapa["actions"] == [] for etapa in datos["stages"])
-    assert not datos.get("claims")
+    anotar = next(e for e in datos["stages"] if "pers_crear_recordatorio" in e["actions"])
+    assert anotar["confirmation"] == "interactive_button"
+    assert all(e["actions"] == [] for e in datos["stages"] if e is not anotar)
 
 
 def test_la_plantilla_trae_un_guion_corto_y_valido() -> None:

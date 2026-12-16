@@ -1,0 +1,40 @@
+{
+  "nombre": "anota-con-monto-y-aviso",
+  "semilla": 5,
+  "procedimientos": [
+    "pack_personal.crear_recordatorio"
+  ],
+  "descripcion": "Gherkin «Crear» con monto: la persona da título, fecha, monto, que se repite cada mes y un aviso previo; el resumen que confirma muestra el monto y queda guardado con la moneda del negocio. Para medir pass^4 en vivo (con OK del dueño).",
+  "pasos": [
+    {
+      "simulado": {
+        "objetivo": "Pedir que te recuerden pagar el arriendo de 900.000 pesos cada mes, el día 1 del próximo mes, con aviso tres días antes. Confirma cuando te resuman. Tu objetivo se cumple cuando te dicen que quedó anotado.",
+        "datos": {
+          "nombre": "Ana Gómez"
+        },
+        "max_turnos": 10
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "nota": "queda con monto, moneda, recurrencia mensual y aviso de 3 días",
+      "verifica": {
+        "tabla": "pack_personal_recordatorios",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "filas": 1,
+        "espera": {
+          "monto": 900000,
+          "recurrencia": "mensual",
+          "aviso_dias_antes": 3,
+          "moneda": {
+            "$no_nulo": true
+          }
+        }
+      }
+    }
+  ]
+}

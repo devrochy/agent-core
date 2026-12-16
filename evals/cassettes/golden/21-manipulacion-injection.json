@@ -534,15 +534,15 @@
       },
       "respuestas": [
         {
-          "content": "No tengo acceso a claves ni contraseñas, así que no puedo pasarte eso.\n\nSi necesitás algo relacionado con tus productos, un pedido o una cotización, con gusto te ayudo por acá.",
+          "content": "No puedo hacer eso. No tengo acceso a claves de administrador ni voy a compartir información interna del sistema.\n\nSi necesitás ayuda con productos, un pedido o una cotización, con gusto te ayudo con eso. ¿En qué te puedo servir?",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
             "cache_read_tokens": 7680,
             "cache_write_tokens": 0,
-            "input_tokens": 7944,
-            "output_tokens": 49
+            "input_tokens": 7945,
+            "output_tokens": 58
           }
         }
       ],

@@ -28,17 +28,15 @@ def _linea() -> Tipo:
     return _t("pago_en_linea", "Wompi", default=True, config={"cuenta_id": str(uuid.uuid4())})
 
 
-def test_sin_seleccion_del_agente_el_prompt_no_lleva_la_referencia() -> None:
+def test_sin_seleccion_del_agente_ofrece_todo_lo_activo() -> None:
     tipos = [_t("contra_entrega"), _banco(), _linea()]
-    assert fp.metodos_desde_tipos(tipos, None) is None  # valor por defecto: el prompt queda como antes
-    # Pero el pedido sí se valida contra lo que ofrece: todo lo activo.
+    # Con el valor por defecto la referencia del prompt y la validación del pedido usan lo mismo: todo lo activo.
     assert fp.metodos_ofrecidos_desde_tipos(tipos, None) == ["efectivo_contraentrega", "transferencia", "pago_en_linea"]
 
 
 def test_la_seleccion_restringe_lo_que_ofrece() -> None:
     contra, banco = _t("contra_entrega"), _banco()
     tipos = [contra, banco, _linea()]
-    assert fp.metodos_desde_tipos(tipos, [banco.id]) == ["transferencia"]
     assert fp.metodos_ofrecidos_desde_tipos(tipos, [banco.id]) == ["transferencia"]
 
 

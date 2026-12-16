@@ -370,19 +370,17 @@ async def referencias_vigentes(conversation_id: uuid.UUID, customer_id: uuid.UUI
 
 async def _referencia_de_formas() -> list[Referencia]:
     """Las formas de pago que el agente en foco puede ofrecer (SPEC-48, HU-COM-21): solo los ids
-    y `si`/`no`, nunca cuentas ni instrucciones (invariante 7). Solo cuando el agente GUARDÓ sus
-    formas: sin configurar, el prompt queda como antes (y las grabaciones de los journeys valen).
-    Sin agente en foco, nada. `crear_pedido` rechaza igual lo no habilitado, con su pista."""
+    y `si`/`no`, nunca cuentas ni instrucciones (invariante 7). Sale siempre: con la selección por defecto
+    (el dueño no eligió) son los tipos activos y completos del negocio, los mismos con los que `crear_pedido`
+    valida; así el agente sabe con qué cobra aunque no haya selección guardada. Se lee en vivo (no se congela
+    con la release: agregar una cuenta o conectar Wompi no pide republicar). Sin agente en foco, nada."""
     from core.shared import release_vigente
-    from pack_commerce.formas_de_pago import METODOS, metodos_configurados
+    from pack_commerce.formas_de_pago import METODOS, metodos_ofrecidos
 
     agente = release_vigente.agente_del_turno()
     if agente is None:
         return []
-    configurados = await metodos_configurados(agente.agent_id)
-    if configurados is None:
-        return []
-    activos = set(configurados)
+    activos = set(await metodos_ofrecidos(agente.agent_id))
     return [Referencia(tipo="formas_de_pago", datos=tuple((m, "si" if m in activos else "no") for m in METODOS))]
 
 
@@ -762,6 +760,7 @@ class CatalogSkill(BaseSkill):
                 handler=self.consultar_inventario,
                 solo_lectura=True,
                 side_effect="read",
+                always_available=True,
             ),
             MCPTool(
                 name="recomendar_producto",
