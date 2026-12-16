@@ -113,13 +113,15 @@ hostname sin path.
 | `api.solvershub.site` | `^/healthz$` | `http://localhost:3003` | salud |
 | `app.solvershub.site` | `^/webhooks/` | `http://localhost:3003` | continuidad: Meta y Wompi tienen registradas las URL de `PUBLIC_BASE_URL` (`https://app.solvershub.site/webhooks/…`) |
 | `app.solvershub.site` | `^/healthz$` | `http://localhost:3003` | salud |
+| `app.solvershub.site` | `^/api/v1/files/` | `http://localhost:3003` | archivos firmados (fotos de productos, avisos, evidencias): `core/almacenamiento.url()` arma `PUBLIC_BASE_URL/api/v1/files/<token>` y el navegador, la APK y los canales la piden directo. Sin esta ruta caen en el panel y dan 404 (incidente 2026-12-16) |
 | `app.solvershub.site` | *(vacío)* | `http://localhost:3004` | panel (incluye su BFF `/api/*`) |
 | `solvershub.site` | *(vacío)* | `http://localhost:3005` | landing |
 | `www.solvershub.site` | *(vacío)* | `http://localhost:3005` | landing (canónico: `NEXT_PUBLIC_SITE_URL`) |
 | cualquier otro | — | `http_status:404` | regla final del túnel |
 
-**Rutas públicas de la API: solo `/webhooks/*` y `/healthz`.** `/api/v1` no tiene ruta en el
-túnel: el panel lo consume por la red interna (`AGENT_CORE_API_URL`), y la landing también llama a
+**Rutas públicas de la API: solo `/webhooks/*`, `/healthz` y `/api/v1/files/*`** (este último solo
+sirve archivos con token firmado y de vida corta, `core/api/routers/files.py`). El resto de `/api/v1`
+no tiene ruta en el túnel: el panel lo consume por la red interna (`AGENT_CORE_API_URL`), y la landing también llama a
 la API por esa red (intake de leads y chat web). Rutas de la API que existen pero no se publican:
 `/api/v1/*` (`core/api/__init__.py:42`), `/api/pack/*` (`packages/pack-commerce/pack_commerce/api.py:54`,
 `packages/pack-cobranza/pack_cobranza/api.py:51`) y el panel clásico `/admin` (ADR-0076). Lo que
