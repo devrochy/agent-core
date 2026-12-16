@@ -4,8 +4,9 @@ Toda alta o activación de una conexión de canal pasa por `exigir_alta_de_conex
 transacción que inserta o activa la fila:
 
 1. **Canal del plan** (§9): el `ChannelConnection.channel` tal cual contra `features.canales` del plan.
-   WhatsApp por Meta, Twilio, Plivo o QR es `whatsapp`; el chat web es `web`. Quedan exentos el correo
-   (tiene su tope en `correos`), el Centro de pruebas (`test`) y lo que no conversa (Google Calendar).
+   WhatsApp por Meta, Twilio, Plivo o QR es `whatsapp`. Quedan exentos el chat web (`web`, activo por
+   defecto y fuera del plan), el correo (tiene su tope en `correos`), el Centro de pruebas (`test`) y lo
+   que no conversa (Google Calendar).
 2. **Tope estructural** (§8): `correos` para `email` y `conexiones` para los canales conversacionales,
    con `enforce_growth` (advisory lock del negocio y la métrica hasta el fin de la transacción).
 

@@ -406,13 +406,13 @@ async def test_finalizar_lo_valida_el_servidor_y_dejar_listo_publica_y_activa_si
     [(guardado,)] = await _sql(tid, "select settings->'onboarding' from tenants where id = :t", t=tid)
     assert (guardado["paso"], guardado["pasos"]) == (2, 5)
 
-    # El chat web nació cerrado al público y con la release del agente activa.
+    # El chat web nació activo (sin dominios: nadie de fuera le escribe) y con la release del agente activa.
     conexion = await _sql(
         tid,
         "select active, active_release_id::text, type_id from channel_connections where id = :c",
         c=uuid.UUID(listo["conexion_id"]),
     )
-    assert conexion == [(False, listo["release_id"], "webchat")]
+    assert conexion == [(True, listo["release_id"], "webchat")]
     publicado = await _sql(
         tid,
         "select count(*) from agent_instances where connection_id = :c and agent_id = :a and deleted_at is null",
