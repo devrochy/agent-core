@@ -220,6 +220,50 @@ def procedimientos_del_enfoque(key: str) -> frozenset[str] | None:
         return None
 
 
+def _con_indices_del_borrador(issues: list[Issue], original: Mapping[str, Any], corregido: Mapping[str, Any]) -> list[Issue]:
+    """Los errores de `procedures[i]` vienen con el índice del contenido corregido; el dueño ve su borrador, donde un
+    superpoder que el servidor quitó (o agregó) corre los lugares. Se traduce por id al índice del borrador."""
+    import re
+
+    def ids(contenido: Mapping[str, Any]) -> list[str]:
+        return [str(r.get("id")) for r in contenido.get("procedures") or [] if isinstance(r, Mapping)]
+
+    antes, despues = ids(original), ids(corregido)
+    salida: list[Issue] = []
+    for issue in issues:
+        m = re.fullmatch(r"procedures\[(\d+)\](.*)", issue.path)
+        if m and int(m.group(1)) < len(despues) and despues[int(m.group(1))] in antes:
+            issue = Issue(issue.code, f"procedures[{antes.index(despues[int(m.group(1))])}]{m.group(2)}", issue.message)
+        salida.append(issue)
+    return salida
+
+
+async def derivar_superpoderes_de_pago(
+    tenant_id: uuid.UUID, agente: Any, contenido: Mapping[str, Any], habilitados: Iterable[str]
+) -> dict[str, Any]:
+    """El contenido del borrador con los superpoderes de pago y los siempre activos al día (ver
+    `core.agents.procedimientos_de_pago`). Lee los tipos de pago del negocio y la selección del agente."""
+    from core.agents import procedimientos_de_pago as derivados
+    from core.payments import tipos_servicio
+    from core.payments.tipos import tipos_del_agente
+    from core.plugin_manager import plugin_manager
+
+    _exigir_scope(tenant_id)
+    por_tipo, siempre = derivados.declaraciones(plugin_manager.list_modules())
+    if not por_tipo and not siempre:
+        return dict(contenido)
+    tipos = await tipos_servicio.listar()
+    ofrecidos = {t.kind for t in tipos_del_agente(tipos, await tipos_servicio.seleccion_de(agente.id))}
+    return derivados.derivar(
+        contenido,
+        tipos_ofrecidos=ofrecidos,
+        versiones={s.id: s.version for s in superpoderes(habilitados)},
+        permitidos=procedimientos_del_enfoque(agente.key),
+        por_tipo=por_tipo,
+        siempre=siempre,
+    )
+
+
 async def superpoderes_del_agente(tenant_id: uuid.UUID, agent_id: uuid.UUID) -> list[Superpoder]:
     """Los superpoderes del negocio que le corresponden al enfoque de ese agente. `AgenteNoEncontrado`
     si el agente no es del negocio."""
@@ -810,8 +854,17 @@ async def publicar_en_conexiones(
         )
     contenido: dict[str, Any] = dict(borrador.content)
     habilitados = await habilitados_del_negocio(tenant_id)
-    issues = problemas_de_superpoderes(
-        contenido, {s.id: s for s in superpoderes(habilitados)}, procedimientos_del_enfoque(agente.key)
+    # Fase 3 de «Lo que sabe»: los superpoderes de pago y «Tomar un pedido» los pone el servidor, no el dueño. Se valida
+    # el contenido ya corregido, pero los errores se dan con el índice del borrador que el dueño ve; el borrador solo se
+    # reescribe al final, cuando todo lo demás pasó (un publicar rechazado no lo toca).
+    original = contenido
+    contenido = await derivar_superpoderes_de_pago(tenant_id, agente, original, habilitados)
+    issues = _con_indices_del_borrador(
+        problemas_de_superpoderes(
+            contenido, {s.id: s for s in superpoderes(habilitados)}, procedimientos_del_enfoque(agente.key)
+        ),
+        original,
+        contenido,
     )
     contexto = await contexto_de_modelos(tenant_id)
     # HU-AOS-79: el dueño ya no elige el modelo. Con la llave de la plataforma lo fija el nivel de IA al
@@ -860,6 +913,10 @@ async def publicar_en_conexiones(
         # la voz que ya tenía el Coordinador y queda el rastro para reintentar.
         log.warning("voz_del_negocio_no_sembrada", tenant_id=str(tenant_id), exc_info=True)
 
+    if contenido != original:
+        borrador = await versiones.guardar_borrador(
+            tenant_id, agent_id, contenido, borrador.lock_version, catalogo=catalogo, actor=admin_id  # type: ignore[arg-type]
+        )
     version, creada = await versiones.publicar(
         tenant_id,
         agent_id,

@@ -170,9 +170,12 @@ async def test_desde_plantilla_validacion_y_publicacion_d35(app_client, monkeypa
     assert r.status_code == 422, r.text
     error = r.json()["error"]
     assert error["code"] == "invalid_spec"
-    # Con el mínimo subido, falla cada superpoder de Ventas (pedidos y formas de pago, SPEC-48).
-    assert set(error["fields"]) == {f"procedures[{i}].overrides.examples" for i in range(3)}
-    assert "frases" in error["fields"]["procedures[0].overrides.examples"]
+    # Con el mínimo subido, falla «Tomar un pedido». Los de pago (SPEC-48) los activa el servidor según los tipos
+    # de pago del negocio: este solo cobra contra entrega, así que se quitan al publicar y no se validan.
+    # El error lleva el índice del borrador del dueño, no el del contenido corregido.
+    lugar = [p["id"] for p in contenido["procedures"]].index("pack_commerce.tomar_pedido")
+    assert set(error["fields"]) == {f"procedures[{lugar}].overrides.examples"}
+    assert "frases" in error["fields"][f"procedures[{lugar}].overrides.examples"]
 
     # Copiar frases de la habilidad no suma; frases propias sí. (Un modelo que no sirve ya no
     # bloquea: test_modelo_que_no_sirve_usa_el_del_negocio, HU-AOS-79.)
