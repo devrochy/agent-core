@@ -136,7 +136,9 @@ async def test_el_editor_deriva_con_los_tipos_del_negocio_y_la_seleccion_del_age
     tenant_id = uuid.uuid4()
     monkeypatch.setattr(editor, "get_current_tenant_id", lambda: tenant_id)
 
-    nuevo = await editor.derivar_superpoderes_de_pago(tenant_id, agente, {"procedures": []}, habilitados)
+    nuevo = await editor.derivar_superpoderes_de_pago(
+        tenant_id, agente, {"procedures": []}, habilitados
+    )
 
     assert set(_ids(nuevo)) == {TRANSFERENCIA, PEDIDO}
 
@@ -144,3 +146,18 @@ async def test_el_editor_deriva_con_los_tipos_del_negocio_y_la_seleccion_del_age
 def test_un_especialista_a_medida_sin_enfoque_no_se_toca() -> None:
     contenido = {"procedures": [{"id": EN_LINEA, "version": "^1.0"}]}
     assert _derivar(contenido, {"transferencia"}, permitidos=None) == contenido
+
+
+def test_los_errores_se_dan_con_el_indice_del_borrador_del_dueno() -> None:
+    from core.agents.editor import _con_indices_del_borrador
+    from core.kernel.procedures import Issue
+
+    original = {
+        "procedures": [{"id": PEDIDO}, {"id": EN_LINEA}, {"id": "pack_calendar.agendar_cita"}]
+    }
+    corregido = {"procedures": [{"id": PEDIDO}, {"id": "pack_calendar.agendar_cita"}]}
+    issues = [Issue("fuera", "procedures[1].id", "x"), Issue("otro", "persona", "y")]
+    assert [(i.path) for i in _con_indices_del_borrador(issues, original, corregido)] == [
+        "procedures[2].id",
+        "persona",
+    ]
