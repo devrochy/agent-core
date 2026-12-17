@@ -46,14 +46,15 @@ def derivar(
     """El contenido con los superpoderes de pago y los siempre activos al día.
 
     `versiones` es `{id: versión}` de los superpoderes disponibles con las habilidades del negocio; un id que no
-    está ahí (habilidad no instalada) no se toca. `permitidos` es el enfoque del agente (`None` = sin restricción):
-    un superpoder fuera de su enfoque tampoco se toca. Devuelve el mismo contenido si ya estaba al día.
+    está ahí (habilidad no instalada) no se toca. `permitidos` es el enfoque del agente: un superpoder fuera de su
+    enfoque tampoco se toca, y sin enfoque (`None`: especialista a medida) no se toca nada. Devuelve el mismo contenido si ya estaba al día.
     """
     refs = [dict(r) if isinstance(r, Mapping) else r for r in contenido.get("procedures") or []]
     ids = {r.get("id") for r in refs if isinstance(r, Mapping)}
 
     def aplicable(pid: str) -> bool:
-        return pid in versiones and (permitidos is None or pid in permitidos)
+        # Solo agentes de plantilla (con enfoque): un especialista a medida no vende ni cobra por defecto.
+        return pid in versiones and permitidos is not None and pid in permitidos
 
     quitar: set[str] = set()
     poner: list[str] = []

@@ -20,7 +20,7 @@ def _ids(contenido: dict) -> list[str]:
 def _derivar(contenido: dict, tipos: set[str], **kw):  # type: ignore[no-untyped-def]
     args = {
         "versiones": VERSIONES,
-        "permitidos": None,
+        "permitidos": frozenset(VERSIONES),
         "por_tipo": POR_TIPO,
         "siempre": (PEDIDO,),
         **kw,
@@ -139,3 +139,8 @@ async def test_el_editor_deriva_con_los_tipos_del_negocio_y_la_seleccion_del_age
     nuevo = await editor.derivar_superpoderes_de_pago(tenant_id, agente, {"procedures": []}, habilitados)
 
     assert set(_ids(nuevo)) == {TRANSFERENCIA, PEDIDO}
+
+
+def test_un_especialista_a_medida_sin_enfoque_no_se_toca() -> None:
+    contenido = {"procedures": [{"id": EN_LINEA, "version": "^1.0"}]}
+    assert _derivar(contenido, {"transferencia"}, permitidos=None) == contenido
