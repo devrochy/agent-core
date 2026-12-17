@@ -230,6 +230,7 @@ async def derivar_superpoderes_de_pago(
     from core.payments.tipos import tipos_del_agente
     from core.plugin_manager import plugin_manager
 
+    _exigir_scope(tenant_id)
     por_tipo, siempre = derivados.declaraciones(plugin_manager.list_modules())
     if not por_tipo and not siempre:
         return dict(contenido)

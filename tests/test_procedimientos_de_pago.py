@@ -133,8 +133,9 @@ async def test_el_editor_deriva_con_los_tipos_del_negocio_y_la_seleccion_del_age
     agente = SimpleNamespace(id=uuid.uuid4(), key="ventas")
     habilitados = {"pack_commerce"}
 
-    nuevo = await editor.derivar_superpoderes_de_pago(
-        uuid.uuid4(), agente, {"procedures": []}, habilitados
-    )
+    tenant_id = uuid.uuid4()
+    monkeypatch.setattr(editor, "get_current_tenant_id", lambda: tenant_id)
+
+    nuevo = await editor.derivar_superpoderes_de_pago(tenant_id, agente, {"procedures": []}, habilitados)
 
     assert set(_ids(nuevo)) == {TRANSFERENCIA, PEDIDO}
