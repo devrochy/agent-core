@@ -220,6 +220,31 @@ def procedimientos_del_enfoque(key: str) -> frozenset[str] | None:
         return None
 
 
+async def derivar_superpoderes_de_pago(
+    tenant_id: uuid.UUID, agente: Any, contenido: Mapping[str, Any], habilitados: Iterable[str]
+) -> dict[str, Any]:
+    """El contenido del borrador con los superpoderes de pago y los siempre activos al día (ver
+    `core.agents.procedimientos_de_pago`). Lee los tipos de pago del negocio y la selección del agente."""
+    from core.agents import procedimientos_de_pago as derivados
+    from core.payments import tipos_servicio
+    from core.payments.tipos import tipos_del_agente
+    from core.plugin_manager import plugin_manager
+
+    por_tipo, siempre = derivados.declaraciones(plugin_manager.list_modules())
+    if not por_tipo and not siempre:
+        return dict(contenido)
+    tipos = await tipos_servicio.listar()
+    ofrecidos = {t.kind for t in tipos_del_agente(tipos, await tipos_servicio.seleccion_de(agente.id))}
+    return derivados.derivar(
+        contenido,
+        tipos_ofrecidos=ofrecidos,
+        versiones={s.id: s.version for s in superpoderes(habilitados)},
+        permitidos=procedimientos_del_enfoque(agente.key),
+        por_tipo=por_tipo,
+        siempre=siempre,
+    )
+
+
 async def superpoderes_del_agente(tenant_id: uuid.UUID, agent_id: uuid.UUID) -> list[Superpoder]:
     """Los superpoderes del negocio que le corresponden al enfoque de ese agente. `AgenteNoEncontrado`
     si el agente no es del negocio."""
@@ -810,6 +835,14 @@ async def publicar_en_conexiones(
         )
     contenido: dict[str, Any] = dict(borrador.content)
     habilitados = await habilitados_del_negocio(tenant_id)
+    # Fase 3 de «Lo que sabe»: los superpoderes de pago y «Tomar un pedido» los pone el servidor, no el dueño.
+    # Si cambian, se guardan en el borrador ANTES de publicar (la versión se congela desde el borrador).
+    derivado = await derivar_superpoderes_de_pago(tenant_id, agente, contenido, habilitados)
+    if derivado != contenido:
+        borrador = await versiones.guardar_borrador(
+            tenant_id, agent_id, derivado, borrador.lock_version, catalogo=catalogo, actor=admin_id  # type: ignore[arg-type]
+        )
+        contenido = dict(borrador.content)
     issues = problemas_de_superpoderes(
         contenido, {s.id: s for s in superpoderes(habilitados)}, procedimientos_del_enfoque(agente.key)
     )
