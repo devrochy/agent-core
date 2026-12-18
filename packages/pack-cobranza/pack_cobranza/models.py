@@ -630,7 +630,11 @@ class PosicionGestor(TenantMixin, Base):
     """Posición reportada por el gestor (tracking de campo, v2)."""
 
     __tablename__ = "pack_cobranza_posicion_gestor"
-    __table_args__ = (Index("ix_pack_cobranza_posicion_gestor_tenant_cartera", "tenant_id", "cartera_id"),)
+    __table_args__ = (
+        Index("ix_pack_cobranza_posicion_gestor_tenant_cartera", "tenant_id", "cartera_id"),
+        # Las lecturas de «hoy» (gestores en campo, recorrido): HU-COB-11, migración 0023.
+        Index("ix_pack_cobranza_posicion_gestor_tenant_registrada", "tenant_id", "registrada_en"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     gestor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)

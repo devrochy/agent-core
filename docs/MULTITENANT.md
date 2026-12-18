@@ -162,6 +162,12 @@ master: el id lo calcula el propio proceso, solo borra negocios con ese prefijo 
 base no es de eval. Es una extensión de la misma excepción a la invariante #8, acotada a una base que no
 tiene datos de clientes.
 
+**Posiciones en vivo del gestor (ADR-0232).** `pack_cobranza_posicion_gestor` se borra de forma física a
+los 30 días (`registrada_en`), con el cron `pack_cobranza.purgar_posiciones`. Corre negocio por negocio,
+dentro de `tenant_scope`, en lotes, y no es configurable. Es otra excepción acotada a la invariante #8: la
+ubicación de una persona no se conserva más allá de lo que promete el aviso de privacidad de la APK. Las
+coordenadas de visitas y pagos no entran.
+
 **Estado Redis en la purga.** Redis no entra en la transacción, así que se limpia
 **después** del commit de la función SQL (y de verificar que la fila `tenants` ya no
 existe): si la purga SQL falla y hace rollback, el negocio conserva intacto su estado
