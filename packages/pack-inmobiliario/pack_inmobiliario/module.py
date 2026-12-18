@@ -22,6 +22,7 @@ import pack_inmobiliario.jobs
 import pack_inmobiliario.providers  # noqa: F401  (registra la contribución a la vista global de leads, ADR-0056)
 from core.gateway.aviso_registry import AvisoDeclarado
 from core.mcp.types import BaseModule, ResumenSupresion
+from core.qa.contrato_datos import ContextoDeNegocio, FormaDeDatos, RegistroSembrado
 from pack_inmobiliario import cercanias
 from pack_inmobiliario.config import InmobiliarioConfig
 from pack_inmobiliario.skills import ArriendoSkill, BusquedaSkill, UbicacionSkill
@@ -290,6 +291,30 @@ class InmobiliarioModule(BaseModule):
         from pack_inmobiliario.oportunidades_api import router as oportunidades
 
         return [router, oportunidades, contratos, cma, kpis, mercado]
+
+    def formas_de_datos_de_prueba(self) -> list[FormaDeDatos]:
+        """Inmuebles de ejemplo para probar el agente (HU-QA-10, ADR-0146)."""
+        from pack_inmobiliario.datos_de_prueba import formas
+
+        return formas()
+
+    async def sembrar_datos_de_prueba(
+        self, tenant_id: uuid.UUID, modo: str, datos: BaseModel, contexto: ContextoDeNegocio
+    ) -> list[RegistroSembrado]:
+        from pack_inmobiliario.datos_de_prueba import sembrar
+
+        return await sembrar(tenant_id, modo, datos, contexto)
+
+    async def retirar_datos_de_prueba(self, tenant_id: uuid.UUID, registros: list[RegistroSembrado]) -> int:
+        from pack_inmobiliario.datos_de_prueba import retirar
+
+        return await retirar(tenant_id, registros)
+
+    async def describir_registros(self, tenant_id: uuid.UUID, registros: list[RegistroSembrado]) -> list[Any]:
+        """Los inmuebles de prueba en palabras, para «Lo cargado» (HU-QA-16)."""
+        from pack_inmobiliario.datos_de_prueba import describir
+
+        return await describir(tenant_id, registros)
 
     async def seed_data(self, tenant_id: Any, data: dict[str, Any]) -> list[str]:
         """Datos de ejemplo del piloto (ADR-0083): `{"piloto": "manizales"}` siembra 4 asesores y 250 inmuebles.
