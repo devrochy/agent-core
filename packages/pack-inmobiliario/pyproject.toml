@@ -4,13 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pack-inmobiliario"
-version = "0.23.1"
+dynamic = ["version"]
 description = "Pack inmobiliario para agent-core: inventario geoespacial por negocio, ADR-0156"
 requires-python = ">=3.12"
 dependencies = []
 
 [project.entry-points."agent_core.plugins"]
 pack_inmobiliario = "pack_inmobiliario.module:InmobiliarioModule"
+
+[tool.setuptools.dynamic]
+# La versión vive en `module.py` (VERSION): una sola línea que subir por cambio de contenido.
+version = { attr = "pack_inmobiliario.module.VERSION" }
 
 [tool.setuptools.packages.find]
 include = ["pack_inmobiliario*"]
