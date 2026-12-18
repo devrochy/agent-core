@@ -8,8 +8,8 @@ su decisión. Recibe el input del hook como JSON por stdin y responde por stdout
 - deny: operaciones de producción prohibidas desde una sesión, y migraciones
   (Alembic `.py` del core y de los packs, o `.sql`) que crean tablas sin
   `tenant_id` + RLS habilitada y forzada + policy de aislamiento.
-- deny: `gh pr create` hacia `develop` de agent-core cuando el verificador de la
-  skill `abrir-pr` encuentra errores en la rama.
+- deny: `gh pr create` hacia `develop` de agent-core sin `--draft`, o cuando el
+  verificador de la skill `abrir-pr` encuentra errores en la rama.
 - ask: comandos que operan sobre recursos de producción de Coolify
   (contenedores, despliegues, la BD); se los pide confirmar al humano.
 
@@ -183,10 +183,12 @@ def _git(workdir: Path, *args: str) -> str:
 
 
 def check_pr_create(command: str, cwd: str | None) -> None:
-    """Corre `verificar_pr.py` antes de abrir un PR a `develop` de agent-core.
+    """Exige `--draft` y corre `verificar_pr.py` antes de abrir un PR a `develop` de agent-core.
 
-    Solo revisa lo que puede comprobar: la rama actual del repo donde corre el comando.
-    Los PR a otras bases (release, apilados) y los de otros repos pasan sin revisar.
+    El borrador no gasta CI mientras la rama sigue recibiendo commits; se pasa a listo con
+    `gh pr ready` (skill `abrir-pr`). El verificador solo revisa lo que puede comprobar: la
+    rama actual del repo donde corre el comando. Los PR a otras bases (release, apilados) y
+    los de otros repos pasan sin revisar.
     """
     normalized = command.replace("\\\n", " ")
     match = PR_CREATE_RE.search(normalized)
@@ -207,6 +209,15 @@ def check_pr_create(command: str, cwd: str | None) -> None:
         return
     origin = _git(workdir, "remote", "get-url", "origin").removesuffix(".git")
     if origin.rsplit("/", 1)[-1] != "agent-core":
+        return
+    # Sin el texto entre comillas: un `--draft` dentro del cuerpo o del título no cuenta.
+    sin_textos = re.sub(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'", " ", args)
+    if not re.search(r"(?:^|\s)(?:--draft|-d)(?:=true)?(?=\s|$)", sin_textos):
+        deny(
+            "BLOQUEADO: los PR a `develop` se abren en borrador: agrega `--draft` a "
+            "`gh pr create`.\nEn borrador el CI no corre; pásalo a listo con `gh pr ready <n>` "
+            "cuando la rama no vaya a recibir más commits (skill `abrir-pr`, paso 7)."
+        )
         return
     head = _flag(args, "--head", "-H")
     if head and head.rsplit(":", 1)[-1] != _git(workdir, "branch", "--show-current"):

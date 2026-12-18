@@ -49,6 +49,8 @@ worker y beat son obligatorios (misma imagen; si no, siguen con el código anter
 
 ## 1. Mergear el PR (si se pidió)
 
+- Si la PR sigue en borrador, pásala a listo (`gh pr ready <n>`) para que corra su CI. Es
+  tarde: lo normal es pasarla a listo al terminar el trabajo (skill `abrir-pr`, paso 7).
 - CI de la PR en verde. El "Gate de evals" tiene 2-3 escenarios flaky por criterio del LLM;
   confirmar en el log del job que lo que falla es eso y no un `ModuleNotFoundError` o un fallo
   que rompa todos los escenarios (ahí sí es infraestructura). Ante la duda, agente `ci-triage`.
