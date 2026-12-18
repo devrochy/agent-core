@@ -173,8 +173,13 @@ async def _ejecutar(
     from core.db.models import Tenant
     from core.db.session import get_session
     from core.plugin_manager import plugin_manager
+    from core.tools.core_skill import register_core_skills_lazy
 
     plugin_manager.scan()  # los procedimientos y el catálogo salen de los packs instalados
+    # Las acciones del agente salen de `mcp_host`, que solo se llena al activar los packs: sin esto un
+    # flujo guardado ve todas sus acciones como «no disponibles» y la publicación falla (como en el worker).
+    register_core_skills_lazy()  # las del core (captar leads, datos del cliente…), como en el arranque de la API
+    await plugin_manager.ensure_process_activation()
     async with get_session() as session:
         consulta = select(Tenant.id).where(Tenant.deleted_at.is_(None))
         if tenant is not None:
