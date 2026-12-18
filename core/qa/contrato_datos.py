@@ -69,6 +69,9 @@ class ContextoDeNegocio:
     sufijo: str  # corto y único por lote: SKUs y nombres que no chocan con los del negocio
     # Planes que sembró Suscripciones para el mismo lote (los usa para inscribir a sus clientes).
     planes: tuple[PlanParaPrueba, ...] = ()
+    # Descripción del negocio (Configuración > Identidad), como texto: dato, no instrucción. La usa
+    # cobranza para ubicar a sus clientes de prueba en la ciudad que nombra (no hay campo «ciudad»).
+    descripcion: str = ""
 
 
 @dataclass(frozen=True)
