@@ -1,5 +1,0 @@
-## Pack inmobiliario: mercado e inventario (2026-12-14)
-
-- HU-INMO-41 (SPEC-28, REQ-INMO-15). API de solo lectura `GET /api/v1/pack/inmobiliario/mercado` y `/mercado/estancados` (sección de permiso `pack_inmobiliario:mercado`, entrada «Mercado» del menú). Por zona, operación y tipo: mediana de precio/m², número de inmuebles, mediana de días en el mercado y tendencia mensual (precio publicado al cierre de cada mes reconstruido con `precio_historial`, y precio por m² de los cierres del mes). Estancados: publicados hace más de `mercado_dias_estancado` (60) sin visitas no canceladas, con su precio frente al último rango del CMA de la operación.
-- Las agregaciones corren como consultas bajo RLS en la sesión del negocio, solo sobre tablas del pack (sin vistas SQL ni materializadas) y sin migración: los índices existentes bastan. El rol que no es propietario (asesor) ve solo cifras de sus inmuebles.
-- Importación CSV: un precio/m² fuera de 1,5 × IQR o con |z| > 3 de su zona, tipo y operación sale como `advertencias` del informe (`mercado_min_muestra_atipicos`, 8); la fila se importa igual. `ReporteImportacionOut` suma el campo `advertencias` (aditivo). Pack 0.22.0.

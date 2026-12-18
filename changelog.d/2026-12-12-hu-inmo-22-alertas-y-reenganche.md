@@ -1,8 +1,0 @@
-## Alertas de coincidencias y reenganche de leads (HU-INMO-22)
-
-- `pack-inmobiliario` 0.20.0: dos avisos de **marketing** declarados (`inmobiliario.alerta_coincidencia`, `inmobiliario.reenganche_lead`) sobre la categoría de HU-CHAN-03: el core exige consentimiento `promociones`, plan, plantilla MARKETING y el tope `alertas_max_por_semana` (2 por defecto; alertas y reenganche comparten cupo). El pack no guarda consentimiento propio.
-- Cron `alertas_coincidencias` (cada hora): cruza los perfiles con alertas con lo publicado desde su marca de agua con los mismos filtros duros de `inmo_buscar` (`construir_consulta(publicados_desde=…)`); una alerta por cliente y corrida, solo título, barrio y precio (nunca la dirección). Cron `reenganche_leads` (diario): oportunidades abiertas sin actividad en `dias_reenganche` (14), una vez por enfriamiento y sin molestar a quien escribió en ese lapso.
-- Tool nueva `inmo_activar_alertas` (grupo `busqueda`): el cliente prende o apaga sus alertas; no otorga el consentimiento (lo registra el equipo y la baja `BAJA` manda).
-- Solo se emite en horario legal de contacto (lunes–viernes 7–19, sábado 8–15, sin domingos ni festivos de Colombia, hora del negocio). Los perfiles inactivos se cierran en el mismo cron.
-- Migración `pack_inmobiliario_0016`: `perfiles_busqueda.alertas_revisadas_at` y `oportunidades.reenganche_at` (columnas nullable, sin tabla nueva) con dos índices parciales. Textos nuevos editables (`texto_alerta_coincidencia`, `texto_reenganche`, `texto_alertas_*`) y `core/tasks/cron_catalog.py` con los dos crons.
-- Pendiente: plantilla MARKETING aprobada por negocio y golden con el agente (HU-INMO-30, cassettes del dueño).
