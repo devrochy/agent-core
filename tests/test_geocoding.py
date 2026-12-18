@@ -210,3 +210,43 @@ def test_la_licencia_es_una_lista_cerrada_y_fail_closed() -> None:
     assert service.vigencia_licencia("google").days == 30
     assert service.vigencia_licencia("mapbox_temporary") is None
     assert service.vigencia_licencia("proveedor_nuevo") is None
+
+
+@pytest.mark.asyncio
+async def test_sin_tipo_la_precision_sale_del_detalle_de_la_direccion(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HU-COB-01: LocationIQ a veces no manda `type`; con solo la calle, la precisión es «calle», no vacía."""
+    respuesta = _Respuesta(
+        200,
+        [
+            {
+                "lat": "5.051299",
+                "lon": "-75.501568",
+                "display_name": "Calle 65, Manizales, Caldas, Colombia",
+                "importance": 0.2,
+                "address": {"road": "Calle 65", "county": "Manizales", "state": "Caldas", "country": "Colombia", "country_code": "co"},
+            }
+        ],
+    )
+    monkeypatch.setattr(service.httpx, "AsyncClient", lambda **kw: _Cliente(respuesta, {}))
+
+    resultado = await service.geocodificar("Calle 65 #23-40, La Cumbre, Manizales")
+    assert resultado.precision == "calle"
+
+
+@pytest.mark.parametrize(
+    ("fila", "esperada"),
+    [
+        ({"type": "house"}, "exacta"),
+        ({"addresstype": "suburb", "type": "residential"}, "barrio"),  # addresstype manda sobre type
+        ({"address": {"house_number": "23-40", "road": "Calle 65"}}, "exacta"),
+        ({"address": {"road": "Calle 65", "suburb": "La Cumbre"}}, "calle"),
+        ({"address": {"suburb": "La Cumbre", "city": "Manizales"}}, "barrio"),
+        ({"address": {"city": "Manizales", "state": "Caldas"}}, "ciudad"),
+        ({"address": {"county": "Manizales"}}, "municipio"),
+        ({"address": {"road": ""}}, None),
+        ({"address": "no es un dict"}, None),
+        ({}, None),
+    ],
+)
+def test_precision_por_tipo_o_por_detalle(fila: dict, esperada: str | None) -> None:
+    assert service._precision_de(fila) == esperada
