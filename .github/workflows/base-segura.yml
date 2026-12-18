@@ -5,13 +5,18 @@ name: base-segura
 # la base cambió algo que se cruza con el PR, para no re-correr el CI pesado en
 # cada merge. Publica el commit status `base-segura` sobre el head del PR.
 #
-# pull_request_target: corre con el workflow de la base y un token con escritura
-# (también en PR de Dependabot). NO hace checkout del código del PR: solo API.
+# pull_request (no pull_request_target): desde el 2026-12-02 GitHub bloquea por defecto
+# pull_request_target en repos públicos y cada run moría en startup_failure. Con
+# pull_request corre la versión del workflow del merge del PR con la base; el bloque
+# `permissions` da escritura de statuses al token (también en PR de Dependabot). NO hace
+# checkout del código del PR: solo API. Los PR de forks no corren (no hay statuses que
+# escribir con su token); un PR con conflictos no dispara pull_request y recibe el status
+# en el próximo push a la base o con workflow_dispatch.
 # Runner `livianos`: runner aparte en la misma máquina, sin las etiquetas por
 # defecto, para no hacer cola detrás del CI pesado.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [develop, main]
@@ -28,6 +33,8 @@ concurrency:
 
 jobs:
   base-segura:
+    # Seguridad: un PR de un fork no corre en el runner self-hosted.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: livianos
     timeout-minutes: 5
     steps:
@@ -90,7 +97,7 @@ jobs:
             # b) la base tocó algo sensible para cualquier PR
             while IFS= read -r re; do
               [ -z "$re" ] && continue
-              # Cambiar este mismo check no obliga a actualizar: corre con la versión de la base.
+              # Cambiar este mismo check no obliga a actualizar: corre la versión del merge con la base.
               f=$(grep -v '^\.github/workflows/base-segura\.yml$' "$tmp/base" | grep -E -m1 "$re" || true)
               [ -n "$f" ] && cruces="${cruces:+$cruces; }base: $f"
             done <<<"$SENSIBLES_BASE"
@@ -116,7 +123,7 @@ jobs:
           }
 
           case "$EVENTO" in
-            pull_request_target) prs="$PR" ;;
+            pull_request) prs="$PR" ;;
             push) prs=$(gh pr list -R "$REPO" --state open --base "$RAMA" --limit 100 --json number -q '.[].number') ;;
             *) prs=$(gh pr list -R "$REPO" --state open --limit 100 --json number -q '.[].number') ;;
           esac
