@@ -22,6 +22,18 @@ pytestmark = [
 PASSWORD = "clave-del-tester-123"
 
 
+@pytest.fixture(scope="module", autouse=True)
+async def _catalogos() -> None:
+    """`pack_versions` y tipos de conexión como en el arranque de la app: sin ellos el build de las
+    releases del negocio de prueba falla `habilidad_no_disponible`. Con xdist este archivo puede
+    caer en un worker donde ningún otro los sincronizó antes (pasó en agent-core#1133)."""
+    from release_de_prueba import _catalogos_del_arranque
+
+    from core.plugin_manager import plugin_manager
+
+    await _catalogos_del_arranque(plugin_manager.list_modules() or plugin_manager.scan())
+
+
 @pytest.fixture
 def testers_on(monkeypatch):
     from core.config import get_settings
