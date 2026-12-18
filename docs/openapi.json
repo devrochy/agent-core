@@ -3534,7 +3534,7 @@
           "admin · primeros pasos"
         ],
         "summary": "Dejar Listo",
-        "description": "Deja el agente del asistente listo para probar, de una vez y sin abrirlo a clientes: prepara un\nchat web cerrado, publica el agente ahí y activa su versión. Es idempotente y se puede\nreintentar. Si el gate de pass^k del negocio está cerrado, la activación queda\n`pendiente_de_revision` (no es un error: el agente queda publicado). Dueño o master.",
+        "description": "Deja el agente del asistente listo para probar, de una vez y sin abrirlo a clientes: prepara el\nchat web (activo, sin dominios: nadie de fuera le escribe), publica el agente ahí y activa su versión. Es idempotente y se puede\nreintentar. Si el gate de pass^k del negocio está cerrado, la activación queda\n`pendiente_de_revision` (no es un error: el agente queda publicado). Dueño o master.",
         "operationId": "dejar_listo_api_v1_admin_onboarding_dejar_listo_post",
         "parameters": [
           {
@@ -36283,6 +36283,24 @@
         "operationId": "listar_automatizaciones_api_v1_admin_automatizaciones_get",
         "parameters": [
           {
+            "name": "modulo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Solo las de un ajuste: un pack (`pack_subscriptions`…), `captar_leads` o `plataforma`. Sin él, todas las del negocio.",
+              "title": "Modulo"
+            },
+            "description": "Solo las de un ajuste: un pack (`pack_subscriptions`…), `captar_leads` o `plataforma`. Sin él, todas las del negocio."
+          },
+          {
             "name": "X-Tenant-Id",
             "in": "header",
             "required": false,
@@ -36313,24 +36331,6 @@
               ],
               "title": "X-Device-Id"
             }
-          },
-          {
-            "name": "modulo",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Solo las de un ajuste: un pack (`pack_subscriptions`…), `captar_leads` o `plataforma`. Sin él, todas las del negocio.",
-              "title": "Modulo"
-            },
-            "description": "Solo las de un ajuste: un pack (`pack_subscriptions`…), `captar_leads` o `plataforma`. Sin él, todas las del negocio."
           }
         ],
         "responses": {
@@ -62633,6 +62633,17 @@
               }
             ],
             "title": "Calendar Id"
+          },
+          "referencia": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referencia"
           }
         },
         "type": "object",
@@ -100699,6 +100710,11 @@
             "type": "string",
             "title": "Codigo",
             "default": ""
+          },
+          "correo_obligatorio": {
+            "type": "boolean",
+            "title": "Correo Obligatorio",
+            "default": true
           }
         },
         "type": "object",
@@ -100774,6 +100790,17 @@
               }
             ],
             "title": "Codigo"
+          },
+          "correo_obligatorio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correo Obligatorio"
           }
         },
         "type": "object",
