@@ -53387,7 +53387,7 @@
           "pack · cobranza"
         ],
         "summary": "Get Route",
-        "description": "Clientes del día (mora desc), el último plan con sus trayectos y el recorrido real de hoy.",
+        "description": "Clientes del día (mora desc), el último plan con sus trayectos, el recorrido de hoy y el gestor en campo.",
         "operationId": "get_route_api_v1_pack_cobranza_portfolios__cartera_id__route_get",
         "parameters": [
           {
@@ -53440,6 +53440,76 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RouteOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/cobranza/collectors/live": {
+      "get": {
+        "tags": [
+          "pack · cobranza"
+        ],
+        "summary": "Collectors Live",
+        "description": "Gestores activos con su última posición de hoy y su estado (HU-COB-11). Lo sondea el panel.",
+        "operationId": "collectors_live_api_v1_pack_cobranza_collectors_live_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CollectorLive"
+                  },
+                  "title": "Response Collectors Live Api V1 Pack Cobranza Collectors Live Get"
                 }
               }
             }
@@ -66781,6 +66851,93 @@
           "nombre"
         ],
         "title": "CollectorIn"
+      },
+      "CollectorLive": {
+        "properties": {
+          "gestor_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Gestor Id"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "cartera_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cartera Id"
+          },
+          "cartera_nombre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cartera Nombre"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "lng": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lng"
+          },
+          "reportado_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reportado En"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "en_linea",
+              "sin_senal",
+              "sin_jornada"
+            ],
+            "title": "Estado"
+          }
+        },
+        "type": "object",
+        "required": [
+          "gestor_id",
+          "nombre",
+          "estado"
+        ],
+        "title": "CollectorLive",
+        "description": "Gestor en campo (HU-COB-11): su última posición de hoy y el estado que se deduce de ella."
       },
       "CollectorPermissions": {
         "properties": {
@@ -95784,6 +95941,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/RouteReal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gestor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollectorLive"
               },
               {
                 "type": "null"
