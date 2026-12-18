@@ -82,6 +82,22 @@ va por `desplegar-test-agent-core`.
      Si sale rojo, el subagente `ci-triage` dice si es real o flaky.
    - Mergear y desplegar a test: `desplegar-test-agent-core`, solo con OK del usuario.
 
+## Traer develop con conflictos de versión de pack
+
+Cambiar el contenido de un pack sube su versión (ADR-0118 §1), así que dos PR abiertos sobre el
+mismo pack suben a la misma versión y el segundo en mergearse choca: en la línea de versión de
+`module.py` y en los locks generados (`packages/pack-versions.lock.json`,
+`packages/catalogo-nombres.lock.json`). El verificador lo avisa al abrir. Al traer develop
+(`git merge origin/develop` en la rama del PR, nunca rebase ni push forzado):
+
+- `python scripts/resolver_versiones.py`: sube la versión por encima de la de develop con el
+  mismo salto, conserva la nota de la rama en el comentario y regenera los dos locks. También
+  cubre el caso sin conflicto visible (las dos ramas subieron a la misma versión).
+- Si dice que faltan packs en el venv, los locks saldrían mal: regístralos o usa
+  `PYTHONPATH` del worktree, como dice el mensaje, y vuelve a correrlo.
+- Lo que no es versión ni lock queda en conflicto para resolverlo a mano. Después, los
+  chequeos del paso 2 antes de commitear el merge.
+
 ## Informe final
 
 Enlace del PR y si quedó en borrador o listo, resultado del verificador (errores resueltos y

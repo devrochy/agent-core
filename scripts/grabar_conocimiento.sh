@@ -80,9 +80,11 @@ for pyproject in sorted(raiz.glob("packages/pack-*/pyproject.toml")):
     except md.PackageNotFoundError:
         pass
     puntos = proyecto.get("entry-points", {}).get("agent_core.plugins", {})
-    info = destino / f"{proyecto['name'].replace('-', '_')}-{proyecto['version']}.dist-info"
+    # La versión puede ser dinámica (pack inmobiliario: la lee de module.py); aquí solo hace falta un valor.
+    version = proyecto.get("version", "0")
+    info = destino / f"{proyecto['name'].replace('-', '_')}-{version}.dist-info"
     info.mkdir()
-    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {proyecto['name']}\nVersion: {proyecto['version']}\n")
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {proyecto['name']}\nVersion: {version}\n")
     (info / "entry_points.txt").write_text("[agent_core.plugins]\n" + "".join(f"{k} = {v}\n" for k, v in puntos.items()))
     (info / "RECORD").write_text("")
 PYEOF

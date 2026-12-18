@@ -9,6 +9,7 @@ abiertos. Lo que revisa es lo que ya rompió PRs o `develop` en paralelo:
   - migraciones nuevas: número libre en develop y en PRs abiertos, una sola cabeza de
     Alembic, y la regla de tenant_id + RLS (mismo criterio que el hook guards.py)
   - ADR nuevos: número libre en develop y en PRs abiertos
+  - otro PR abierto que toca el mismo pack (aviso: los dos suben la versión y chocan)
   - archivos de test nuevos con nombre repetido en `tests/` (rompe la colección de pytest)
   - cambios en la API sin `docs/openapi.json`, y `.env` agregados
   - título en formato convencional (si se pasa --titulo)
@@ -128,6 +129,17 @@ def main() -> None:
         aviso("el PR edita CHANGELOG.md: usa un fragmento en changelog.d/ para no chocar con PRs en paralelo")
 
     prs = gh_prs_abiertos(rama)
+
+    # --- otro PR abierto sobre el mismo pack: los dos suben la versión y el segundo choca
+    packs = sorted({"/".join(r.split("/")[:2]) for r in todos if re.match(r"^packages/pack-[^/]+/", r)})
+    for pack in packs:
+        otros = [f"#{pr['number']}" for pr in prs if any(f["path"].startswith(pack + "/") for f in pr["files"])]
+        if otros:
+            aviso(
+                f"{pack}: también lo tocan los PR abiertos {', '.join(otros)}. Si los dos suben la versión, "
+                "el segundo en mergearse choca: al traer develop, `python scripts/resolver_versiones.py` "
+                "sube la versión y regenera los locks"
+            )
 
     # --- migraciones
     mig_nuevas = [(MIGRACIONES_RE.match(r), r) for r in nuevos]

@@ -202,13 +202,18 @@ AVISOS: list[AvisoDeclarado] = [
 ]
 
 
+# Versión del pack: única fuente (el `pyproject.toml` la lee de aquí). Cambiar el contenido del pack exige subirla
+# (ADR-0118 §1); si choca con develop, `python scripts/resolver_versiones.py` la resuelve.
+VERSION = "0.23.1"
+
+
 class InmobiliarioModule(BaseModule):
     # Pack de especialidad: `tipo_de_agente.json` declara el tipo `inmobiliaria` (HU-INMO-43). Los procedimientos y los
     # especialistas llegan con HU-INMO-29/30 (HU-AOS-64).
     tipo = "especialidad"  # ADR-0190 §1; declara el tipo `inmobiliaria` (HU-INMO-43)
     id = PLUGIN_ID
     name = "Inmobiliaria"
-    version = "0.23.1"
+    version = VERSION
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"

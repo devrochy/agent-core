@@ -159,6 +159,8 @@ async def test_la_espera_es_la_que_configura_el_negocio() -> None:
     from core.shared.tenant import tenant_scope
 
     tid, _, _, cliente = await _escenario()
+    # La FK de plugin_configs pide la fila en `plugins`: no depender de que otro test la haya creado.
+    await plugin_manager.sync_registry()
     async with tenant_scope(tid):
         await plugin_manager.save_config("pack_inmobiliario", {"horas_encuesta_post_visita": 6})
     visita = await _visita_agendada(cliente)
