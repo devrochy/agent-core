@@ -15,6 +15,9 @@ Uso:
   python scripts/normalizar_superpoderes_de_pago.py --apply              # corrige borradores
   python scripts/normalizar_superpoderes_de_pago.py --apply --publicar   # y publica donde haga falta
 
+La lógica vive en `core/agents/sincronizar_pagos.py`: las rutas de tipos de pago la corren solas cuando el dueño cambia
+sus pagos; este script sirve para ponerse al día de una vez (por ejemplo tras un despliegue).
+
 Idempotente: sobre lo ya normalizado no hace nada. Hacer respaldo antes de `--apply` (skill `respaldo-test`).
 """
 
@@ -32,137 +35,16 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 ACTOR = "script:normalizar_superpoderes_de_pago"
 
 
-def _ids(contenido: Any) -> list[str]:
-    refs = contenido.get("procedures") if isinstance(contenido, dict) else None
-    return [str(r.get("id")) for r in refs or [] if isinstance(r, dict)]
-
-
-def _comparable(contenido: Any) -> dict[str, Any]:
-    """El contenido sin lo que fija el publicar (el modelo principal y el del router salen del nivel de IA)."""
-    base = dict(contenido) if isinstance(contenido, dict) else {}
-    modelo = base.get("model")
-    if isinstance(modelo, dict):
-        base["model"] = {k: v for k, v in modelo.items() if k not in ("primary", "router")}
-    return base
-
-
 def _diferencia(antes: Any, despues: Any) -> dict[str, list[str]]:
-    a, d = _ids(antes), _ids(despues)
-    return {"agrega": [i for i in d if i not in a], "quita": [i for i in a if i not in d]}
+    from core.agents.sincronizar_pagos import diferencia
+
+    return diferencia(antes, despues)
 
 
-async def _normalizar_negocio(
-    tenant_id: uuid.UUID, *, aplicar: bool, publicar: bool
-) -> dict[str, Any]:
-    from core.agents import editor, versiones
-    from core.db.models import AuditLog
-    from core.db.session import get_session
-    from core.kernel.procedures import catalogo_de_acciones
-    from core.plugin_manager import plugin_manager
-    from core.shared.tenant import tenant_scope
+async def _normalizar_negocio(tenant_id: uuid.UUID, *, aplicar: bool, publicar: bool) -> dict[str, Any]:
+    from core.agents.sincronizar_pagos import sincronizar_negocio
 
-    resumen: dict[str, Any] = {"tenant_id": str(tenant_id), "agentes": []}
-    async with tenant_scope(tenant_id):
-        habilitados = await editor.habilitados_del_negocio(tenant_id)
-        catalogo = catalogo_de_acciones(plugin_manager.list_modules())
-        for agente, _ultima in await versiones.listar_agentes(tenant_id):
-            if agente.kind != "specialist" or agente.status != "active":
-                continue
-            borrador = await versiones.obtener_borrador(tenant_id, agente.id)
-            contenido = borrador.content if isinstance(borrador.content, dict) else {}
-            derivado = await editor.derivar_superpoderes_de_pago(
-                tenant_id, agente, contenido, habilitados
-            )
-            vigentes = await versiones.listar_versiones(tenant_id, agente.id)
-            vigente = vigentes[0] if vigentes else None
-            publicada = (
-                vigente.content
-                if vigente is not None and isinstance(vigente.content, dict)
-                else None
-            )
-            derivada_publicada = (
-                await editor.derivar_superpoderes_de_pago(tenant_id, agente, publicada, habilitados)
-                if publicada is not None
-                else None
-            )
-            cambia_borrador = derivado != contenido
-            cambia_publicada = derivada_publicada is not None and derivada_publicada != publicada
-            if not cambia_borrador and not cambia_publicada:
-                continue
-            # Sin cambios del dueño pendientes: el borrador es lo publicado, o lo publicado ya corregido (si una
-            # corrida anterior con --apply arregló el borrador y falta publicar).
-            sin_pendientes = publicada is not None and _comparable(contenido) in (
-                _comparable(publicada),
-                _comparable(derivada_publicada),
-            )
-            fila: dict[str, Any] = {
-                "agente_id": str(agente.id),
-                "key": agente.key,
-                "borrador": _diferencia(contenido, derivado) if cambia_borrador else None,
-                "publicada": _diferencia(publicada, derivada_publicada)
-                if cambia_publicada
-                else None,
-                "publicar": "no_aplica",
-            }
-            resumen["agentes"].append(fila)
-            if cambia_publicada:
-                if not sin_pendientes:
-                    fila["publicar"] = "omitida: el borrador tiene cambios del dueño sin publicar"
-                elif not publicar:
-                    fila["publicar"] = "pendiente (usa --publicar)"
-                else:
-                    fila["publicar"] = "se publicará"
-            if not aplicar:
-                continue
-
-            if cambia_borrador:
-                await versiones.guardar_borrador(
-                    tenant_id,
-                    agente.id,
-                    derivado,
-                    borrador.lock_version,
-                    catalogo=catalogo,
-                    actor=None,
-                )
-                async with get_session() as session:
-                    session.add(
-                        AuditLog(
-                            tenant_id=tenant_id,
-                            actor=ACTOR,
-                            action="agent.superpoderes_de_pago_normalizados",
-                            input={"agente_id": str(agente.id), **fila["borrador"]},
-                        )
-                    )
-            if cambia_publicada and sin_pendientes and publicar:
-                fila["publicar"] = await _publicar(tenant_id, agente, habilitados, catalogo)
-    return resumen
-
-
-async def _publicar(tenant_id: uuid.UUID, agente: Any, habilitados: set[str], catalogo: Any) -> str:
-    """Publica una versión nueva en las conexiones donde el agente ya está."""
-    from core.agents import editor, versiones
-    from core.agents.editor import ErrorDelEditor
-
-    borrador = await versiones.obtener_borrador(tenant_id, agente.id)
-    necesarias = editor.habilidades_del_contenido(borrador.content)
-    destinos = await editor.destinos(tenant_id, agente.id, necesarias, habilitados)
-    conexiones = [d.connection_id for d in destinos if d.installed]
-    if not conexiones:
-        return "omitida: el agente no está en ninguna conexión"
-    try:
-        resultado = await editor.publicar_en_conexiones(
-            tenant_id,
-            agente.id,
-            conexiones,
-            catalogo=catalogo,
-            admin_id=None,
-            actor=ACTOR,
-            lock_version=borrador.lock_version,
-            notes="Superpoderes de pago al día con los tipos de pago del negocio.",
-        )
-    except (ErrorDelEditor, versiones.ErroresDeContrato) as exc:
-        return f"falló: {exc}"
-    return f"publicada v{resultado.version.version} en {len(conexiones)} conexión(es)"
+    return await sincronizar_negocio(tenant_id, aplicar=aplicar, publicar=publicar, actor=ACTOR)
 
 
 async def _ejecutar(
