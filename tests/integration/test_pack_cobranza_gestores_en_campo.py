@@ -191,3 +191,35 @@ async def test_sin_permiso_de_carteras_no_ve_a_nadie(app_client) -> None:
     assert quitar.status_code == 204, quitar.text
     r = await app_client.get(f"{ADMIN}/collectors/live", headers=h)
     assert r.status_code == 403, r.text
+
+
+async def test_la_purga_borra_lo_de_mas_de_30_dias_y_solo_de_cada_negocio(app_client) -> None:
+    """ADR-0232: las posiciones en vivo se borran a los 30 días; las recientes y las de otro negocio quedan."""
+    from pack_cobranza.jobs import purgar_posiciones
+    from pack_cobranza.models import PosicionGestor
+    from sqlalchemy import func, select
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    a = await _escenario(app_client, "campo-a")
+    b = await _escenario(app_client, "campo-b")
+    for esc in (a, b):
+        await _limpiar(esc)
+    ahora = datetime.now(UTC)
+    await _posicion_en(a, ahora - timedelta(days=31), 5.0, -75.0)
+    await _posicion_en(a, ahora - timedelta(days=29), 5.0, -75.0)
+    await _posicion_en(a, ahora - timedelta(minutes=1), 5.0, -75.0)
+    await _posicion_en(b, ahora - timedelta(days=29), 5.0, -75.0)
+
+    await purgar_posiciones()
+
+    async def cuantas(esc: Escenario) -> int:
+        async with tenant_scope(esc.tid):
+            async with get_session() as session:
+                return int(
+                    (await session.execute(select(func.count()).select_from(PosicionGestor).where(PosicionGestor.tenant_id == esc.tid))).scalar_one()
+                )
+
+    assert await cuantas(a) == 2  # se fue la de 31 días
+    assert await cuantas(b) == 1

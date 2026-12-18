@@ -22,7 +22,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from core.shared.tiempo_negocio import a_utc
 
@@ -32,6 +32,9 @@ Estado = Literal["en_linea", "sin_senal", "sin_jornada"]
 
 UMBRAL_SIN_SENAL = timedelta(minutes=5)
 MAX_PUNTOS_RECORRIDO = 300
+# Retención de las posiciones en vivo (decisión del dueño 2026-12-18, ADR-0232): borrado físico a los 30 días.
+RETENCION_POSICIONES = timedelta(days=30)
+LOTE_PURGA = 5_000
 
 
 @dataclass(frozen=True)
@@ -183,3 +186,22 @@ async def posiciones_de_hoy(
         )
     ).all()
     return [(en, float(lat), float(lng)) for en, lat, lng in filas]
+
+
+async def purgar_posiciones_viejas(session: Any, tid: uuid.UUID, ahora: datetime, lote: int = LOTE_PURGA) -> int:
+    """Borra (físico, ADR-0232) un lote de posiciones del negocio más viejas que la retención.
+
+    Devuelve cuántas borró; quien llama repite mientras salga un lote lleno. Lotes cortos para no
+    retener bloqueos mientras la APK sigue escribiendo.
+    """
+    limite = ahora - RETENCION_POSICIONES
+    viejas = (
+        select(PosicionGestor.id)
+        .where(PosicionGestor.tenant_id == tid, PosicionGestor.registrada_en < limite)
+        .limit(lote)
+        .scalar_subquery()
+    )
+    resultado = await session.execute(
+        delete(PosicionGestor).where(PosicionGestor.tenant_id == tid, PosicionGestor.id.in_(viejas))
+    )
+    return int(resultado.rowcount or 0)
