@@ -117,15 +117,23 @@ async def consume_loop() -> None:
 
     Retención (ADR-0053): cada `TRIM_EVERY_S` se recorta lo ya procesado del
     stream y lo vencido de la DLQ (`_recortar_streams`).
+
+    El grupo se asegura DENTRO del bucle: si Redis no responde al arrancar (o el grupo desaparece en
+    runtime), se reintenta como cualquier otro fallo. Fuera del `try`, un arranque con Redis caído
+    mataba la task sin dejar log y la API seguía «sana» sin procesar ningún entrante.
     """
-    await ensure_group()
     r = get_redis()
     pending: set[asyncio.Task[None]] = set()
     max_inflight = get_settings().max_concurrent_turns * 5
     last_reclaim = 0.0
     last_trim = 0.0
+    grupo_listo = False
     while True:
         try:
+            if not grupo_listo:
+                await ensure_group()
+                grupo_listo = True
+                log.info("consumer_listo", consumer=CONSUMER)
             batches = await r.xreadgroup(
                 GROUP, CONSUMER, {INBOUND_STREAM: ">"}, count=10, block=2000
             )
@@ -152,8 +160,9 @@ async def consume_loop() -> None:
             raise
         except Exception as exc:
             if "NOGROUP" in str(exc):
-                # El stream/grupo se borró en runtime (flush/limpieza): recrear.
-                await ensure_group()
+                # El stream/grupo se borró en runtime (flush/limpieza): se recrea en la próxima vuelta,
+                # dentro del `try` (si Redis tampoco responde, sigue reintentando en vez de morir).
+                grupo_listo = False
             log.exception("consumer_loop_error")
             await asyncio.sleep(2)
 
