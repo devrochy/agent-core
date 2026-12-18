@@ -4,6 +4,8 @@
   riesgo del cliente (blanco/azul/rojo). Corre de madrugada.
 - `cierre_diario`: congela el reporte diario + snapshot de KPIs de cada cartera
   (idempotente por fecha). El mismo `snapshot_cartera` lo usa el botón del panel.
+- `purgar_posiciones`: borra las posiciones en vivo del gestor con más de 30 días
+  (HU-COB-11, ADR-0232: excepción declarada a la invariante 8).
 
 El decorador `@register_cron` salta automáticamente si el pack está inactivo.
 El filtro por tenant habilitado es explícito (`_tenant_ids`, ADR-0019).
@@ -48,6 +50,7 @@ CRON_MORA = f"{PACK_ID}.marcar_mora"
 CRON_CIERRE = f"{PACK_ID}.cierre_diario"
 CRON_CARGOS = f"{PACK_ID}.generar_cargos_suscripcion"
 CRON_AVISOS = f"{PACK_ID}.avisos_de_cobro"
+CRON_PURGA_POSICIONES = f"{PACK_ID}.purgar_posiciones"
 
 
 async def _tenant_ids() -> list[uuid.UUID]:
@@ -131,6 +134,32 @@ async def marcar_mora() -> None:
                 resumen=f"{acciones} cuotas en mora",
             )
             log.info("cobranza_mora_actualizada", tenant_id=str(tenant_id))
+
+
+@register_cron("pack_cobranza", "40 8 * * *")
+async def purgar_posiciones() -> None:
+    """Borra las posiciones en vivo del gestor que pasaron la retención (30 días), negocio por negocio.
+
+    No es configurable por el negocio: es la promesa del aviso de privacidad que ve el gestor.
+    """
+    from pack_cobranza.en_campo import LOTE_PURGA, purgar_posiciones_viejas
+
+    ahora = datetime.now(UTC)
+    for tenant_id in await _tenant_ids():
+        borradas = 0
+        async with tenant_scope(tenant_id):
+            while True:
+                async with get_session() as session:
+                    n = await purgar_posiciones_viejas(session, tenant_id, ahora)
+                borradas += n
+                if n < LOTE_PURGA:
+                    break
+            await registrar(
+                tenant_id, CRON_PURGA_POSICIONES, acciones=borradas,
+                resumen=f"{borradas} posiciones del gestor con más de 30 días borradas",
+            )
+        if borradas:
+            log.info("cobranza_posiciones_purgadas", tenant_id=str(tenant_id), borradas=borradas)
 
 
 async def _suma(session, stmt) -> Decimal:

@@ -464,6 +464,8 @@ async def test_los_dias_de_reenganche_los_configura_el_negocio() -> None:
     tid = await _negocio()
     cliente = await _cliente(tid)
     await _oportunidad(tid, cliente, hace_dias=10)
+    # La FK de plugin_configs pide la fila en `plugins`: no depender de que otro test la haya creado.
+    await plugin_manager.sync_registry()
     async with tenant_scope(tid):
         await plugin_manager.save_config("pack_inmobiliario", {"dias_reenganche": 7})
     assert await _reenganchar(tid) == 1

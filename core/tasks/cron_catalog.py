@@ -247,6 +247,9 @@ CATALOGO: dict[str, CronMeta] = dict(
            "Avisa al propietario y al gestor de las cuotas por vencer, las del día y los clientes en mora.", "20 * * * *",
            ambito="negocio", configurable=True, pack="pack_cobranza", hora_local=True,
            hora_local_por_defecto=7),
+        _m("pack_cobranza.purgar_posiciones", "Cobranza", "Borrar posiciones viejas del gestor",
+           "Borra las posiciones en vivo de los gestores con más de 30 días, como promete el aviso de privacidad "
+           "(ADR-0232).", "40 8 * * *", ambito="negocio", configurable=False, pack="pack_cobranza"),
         # ---- Inmobiliaria (pack, HU-INMO-13)
         _m("pack_inmobiliario.recalcular_cercanias", "Inmobiliaria", "Recalcular cercanías",
            "Calcula la distancia de cada inmueble publicado al colegio, transporte, supermercado, parque y demás "
