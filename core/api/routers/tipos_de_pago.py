@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from core import almacenamiento
+from core.agents.sincronizar_pagos import sincronizar_tras_cambio_de_pagos
 from core.api.deps import Principal, require, require_owner_or_master
 from core.api.errors import ApiError
 from core.api.plan_limits import plan_limit_error, plan_limit_responses
@@ -211,6 +212,7 @@ async def crear_tipo(
         raise plan_limit_error(exc) from exc
     except ValueError as exc:
         raise _regla(exc) from exc
+    await sincronizar_tras_cambio_de_pagos(_negocio(principal))
     return _out(creado)
 
 
@@ -246,6 +248,7 @@ async def editar_tipo(
         raise _no_existe(exc) from exc
     except ValueError as exc:
         raise _regla(exc) from exc
+    await sincronizar_tras_cambio_de_pagos(_negocio(principal))
     return _out(editado)
 
 
@@ -266,6 +269,7 @@ async def predeterminar_tipo(
         raise _no_existe(exc) from exc
     except ValueError as exc:
         raise _regla(exc) from exc
+    await sincronizar_tras_cambio_de_pagos(_negocio(principal))
     return _out(next(t for t in await svc.listar() if t.id == tipo_id))
 
 
@@ -290,6 +294,7 @@ async def borrar_tipo(
     except ValueError as exc:
         raise _regla(exc) from exc
     await _borrar_archivo_qr(qr)  # tras la baja lógica: un archivo huérfano es menos malo que una key colgando
+    await sincronizar_tras_cambio_de_pagos(_negocio(principal))
     return Response(status_code=204)
 
 
@@ -440,6 +445,7 @@ async def guardar_seleccion(
         await svc.guardar_seleccion(agent_id, body.type_ids)
     except ValueError as exc:
         raise _invalido(exc) from exc
+    await sincronizar_tras_cambio_de_pagos(_negocio(principal), agent_id)
     return await _seleccion_out(agent_id)
 
 
@@ -454,5 +460,6 @@ async def quitar_seleccion(
 ) -> Response:
     await _agente_existe(agent_id, _negocio(principal))
     await svc.quitar_seleccion(agent_id)
+    await sincronizar_tras_cambio_de_pagos(_negocio(principal), agent_id)
     return Response(status_code=204)
 
