@@ -24,6 +24,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from core import almacenamiento
+from core.admin.permissions import effective_access
+from core.admin.roles import actua_como_master
 from core.agents.sincronizar_pagos import sincronizar_tras_cambio_de_pagos
 from core.api.deps import Principal, require, require_owner_or_master
 from core.api.errors import ApiError
@@ -144,6 +146,14 @@ def _solo_dueno_si_mueve_dinero(kind: str, principal: Principal) -> None:
         require_owner_or_master(principal)
 
 
+async def _sincronizar_agentes(principal: Principal, agent_id: uuid.UUID | None = None) -> None:
+    """Tras cambiar los pagos, pone al día a los agentes. Publicar pide también `connections` con escritura (como el
+    editor): sin ese permiso solo se corrige el borrador."""
+    tid = _negocio(principal)
+    puede = actua_como_master(principal.admin) or await effective_access(principal.admin, "connections", tid) == "write"
+    await sincronizar_tras_cambio_de_pagos(tid, agent_id, admin_id=principal.admin.id, puede_publicar=puede)
+
+
 def _negocio(principal: Principal) -> uuid.UUID:
     if principal.tenant_id is None:
         raise ApiError.bad_request("Selecciona un negocio.", code="no_tenant")
@@ -212,7 +222,7 @@ async def crear_tipo(
         raise plan_limit_error(exc) from exc
     except ValueError as exc:
         raise _regla(exc) from exc
-    await sincronizar_tras_cambio_de_pagos(_negocio(principal))
+    await _sincronizar_agentes(principal)
     return _out(creado)
 
 
@@ -248,7 +258,7 @@ async def editar_tipo(
         raise _no_existe(exc) from exc
     except ValueError as exc:
         raise _regla(exc) from exc
-    await sincronizar_tras_cambio_de_pagos(_negocio(principal))
+    await _sincronizar_agentes(principal)
     return _out(editado)
 
 
@@ -269,7 +279,7 @@ async def predeterminar_tipo(
         raise _no_existe(exc) from exc
     except ValueError as exc:
         raise _regla(exc) from exc
-    await sincronizar_tras_cambio_de_pagos(_negocio(principal))
+    await _sincronizar_agentes(principal)
     return _out(next(t for t in await svc.listar() if t.id == tipo_id))
 
 
@@ -294,7 +304,7 @@ async def borrar_tipo(
     except ValueError as exc:
         raise _regla(exc) from exc
     await _borrar_archivo_qr(qr)  # tras la baja lógica: un archivo huérfano es menos malo que una key colgando
-    await sincronizar_tras_cambio_de_pagos(_negocio(principal))
+    await _sincronizar_agentes(principal)
     return Response(status_code=204)
 
 
@@ -445,7 +455,7 @@ async def guardar_seleccion(
         await svc.guardar_seleccion(agent_id, body.type_ids)
     except ValueError as exc:
         raise _invalido(exc) from exc
-    await sincronizar_tras_cambio_de_pagos(_negocio(principal), agent_id)
+    await _sincronizar_agentes(principal, agent_id)
     return await _seleccion_out(agent_id)
 
 
@@ -460,6 +470,6 @@ async def quitar_seleccion(
 ) -> Response:
     await _agente_existe(agent_id, _negocio(principal))
     await svc.quitar_seleccion(agent_id)
-    await sincronizar_tras_cambio_de_pagos(_negocio(principal), agent_id)
+    await _sincronizar_agentes(principal, agent_id)
     return Response(status_code=204)
 

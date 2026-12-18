@@ -85,3 +85,16 @@ async def test_con_cambios_del_dueno_sin_publicar_solo_se_corrige_el_borrador(mo
     assert await _ids(tid, aid, "agent_versions") == SOLO_PEDIDO  # no se publica trabajo a medias
     versiones_n = await _sql(tid, "select count(*) from agent_versions where agent_id = :a", a=aid)
     assert versiones_n[0][0] == 2  # la inicial «vieja» y la de poner al día; nada más
+
+
+async def test_sin_permiso_de_publicar_solo_se_corrige_el_borrador(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.agents.sincronizar_pagos import sincronizar_negocio, sincronizar_tras_cambio_de_pagos
+
+    tid, aid, _cid = await _agente_viejo(monkeypatch)
+    await sincronizar_negocio(tid, aplicar=True, publicar=True)
+
+    await _agregar_transferencia(tid)
+    await sincronizar_tras_cambio_de_pagos(tid, puede_publicar=False)  # quien cambió los pagos no publica
+
+    assert await _ids(tid, aid, "agent_drafts") == CON_TRANSFERENCIA
+    assert await _ids(tid, aid, "agent_versions") == SOLO_PEDIDO
