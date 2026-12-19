@@ -321,6 +321,7 @@ async def actualizar_agente(
                 raise Conflicto(
                     "El agente está en una conexión: quítalo de ella antes de archivarlo.", codigo="agent_in_use"
                 )
+            await _exigir_que_no_este_publicado(session, tenant_id, agente)
         if nivel_ia is not None and nivel_ia != agente.nivel_ia:
             await _exigir_nivel(session, tenant_id, agente, nivel_ia)
         if name is not None:
@@ -332,6 +333,41 @@ async def actualizar_agente(
         if nivel_ia is not None:
             agente.nivel_ia = nivel_ia
     return agente
+
+
+async def _exigir_que_no_atienda_por_defecto(session: Any, tenant_id: uuid.UUID, agente: AgentRecord) -> None:
+    """Enmienda 2026-12-19 de ADR-0200: el agente que atiende por defecto en una release publicada (activa o canary)
+    no se pausa. Pausado, esa conexión deja de responder: no hay a quién pasar el turno. Primero se publica una
+    versión con otro agente por defecto → `Conflicto` (`agent_is_default`). Se mira la release congelada, no el
+    borrador: en el incidente del 2026-12-15 el borrador ya tenía otro por defecto sin publicar."""
+    from core.releases.por_defecto import describir, donde_atiende_por_defecto
+
+    atenciones = await donde_atiende_por_defecto(session, tenant_id, agente.id)
+    if not atenciones:
+        return
+    conexiones = "esas conexiones dejan" if len({a.connection_id for a in atenciones}) > 1 else "esa conexión deja"
+    raise Conflicto(
+        f"«{agente.name}» atiende por defecto en {describir(atenciones)}. Si lo pausas, {conexiones} de responder "
+        "a los clientes. Publica antes una versión con otro agente por defecto. Para detener al asistente ya, pausa "
+        "el negocio (tu equipo sigue pudiendo escribir) o la conexión (frena también los mensajes de tu equipo).",
+        codigo="agent_is_default",
+    )
+
+
+async def _exigir_que_no_este_publicado(session: Any, tenant_id: uuid.UUID, agente: AgentRecord) -> None:
+    """Enmienda 2026-12-19 de ADR-0200: un agente que sigue en una release publicada (activa o canary) no se archiva,
+    aunque el borrador ya no lo tenga: la release congelada lo sigue usando y, archivado, ya no se puede pausar
+    → `Conflicto` (`agent_in_release`)."""
+    from core.releases.por_defecto import describir, donde_esta_publicado
+
+    publicadas = await donde_esta_publicado(session, tenant_id, agente.id)
+    if not publicadas:
+        return
+    raise Conflicto(
+        f"«{agente.name}» sigue en la versión publicada de {describir(publicadas)} y atiende desde ahí. Publica antes "
+        "una versión sin él y después archívalo.",
+        codigo="agent_in_release",
+    )
 
 
 async def _exigir_nivel(session: Any, tenant_id: uuid.UUID, agente: AgentRecord, nivel_ia: str) -> None:
@@ -392,6 +428,8 @@ async def pausar_agente(
             )
         if pausar and agente.status == "archived":
             raise Conflicto("Un agente archivado no atiende: no hace falta pausarlo.", codigo="agent_archived")
+        if pausar and agente.paused_at is None:
+            await _exigir_que_no_atienda_por_defecto(session, tenant_id, agente)
         if pausar:
             agente.paused_at = agente.paused_at or utcnow()
             agente.paused_by = admin_id

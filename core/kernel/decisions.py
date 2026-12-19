@@ -57,7 +57,8 @@ from core.shared.tenant import get_current_tenant_id
 
 log = get_logger(__name__)
 
-# Valores de los CHECK de 0069 (`core_decisions.blocked_by`, `turn_outcomes.status`).
+# Valores de los CHECK de 0069 (`core_decisions.blocked_by`, `turn_outcomes.status`); `default_agent_paused`
+# llega con 0172 (enmienda 2026-12-19 de ADR-0200).
 BLOQUEOS = frozenset(
     {
         "kill_switch",
@@ -67,6 +68,7 @@ BLOQUEOS = frozenset(
         "out_of_hours",
         "escalated_conversation",
         "escalation_keyword",
+        "default_agent_paused",
     }
 )
 ESTADOS = frozenset({"replied", "neutral", "escalated", "silent", "failed"})
