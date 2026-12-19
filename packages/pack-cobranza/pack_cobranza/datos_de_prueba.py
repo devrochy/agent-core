@@ -27,7 +27,7 @@ from core.qa.contrato_datos import (
 )
 from core.shared.tenant import tenant_scope
 from pack_cobranza.models import Cartera, Cliente, Cuota, Pago, Prestamo
-from pack_cobranza.ubicaciones_de_prueba import con_ubicaciones
+from pack_cobranza.ubicaciones_de_prueba import ciudad_de, con_ubicaciones
 
 # Orden de retiro: de las hojas a la raíz.
 _ORDEN: tuple[tuple[str, Any], ...] = (
@@ -103,7 +103,9 @@ async def sembrar(
         carteras.append(item)
     creados: list[tuple[str, uuid.UUID]] = []
     # Dirección y coordenadas ficticias (sin proveedor de mapas): sin ellas la ruta de prueba sale vacía.
-    await sembrar_cartera(tenant_id, con_ubicaciones({"carteras": carteras}), creados=creados)
+    # En la ciudad que nombra la descripción del negocio; si no nombra ninguna, la de la cartera o Bogotá.
+    ubicados = con_ubicaciones({"carteras": carteras}, ciudad=ciudad_de(contexto.descripcion))
+    await sembrar_cartera(tenant_id, ubicados, creados=creados)
     return [RegistroSembrado(kind=k, ref=r) for k, r in creados]
 
 

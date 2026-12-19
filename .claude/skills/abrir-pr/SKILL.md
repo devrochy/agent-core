@@ -4,8 +4,9 @@ description: >
   Abre un PR de agent-core hacia develop con todo verificado: fragmento de changelog,
   números de migración y ADR libres frente a develop y a los PRs abiertos, una sola cabeza de
   Alembic, tests sin nombres repetidos, ruff y pytest en verde, y el cuerpo armado con la
-  plantilla del repo. Usar cuando el usuario diga "abre el PR", "sube esto a PR" o "ya está
-  listo para PR". No mergea ni despliega.
+  plantilla del repo. Lo abre en borrador y lo pasa a listo cuando el trabajo de la rama
+  terminó. Usar cuando el usuario diga "abre el PR", "sube esto a PR", "ya está listo para
+  PR" o "pásalo a listo". No mergea ni despliega.
 argument-hint: "[título convencional, p. ej. feat(editor): … (HU-AOS-50)]"
 ---
 
@@ -23,6 +24,9 @@ va por `desplegar-test-agent-core`.
   tu cuenta cosas que el usuario no te pidió incluir.
 - Crear el PR es publicar: muestra título y cuerpo completos y **espera el OK del usuario**
   antes de `git push` y `gh pr create`.
+- El PR se abre **en borrador** (`--draft`): el hook bloquea `gh pr create` hacia `develop`
+  sin esa opción. En borrador el CI no corre, así que los commits que siguen llegando a la
+  rama no gastan runner. Se pasa a listo en el paso 7, no al momento de mergear.
 - No marques casillas de la plantilla que no hayas verificado. Una casilla sin marcar con
   la nota «no aplica» es mejor que una marca falsa.
 
@@ -62,14 +66,41 @@ va por `desplegar-test-agent-core`.
 5. **Confirmar.** Muestra al usuario título + cuerpo + resultado del verificador, `ruff` y
    `pytest`. Con su OK:
    - `git push -u origin <rama>`
-   - `gh pr create --base develop --title "<título>" --body-file <archivo>`
-6. **Después.** Devuelve el enlace del PR. Si la app tiene las herramientas de PR, vincula el
-   PR a la sesión (`get_status` y, si no aparece, `bind_pr`) y ofrece el Auto-fix de CI; no
-   sondees el CI a mano. Si el CI sale rojo, el subagente `ci-triage` dice si es real o
-   flaky. Mergear y desplegar a test: `desplegar-test-agent-core`, solo con OK del usuario.
+   - `gh pr create --draft --base develop --title "<título>" --body-file <archivo>`
+6. **Después.** Devuelve el enlace del PR y di que quedó en borrador. Si la app tiene las
+   herramientas de PR, vincula el PR a la sesión (`get_status` y, si no aparece, `bind_pr`).
+   Para ver el CI sin salir del borrador (por ejemplo, la integración que no corre en local),
+   ponle la etiqueta `ejecutar-ci`: corre en cada push mientras la tenga.
+7. **Pasar a listo** cuando no se esperan más commits en la rama: el usuario dice que el
+   trabajo terminó o lo pide («pásalo a listo»), o la HU pasa a desplegarse (paso 10 de
+   `ejecutar-hu`). No esperes a mergear: el CI tarda 10–20 min y, si se pasa a listo justo
+   antes, cada PR de la tanda lo suma en serie.
+   - Si hubo commits después de los chequeos del paso 2, repítelos: `ruff check`,
+     `basedpyright`, `pytest -q` completo y, si tocó `docs/openapi.json` o `core/api/`, el
+     subagente `contrato-api-reviewer`.
+   - `gh pr ready <n>`: dispara el CI. Ofrece el Auto-fix de CI; no sondees el CI a mano.
+     Si sale rojo, el subagente `ci-triage` dice si es real o flaky.
+   - Mergear y desplegar a test: `desplegar-test-agent-core`, solo con OK del usuario.
+
+## Traer develop con conflictos de versión de pack
+
+Cambiar el contenido de un pack sube su versión (ADR-0118 §1), así que dos PR abiertos sobre el
+mismo pack suben a la misma versión y el segundo en mergearse choca: en la línea de versión de
+`module.py` y en los locks generados (`packages/pack-versions.lock.json`,
+`packages/catalogo-nombres.lock.json`). El verificador lo avisa al abrir. Al traer develop
+(`git merge origin/develop` en la rama del PR, nunca rebase ni push forzado):
+
+- `python scripts/resolver_versiones.py`: sube la versión por encima de la de develop con el
+  mismo salto, conserva la nota de la rama en el comentario y regenera los dos locks. También
+  cubre el caso sin conflicto visible (las dos ramas subieron a la misma versión).
+- Si dice que faltan packs en el venv, los locks saldrían mal: regístralos o usa
+  `PYTHONPATH` del worktree, como dice el mensaje, y vuelve a correrlo.
+- Lo que no es versión ni lock queda en conflicto para resolverlo a mano. Después, los
+  chequeos del paso 2 antes de commitear el merge.
 
 ## Informe final
 
-Enlace del PR, resultado del verificador (errores resueltos y avisos), `ruff`/`pytest`, qué
+Enlace del PR y si quedó en borrador o listo, resultado del verificador (errores resueltos y
+avisos), `ruff`/`pytest`, qué
 revisiones de subagentes se hicieron y qué quedó fuera (por ejemplo, evals con LLM real sin
 correr o contrato incompatible pendiente de decisión).

@@ -212,6 +212,8 @@ jobs:
       contents: read
       # Para bajar la imagen de Postgres del CI desde GHCR.
       packages: read
+      # Para buscar el último push a develop en verde (paso `nivel`).
+      actions: read
     services:
       postgres:
         # Misma imagen que producción (pg17 + pgvector + PostGIS, ADR-0058),
@@ -254,6 +256,7 @@ jobs:
         env:
           BASE: ${{ github.base_ref }}
           COMPLETA: ${{ contains(github.event.pull_request.labels.*.name, 'integracion-completa') }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # `replay`: gate de evals y journeys sin LLM (PR a una rama que no es main, o push a develop).
           # No depende de `relevante`: una PR que solo toca `evals/` o `scripts/gate_evals.sh` no está
@@ -283,16 +286,19 @@ jobs:
           else
             echo "nivel=completo" >> "$GITHUB_OUTPUT"
             if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/develop" ]; then
-              # Post-merge en develop: la integración completa solo corre si el lote toca rutas que
-              # la cubren (docs, marketing, etc. no gastan runner). Sin `before` válido (push
-              # inicial, force-push, historia ausente) no se adivina: corre todo. El replay corre siempre.
-              ANTES="${{ github.event.before }}"
-              if [ -n "$ANTES" ] && ! [[ "$ANTES" =~ ^0+$ ]] && git cat-file -e "${ANTES}^{commit}" 2>/dev/null \
+              # Post-merge en develop: la integración completa solo corre si lo que cambió desde el
+              # último push a develop con el CI en verde toca rutas que la cubren (docs, marketing,
+              # etc. no gastan runner). No se compara con `before`: si el run anterior se canceló o
+              # falló, su código quedaría sin integración. Sin último verde (API caída, force-push)
+              # no se adivina: corre todo. El replay corre siempre.
+              ANTES="$(bash scripts/ci_ultimo_verde_develop.sh)" || ANTES=""
+              if [ -n "$ANTES" ] \
                  && CAMBIOS="$(git diff --no-renames --name-only "$ANTES" "${{ github.sha }}")" \
                  && ! grep -Eq "$RUTAS_INTEGRACION" <<< "$CAMBIOS"; then
                 echo "relevante=false" >> "$GITHUB_OUTPUT"
-                echo "::notice title=Integración completa omitida::El push a develop no toca rutas que cubre la integración."
+                echo "::notice title=Integración completa omitida::Desde el último develop en verde (${ANTES:0:8}) no se tocan rutas que cubre la integración."
               else
+                echo "::notice title=Integración completa::Base de comparación: ${ANTES:-ninguna (corre todo)}"
                 echo "relevante=true" >> "$GITHUB_OUTPUT"
               fi
               echo "replay=true" >> "$GITHUB_OUTPUT"

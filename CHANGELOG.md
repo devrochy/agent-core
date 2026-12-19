@@ -1,5 +1,104 @@
 # Changelog
 
+## v0.8.0 — Cobranza de gestores en campo, pagos automáticos del agente y chat web activo (2026-12-18)
+
+### Qué tiene que hacer el operador
+
+- **Backup antes de migrar** (lo corre quien despliega): `docker exec huvhzaxim2notqkcxqa5930a pg_dump -U postgres -Fc agent_core_prod > agent_core-$(date +%F).dump`.
+- **Una migración**: `pack_cobranza_0023` (índice `(tenant_id, registrada_en)` creado `CONCURRENTLY`, sin bloquear escrituras). Producción está en `pack_cobranza_0022` y la tabla de posiciones está vacía, así que es instantánea. La API migra sola al arrancar.
+- **Sin variables de entorno nuevas.**
+- **Desplegar app, worker y beat**: el beat registra el cron nuevo `pack_cobranza.purgar_posiciones` (diario, 3:40 a. m. de Colombia).
+- **Panel**: la pantalla de gestores en campo y el recorrido en vivo (HU-COB-11) necesitan esta API. Desplegar el backend primero y el panel después; el panel de producción lleva muchos commits de atraso, revisar su lista antes.
+- **Prompt de los agentes**: cambió el playbook `conocimiento`; se pierde una vez el prefijo cacheable y el primer turno de cada conversación sale más lento y más caro.
+- **Opcional, con OK del dueño**: `scripts/normalizar_superpoderes_de_pago.py` (dry-run por defecto) pone al día los agentes que ya existen. Sin correrlo, cada agente se corrige solo la próxima vez que se publica o que el dueño cambia sus pagos.
+- **No se despliega un viernes después del mediodía** sin una razón escrita (regla de la skill de release).
+
+### Cambiar los pagos pone al día los superpoderes de pago del agente (2026-12-18)
+
+- Cuando el dueño agrega, edita, apaga, predetermina o borra un tipo de pago, o cambia lo que ofrece un agente, el servidor corrige el borrador del agente (los superpoderes de pago salen de lo que ofrece, ADR-0220) y, si el dueño no tiene cambios sin publicar y quien cambió los pagos puede publicar (sección `connections` con escritura, como el editor), publica una versión nueva en las conexiones del agente. Es lo mismo que hace el dueño al publicar: queda una release candidata por conexión y activarla sigue el flujo de siempre. Antes había que republicar a mano.
+- Sin permiso de publicar, o con cambios del dueño sin publicar, solo se corrige el borrador (el panel ya avisa de que hay cambios sin publicar).
+- La lógica vive en `core/agents/sincronizar_pagos.py`; `scripts/normalizar_superpoderes_de_pago.py` la reutiliza. Un fallo (de un agente o de toda la sincronización) queda en el log y no rompe el guardado de los pagos ni deja sin sincronizar a los demás agentes. La publicación usa el `lock_version` del borrador que decidió publicar: si el dueño lo edita mientras tanto, se rechaza.
+
+### Normalizar superpoderes de pago: publicar con flujo guardado (2026-12-18)
+
+- `scripts/normalizar_superpoderes_de_pago.py` registra las skills del core y activa los packs en el proceso antes de publicar. Sin eso, un agente con flujo guardado veía todas sus acciones como «no disponibles» y la publicación fallaba con `accion_no_disponible` (visto en test con el negocio `perro-amor-4963d4`).
+
+### «Datos para probar» cubre al agente Inmobiliaria (2026-12-18)
+
+- El pack inmobiliario declara la forma de datos de prueba `inmuebles` (habilidad `pack_inmobiliario`, prioridad 5: gana sobre la agenda de un agente inmobiliario que también la tiene). El LLM genera de 4 a 12 inmuebles en venta y arriendo (tipo del vocabulario del pack, precio acorde a la operación, sin dirección exacta) y se valida con el esquema; si el proveedor falla o la salida no valida, se siembran 6 inmuebles de respaldo (`origen = 'plantilla'`).
+- La siembra pasa por el servicio de inventario y deja los inmuebles `publicado`, con código `PRB-<lote>-NN`, sin coordenadas ni zona. Cada registro es de `kind = 'inmueble'`; «Lo cargado» los muestra con operación, precio y barrio.
+- Regenerar o borrar retira solo el lote anterior (borrado lógico). Un inmueble del lote con visitas o contratos vivos se queda; lo que el negocio creó a mano no se toca.
+- Personal no tiene forma propia: sus recordatorios dependen del agente y del cliente que escribe, que la siembra no recibe. Con la habilidad de agenda sigue generando la agenda de prueba.
+- Playbook `datos_de_prueba`: regla 9 para inmuebles.
+
+### El consumer de entrantes sobrevive a un arranque con Redis caído (2026-12-18)
+
+- `consume_loop` asegura el grupo del stream dentro del bucle de reintentos: si Redis no responde al arrancar la API (o el grupo desaparece en runtime), reintenta en vez de morir. Antes `ensure_group()` estaba fuera del `try` y la task moría sin log; la API seguía «sana» sin procesar ningún entrante aunque Redis volviera. Pasó en test y en prod tras el AOF dañado del 17-dic.
+- `core/main.py` registra `tarea_de_fondo_murio` si la task del consumer o del debounce termina con una excepción.
+
+### El agente busca en sus documentos antes de decir que no tiene un dato (2026-12-18)
+
+- `buscar_conocimiento` y el playbook `conocimiento` ya no hablan solo de preguntas de una tienda (productos, precios, envíos). El agente busca en los documentos que le subió el dueño antes de responder sobre cualquier tema que no esté en la conversación, sobre todo si nombran algo propio, y nunca dice que no tiene un dato sin buscar en ese turno. Visto en test: un asistente personal con los documentos de un proyecto de vivienda respondía «no tengo nada guardado» sin buscar (`pack_knowledge` 0.4.1).
+
+### Menos conflictos por la versión de los packs (2026-12-18)
+
+- El pack inmobiliario declara su versión en un solo lugar: `VERSION` en `module.py`. El `pyproject.toml` la lee de ahí (`dynamic`). Antes se subía en los dos archivos y cada uno chocaba por separado.
+- `scripts/resolver_versiones.py` resuelve, al traer develop a una rama, el choque de dos PR que subieron la versión del mismo pack:
+  - sube la versión por encima de la de develop con el mismo salto;
+  - conserva la nota de la rama en el comentario;
+  - regenera `pack-versions.lock.json` y `catalogo-nombres.lock.json`;
+  - cubre el caso en que git une las dos versiones sin marcar conflicto.
+
+  Antes de regenerar los locks comprueba que todos los packs del árbol estén registrados en el venv y se importen desde este árbol. En el venv compartido faltaban `pack_inmobiliario`, `pack_invoicing` y `pack_personal`, así que sus locks salían mal sin avisar.
+- El verificador de `abrir-pr` avisa cuando otro PR abierto toca el mismo pack.
+- La skill `abrir-pr` explica cómo traer develop en ese caso.
+
+### Cobranza: gestores en campo y recorrido de hoy en vivo (HU-COB-11, 2026-12-18)
+
+- `GET /api/v1/pack/cobranza/collectors/live` (permiso `pack_cobranza:carteras`): cada gestor activo con su última posición de hoy y su estado: `en_linea` (reportó hace menos de 5 min), `sin_senal` o `sin_jornada` (no reportó hoy, o mandó su trayectoria después del último reporte). Lo sondea el panel cada 30 s.
+- La Ruta del día (`GET …/portfolios/{id}/route`) trae `gestor`, el gestor de la cartera con la jornada abierta. El recorrido real se arma con las posiciones de hoy mientras la jornada sigue abierta; antes solo aparecía cuando el gestor enviaba la trayectoria al cerrar.
+- «Hoy» se calcula en la zona horaria del negocio (ADR-0202), así que a las 8 p. m. de Colombia el recorrido de la tarde sigue visible.
+- Migración `pack_cobranza_0023`: índice `(tenant_id, registrada_en)` en `pack_cobranza_posicion_gestor`, creado `CONCURRENTLY`. Cada sondeo lee solo las filas de hoy: 1,4 ms con una semana de datos.
+- Retención de 30 días para las posiciones en vivo del gestor (ADR-0232, decisión del dueño): el cron `pack_cobranza.purgar_posiciones` (diario, 3:40 a. m. de Colombia, no configurable) las borra en lotes, negocio por negocio. Es una excepción declarada a la invariante 8: una baja lógica dejaría la ubicación guardada y no cumpliría lo que dice el aviso de privacidad de la APK.
+
+### CI: base-segura vuelve a correr en los PR y develop no se salta la integración (2026-12-18)
+
+- `base-segura` se dispara con `pull_request`: desde el 2026-12-02 GitHub bloquea por defecto `pull_request_target` en repos públicos y cada run en PR moría en `startup_failure`.
+- El push a develop decide si corre la integración completa comparando contra el último develop con el CI en verde (`scripts/ci_ultimo_verde_develop.sh`), no contra el commit anterior: un merge solo de docs ya no se salta la integración de un merge con código cuyo run se canceló o falló.
+
+### Los PR a develop se abren en borrador (2026-12-18)
+
+- La skill `abrir-pr` abre el PR con `--draft` y lo pasa a listo (`gh pr ready`) cuando la rama no va a recibir más commits, no al momento de mergear. En borrador el CI no corre: del 4 al 18 de diciembre, 37 de los 60 runs sobre commits intermedios de PR quedaron verdes o se cancelaron porque llegó otro commit.
+- El hook `guards.py` bloquea `gh pr create` hacia `develop` sin `--draft` y dice cómo seguir. Para ver el CI sin salir del borrador está la etiqueta `ejecutar-ci`.
+- `desplegar-test-agent-core` pasa a listo una PR que siga en borrador antes de mergearla.
+
+### Los superpoderes de pago los activa el servidor (2026-12-17)
+
+- `pago_en_linea` y `comprobar_transferencia` quedan activos si el agente ofrece ese tipo de pago (ADR-0220) y se quitan si ya no lo ofrece; `tomar_pedido` queda siempre activo en Ventas. Se corrigen en el borrador al publicar (`core/agents/procedimientos_de_pago.py`, `derivar_superpoderes_de_pago` en el editor). El pack declara los ids (`procedimientos_por_tipo_de_pago`, `procedimientos_siempre_activos`, pack_commerce 4.13.0). Fase 3 de «Lo que sabe»; la migración de los agentes existentes y el panel van en PR aparte.
+
+### Script para normalizar los superpoderes de pago de los agentes existentes (2026-12-17)
+
+- `scripts/normalizar_superpoderes_de_pago.py`: pone al día los borradores y, con `--publicar`, las versiones vigentes de los agentes que ya existen, con el mismo criterio con que el editor corrige al publicar. Dry-run por defecto; `--apply` escribe; `--tenant` limita a un negocio; no publica a un agente con cambios del dueño sin publicar; idempotente; deja auditoría. Hacer respaldo antes de `--apply` (skill `respaldo-test`).
+
+### Cobranza: datos de prueba en la ciudad del negocio (HU-QA-10, HU-COB-02, 2026-12-17)
+
+- `pack_cobranza/ubicaciones_de_prueba.py`: los clientes de un lote de «Datos de prueba» se ubican en la
+  ciudad del negocio y no siempre en Bogotá. Tabla `ZONAS_POR_CIUDAD` con Bogotá, Medellín, Cali,
+  Manizales (La Cumbre, Minitas, Alta Suiza, Palermo, La Sultana) y Pereira; centros tomados una vez de
+  OpenStreetMap y fijos en el código. Sigue sin llamar al proveedor de mapas, es determinista e idempotente.
+- El negocio no tiene un campo «ciudad»: `ciudad_de()` busca una ciudad conocida (sin tildes ni mayúsculas,
+  palabra completa) en la descripción del negocio y, si no aparece, en el nombre y la descripción de la
+  cartera. Sin ciudad conocida, Bogotá, como antes.
+- `ContextoDeNegocio` (core/qa) gana `descripcion` (opcional, `""` por defecto) y `datos_generados.py` lo
+  llena con la descripción de Configuración > Identidad. Los escenarios y el seed del preset no la pasan: usan
+  el texto de la cartera o Bogotá.
+- Los clientes ya sembrados no cambian: hay que regenerar el lote para que tomen la ciudad nueva.
+
+### El chat web nace activo y no cuenta en el plan
+
+- El chat web que prepara «dejar listo» al terminar de configurar el primer agente nace **activo** (antes quedaba pausado). Sin dominios permitidos nadie de fuera puede escribirle: queda para probar hasta que el dueño agregue su dominio. Un chat web pausado por el flujo anterior (sin dominios) se reactiva.
+- El chat web ya no cuenta en el tope de `conexiones` del plan ni se valida contra `features.canales`: es de todos los negocios. Las demás conexiones no cambian.
+
 ## v0.7.0 — Recordatorios del asistente personal y catálogo sin foco (2026-12-16)
 
 ### Qué tiene que hacer el operador

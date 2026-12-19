@@ -94,7 +94,7 @@ def _proveedor(monkeypatch, proveedor: ProveedorGuionado) -> ProveedorGuionado:
     return proveedor
 
 
-async def _negocio(descripcion: str = DESCRIPCION) -> uuid.UUID:
+async def _negocio(descripcion: str = DESCRIPCION, packs: list[str] | None = None) -> uuid.UUID:
     from _habilidades import onboard_tenant
 
     slug = uniq("qa10")
@@ -102,7 +102,7 @@ async def _negocio(descripcion: str = DESCRIPCION) -> uuid.UUID:
         name=f"QA10 {slug}",
         slug=slug,
         business_description=descripcion,
-        packs=["pack_commerce", "pack_calendar", "pack_cobranza"],
+        packs=packs or ["pack_commerce", "pack_calendar", "pack_cobranza"],
         admin_email="admin@local",
         sembrar_ejemplos=False,
     )
@@ -458,3 +458,120 @@ async def test_modulo_suscripciones_crea_planes_y_clientes(app_client, monkeypat
         t=tid,
     )
     assert vivos[0] == (0, 0)
+
+
+# ---------------------------------------------------------------- inmobiliaria
+INMUEBLES = {
+    "inmuebles": [
+        {"operacion": "arriendo", "tipo": "apartamento", "precio": 1_800_000, "barrio": "Laureles",
+         "titulo": "Apartamento de 2 habitaciones en Laureles", "habitaciones": 2, "banos": 2,
+         "area_construida_m2": 70, "estrato": 4, "caracteristicas": ["ascensor", "inventada"]},
+        {"operacion": "arriendo", "tipo": "casa", "precio": 3_200_000, "barrio": "Envigado",
+         "titulo": "Casa de 3 habitaciones en Envigado", "habitaciones": 3, "banos": 2, "area_construida_m2": 120},
+        {"operacion": "venta", "tipo": "apartamento", "precio": 410_000_000, "barrio": "El Poblado",
+         "titulo": "Apartamento en venta en El Poblado", "habitaciones": 3, "banos": 3, "area_construida_m2": 95},
+        {"operacion": "venta", "tipo": "local", "precio": 260_000_000, "barrio": "Centro",
+         "titulo": "Local comercial en venta en el Centro", "area_construida_m2": 40},
+    ]
+}
+_PACKS_INMO = ["pack_inmobiliario", "pack_calendar"]
+
+
+async def _inmuebles(tid: uuid.UUID) -> list[tuple[str, str, bool]]:
+    filas = await _sql(
+        tid,
+        "select codigo, estado_comercial, deleted_at is null from pack_inmobiliario_inmuebles "
+        "where tenant_id = :t order by codigo",
+        t=tid,
+    )
+    return [(c, e, v) for c, e, v in filas]
+
+
+async def test_inmobiliaria_genera_regenera_y_borra_inmuebles(app_client, monkeypatch, qa_on) -> None:
+    tid = await _negocio("Inmobiliaria en Medellín: arriendos y ventas.", packs=_PACKS_INMO)
+    # Con agenda habilitada, el inventario gana sobre la agenda (prioridad 5 contra 10).
+    inmo = await _agente(tid, "inmobiliaria", ["pack_inmobiliario.atender_consulta", "pack_calendar.agendar_cita"])
+    h = await api_headers(app_client, tid)
+    proveedor = _proveedor(monkeypatch, ProveedorGuionado(json.dumps(INMUEBLES)))
+
+    estado = (await app_client.get(f"{_BASE}/{inmo}/datos-de-prueba", headers=h)).json()
+    assert estado["disponible"] is True and estado["forma"]["modo"] == "inmuebles", estado
+
+    # Un inmueble creado a mano: no es de la prueba y nunca se toca.
+    await _sql(
+        tid,
+        "insert into pack_inmobiliario_inmuebles (id, tenant_id, codigo, operacion, tipo) "
+        "values (:id, :t, 'MANUAL-1', 'arriendo', 'casa')",
+        id=uuid.uuid4(), t=tid,
+    )
+
+    r = await app_client.post(f"{_BASE}/{inmo}/datos-de-prueba", headers=h)
+    assert r.status_code == 201, r.text
+    assert r.json()["origen"] == "llm" and r.json()["conteos"] == {"inmueble": 4}
+    primeros = [f for f in await _inmuebles(tid) if f[0].startswith("PRB-")]
+    assert len(primeros) == 4 and all(e == "publicado" and vivo for _c, e, vivo in primeros)
+    ledger = await _sql(
+        tid, "select key_mode from usage_ledger where tenant_id = :t and kind = 'generacion'", t=tid
+    )
+    assert [f[0] for f in ledger] == ["platform"]
+
+    cuerpo = (await app_client.get(f"{_BASE}/{inmo}/datos-de-prueba/registros", headers=h)).json()
+    assert cuerpo["total"] == 4 and {f["tipo"] for f in cuerpo["registros"]} == {"inmueble"}
+    assert any(f["nombre"] == "Casa de 3 habitaciones en Envigado" and f["detalle"].startswith("Arriendo · $3.200.000")
+               for f in cuerpo["registros"])
+
+    r = await app_client.post(f"{_BASE}/{inmo}/datos-de-prueba", headers=h)
+    assert r.status_code == 201, r.text
+    assert r.json()["retirados"] == 4
+    todos = await _inmuebles(tid)
+    assert sum(1 for c, _e, vivo in todos if c.startswith("PRB-") and vivo) == 4  # sin duplicar
+    assert ("MANUAL-1", "borrador", True) in todos
+
+    r = await app_client.delete(f"{_BASE}/{inmo}/datos-de-prueba", headers=h)
+    assert r.status_code == 200 and r.json()["retirados"] == 4
+    todos = await _inmuebles(tid)
+    assert not any(c.startswith("PRB-") and vivo for c, _e, vivo in todos)
+    assert ("MANUAL-1", "borrador", True) in todos
+    assert proveedor.llamadas == 2
+
+
+async def test_inmobiliaria_respaldo_si_el_llm_falla(app_client, monkeypatch, qa_on) -> None:
+    tid = await _negocio("Inmobiliaria en Manizales.", packs=["pack_inmobiliario"])
+    inmo = await _agente(tid, "inmobiliaria", ["pack_inmobiliario.atender_consulta"])
+    h = await api_headers(app_client, tid)
+    _proveedor(monkeypatch, ProveedorGuionado('{"inmuebles": []}'))
+
+    r = await app_client.post(f"{_BASE}/{inmo}/datos-de-prueba", headers=h)
+    assert r.status_code == 201, r.text
+    assert r.json()["origen"] == "plantilla" and r.json()["motivo_plantilla"] == "formato"
+    assert r.json()["conteos"] == {"inmueble": 6}
+
+    _proveedor(monkeypatch, ProveedorGuionado(error=RuntimeError("402 sin saldo")))
+    r = await app_client.post(f"{_BASE}/{inmo}/datos-de-prueba", headers=h)
+    assert r.json()["motivo_plantilla"] == "proveedor" and r.json()["retirados"] == 6
+
+
+async def test_inmobiliaria_no_retira_un_inmueble_con_visita_viva(app_client, monkeypatch, qa_on) -> None:
+    tid = await _negocio("Inmobiliaria en Cali.", packs=["pack_inmobiliario"])
+    inmo = await _agente(tid, "inmobiliaria", ["pack_inmobiliario.atender_consulta"])
+    h = await api_headers(app_client, tid)
+    _proveedor(monkeypatch, ProveedorGuionado(json.dumps(INMUEBLES)))
+    assert (await app_client.post(f"{_BASE}/{inmo}/datos-de-prueba", headers=h)).status_code == 201
+
+    ids = [
+        f[0]
+        for f in await _sql(
+            tid,
+            "select id from pack_inmobiliario_inmuebles where tenant_id = :t and codigo like 'PRB-%' order by codigo",
+            t=tid,
+        )
+    ]
+    await _sql(
+        tid,
+        "insert into pack_inmobiliario_visitas (id, tenant_id, inmueble_id, reserva_ref, inicio, fin) "
+        "values (:id, :t, :i, 'ref-1', now() + interval '1 day', now() + interval '1 day 1 hour')",
+        id=uuid.uuid4(), t=tid, i=ids[0],
+    )
+    r = await app_client.delete(f"{_BASE}/{inmo}/datos-de-prueba", headers=h)
+    assert r.json()["retirados"] == 3  # el de la visita viva se queda
+    assert sum(1 for c, _e, vivo in await _inmuebles(tid) if c.startswith("PRB-") and vivo) == 1

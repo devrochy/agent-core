@@ -47,6 +47,8 @@ async def _config(tid: uuid.UUID, **valores: Any) -> None:
     from core.plugin_manager import plugin_manager
     from core.shared.tenant import tenant_scope
 
+    # La FK de plugin_configs pide la fila en `plugins`: no depender de que otro test la haya creado.
+    await plugin_manager.sync_registry()
     async with tenant_scope(tid):
         await plugin_manager.save_config("pack_inmobiliario", valores)
 

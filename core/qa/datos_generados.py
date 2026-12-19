@@ -577,7 +577,10 @@ async def generar(tenant_id: uuid.UUID, agent_id: uuid.UUID) -> dict[str, Any]:
         retirados = await _retirar(tenant_id, agent_id)
         lote_id = uuid.uuid4()
         contexto = ContextoDeNegocio(
-            moneda=negocio.moneda, zona_horaria=negocio.zona_horaria, sufijo=lote_id.hex[:6].upper()
+            moneda=negocio.moneda,
+            zona_horaria=negocio.zona_horaria,
+            sufijo=lote_id.hex[:6].upper(),
+            descripcion=negocio.descripcion,
         )
         creados = await eleccion.modulo.sembrar_datos_de_prueba(
             tenant_id, eleccion.forma.modo, generado.datos, contexto
@@ -677,6 +680,7 @@ async def _generar_modulo_simple(
             moneda=negocio.moneda,
             zona_horaria=negocio.zona_horaria,
             sufijo=lote_id.hex[:6].upper(),
+            descripcion=negocio.descripcion,
         )
         creados = await pack.sembrar_datos_de_prueba(tenant_id, forma.modo, generado.datos, contexto)
         ahora = utcnow()
@@ -737,7 +741,10 @@ async def _generar_modulo_suscripciones(
         lote_id = uuid.uuid4()
         sufijo = lote_id.hex[:6].upper()
         contexto = ContextoDeNegocio(
-            moneda=negocio.moneda, zona_horaria=negocio.zona_horaria, sufijo=sufijo
+            moneda=negocio.moneda,
+            zona_horaria=negocio.zona_horaria,
+            sufijo=sufijo,
+            descripcion=negocio.descripcion,
         )
         creados_planes = await pack_planes.sembrar_datos_de_prueba(
             tenant_id, forma_planes.modo, generado_planes.datos, contexto
@@ -758,6 +765,7 @@ async def _generar_modulo_suscripciones(
             zona_horaria=negocio.zona_horaria,
             sufijo=sufijo,
             planes=planes,
+            descripcion=negocio.descripcion,
         )
         creados_subs = await pack_subs.sembrar_datos_de_prueba(
             tenant_id, forma_subs.modo, generado_clientes.datos, contexto_subs

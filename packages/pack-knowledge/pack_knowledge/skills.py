@@ -91,17 +91,18 @@ class KnowledgeSkill(BaseSkill):
                 name=TOOL,
                 side_effect="read",
                 description=(
-                    "Busca en los documentos del negocio (preguntas frecuentes, catálogos, políticas) "
-                    "la información para responder una pregunta del cliente. Úsala ANTES de responder "
-                    "sobre productos, precios, horarios, envíos, cambios o políticas que no estén en la "
-                    "conversación. No la uses para datos del cliente ni para pedidos."
+                    "Busca en los documentos que el dueño le subió a este agente (preguntas frecuentes, "
+                    "catálogos, políticas, contratos, manuales, notas en PDF). Úsala ANTES de responder "
+                    "sobre algo que no esté en la conversación, sobre todo si nombran un lugar, un proyecto, "
+                    "una empresa, un producto o un tema, y SIEMPRE antes de decir que no tienes el dato. "
+                    "No la uses para saludar ni para pedidos en curso."
                 ),
                 parameters={
                     "type": "object",
                     "properties": {
                         "consulta": {
                             "type": "string",
-                            "description": "La pregunta del cliente reformulada con sus palabras clave.",
+                            "description": "La pregunta reformulada con sus palabras clave (nombres propios incluidos).",
                             "maxLength": busqueda.MAX_CONSULTA,
                         }
                     },

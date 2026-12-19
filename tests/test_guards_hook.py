@@ -259,7 +259,7 @@ def pr_repo(root: Path, verifier: str | None, origin: str = "agent-core") -> Pat
         ("gh pr create --base main --title 'release'", "allow"),
         ("gh pr create --base feat/padre --title 'fix(x): hija'", "allow"),
         ("gh pr create --repo devrochy/solvershub-docs --base develop", "allow"),
-        ("gh pr create --base develop --head otra-rama", "allow"),
+        ("gh pr create --draft --base develop --head otra-rama", "allow"),
         ("gh pr list --base develop", "allow"),
         ("echo 'gh pr create --base develop'", "allow"),
     ],
@@ -271,7 +271,7 @@ def test_pr_create_con_verificador_en_rojo(tmp_path: Path, command: str, expecte
 def test_pr_create_explica_los_errores(tmp_path: Path) -> None:
     payload = {
         "tool_name": "Bash",
-        "tool_input": {"command": "gh pr create --base develop --fill"},
+        "tool_input": {"command": "gh pr create --draft --base develop --fill"},
         "cwd": str(pr_repo(tmp_path, VERIFIER_FAILS)),
     }
     proc = subprocess.run(
@@ -295,7 +295,7 @@ def test_pr_create_sigue_el_cd_del_comando(tmp_path: Path) -> None:
 
 def test_pr_create_pasa_el_titulo_al_verificador(tmp_path: Path) -> None:
     pr_repo(tmp_path, VERIFIER_PASSES)
-    command = 'gh pr create --base develop --title "fix(x): algo"'
+    command = 'gh pr create --draft --base develop --title "fix(x): algo"'
     assert decide("Bash", {"command": command}, tmp_path) == "allow"
     argv = tmp_path / ".claude/skills/abrir-pr/argv.txt"
     assert argv.read_text(encoding="utf-8") == "--titulo fix(x): algo"
@@ -309,7 +309,41 @@ def test_pr_create_sin_verificador_o_de_otro_repo(
     tmp_path: Path, verifier: str | None, origin: str
 ) -> None:
     pr_repo(tmp_path, verifier, origin)
-    assert decide("Bash", {"command": "gh pr create --base develop"}, tmp_path) == "allow"
+    assert decide("Bash", {"command": "gh pr create --draft --base develop"}, tmp_path) == "allow"
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ('gh pr create --base develop --title "fix(x): algo"', "deny"),
+        ('gh pr create --base develop --body "abrir con --draft" --title "fix(x): algo"', "deny"),
+        ("gh pr create --base develop --title 'fix(x): -d'", "deny"),
+        ('gh pr create --draft --base develop --title "fix(x): algo"', "allow"),
+        ('gh pr create -d -B develop -t "fix(x): algo"', "allow"),
+        ("gh pr create \\\n  --base develop \\\n  --draft=true", "allow"),
+        ("gh pr create --base main --title 'release'", "allow"),
+    ],
+)
+def test_pr_create_exige_borrador(tmp_path: Path, command: str, expected: str) -> None:
+    assert decide("Bash", {"command": command}, pr_repo(tmp_path, VERIFIER_PASSES)) == expected
+
+
+def test_pr_create_sin_borrador_explica_como_seguir(tmp_path: Path) -> None:
+    payload = {
+        "tool_name": "Bash",
+        "tool_input": {"command": "gh pr create --base develop --fill"},
+        "cwd": str(pr_repo(tmp_path, VERIFIER_PASSES)),
+    }
+    proc = subprocess.run(
+        [sys.executable, str(HOOK)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    reason = json.loads(proc.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "--draft" in reason
+    assert "gh pr ready" in reason
 
 
 def test_pr_create_fuera_de_un_repo(tmp_path: Path) -> None:

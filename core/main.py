@@ -45,6 +45,20 @@ configure_logging()
 log = get_logger(__name__)
 
 
+def _avisar_si_muere(nombre: str):
+    """Callback de las tasks de fondo: una task que termina con excepción se quedaba sin log (su referencia vive en
+    el lifespan y nadie la espera) y la API seguía respondiendo sin procesar entrantes."""
+
+    def _cb(task: asyncio.Task[None]) -> None:
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            log.error("tarea_de_fondo_murio", tarea=nombre, error=type(exc).__name__, exc_info=exc)
+
+    return _cb
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
@@ -89,6 +103,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # 4. Tasks de fondo: consumer del stream + poller del debounce
     consumer_task = asyncio.create_task(consume_loop())
     debounce_task = asyncio.create_task(poll_debounce_loop())
+    consumer_task.add_done_callback(_avisar_si_muere("consumer"))
+    debounce_task.add_done_callback(_avisar_si_muere("debounce"))
     # 5. Sondas de métricas (ADR-0188): solo rol api y con OTEL_METRICS_ENABLED.
     from core.observability.sondas import arrancar as arrancar_sondas
 

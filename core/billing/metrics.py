@@ -39,9 +39,10 @@ from core.shared.test_mode import TEST_CHANNEL
 
 # Vocabulario de `ChannelConnection.channel` (ADR-0208 §8-9). `conexiones` cuenta solo estos canales
 # conversacionales: quedan fuera el correo (tiene su tope en `correos`), el Centro de pruebas
-# (`TEST_CHANNEL`) y lo que no conversa (Google Calendar, `channel = ""`). WhatsApp cubre Meta, Twilio,
-# Plivo y el vínculo por QR; el chat web es `web`.
-CANALES_CONVERSACIONALES: frozenset[str] = frozenset({"whatsapp", "instagram", "messenger", "telegram", "web"})
+# (`TEST_CHANNEL`), lo que no conversa (Google Calendar, `channel = ""`) y el chat web (`web`): nace activo
+# con cada negocio (decisión del dueño 2026-12-16), así que ni cuenta en el tope ni se valida contra el plan.
+# WhatsApp cubre Meta, Twilio, Plivo y el vínculo por QR.
+CANALES_CONVERSACIONALES: frozenset[str] = frozenset({"whatsapp", "instagram", "messenger", "telegram"})
 CANAL_CORREO = "email"
 
 

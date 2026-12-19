@@ -39,7 +39,8 @@ from core.db.models import (
 )
 from core.db.session import get_owned, get_session
 from core.shared.audit import record_audit
-from pack_cobranza import movimientos, rutas
+from core.shared.tiempo_negocio import zona_del_negocio
+from pack_cobranza import en_campo, movimientos, rutas
 from pack_cobranza.acceso import adoptar_legado
 from pack_cobranza.checkin import radio_valido
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
@@ -1604,10 +1605,12 @@ async def _portfolio_values(
     }
 
 
-async def _gestor_nombre(session: Any, gestor_id: uuid.UUID | None) -> str | None:
+async def _gestor_nombre(session: Any, gestor_id: uuid.UUID | None, tid: uuid.UUID) -> str | None:
     if gestor_id is None:
         return None
-    gestor = (await session.execute(select(Gestor).where(Gestor.id == gestor_id))).scalar_one_or_none()
+    gestor = (
+        await session.execute(select(Gestor).where(Gestor.tenant_id == tid, Gestor.id == gestor_id))
+    ).scalar_one_or_none()
     return f"{gestor.nombre} {gestor.apellido or ''}".strip() if gestor else None
 
 
@@ -1625,7 +1628,7 @@ async def create_portfolio(
         # Paridad con el clásico: cada cartera nace con su fila de configuración.
         session.add(CarteraConfig(tenant_id=tid, cartera_id=cartera.id))
         _audit(session, tid, "cartera", cartera.id, "crear", despues={"nombre": values["nombre"]})
-        gestor = await _gestor_nombre(session, cartera.gestor_id)
+        gestor = await _gestor_nombre(session, cartera.gestor_id, cartera.tenant_id)
         return _as_portfolio(cartera, gestor)
 
 
@@ -1644,7 +1647,7 @@ async def update_portfolio(
         for campo, valor in values.items():
             setattr(cartera, campo, valor)
         _audit(session, tid, "cartera", cartera.id, "editar", despues={"nombre": values["nombre"]})
-        return _as_portfolio(cartera, await _gestor_nombre(session, cartera.gestor_id))
+        return _as_portfolio(cartera, await _gestor_nombre(session, cartera.gestor_id, cartera.tenant_id))
 
 
 @router.delete("/portfolios/{cartera_id}", status_code=204)
@@ -3448,10 +3451,45 @@ class RouteReal(BaseModel):
     puntos: list[RoutePoint]
 
 
+class CollectorLive(BaseModel):
+    """Gestor en campo (HU-COB-11): su última posición de hoy y el estado que se deduce de ella."""
+
+    gestor_id: uuid.UUID
+    nombre: str
+    cartera_id: uuid.UUID | None = None
+    cartera_nombre: str | None = None
+    lat: float | None = None
+    lng: float | None = None
+    reportado_en: datetime | None = None
+    estado: Literal["en_linea", "sin_senal", "sin_jornada"]
+
+
 class RouteOut(BaseModel):
     clientes: list[RouteClient]
     plan: RoutePlan | None
     real: RouteReal | None = None
+    # Gestor de la cartera con la jornada abierta (HU-COB-11); `None` si no salió o ya cerró.
+    gestor: CollectorLive | None = None
+
+
+async def _reloj(tid: uuid.UUID | None) -> tuple[datetime, date, Any]:
+    """Ahora en UTC, hoy del negocio y su zona (ADR-0202), leídos una vez por petición."""
+    zona = await zona_del_negocio(tid)
+    ahora = datetime.now(UTC)
+    return ahora, ahora.astimezone(zona).date(), zona
+
+
+def _en_vivo(g: en_campo.GestorEnCampo) -> CollectorLive:
+    return CollectorLive(
+        gestor_id=g.gestor_id,
+        nombre=g.nombre,
+        cartera_id=g.cartera_id,
+        cartera_nombre=g.cartera_nombre,
+        lat=g.lat,
+        lng=g.lng,
+        reportado_en=g.reportado_en,
+        estado=g.estado,
+    )
 
 
 async def _clientes_del_dia(
@@ -3497,11 +3535,11 @@ async def _ultimo_plan(session: Any, tid: uuid.UUID, cartera_id: uuid.UUID) -> R
     )
 
 
-_MAX_PUNTOS_REAL = 300
-
-
-async def _recorrido_real(session: Any, tid: uuid.UUID, cartera_id: uuid.UUID) -> RouteReal | None:
-    """Última trayectoria real del gestor de hoy: kilómetros y puntos (reducidos para el mapa)."""
+async def _recorrido_real(
+    session: Any, tid: uuid.UUID, cartera_id: uuid.UUID, desde: datetime, hoy: date
+) -> RouteReal | None:
+    """Recorrido de hoy (día del negocio): las posiciones si son más nuevas que la última
+    trayectoria enviada (jornada abierta o reabierta); si no, esa trayectoria (HU-COB-04/11)."""
     row = (
         await session.execute(
             select(CarteraOptimizadaLog)
@@ -3509,29 +3547,29 @@ async def _recorrido_real(session: Any, tid: uuid.UUID, cartera_id: uuid.UUID) -
                 CarteraOptimizadaLog.tenant_id == tid,
                 CarteraOptimizadaLog.cartera_id == cartera_id,
                 CarteraOptimizadaLog.tipo == "real",
-                CarteraOptimizadaLog.fecha == date.today(),
+                CarteraOptimizadaLog.created_at >= desde,
             )
             .order_by(CarteraOptimizadaLog.created_at.desc())
             .limit(1)
         )
     ).scalar_one_or_none()
-    if row is None:
+    posiciones = await en_campo.posiciones_de_hoy(session, tid, cartera_id, desde)
+    if posiciones and (row is None or posiciones[-1][0] > row.created_at):
+        puntos = [(lat, lng) for _, lat, lng in posiciones]
+    elif row is not None:
+        puntos = [
+            (float(p["latitud"]), float(p["longitud"]))
+            for p in (row.orden_clientes or [])
+            if isinstance(p, dict) and p.get("latitud") is not None and p.get("longitud") is not None
+        ]
+    else:
         return None
-    puntos = [
-        (float(p["latitud"]), float(p["longitud"]))
-        for p in (row.orden_clientes or [])
-        if isinstance(p, dict) and p.get("latitud") is not None and p.get("longitud") is not None
-    ]
     if len(puntos) < 2:
         return None
-    paso = max(1, len(puntos) // _MAX_PUNTOS_REAL)
-    visibles = puntos[::paso]
-    if visibles[-1] != puntos[-1]:
-        visibles.append(puntos[-1])
     return RouteReal(
-        fecha=row.fecha.isoformat(),
+        fecha=hoy.isoformat(),
         km=round(rutas.km_de_recorrido(puntos), 2),
-        puntos=[RoutePoint(lat=lat, lng=lng) for lat, lng in visibles],
+        puntos=[RoutePoint(lat=lat, lng=lng) for lat, lng in en_campo.reducir(puntos)],
     )
 
 
@@ -3540,16 +3578,31 @@ async def get_route(
     cartera_id: uuid.UUID,
     principal: Annotated[Principal, Depends(require("pack_cobranza:carteras"))],
 ) -> RouteOut:
-    """Clientes del día (mora desc), el último plan con sus trayectos y el recorrido real de hoy."""
+    """Clientes del día (mora desc), el último plan con sus trayectos, el recorrido de hoy y el gestor en campo."""
     tid = principal.tenant_id
+    ahora, hoy, zona = await _reloj(tid)
     async with get_session() as session:
         cartera = await _get_active(session, Cartera, cartera_id, tid)
         if cartera is None:
             raise ApiError.not_found("Cartera no encontrada.")
         clientes = await _clientes_del_dia(session, tid, cartera.id)
         plan = await _ultimo_plan(session, tid, cartera.id)
-        real = await _recorrido_real(session, tid, cartera.id)
-    return RouteOut(clientes=clientes, plan=plan, real=real)
+        real = await _recorrido_real(session, tid, cartera.id, en_campo.inicio_del_dia_utc(hoy, zona), hoy)
+        equipo = await en_campo.gestores_en_campo(session, tid, ahora, hoy, zona)
+    gestor = next((g for g in equipo if g.cartera_id == cartera.id and g.estado != "sin_jornada"), None)
+    return RouteOut(clientes=clientes, plan=plan, real=real, gestor=_en_vivo(gestor) if gestor else None)
+
+
+@router.get("/collectors/live", response_model=list[CollectorLive])
+async def collectors_live(
+    principal: Annotated[Principal, Depends(require("pack_cobranza:carteras"))],
+) -> list[CollectorLive]:
+    """Gestores activos con su última posición de hoy y su estado (HU-COB-11). Lo sondea el panel."""
+    tid = principal.tenant_id
+    ahora, hoy, zona = await _reloj(tid)
+    async with get_session() as session:
+        equipo = await en_campo.gestores_en_campo(session, tid, ahora, hoy, zona)
+    return [_en_vivo(g) for g in equipo]
 
 
 @router.post("/portfolios/{cartera_id}/route/optimize", response_model=RoutePlan, status_code=201)
