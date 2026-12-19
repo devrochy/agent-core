@@ -23,6 +23,16 @@ pytestmark = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _negocio_de_prueba(tenant_setup):
+    """El negocio de prueba (alpha) existe aunque este archivo corra primero en su worker.
+
+    Sin él, el consumer descarta el mensaje (`inbound_tenant_not_operational`): no hay reclamo ni DLQ. Fallaba en CI
+    cuando a su worker no le había tocado antes un archivo que creara alpha (2026-11-17, 2026-12-18). Mismo arreglo
+    que 36e461a3.
+    """
+
+
 def _fields(message_id: str, content: str = "hola") -> dict[str, str]:
     return {
         "tenant_id": str(TEST_ALPHA_ID),

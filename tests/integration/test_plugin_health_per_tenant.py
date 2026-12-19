@@ -27,6 +27,18 @@ T1 = TEST_ALPHA_ID
 T2 = TEST_BETA_ID
 
 
+@pytest.fixture(autouse=True)
+async def _negocios_y_packs_de_prueba(tenant_setup):
+    """Los negocios de prueba existen y los packs están en `plugins` aunque este archivo corra primero en su worker.
+
+    Corrido solo sobre una base nueva no marcaba el pack: `plugin_tenant_state` pide la fila en `plugins` (visto
+    2026-12-18). Mismo arreglo que 36e461a3 y los tests del pack inmobiliario (agent-core#1141).
+    """
+    from core.plugin_manager import plugin_manager
+
+    await plugin_manager.sync_registry()
+
+
 async def test_disabled_plugins_for_tenant_no_cruza_tenant():
     """Aislamiento cross-tenant de `plugin_tenant_state` (mismo patrón que
     `test_pack_commerce_order_confirmation.py::test_confirmar_cotizacion_no_ve_cotizacion_de_otro_tenant`)."""
