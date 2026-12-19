@@ -362,12 +362,13 @@ async def asignar(
     if actual is not None and actual not in (activa, canary) and not nuevo:
         # ADR-0205 §4: una release sin especialistas (atendía el Coordinador) que dejó de ser la activa se trata
         # como retirada: al publicar el primer especialista, la conversación pasa a él en el turno siguiente.
-        # Enmienda 2026-12-19 de ADR-0200: también la que dejó de ser la activa y tiene en pausa a su agente por
-        # defecto. Si no, el episodio abierto seguiría en ella (hasta `idleMinutes` sin mensajes) y el turno se
-        # cerraría en silencio aunque la activa ya tenga otro por defecto.
+        # Enmienda 2026-12-19 de ADR-0200: también la que dejó de ser la activa y donde esta conversación quedaría
+        # sin atender (su dueño y el de por defecto en pausa). Si no, el episodio abierto seguiría en ella (hasta
+        # `idleMinutes` sin mensajes) y el turno se cerraría en silencio aunque la activa ya tenga otro por defecto.
+        # Con un dueño que atiende, la conversación se queda donde está.
         retirada = (
             not _tiene_especialistas(del_episodio)
-            or _por_defecto_en_pausa(del_episodio, pausados)
+            or _quedaria_sin_atender(del_episodio, dueno, pausados)
             or await _retirada(session, tenant_id, actual)
         )
     destino, motivo = decidir_destino(
@@ -487,15 +488,18 @@ async def asignar(
     return asignacion, hacia
 
 
-def _por_defecto_en_pausa(release: ReleaseCongelada, pausados: frozenset[uuid.UUID]) -> bool:
-    """El agente por defecto de la release está en pausa. Una release sin por defecto (`ErrorDeRelease`) no cuenta:
-    ese turno falla por su propio camino."""
+def _quedaria_sin_atender(
+    release: ReleaseCongelada, dueno: uuid.UUID | None, pausados: frozenset[uuid.UUID]
+) -> bool:
+    """En esta release, el que atendería la conversación (su dueño si sigue en ella; si no, el de por defecto) y el
+    de por defecto están en pausa: el turno se cerraría con `default_agent_paused`. Una release sin por defecto
+    (`ErrorDeRelease`) no cuenta: ese turno falla por su propio camino."""
     from core.releases.cargar import ErrorDeRelease
 
     if not pausados:
         return False
     try:
-        return release.foco(None).agent_id in pausados
+        return release.foco(None).agent_id in pausados and release.foco(dueno).agent_id in pausados
     except ErrorDeRelease:
         return False
 

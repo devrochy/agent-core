@@ -153,6 +153,23 @@ async def test_publicado_otro_por_defecto_el_episodio_abierto_pasa_a_la_activa(m
     assert (await _decision(tid, conv))["active_instance_id"] == str(inst["agenda"])
 
 
+async def test_con_un_dueno_que_atiende_el_episodio_abierto_se_queda_en_su_release(monkeypatch: Any) -> None:
+    """La release vieja tiene en pausa a su por defecto, pero la conversación es de Agenda: no salta a mitad de
+    episodio (no se revalidan sus tareas)."""
+    tid, cid, inst = await _con_dos_especialistas()
+    conv = await _conversacion(tid, cid)
+    await _turno(tid, conv, monkeypatch, ["¿Para qué día?"], texto=DEMO)
+    assert await _dueno(tid, conv) == inst["agenda"]
+    ((vieja,),) = await _sql(tid, "select release_id from conversations where id = :c", c=conv)
+    await _por_defecto(tid, cid, await _agente(tid, "agenda"))
+    await _publicar_release(tid, cid)
+    await _pausar(tid, "ventas")
+    await _turno(tid, conv, monkeypatch, ["Perfecto."], texto="gracias")
+    assert await _turnos(tid, conv) == [("routed", None), ("routed", None)]
+    ((release,),) = await _sql(tid, "select release_id from conversations where id = :c", c=conv)
+    assert release == vieja, "con un dueño que atiende, la conversación sigue en su release"
+
+
 async def test_no_se_archiva_un_agente_publicado_aunque_el_borrador_ya_no_lo_tenga() -> None:
     """El incidente: el borrador ya no tenía a Ventas (ninguna instancia viva), pero la release activa sí."""
     from core.agents import versiones

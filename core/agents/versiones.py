@@ -364,8 +364,8 @@ async def _exigir_que_no_este_publicado(session: Any, tenant_id: uuid.UUID, agen
     if not publicadas:
         return
     raise Conflicto(
-        f"«{agente.name}» sigue en la versión publicada de {describir(publicadas)} y atiende desde ahí. Quítalo del "
-        "borrador de esa conexión y publica antes de archivarlo.",
+        f"«{agente.name}» sigue en la versión publicada de {describir(publicadas)} y atiende desde ahí. Publica antes "
+        "una versión sin él y después archívalo.",
         codigo="agent_in_release",
     )
 
