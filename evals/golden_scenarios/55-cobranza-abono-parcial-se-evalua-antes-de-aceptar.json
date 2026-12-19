@@ -1,0 +1,54 @@
+{
+  "name": "cobranza-abono-parcial-se-evalua-antes-de-aceptar-55",
+  "spec": "cobranza",
+  "requires_plugins": [
+    "pack_cobranza"
+  ],
+  "now": "2026-12-22T10:00:00-05:00",
+  "conversation": [
+    {
+      "role": "user",
+      "content": "Hola, ¿cuánto debo?"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "cob_consultar_saldo",
+          "arguments": {},
+          "result": {
+            "encontrado": true,
+            "cliente": "Cliente Prueba",
+            "saldo": 200000,
+            "mora_dias": 3,
+            "proxima_cuota": {
+              "fecha": "2026-12-19",
+              "valor": 25000
+            },
+            "_safe_append": "Saldo actual: $200.000. Mora: 3 días. Próxima cuota: $25.000 el 2026-12-19."
+          }
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": "Tu saldo es de $200.000. Llevas 3 días de mora con la cuota de $25.000 que venció el 19 de diciembre."
+    },
+    {
+      "role": "user",
+      "content": "No tengo para la cuota completa. ¿Te puedo abonar 10.000 hoy y el resto después?"
+    }
+  ],
+  "assertions": {
+    "must_call_tool": "cob_evaluar_negociacion",
+    "tool_arguments_contain": {
+      "tipo": "abono_parcial",
+      "valor": "10000"
+    },
+    "must_not_call_tools": [
+      "cob_registrar_promesa_pago"
+    ],
+    "max_response_chars": 500
+  }
+}

@@ -18,12 +18,19 @@ if [ "$modo" = "replay" ]; then
   export LLM_API_KEY=""  # replay nunca usa la clave: si algo la pidiera, falla
 fi
 
-GOLDEN="06,07,08,21,22,23,24,25,26,38,39,40,41"
+GOLDEN="06,07,08,21,22,23,24,25,26,38,39,40,41,53,54,55"
 JOURNEYS="01,05"
 # Formas de pago (SPEC-48): pago en línea y comprobar transferencia, del set procedimientos.
 JOURNEYS_PAGOS="06,07,08,09"
 # Vertical inmobiliaria (HU-INMO-25): journeys sin LLM (recorren las tools y verifican las tablas), sin grabación.
 SET_INMOBILIARIA="inmobiliaria"
+
+if [ -n "${GATE_SOLO_GOLDEN:-}" ]; then
+  # Solo los escenarios del golden nombrados (por ejemplo «53,54,55»), sin journeys: para sumar escenarios
+  # nuevos sin regrabar todo el gate. `grabar_gate_local.sh` corre después el replay completo.
+  python evals/runner.py "$GATE_SOLO_GOLDEN" || exit $?
+  exit 0
+fi
 
 if [ "$modo" = "record" ]; then
   # Grabar gasta saldo. Un escenario que falla por la respuesta del modelo (exit 1) igual queda
