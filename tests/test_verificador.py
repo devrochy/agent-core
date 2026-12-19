@@ -321,9 +321,11 @@ def test_la_pagina_de_un_producto_no_respalda_el_link_de_pago() -> None:
 def test_rachas_de_espacios_no_bloquean() -> None:
     import time
 
-    inicio = time.perf_counter()
+    # CPU del proceso, no reloj de pared: con el runner cargado el reloj se infla (ver
+    # test_pedido_patron_lineal_ante_texto_armado). Un retroceso cuadrático aquí tardaría minutos.
+    inicio = time.process_time()
     _verificar("cerré" + " " * 50_000 + "x", [])
-    assert time.perf_counter() - inicio < 1.0
+    assert time.process_time() - inicio < 3.0
 
 
 # ---------------------------------------------------------------- host

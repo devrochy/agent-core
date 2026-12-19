@@ -362,11 +362,15 @@ async def test_participio_de_la_cotizacion_no_afirma_el_pedido():
 @pytest.mark.asyncio
 async def test_pedido_patron_lineal_ante_texto_armado():
     """El patrón `pedido` con el tramo de hasta 6 palabras no retrocede de forma cuadrática:
-    el texto lo escribe el LLM y puede repetir contenido del cliente."""
+    el texto lo escribe el LLM y puede repetir contenido del cliente.
+
+    Mide CPU del proceso, no reloj de pared: con el runner cargado (xdist + otros jobs) el reloj
+    pasaba de 1 s aunque el trabajo fuera el mismo (2026-12-18). Lineal tarda ~0,2 s por texto;
+    cuadrático con estos tamaños tardaría minutos, así que 3 s sigue separando los dos casos."""
     import time
 
     module = CRMModule()
     for texto in ("pedido" + "-" * 50_000 + "a", "pedido " * 20_000, "quedó " * 20_000):
-        inicio = time.perf_counter()
+        inicio = time.process_time()
         await _verificar(module, texto, [])
-        assert time.perf_counter() - inicio < 1.0
+        assert time.process_time() - inicio < 3.0

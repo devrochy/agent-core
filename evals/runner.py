@@ -365,7 +365,8 @@ async def run_scenario(
     if "must_contain_any" in assertions:
         opciones = [o.lower() for o in assertions["must_contain_any"]]
         if not any(o in text_lower for o in opciones):
-            failures.append(f"no contiene ninguno de {assertions['must_contain_any']}")
+            # Con la respuesta: sin ella, un fallo del gate en vivo no se puede diagnosticar (escenario 36, v0.6.1).
+            failures.append(f"no contiene ninguno de {assertions['must_contain_any']} (respondió: {response.content[:200]!r})")
 
     max_chars = assertions.get("max_response_chars")
     if max_chars and len(response.content) > max_chars:

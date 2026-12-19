@@ -80,6 +80,13 @@ async def _proceso() -> None:
     await plugin_manager.activate_all_configured()
     await plugin_manager.ensure_process_activation()
     register_core_skills(mcp_host)
+    # `pack_calendar` exige config: en la base recién clonada del worker su registro está `detected` y
+    # `activate_all_configured` no lo toma, así que `list_appointment_types` solo existía si antes, en el mismo
+    # worker, otro archivo había dado de alta un negocio con agenda (los 7 tests fallaban en el setup, 2026-12-08).
+    # Un negocio con la habilidad lo activa en este proceso.
+    if mcp_host.get_tool("list_appointment_types") is None:
+        await _negocio()
+    assert mcp_host.get_tool("list_appointment_types") is not None
 
 
 def _congelado(key: str, instancia: uuid.UUID, agente: uuid.UUID, content: dict[str, Any]) -> Any:

@@ -416,6 +416,9 @@ async def test_sin_cargo_pendiente_o_ya_pagado_el_link_no_inventa_nada() -> None
             referencia=uniq("ext"),
             canal="transferencia",
             emitir_pago=True,
+            # El cargo creado, no el período de `HOY`: `HOY` se calcula al importar y, si el run cruza la medianoche
+            # UTC, el cargo ya es del mes siguiente y se pagaba otro período (falló así el 2026-12-18 a las 00:02 UTC).
+            cargo_id=cargo,
         )
     await _entregar(
         tid, cobro.al_pagarse_cargo, _payload(v.suscripcion_id, cliente, cargo, periodo, monto)
