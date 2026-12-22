@@ -17,3 +17,5 @@ El recordatorio de un pago propio debe llegar a la persona por donde habla con s
 ## Consecuencias
 - El pack guarda la hora y el instante del último aviso; la ocurrencia se emite una vez por el outbox.
 - A las 8:00 la ventana de 24 h suele estar cerrada: en Meta y Twilio cada negocio necesita su plantilla aprobada, y el QR viene en «solo respuesta». Con la configuración por defecto, el aviso llega de forma fiable solo por Telegram.
+- La autorización se comprueba al encolar, no al entregar (como todo saliente): un contacto revocado con el aviso ya en cola lo recibe.
+- Los contactos autorizados de un mismo asistente comparten recordatorios (ADR-0227): otro puede cambiar o cancelar el aviso que recibe quien lo creó.

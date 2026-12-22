@@ -28,7 +28,6 @@ log = get_logger(__name__)
 
 PACK_ID = "pack_personal"
 CRON_AVISOS = f"{PACK_ID}.avisos_de_recordatorios"
-LOTE = 200
 
 
 async def _tenant_ids() -> list[uuid.UUID]:
@@ -67,11 +66,11 @@ async def _avisar_negocio(tenant_id: uuid.UUID, ahora: datetime, zona: ZoneInfo)
                     Recordatorio.tenant_id == tenant_id,
                     Recordatorio.deleted_at.is_(None),
                     # Lo que todavía puede avisar: sin esto, lo vencido que nunca se borra taparía el lote.
-                    Recordatorio.fecha <= hoy + timedelta(days=reglas.AVISO_MAXIMO_DIAS + 1),
+                    # Sin tope de filas: con un lote, los recordatorios más próximos taparían al que toca hoy.
+                    Recordatorio.fecha - Recordatorio.aviso_dias_antes <= hoy + timedelta(days=1),
                     or_(Recordatorio.recurrencia != "ninguna", Recordatorio.fecha >= hoy - timedelta(days=2)),
                 )
                 .order_by(Recordatorio.fecha)
-                .limit(LOTE)
                 .with_for_update(skip_locked=True)
             )
         ).scalars().all()
