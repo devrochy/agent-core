@@ -95,8 +95,11 @@ contratar: contrato, contrata, contratarlo, contratarla, suscribir, suscribirme,
 pagar: pago, pagarlo, pague, cancelo, cancelar, consigno, consignar, abono, abonar, transfiero
 link: enlace, liga, url
 cambiar: cambio, cambiame, cambiarme, pasarme, paso a, pasar a, mover, moverme, upgrade, mejorar, subir, bajar, bajarme, subirme
-pedir: pido, pedido, ordenar, ordeno, orden, encargar, encargo, regalas, regala, me das, mandan, envian, enviar, domicilio, recoger, recojo, comprar
-aldia: ponerme al dia, me pongo al dia, pongo al dia, atrasado, atrasada, lo atrasado, deuda, debo, saldo pendiente, mora, lo que debo
+pedir: pido, pedido, ordenar, ordeno, orden, encargar, encargo, regalas, regala, me das, mandan, envian, enviar, domicilio, recoger, recojo, comprar, a la casa, a mi casa
+casa: casas
+apartamento: apartamentos, apto, aptos, apartaestudio, apartaestudios
+arrendar: arriendo, arriendan, alquilar, alquiler, alquilan, renta, rentar
+aldia: ponerme al dia, me pongo al dia, pongo al dia, atrasado, atrasada, lo atrasado, deuda, debo, saldo pendiente, saldo, mora, lo que debo
 fecha: lunes, martes, miercoles, jueves, viernes, sabado, domingo, manana, quincena, fin de mes, otra semana, proxima semana, semana que viene, el 15, el 30
 ## conectores
 y

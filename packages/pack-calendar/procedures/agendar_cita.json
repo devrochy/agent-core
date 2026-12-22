@@ -1,7 +1,7 @@
 {
   "contract": "procedure/1",
   "id": "pack_calendar.agendar_cita",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "title": "Agendar una cita",
   "triggers": {
     "description": "El cliente quiere agendar una cita, una demo o una reunión en un horario disponible",
@@ -10,7 +10,8 @@
       "quiero agendar una demo",
       "tienen espacio el jueves",
       "me das una cita para mañana",
-      "a qué hora me pueden atender"
+      "a qué hora me pueden atender",
+      "quiero agendar para mañana"
     ]
   },
   "slots": {

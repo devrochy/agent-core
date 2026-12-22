@@ -28,7 +28,7 @@ from core.agents.compiler import aviso_no_disponible
 from core.agents.flow import confirmed_actions_v2, render_flow, resolve_flow
 from core.agents.horario_agente import con_horario_del_agente
 from core.agents.responses import load_response
-from core.agents.turno import del_turno, enabled_packs
+from core.agents.turno import del_turno, enabled_packs, pack_de_la_tool, packs_que_gobiernan
 from core.config import get_settings
 from core.config_limites import leer_entero
 from core.datos_cliente.ajustes import herramientas_activas as datos_del_cliente_activos
@@ -469,10 +469,20 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
 
     # Ids vigentes de la conversación (ADR-0130): el historial es solo texto y el modelo
     # no ve el `quote_id` que devolvió una tool en un turno anterior.
-    referencias = await cargar_referencias(enabled, disabled_for_tenant, conversation_id, customer.id)
+    agente_del_turno = release_vigente.agente_del_turno()
+    # Con varios agentes en la conexión, `enabled` trae las habilidades de todos: los guardrails y las referencias son
+    # solo los de este agente (y los plugins propios del negocio). Las afirmaciones de cierre siguen siendo las de toda
+    # la conexión: decir que algo quedó hecho exige la tool que lo hace, sea quien sea el agente.
+    release_del_turno = release_vigente.vigente()
+    del_negocio = release_del_turno.tenant_plugins if release_del_turno is not None else ()
+    gobiernan = packs_que_gobiernan(
+        enabled,
+        agente_del_turno.packs if agente_del_turno is not None else None,
+        [*(pack_de_la_tool(t.name, t.plugin_id) for t in active_tools), *del_negocio],
+    )
+    referencias = await cargar_referencias(gobiernan, disabled_for_tenant, conversation_id, customer.id)
     # Ficha de lo que cada módulo habilitado ya sabe del cliente (HU-CRM-14): acotada y tolerante a fallos.
     # Apagada por defecto: solo la trae el agente que encendió sus herramientas de datos del cliente.
-    agente_del_turno = release_vigente.agente_del_turno()
     packs_del_agente = (
         set(agente_del_turno.packs)
         if agente_del_turno is not None and agente_del_turno.packs is not None
@@ -880,7 +890,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                 verdict = await run_guardrails(
                     borrador,
                     [*history_tool_results, *all_tool_results],
-                    enabled,
+                    gobiernan,
                     disabled_guardrails,
                     custom_rules=custom_rules,
                 )
