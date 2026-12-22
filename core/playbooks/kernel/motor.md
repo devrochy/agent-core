@@ -6,6 +6,8 @@ description: Errores de negocio del motor de procedimientos (HU-AOS-05). El mode
 La acción {accion} no corresponde a la etapa actual ({etapa}) del recorrido en curso. Usa solo las acciones de esta etapa; si el cliente quiere otra cosa, díselo y sigue con lo que falta.
 ## confirmacion_requerida
 Antes de ejecutar {accion} necesito la confirmación explícita del cliente, y el sistema ya se la pide con su propio resumen: no escribas tú otro resumen ni le preguntes si confirma. Cuando el cliente confirme con un sí claro, llama confirmar_tarea y después {accion} con los mismos datos.
+## resumen_rechazado
+No pude armar el resumen de {accion} con esos datos, así que no se ejecutó nada ni se le pidió confirmar al cliente: no digas que quedó hecho. No repitas la misma llamada. Vuelve a consultar con las acciones de esta etapa y, si un dato que fijaste no coincide con lo que devuelven (por ejemplo, un nombre donde va un identificador), corrígelo con actualizar_tarea y llama otra vez la acción. Si no puedes, dile al cliente qué te falta y espera su respuesta.
 ## falta_confirmacion
 Falta la confirmación explícita del cliente: su último mensaje no es un sí claro, así que NO hay nada confirmado ni registrado. No digas que quedó confirmado, registrado o aceptado, ni prometas pasos siguientes (datos de pago, link, envío). Pídele con claridad que responda «Sí, confirmo» o que te diga qué quiere cambiar; una respuesta ambigua no cuenta.
 ## sin_confirmacion_pendiente

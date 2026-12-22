@@ -1183,6 +1183,19 @@ confirmación» sin que existiera el pedido.
 - No cambia ningún contrato.
 
 
+## Adenda (2026-12-21): sin resumen del pack, la acción se niega y el modelo se entera
+
+**Estado:** borrador, pendiente del OK del dueño.
+
+Sale de la grabación del golden set del asistente personal (HU-PERS-07): el modelo fijó en `recordatorio_id` el título en vez del identificador, el resumen del pack no se pudo armar, salió `sin_resumen` y se repitió en cada turno, porque el modelo solo recibía `confirmation_required` y nunca sabía que el valor no servía.
+
+- Si la acción tiene resumen del pack y el pack **responde sin líneas**, `antes_de_accion` la niega (`resumen_rechazado`): no registra `confirmation_requested`, no guarda los argumentos y el modelo recibe el error en la misma vuelta.
+- Si el resumen **no se puede leer** (excepción, timeout, más de 20 líneas, monto que no es número), la acción se niega con `error_interno`.
+- El motor no borra datos ni hace relevo: «sin líneas» no prueba que un dato esté mal (en cobranza puede ser un monto que cambió, y el único dato del modelo es la fecha).
+- **Enmienda** el fail-closed de HU-AOS-09 y HU-AOS-07 en este caso: sale el texto del modelo y no `sin_resumen`. Sigue sin existir petición confirmable sin resumen fiel. `sin_resumen` queda para un resumen que falla al cerrar el turno.
+- Como la negación no registra nada, un sí ya dado y no usado sigue valiendo si el resumen vuelve a ser idéntico (mismos argumentos, misma huella, misma visita a la etapa): se ejecuta exactamente lo que el cliente vio. Antes, el fallo obligaba a confirmar otra vez.
+- **Queda abierto:** no hay tope de negaciones entre turnos.
+
 ## Adenda (2026-11-29): una acción que falla en bucle en el turno se frena en vez de escalar
 
 **Estado:** propuesta. Sale del smoke de test del Gimnasio Pollito (2026-11-30 UTC): en la etapa `pagar`, `sub_inscribir` respondió cinco veces `faltan_datos`; el modelo reintentó (una vez con un campo vacío más, así que el hash de los argumentos cambió) y el turno terminó en `escalate(reason="max_iterations", summary="Loop sin resolución")` con la suscripción sin crear.
