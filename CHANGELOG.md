@@ -13,7 +13,8 @@
   El downgrade de 0172 también se probó. Los demás packs ya están en su head. La API migra sola al arrancar.
 - **Sin variables de entorno nuevas.**
 - **Desplegar app, worker y beat**: el cron `pack_cobranza.purgar_posiciones` es de la v0.8.0.
-- **Panel**: desplegar después del backend. El de producción no se ha redesplegado desde el 2026-12-15.
+- **Panel**: desplegar después del backend. El de producción está en `25cc1280` (2026-12-03), 118 merges detrás de `main`.
+- **Rollback**: bajar las migraciones (core a 0171 y `pack_cobranza` a 0022) con la imagen nueva **antes** de volver a la v0.7.0. Si no, la v0.7.0 no arranca, porque su `db migrate` no conoce esas revisiones. Los pasos están en el PR #1152.
 - **Prompt de los agentes**: cambian los playbooks `conocimiento` (v0.8.0) y `personal`. El primer turno de cada conversación pierde una vez el prefijo cacheable.
 - **Geocodificación (HU-COB-01)**: antes de usarla en producción hay que validar el contrato de LocationIQ.
 
