@@ -113,22 +113,34 @@ async def test_el_reintento_del_mismo_envio_no_sale_dos_veces(monkeypatch: pytes
             enviados.append(audio_url)
             return "WA-1"
 
-    async def _enviar(clave: str) -> dict[str, Any]:
+    async def _pedir(clave: str) -> str:
         ficha = handoff.clave_de_envio.set(clave)
         try:
-            await handoff.request_send(
+            return await handoff.request_send(
                 tenant_id="t1", connection_id="c1", to="57300", text="", audio_url="https://api/files/a.ogg"
             )
         finally:
             handoff.clave_de_envio.reset(ficha)
-        job = json.loads(fake.outbox["waweb:outbox:t1"].pop())
-        await outbound_mod.process_job(job, Backend(), WaWebPolicy(send_min_delay_ms=0, send_max_delay_ms=0))  # type: ignore[arg-type]
+
+    async def _connector(job: dict[str, Any]) -> dict[str, Any]:
+        politica = WaWebPolicy(send_min_delay_ms=0, send_max_delay_ms=0)
+        await outbound_mod.process_job(job, Backend(), politica)  # type: ignore[arg-type]
         return json.loads(fake.outbox[handoff.reply_key(job["request_id"])][-1])
 
-    assert await _enviar("m1") == {"ok": True, "wamid": "WA-1"}
-    assert await _enviar("m1") == {"ok": True, "wamid": "WA-1"}
-    assert len(enviados) == 1, "el reintento contesta con el mismo wamid, sin mandar otra copia"
-    await _enviar("m2")
+    await _pedir("m1")
+    job = json.loads(fake.outbox["waweb:outbox:t1"].pop())
+    assert await _connector(job) == {"ok": True, "wamid": "WA-1"}
+    # El reintento ya estaba en cola cuando salió el primero: el connector no lo manda otra vez.
+    assert await _connector(job) == {"ok": True, "wamid": "WA-1"}
+    assert len(enviados) == 1
+    # Un reintento posterior ni se encola, aunque la sesión se haya caído.
+    del fake.kv["waweb:ready:t1"]
+    assert await _pedir("m1") == "WA-1"
+    assert fake.outbox["waweb:outbox:t1"] == []
+
+    fake.kv["waweb:ready:t1"] = "1"
+    await _pedir("m2")
+    await _connector(json.loads(fake.outbox["waweb:outbox:t1"].pop()))
     assert len(enviados) == 2, "otro mensaje sí sale"
 
 

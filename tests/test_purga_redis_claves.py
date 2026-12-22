@@ -29,6 +29,8 @@ CONV = str(uuid.uuid5(uuid.NAMESPACE_DNS, "conversacion"))
         f"alta:terminos:{T}:{CONV}:v1",
         f"waweb:outbox:{T}",
         f"waweb:cap:{T}:2026-10-10",
+        f"waweb:enviado:{T}:{OTRO}",
+        f"waweb:reply:{T}:{OTRO}",
         f"meta:paused:{T}:{CONV}",
         f"outbound:claim:{T}:{CONV}:{OTRO}",
         f"outbound:programado:{T}:{OTRO}",  # marcas del barrido de salientes (H3)

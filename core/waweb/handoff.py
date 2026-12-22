@@ -127,11 +127,16 @@ async def request_send(
         "audio_url": audio_url or "",
         "kind": "audio" if audio_url else ("image" if image_url else "text"),
     }
+    r = _redis()
+    if clave and (previo := await r.get(enviado_key(request_id))) is not None:
+        # Un intento anterior sí salió y su confirmación se perdió. Se mira antes que la sesión: si el QR se cayó
+        # después, el mensaje no puede quedar como fallido cuando el cliente ya lo tiene.
+        log.warning("waweb_envio_ya_confirmado", tenant_id=tenant_id, connection_id=connection_id)
+        return str(previo)
     if not await is_ready(tenant_id):
         # Fail-fast: sin sesión conectada, mejor reintentar (con backoff) que
         # encolar un envío que se va a quedar colgado 45s.
         raise WaWebError("WhatsApp (waweb) no está conectado para este negocio")
-    r = _redis()
     if clave:
         await r.delete(reply_key(request_id))  # la respuesta tardía de un intento anterior no es la de este
     crudo = json.dumps(job)
@@ -150,6 +155,8 @@ async def request_send(
     except (TypeError, ValueError) as exc:
         raise WaWebError("Respuesta inválida del connector") from exc
     if not reply.get("ok"):
+        # El error puede ser del intento anterior, que terminó tarde: si este sigue en cola, se retira.
+        await r.lrem(outbox_key(tenant_id), 1, crudo)
         mensaje = str(reply.get("error") or "el connector no pudo enviar")
         if reply.get("reason") == "policy":
             raise WaWebPolicyBlocked(mensaje)

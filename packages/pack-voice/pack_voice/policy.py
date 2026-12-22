@@ -85,6 +85,7 @@ async def _estado_de_la_conversacion(
             await session.execute(
                 select(Message)
                 .where(
+                    Message.tenant_id == conversation.tenant_id,
                     Message.conversation_id == conversation_id,
                     Message.direction == "outbound",
                     Message.deleted_at.is_(None),
@@ -99,6 +100,7 @@ async def _estado_de_la_conversacion(
         )
 
         entrantes = select(Message.media_type).where(
+            Message.tenant_id == conversation.tenant_id,
             Message.conversation_id == conversation_id,
             Message.direction == "inbound",
             Message.deleted_at.is_(None),

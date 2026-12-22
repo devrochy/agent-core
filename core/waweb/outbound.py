@@ -155,4 +155,5 @@ async def purge_outbox(tenant_id: uuid.UUID, reason: str) -> int:
         request_id = str(job.get("request_id", "")) if isinstance(job, dict) else ""
         if request_id:
             await r.rpush(reply_key(request_id), json.dumps({"ok": False, "error": reason}))
+            await r.expire(reply_key(request_id), handoff.REPLY_TTL_S)
     return purged
