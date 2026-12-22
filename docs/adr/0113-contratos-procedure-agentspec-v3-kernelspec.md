@@ -1185,7 +1185,7 @@ confirmación» sin que existiera el pedido.
 
 ## Adenda (2026-12-21): sin resumen del pack, la acción se niega y el modelo se entera
 
-**Estado:** borrador, pendiente del OK del dueño.
+**Estado:** aprobada por el dueño (2026-12-22).
 
 Sale de la grabación del golden set del asistente personal (HU-PERS-07): el modelo fijó en `recordatorio_id` el título en vez del identificador, el resumen del pack no se pudo armar, salió `sin_resumen` y se repitió en cada turno, porque el modelo solo recibía `confirmation_required` y nunca sabía que el valor no servía.
 
