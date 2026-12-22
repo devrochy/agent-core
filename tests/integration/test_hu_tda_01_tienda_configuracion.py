@@ -315,5 +315,15 @@ async def test_apagada_en_la_plataforma_o_sin_comercio(app_client, monkeypatch) 
     assert (await app_client.post(f"{URL}/pausar", json={"lock_version": 2}, headers=h)).status_code == 200
 
 
+async def test_los_planes_no_anuncian_la_tienda_apagada(app_client, monkeypatch) -> None:
+    from core.config import get_settings
+
+    h = await api_headers(app_client, await _negocio())
+    for encendida in (True, False):
+        monkeypatch.setattr(get_settings(), "tienda_enabled", encendida)
+        planes = (await app_client.get("/api/v1/admin/plan", headers=h)).json()["plans"]
+        assert planes and all(("tienda" in p["features"]) is encendida for p in planes)
+
+
 async def test_sin_sesion_no_hay_tienda(app_client) -> None:
     assert (await app_client.get(URL)).status_code == 401
