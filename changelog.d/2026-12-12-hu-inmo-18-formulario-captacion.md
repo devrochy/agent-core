@@ -1,5 +1,0 @@
-## Formulario público de captación (2026-12-12)
-
-- HU-INMO-18 (parte 2: formulario). `pack_inmobiliario` 0.13.0: `POST /api/pack/pack_inmobiliario/captaciones/{slug}` (multipart). El negocio sale solo del slug, exige el pack habilitado y `formulario_activo`, y Turnstile obligatorio y fail-closed (secreto del widget del negocio; valida `hostname` ∈ `formulario_origenes` y la acción `captacion_inmueble`). Cupo por slug e IP. El propietario es un cliente de canal `web` (no se fusiona con el de WhatsApp), la autorización queda en `customer_consents` con origen `formulario`, las fotos pierden el EXIF (GPS) y se guardan bajo `<slug>/captaciones/<id>/`. La captación nace `enviada`, con posibles duplicados y el asesor de la zona avisado. Siempre responde `{"ok": true}`: nunca devuelve datos existentes.
-- Core: `core/security/turnstile.py` reemplaza las dos copias de la verificación (`core/leads/intake.py` y `web_chat.py`, que ahora también sale por `plugin_http`) y suma `hostnames`/`action` opcionales. `core.consentimiento.ORIGEN_FORMULARIO`.
-- Sin migración nueva.
