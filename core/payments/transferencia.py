@@ -10,6 +10,7 @@ función para que el cliente vea el mismo bloque en el chat de ventas y en el av
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 
@@ -33,19 +34,25 @@ def formatear_cuentas(cuentas: list[dict[str, Any]] | None) -> str:
     return "\n".join(lineas)
 
 
-async def cuentas_del_negocio() -> list[dict[str, Any]]:
-    """Las cuentas de los tipos de transferencia activos del negocio activo (ADR-0220), en la forma de siempre."""
+async def cuentas_del_negocio(agent_id: uuid.UUID | None = None) -> list[dict[str, Any]]:
+    """Las cuentas de los tipos de transferencia activos del negocio activo (ADR-0220), en la forma de siempre. Con
+    `agent_id`, solo las que el dueño eligió para ese agente (todas si no eligió)."""
     from core.payments import tipos_servicio
-    from core.payments.tipos import cuenta_de
+    from core.payments.tipos import cuenta_de, tipos_del_agente
 
-    return [cuenta_de(t) for t in await tipos_servicio.listar() if t.enabled and t.kind == "transferencia"]
+    tipos = await tipos_servicio.listar()
+    if agent_id is None:
+        ofrecidos = [t for t in tipos if t.enabled]
+    else:
+        ofrecidos = tipos_del_agente(tipos, await tipos_servicio.seleccion_de(agent_id))
+    return [cuenta_de(t) for t in ofrecidos if t.kind == "transferencia"]
 
 
-async def datos_de_transferencia() -> str:
+async def datos_de_transferencia(agent_id: uuid.UUID | None = None) -> str:
     """Bloque de transferencia del negocio activo, o `""` si no tiene cuentas. Un fallo al leer no rompe el aviso:
     se trata como sin datos."""
     try:
-        return formatear_cuentas(await cuentas_del_negocio())
+        return formatear_cuentas(await cuentas_del_negocio(agent_id))
     except Exception:
         from core.shared.logger import get_logger
 

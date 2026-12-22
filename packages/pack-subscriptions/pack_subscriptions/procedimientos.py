@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+import uuid
 from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
@@ -151,10 +152,26 @@ async def _pago_en_linea_disponible() -> bool:
     return await capacidad_de_pagos() is not None
 
 
+async def _transferencia_disponible(agent_id: uuid.UUID | None = None) -> bool:
+    """El agente ofrece alguna cuenta de transferencia del negocio (ADR-0220) o escribió sus instrucciones en la configuración."""
+    from core.payments.transferencia import datos_de_transferencia
+    from core.plugin_manager import plugin_manager
+
+    if await datos_de_transferencia(agent_id):
+        return True
+    config = await plugin_manager.load_config("pack_subscriptions")
+    return bool(getattr(config, "instrucciones_transferencia", ""))
+
+
 async def metodo_de_pago(valor: Any, ctx: ToolContext, datos: dict[str, Any]) -> ResolverResult:
-    """`pago_en_linea` solo si el negocio cobra en línea y el plan tiene costo."""
+    """Solo una forma de pago que el negocio tenga lista, y `pago_en_linea` solo si el plan tiene costo. Sin
+    ninguna configurada se acepta transferencia: la inscripción queda registrada y el equipo coordina el pago."""
     if valor != "pago_en_linea":
-        return ResolverResult(ok=True)
+        if await _transferencia_disponible(getattr(ctx, "agent_id", None)) or not await _pago_en_linea_disponible():
+            return ResolverResult(ok=True)
+        return ResolverResult(
+            ok=False, error="Este negocio no recibe transferencias: ofrece solo el pago en línea."
+        )
     if datos.get("requiere_pago") is False:
         return ResolverResult(ok=False, error="Este plan no tiene costo: no hace falta pagar en línea.")
     if not await _pago_en_linea_disponible():

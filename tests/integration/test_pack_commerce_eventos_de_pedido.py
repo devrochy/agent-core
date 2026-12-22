@@ -256,6 +256,50 @@ async def test_entregado_emite_order_delivered_una_vez_por_pedido() -> None:
     assert len(await _eventos(tid, "order.delivered", p["order_id"])) == 1
 
 
+async def _estado_de_pago(tid: uuid.UUID, order_id: uuid.UUID) -> str:
+    from pack_commerce.models import Order
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tid), get_session() as session:
+        return (await session.execute(select(Order.payment_status).where(Order.id == order_id))).scalar_one()
+
+
+async def test_contraentrega_queda_pagada_al_entregar_y_no_antes() -> None:
+    tid = await _negocio()
+    p = await _pedido(tid, await _catalogo(tid), metodo="efectivo_contraentrega", pago="pendiente")
+    await _cambiar_estado_api(tid, p["order_id"], "despachado")
+    assert await _estado_de_pago(tid, p["order_id"]) == "pendiente"
+    await _cambiar_estado_api(tid, p["order_id"], "entregado")
+    assert await _estado_de_pago(tid, p["order_id"]) == "pagado"
+    assert await _eventos(tid, "order.paid", p["order_id"]) == []  # la factura sale de `order.delivered`
+
+
+async def test_entregar_una_transferencia_pendiente_no_la_da_por_pagada() -> None:
+    tid = await _negocio()
+    p = await _pedido(tid, await _catalogo(tid), metodo="transferencia", pago="pendiente")
+    await _cambiar_estado_api(tid, p["order_id"], "entregado")
+    assert await _estado_de_pago(tid, p["order_id"]) == "pendiente"
+
+
+async def test_un_pedido_contra_entrega_no_genera_link_de_pago() -> None:
+    from pack_commerce.skills import OrderSkill
+
+    from core.mcp.types import ToolContext
+    from core.shared.tenant import tenant_scope
+
+    tid = await _negocio()
+    p = await _pedido(tid, await _catalogo(tid), metodo="efectivo_contraentrega", pago="pendiente")
+    ctx = ToolContext(
+        conversation_id=p["conversation_id"], customer_id=p["customer_id"], channel="whatsapp",
+        idempotency_key=uuid.uuid4().hex,
+    )
+    async with tenant_scope(tid):
+        r = await OrderSkill().confirmar_pago_pedido({"order_id": str(p["order_id"])}, ctx)
+    assert "error" in r and "link" not in r
+
+
 @pytest.mark.parametrize("estado", ["cancelado", "expirado", "despachado"])
 async def test_sin_entrega_no_hay_order_delivered(estado: str) -> None:
     tid = await _negocio()

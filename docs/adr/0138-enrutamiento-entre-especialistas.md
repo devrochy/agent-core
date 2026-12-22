@@ -161,3 +161,22 @@ quedaba vacío justo al pasar a activo.
 
 La meta de R3 (precisión ≥ 0,90 y recall ≥ 0,85) se evalúa con el golden; el tráfico real es la evidencia de la
 conducta y de que el golden se parece al tráfico.
+
+## Adenda 2026-12-22 — el primer mensaje llega al agente que sí hace lo que piden
+
+- **Estado de la adenda:** propuesta, por revisar por el dueño.
+
+**Problema.** Con varios agentes en una conexión, frases naturales («me interesa el plan, ¿cómo me suscribo?», «quiero
+agendar para mañana») no llegaban a `strongScore`: atendía el agente por defecto, que negaba lo que otro sí hace.
+
+**Decisión** (paso 3, `core/kernel/router.py::_sin_fuerte`; sin cambio de contrato ni de `routing`). Si ningún candidato es
+fuerte en el mensaje entero:
+
+1. Vale el de una de sus partes, si es el único pedido que se detecta (`detectar_intenciones`).
+2. Si no se detecta ninguno y la conversación **no tiene dueño**, basta el mejor candidato sobre `minScore`, con
+   `margin` sobre el segundo.
+3. En los dos casos, nunca se le quita el turno al agente por defecto si él también declara ese procedimiento.
+
+**Límites aceptados.** El reparto sigue siendo léxico. Si el cliente saluda primero, la conversación ya tiene dueño y un
+parecido débil no cambia de agente. Pasar la conversación desde el agente por defecto exige cambiar sus instrucciones
+y queda fuera.

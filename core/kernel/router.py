@@ -14,6 +14,10 @@ En todo turno que enruta (ADR-0191: ya no es bandera del negocio); lo llama
 3. **Disparadores** (`core.kernel.disparadores`, léxico): con un candidato fuerte (≥
    `strongScore` y con `margin` sobre el segundo) atiende su dueño (`trigger`). No inicia nada:
    el hilo elige con `iniciar_procedimiento` (elección restringida de siempre).
+   Sin candidato fuerte en el mensaje entero, vale el de una de sus partes si es el único pedido
+   (`detectar_intenciones`: «me interesa el plan, ¿cómo me suscribo?»). Y en el **primer mensaje** (sin dueño
+   todavía) basta el mejor candidato con `margin` sobre el segundo, si el agente por defecto no declara ese
+   procedimiento: con la conversación andando, un parecido débil no se la quita a quien atiende.
 4. **Por defecto**: el foco de siempre (`elegir_foco`: dueño vigente → `is_default` →
    `defaultAgent` → único) (`default`).
 
@@ -45,6 +49,7 @@ from core.shared.logger import get_logger
 if TYPE_CHECKING:
     from agentcore_contracts.kernelspec import Routing, RoutingRule
 
+    from core.kernel.disparadores import Puntaje
     from core.releases.cargar import ReleaseCongelada
     from core.shared.release_vigente import AgenteCongelado
 
@@ -271,6 +276,7 @@ def decidir(
 
     puntajes = [Puntaje(c["procedure_id"], c["score"]) for c in candidatos]
     elegido = fuerte(puntajes, strong=routing.triggers.strongScore, margin=routing.triggers.margin)
+    elegido = elegido or _sin_fuerte(release, routing, entrada, legacy, puntajes)
     if elegido is not None:
         agente = _elegir_dueno(r.duenos_de(elegido.procedure_id), entrada.dueno, gen)
         if agente is not None:
@@ -285,6 +291,24 @@ def decidir(
 
     # 4. Por defecto.
     return Ruta(agente=legacy, source="default", candidates=candidatos)
+
+
+def _sin_fuerte(
+    release: ReleaseCongelada, routing: Routing, entrada: Entrada, legacy: AgenteCongelado, puntajes: Sequence[Puntaje]
+) -> Puntaje | None:
+    """El candidato que decide cuando ninguno es fuerte en el mensaje entero (paso 3). Nunca le quita el turno al
+    agente por defecto si él también declara el procedimiento."""
+    from core.kernel.disparadores import fuerte
+
+    if not puntajes:
+        return None
+    unico = detectar_intenciones(release, routing, entrada)
+    elegido = next((p for p in puntajes if p.procedure_id == unico[0]), None) if len(unico) == 1 else None
+    if elegido is None and not unico and entrada.dueno is None:
+        elegido = fuerte(puntajes, strong=routing.triggers.minScore, margin=routing.triggers.margin)
+    if elegido is None or any(pid == elegido.procedure_id for pid, _v in legacy.procedimientos or ()):
+        return None
+    return elegido
 
 
 def _por_regla(

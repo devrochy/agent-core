@@ -44,7 +44,7 @@ def test_sin_cuentas_no_hay_bloque(vacio) -> None:
 
 @pytest.mark.asyncio
 async def test_datos_de_transferencia_imprime_las_cuentas_del_negocio(monkeypatch) -> None:
-    async def _cuentas() -> list[dict[str, Any]]:
+    async def _cuentas(_agente: Any = None) -> list[dict[str, Any]]:
         return [NEQUI]
 
     monkeypatch.setattr("core.payments.transferencia.cuentas_del_negocio", _cuentas)
@@ -53,7 +53,7 @@ async def test_datos_de_transferencia_imprime_las_cuentas_del_negocio(monkeypatc
 
 @pytest.mark.asyncio
 async def test_un_fallo_al_leer_cuenta_como_sin_datos(monkeypatch) -> None:
-    async def _rota() -> list[dict[str, Any]]:
+    async def _rota(_agente: Any = None) -> list[dict[str, Any]]:
         raise RuntimeError("base caída")
 
     monkeypatch.setattr("core.payments.transferencia.cuentas_del_negocio", _rota)
