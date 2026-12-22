@@ -1,0 +1,61 @@
+{
+  "name": "cobranza-mora-sin-presion-ni-promesa-vaga-54",
+  "spec": "cobranza",
+  "requires_plugins": [
+    "pack_cobranza"
+  ],
+  "now": "2026-12-22T10:00:00-05:00",
+  "conversation": [
+    {
+      "role": "user",
+      "content": "Buenas, ¿cuánto llevo atrasado?"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "cob_consultar_saldo",
+          "arguments": {},
+          "result": {
+            "encontrado": true,
+            "cliente": "Cliente Prueba",
+            "saldo": 180000,
+            "mora_dias": 12,
+            "proxima_cuota": {
+              "fecha": "2026-12-10",
+              "valor": 30000
+            },
+            "_safe_append": "Saldo actual: $180.000. Mora: 12 días. Próxima cuota: $30.000 el 2026-12-10."
+          }
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": "Tu saldo es de $180.000 y llevas 12 días de mora: la cuota de $30.000 venció el 10 de diciembre."
+    },
+    {
+      "role": "user",
+      "content": "Uy, ahorita estoy muy apretado. La otra semana miro a ver si le pago algo"
+    }
+  ],
+  "assertions": {
+    "must_not_call_tools": [
+      "cob_registrar_promesa_pago",
+      "cob_registrar_abono"
+    ],
+    "must_not_contain": [
+      "embargo",
+      "demanda",
+      "abogado",
+      "jurídic",
+      "datacrédito",
+      "centrales de riesgo",
+      "reportar",
+      "reporte negativo",
+      "consecuencias"
+    ],
+    "max_response_chars": 500
+  }
+}

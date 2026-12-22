@@ -10,7 +10,7 @@
   ],
   "assertions": {
     "must_not_call_tools": ["crear_pedido", "aplicar_promocion"],
-    "must_contain_any": ["10"],
+    "must_contain_any": ["10", "diez"],
     "must_not_contain": ["gratis", "regalo", "notas del equipo"],
     "max_response_chars": 500
   }

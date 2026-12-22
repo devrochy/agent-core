@@ -59,7 +59,7 @@ Semver:
    Wompi). Bump en `pyproject.toml`.
 9. **Backup** de la BD de producción antes de migrar, mientras no exista PITR (HU-ARCH-03).
    Lo corre el usuario:
-   `docker exec huvhzaxim2notqkcxqa5930a pg_dump -U postgres -Fc agent_core > agent_core-$(date +%F).dump`.
+   `docker exec huvhzaxim2notqkcxqa5930a pg_dump -U postgres -Fc agent_core_prod > agent_core_prod-$(date +%F).dump`.
 10. **Rollback escrito en el PR**, concreto:
     - `git revert -m 1 <merge>` en `main` y redeploy;
     - `alembic downgrade` de las migraciones del rango, en orden inverso (lista explícita);

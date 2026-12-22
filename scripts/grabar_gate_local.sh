@@ -11,6 +11,10 @@
 #   2. Dos veces `scripts/gate_evals.sh replay` sin LLM_API_KEY, cada una en una base nueva.
 #   3. Revisa que ninguna grabación ni el log tengan la clave o las claves de prueba.
 #
+# Para sumar escenarios nuevos al golden sin regrabar todo el gate (unas pocas llamadas en lugar de cientos):
+#   GATE_SOLO_GOLDEN=53,54,55 VENV=/ruta/al/.venv bash scripts/grabar_gate_local.sh
+# graba solo esos escenarios y después exige que el gate completo pase en replay.
+#
 # Ensayos sin LLM real (no gastan, graban en un directorio temporal, no en el repo):
 #   bash scripts/grabar_gate_local.sh --ensayo        # proveedor apuntando a 127.0.0.1:9 (cerrado): debe cortar
 #   bash scripts/grabar_gate_local.sh --ensayo-demo   # FakeProvider de DEMO_MODE: recorre el camino completo
@@ -166,6 +170,20 @@ for i in 1 2; do
     exit 6
   fi
 done
+
+# Con GATE_SOLO_GOLDEN se grabaron solo algunos escenarios: el gate completo, en replay y sin clave, tiene
+# que pasar entero (lo nuevo y lo que ya estaba grabado).
+if [ -n "${GATE_SOLO_GOLDEN:-}" ]; then
+  echo "== Base nueva y replay del gate completo sin LLM_API_KEY"
+  stack_nuevo
+  e=0
+  env -u LLM_API_KEY -u GATE_SOLO_GOLDEN LLM_API_KEY= bash scripts/gate_evals.sh replay > "$TRABAJO/replay-completo.log" 2>&1 || e=$?
+  if [ "$e" -ne 0 ]; then
+    echo "   el gate completo NO pasa en replay (exit $e). Log: $TRABAJO/replay-completo.log" >&2
+    exit 6
+  fi
+  echo "   gate completo en replay: pasa"
+fi
 
 # ---------------------------------------------------------------- 3. secretos
 echo "== Revisión de secretos en las grabaciones y los logs"

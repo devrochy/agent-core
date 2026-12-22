@@ -1,6 +1,6 @@
 # ADR-0154 — Geocodificación de la dirección del cliente con LocationIQ
 
-- **Estado:** propuesto (falta que lo acepte el dueño).
+- **Estado:** aceptado (2026-12-18), por decisión del dueño. Vale para el perfil del lead del CRM (HU-CRM-08) y, por la adenda de SPEC-57 (`solvershub-docs`, `04-fase-1-competir/SPEC-57-cobranza-lista-para-produccion/adr-0154-adenda-geocodificacion-en-cobranza.md`, HU-COB-01), para la dirección del cliente de cobranza, con el mismo proveedor, las mismas llaves y los mismos topes. Antes de producción hay que validar el contrato de LocationIQ.
 - **Fecha:** 2026-10-22
 - **Contexto:** SPEC-33 «CRM», tanda 1B. **Usa:** ADR-0114 (la dirección y las coordenadas son hechos
   `perfil`), ADR-0153 (perfil canónico) y ADR-0053 (PII, retención y purga).

@@ -24,6 +24,18 @@ T1 = TEST_ALPHA_ID
 T2 = TEST_BETA_ID
 
 
+@pytest.fixture(autouse=True)
+async def _negocios_y_packs_de_prueba(tenant_setup):
+    """Los negocios de prueba existen y los packs están en `plugins` aunque este archivo corra primero en su worker.
+
+    Corrido solo sobre una base nueva fallaba por la FK de `plugin_configs` (visto 2026-12-18). Mismo arreglo que 36e461a3 y los tests del
+    pack inmobiliario (agent-core#1141).
+    """
+    from core.plugin_manager import plugin_manager
+
+    await plugin_manager.sync_registry()
+
+
 async def _verificar(module, texto: str, resultados: list[dict]):
     """El texto pasa por el verificador del core con las afirmaciones del pack."""
     from core.orchestrator.verificador import Evidencia, verificar

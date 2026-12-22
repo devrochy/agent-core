@@ -169,6 +169,34 @@ def _precision(tipo: str | None) -> str | None:
     return _PRECISION.get(tipo.lower(), tipo)
 
 
+# Del detalle de la dirección (`addressdetails=1`) a la precisión, de la más fina a la más gruesa. LocationIQ
+# no siempre manda `type`/`addresstype`: con «Calle 65 #23-40, La Cumbre, Manizales» devuelve solo la calle
+# (`road`) y un punto cualquiera sobre ella (HU-COB-01).
+_PRECISION_POR_DETALLE: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("house_number", "building"), "exacta"),
+    (("road", "street", "pedestrian", "residential"), "calle"),
+    (("neighbourhood", "suburb", "quarter"), "barrio"),
+    (("city", "town", "village"), "ciudad"),
+    (("county",), "municipio"),
+    (("state",), "departamento"),
+    (("country",), "país"),
+)
+
+
+def _precision_de(fila: dict) -> str | None:
+    """Precisión de un resultado: su `addresstype`/`type` si lo trae; si no, la deduce del detalle."""
+    tipo = fila.get("addresstype") or fila.get("type")
+    if isinstance(tipo, str) and tipo:
+        return _precision(tipo)
+    detalle = fila.get("address")
+    if not isinstance(detalle, dict):
+        return None
+    for claves, precision in _PRECISION_POR_DETALLE:
+        if any(detalle.get(clave) for clave in claves):
+            return precision
+    return None
+
+
 async def geocodificar(direccion: str, *, pais: str | None = None) -> ResultadoGeocodificacion:
     """Convierte una dirección en coordenadas. Solo se le pasa la dirección al proveedor."""
     settings = get_geocoding_settings()
@@ -250,13 +278,13 @@ async def geocodificar(direccion: str, *, pais: str | None = None) -> ResultadoG
         provider=settings.provider,
         status=200,
         latency_ms=latencia,
-        precision=_precision(primero.get("type")),
+        precision=_precision_de(primero),
     )
     return ResultadoGeocodificacion(
         latitud=latitud,
         longitud=longitud,
         direccion_normalizada=primero.get("display_name"),
-        precision=_precision(primero.get("type")),
+        precision=_precision_de(primero),
         proveedor=settings.provider,
     )
 
@@ -337,7 +365,7 @@ async def geocodificar_candidatos(
                 latitud=latitud,
                 longitud=longitud,
                 nombre=str(fila.get("display_name") or "").strip()[:200],
-                precision=_precision(tipo if isinstance(tipo, str) else None),
+                precision=_precision_de(fila),
                 tipo=tipo if isinstance(tipo, str) else None,
                 proveedor=settings.provider,
             )
@@ -455,7 +483,7 @@ async def geocodificar_inverso(latitud: float, longitud: float) -> ResultadoGeoc
         departamento = departamento[:120].rstrip()
     if pais and len(pais) > 60:
         pais = pais[:60].rstrip()
-    precision = _precision(datos.get("addresstype") or datos.get("type"))
+    precision = _precision_de(datos)
     try:
         lat_resultado = float(datos["lat"])
         lon_resultado = float(datos["lon"])

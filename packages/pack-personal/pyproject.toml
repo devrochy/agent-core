@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pack-personal"
-version = "0.3.3"
+version = "0.3.4"
 description = "Asistente personal: un agente para una sola persona (ADR-0227)"
 requires-python = ">=3.12"
 dependencies = []

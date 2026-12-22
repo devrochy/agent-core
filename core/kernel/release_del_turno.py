@@ -74,6 +74,8 @@ MOTIVO_CAMBIO = "release_changed"
 LANE_ESTABLE = "stable"
 LANE_CANARY = "canary"
 # = core.releases.promocion.CICLO_DE_VIDA / RETIRAN (sin importar promoción desde el kernel).
+# `core_decisions.blocked_by` del turno cuyo agente y el de por defecto están en pausa (migración 0172).
+BLOQUEO_POR_DEFECTO_PAUSADO = "default_agent_paused"
 _CICLO_DE_VIDA = ("promoted", "canary_started", "rolled_back", "canary_stopped", "invalid")
 _RETIRAN = frozenset({"rolled_back", "canary_stopped", "invalid"})
 
@@ -110,9 +112,11 @@ class Asignacion:
     modo_ruteo: str = "off"
     ruta: Ruta | None = None
     # HU-ARCH-38: agentes del negocio en pausa (`agent_id`) y, si el que debería atender y el de por defecto
-    # están en pausa, el motivo para cerrar el turno en silencio (`kill_switch`).
+    # están en pausa, el motivo para cerrar el turno en silencio (`default_agent_paused`, enmienda 2026-12-19 de
+    # ADR-0200; antes `kill_switch`, que se confundía con el interruptor global) y la key del de por defecto.
     pausados: frozenset[uuid.UUID] = frozenset()
     bloqueo: str | None = None
+    agente_bloqueado: str | None = None
 
 
 @dataclass(frozen=True)
@@ -353,11 +357,20 @@ async def asignar(
         idle_minutes=del_episodio.idle_minutes,
     )
     nuevo = episodio is not None and episodio.nuevo
+    pausados = await _agentes_pausados(session, tenant_id)
     retirada = False
     if actual is not None and actual not in (activa, canary) and not nuevo:
         # ADR-0205 §4: una release sin especialistas (atendía el Coordinador) que dejó de ser la activa se trata
         # como retirada: al publicar el primer especialista, la conversación pasa a él en el turno siguiente.
-        retirada = not _tiene_especialistas(del_episodio) or await _retirada(session, tenant_id, actual)
+        # Enmienda 2026-12-19 de ADR-0200: también la que dejó de ser la activa y donde esta conversación quedaría
+        # sin atender (su dueño y el de por defecto en pausa). Si no, el episodio abierto seguiría en ella (hasta
+        # `idleMinutes` sin mensajes) y el turno se cerraría en silencio aunque la activa ya tenga otro por defecto.
+        # Con un dueño que atiende, la conversación se queda donde está.
+        retirada = (
+            not _tiene_especialistas(del_episodio)
+            or _quedaria_sin_atender(del_episodio, dueno, pausados)
+            or await _retirada(session, tenant_id, actual)
+        )
     destino, motivo = decidir_destino(
         actual, activa, canary, episodio_nuevo=nuevo, retirada=retirada,
         canary_percent=canary_percent, conversation_id=conversation_id,
@@ -423,14 +436,15 @@ async def asignar(
             foco = ruta.agente
     # Pausa por agente (HU-ARCH-38, ADR-0200): estado vivo, sin publicar. Un especialista pausado no atiende:
     # atiende el de por defecto sin cambiar el dueño (al reanudar, la conversación vuelve a él); si el de por
-    # defecto también está pausado, el turno se cierra en silencio.
-    pausados = await _agentes_pausados(session, tenant_id)
+    # defecto también está pausado, el turno se cierra en silencio con su propio motivo y una alerta (enmienda
+    # 2026-12-19: la API ya no deja pausar al de por defecto, pero el estado puede venir de antes o de publicar).
     bloqueo: str | None = None
+    agente_bloqueado: str | None = None
     desviado = False
     if foco.agent_id in pausados:
         por_defecto = hacia.foco(None)
         if por_defecto.agent_id in pausados:
-            bloqueo = "kill_switch"
+            bloqueo, agente_bloqueado = BLOQUEO_POR_DEFECTO_PAUSADO, por_defecto.key
         else:
             log.info("agente_pausado_desviado", conversation_id=str(conversation_id), agent_key=foco.key)
             foco, desviado = por_defecto, True
@@ -469,8 +483,25 @@ async def asignar(
         ruta=ruta,
         pausados=pausados,
         bloqueo=bloqueo,
+        agente_bloqueado=agente_bloqueado,
     )
     return asignacion, hacia
+
+
+def _quedaria_sin_atender(
+    release: ReleaseCongelada, dueno: uuid.UUID | None, pausados: frozenset[uuid.UUID]
+) -> bool:
+    """En esta release, el que atendería la conversación (su dueño si sigue en ella; si no, el de por defecto) y el
+    de por defecto están en pausa: el turno se cerraría con `default_agent_paused`. Una release sin por defecto
+    (`ErrorDeRelease`) no cuenta: ese turno falla por su propio camino."""
+    from core.releases.cargar import ErrorDeRelease
+
+    if not pausados:
+        return False
+    try:
+        return release.foco(None).agent_id in pausados and release.foco(dueno).agent_id in pausados
+    except ErrorDeRelease:
+        return False
 
 
 async def _agentes_pausados(session: AsyncSession, tenant_id: uuid.UUID) -> frozenset[uuid.UUID]:
@@ -688,8 +719,9 @@ async def fijar_release_del_turno(conversation: Any, texto: str = "", *, enrutar
     if asignacion.bloqueo is not None:
         # HU-ARCH-38: el que atendería y el de por defecto están en pausa. Ningún agente queda en la ranura: el
         # loop cierra el turno en silencio y cualquier otro camino (el toque de una opción directa) ve un turno
-        # sin release y niega toda herramienta (fail-closed).
+        # sin release y niega toda herramienta (fail-closed). Fuera de la transacción de `asignar`, la alerta.
         release_vigente.marcar_v3_sin_release(tenant_id)
+        await _alertar_por_defecto_pausado(tenant_id, connection_id, asignacion, release.number)
         return asignacion
     foco = asignacion.foco
     if foco is not None and foco.role == "core":
@@ -713,6 +745,37 @@ async def fijar_release_del_turno(conversation: Any, texto: str = "", *, enrutar
         if asignacion.modo_ruteo == "active" and not desviado and (ruta.start is not None or ruta.pila):
             release_vigente.fijar_inicio(tenant_id, ruta.start, pila=ruta.pila, max_stack=ruta.max_stack)
     return asignacion
+
+
+async def _alertar_por_defecto_pausado(
+    tenant_id: uuid.UUID, connection_id: uuid.UUID, asignacion: Asignacion, release_number: int
+) -> None:
+    """Enmienda 2026-12-19 de ADR-0200: la conexión no responde porque su agente por defecto está en pausa. Un log
+    por turno y una alerta a plataforma por conexión y día (`send_alert_once`; la llave lleva el negocio porque
+    Redis es de todos). Solo ids, la key del agente y el número de release: nunca datos del cliente. Best-effort:
+    el turno ya se cierra en silencio y la alerta no lo cambia."""
+    log.warning(
+        "agente_por_defecto_pausado",
+        connection_id=str(connection_id),
+        agent_key=asignacion.agente_bloqueado,
+        release_number=release_number,
+    )
+    try:
+        from core.shared.alerts import send_alert_once
+
+        await send_alert_once(
+            f"agente_por_defecto_pausado:{tenant_id}:{connection_id}",
+            "Una conexión no responde: su agente por defecto está en pausa",
+            (
+                f"Negocio {tenant_id}, conexión {connection_id}: la versión publicada {release_number} atiende por "
+                f"defecto con «{asignacion.agente_bloqueado}», que está en pausa. Los mensajes de los clientes "
+                "quedan sin respuesta (core_decisions.blocked_by = default_agent_paused). Salida: publicar una "
+                "versión con otro agente por defecto o reanudar el agente."
+            ),
+            severity="critical",
+        )
+    except Exception:  # la alerta nunca rompe el turno
+        log.exception("alerta_agente_por_defecto_pausado_fallo", connection_id=str(connection_id))
 
 
 def _borrador_en_prueba(conversation: Any) -> uuid.UUID | None:
