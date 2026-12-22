@@ -1,5 +1,64 @@
 # Changelog
 
+## v0.8.1 — El agente por defecto ya no se pausa en silencio (2026-12-21)
+
+### Qué tiene que hacer el operador
+
+- **Producción está en v0.7.0** (`427a61d5`): este despliegue lleva también la v0.8.0. Lo que pide la v0.8.0 (más abajo) aplica igual.
+- **Backup antes de migrar** (lo corre quien despliega): `docker exec huvhzaxim2notqkcxqa5930a pg_dump -U postgres -Fc agent_core_prod > agent_core_prod-$(date +%F).dump`.
+- **Dos migraciones**, las dos probadas el 2026-12-21 contra una copia de `agent_core_prod` en Postgres 17 con la imagen de producción, en unos 12 s en total:
+  - core `0171 → 0172`: reemplaza el CHECK de `core_decisions.blocked_by` (109 filas, `VALIDATE` instantáneo);
+  - `pack_cobranza_0022 → 0023`: índice `CONCURRENTLY`.
+
+  El downgrade de 0172 también se probó. Los demás packs ya están en su head. La API migra sola al arrancar.
+- **Sin variables de entorno nuevas.**
+- **Desplegar app, worker y beat**: el cron `pack_cobranza.purgar_posiciones` es de la v0.8.0.
+- **Panel**: desplegar después del backend. El de producción no se ha redesplegado desde el 2026-12-15.
+- **Prompt de los agentes**: cambian los playbooks `conocimiento` (v0.8.0) y `personal`. El primer turno de cada conversación pierde una vez el prefijo cacheable.
+- **Geocodificación (HU-COB-01)**: antes de usarla en producción hay que validar el contrato de LocationIQ.
+
+### Skill `release`: el backup apunta a la base de producción (2026-12-19)
+
+- El paso 9 de la skill `release` volcaba `agent_core`, una base antigua del mismo Postgres, y el respaldo no servía. Ahora vuelca `agent_core_prod`, que es la de producción.
+
+### El asistente personal busca en los documentos aunque antes haya dicho que no tenía el dato (2026-12-19)
+
+- El playbook del asistente personal (`pack_personal` 0.3.4) nombra `buscar_conocimiento` y le pide buscar ante cualquier pregunta sobre un tema, lugar, proyecto, empresa o trámite, aunque en la conversación ya haya dicho que no lo tenía. Sin eso, con el historial lleno de sus propias negativas, el modelo base respondía «no tengo nada guardado» sin buscar.
+
+### Evals de cobranza: promesa, mora y negociación (HU-COB-06, 2026-12-19)
+
+- Golden de cobranza: escenarios 53 (promesa con fecha y valor se registra), 54 (mora sin presión ni promesa vaga) y 55 (abono parcial se evalúa antes de aceptar), en el gate de replay (HU-COB-06).
+- `scripts/grabar_gate_local.sh` acepta `GATE_SOLO_GOLDEN=53,54,55` para grabar solo escenarios nuevos del golden y exigir después que el gate completo pase en replay.
+
+### Pruebas de las rutas de cobranza que quedaban sin cubrir (HU-COB-06, 2026-12-19)
+
+- La suite completa, corrida con un registro de qué rutas atiende cada prueba, encontró 21 de las 108 rutas del pack de cobranza sin ninguna prueba. Para 14 de ellas, la matriz de auditoría de SPEC-57 decía que ya las cubrían otras HU. Ahora todas tienen pruebas de integración, en `test_pack_cobranza_admin_carteras_gestores_clientes.py`, `test_pack_cobranza_gestor_lecturas.py` y `test_pack_cobranza_rutas_restantes.py`. No hay cambios en el producto.
+- Panel: editar y eliminar carteras y gestores, listar gestores, clientes y pagos, eliminar clientes (siempre con `deleted_at`, sin borrado físico), registrar la posición y dar de alta un dispositivo (la clave se entrega una vez y en la base queda solo el hash). Otro negocio recibe 404 y no cambia nada.
+- App del gestor: tarjeta del cliente (el saldo pendiente baja con el pago), notas, liquidaciones, estadísticas, notificaciones, login con negocio explícito, rechazar una invitación, perfil, apertura de la jornada, evidencias del cliente (exigen el permiso `actualizar_cliente`; un archivo de tipo no admitido se descarta) y trayecto offline. Sin token responden 401 y con la cartera de otro negocio, 404.
+
+### El agente por defecto ya no se pausa en silencio (2026-12-19)
+
+- Enmienda 2026-12-19 de ADR-0200, tras el incidente de producción del 2026-12-15: el negocio estuvo cuatro días sin responder porque la release activa tenía como por defecto a un agente pausado.
+- Pausar el agente que atiende por defecto en una release publicada (activa o canary) responde 409 `agent_is_default`. El mensaje nombra la conexión y la versión, y pide publicar antes otra versión con otro agente por defecto. El cálculo usa la release congelada, no el borrador (`core/releases/por_defecto.py`).
+- Archivar un agente que sigue en una release publicada responde 409 `agent_in_release`, aunque el borrador ya no lo tenga.
+- Una conversación con el episodio abierto en una release vieja donde quedaría sin atender (su dueño y el agente por defecto en pausa) pasa a la release activa.
+- Si el estado llega igual (por ejemplo, al publicar una versión con un agente por defecto que ya estaba pausado), el turno se cierra con `blocked_by = default_agent_paused` en vez de `kill_switch` (migración 0172). Además se manda una alerta `critical` a plataforma, una vez al día por negocio y conexión, con el log `agente_por_defecto_pausado`.
+
+### Tests que fallaban según la carga, el orden o la hora (2026-12-18)
+
+Fallaban en CI y pasaban al relanzar sin cambios (develop y PRs, 2026-12-08 a 2026-12-18):
+
+- **Tiempo de CPU, no de pared.** `test_pedido_patron_lineal_ante_texto_armado`, `test_rachas_de_espacios_no_bloquean` y `test_un_mensaje_con_cientos_de_horas_tiene_tope` miden `process_time` con más margen. Con el runner cargado el reloj de pared pasaba de 1 s, aunque el trabajo tarda unos 0,2 s. Un retroceso cuadrático seguiría tardando minutos.
+- **Orden entre archivos.** `test_consumer_reclaim_dlq` pide `tenant_setup`: si su worker no había creado antes el negocio de prueba, el consumer descartaba el mensaje. `test_encargo_y_consulta` activa `pack_calendar` en el proceso si nadie lo había activado; antes, sus 7 tests fallaban en el setup. Los dos fallaban siempre corridos solos sobre una base nueva (reproducido); ahora pasan. Mismo riesgo, latente, en `test_pack_commerce_completion_claims_tenant`, `test_plugin_health_per_tenant` (sin la fila en `plugins`) y `test_pack_commerce_monto_alto` (sin contra entrega): también fallaban solos y ya no.
+- **Medianoche UTC.** `test_sin_cargo_pendiente_o_ya_pagado_el_link_no_inventa_nada` paga el cargo creado (`cargo_id`), no el período de `HOY`, que se calcula al importar. Si el run cruzaba la medianoche, se pagaba otro mes (reproducido con `HOY` en el día anterior).
+- **Una sola muestra.** La búsqueda inmobiliaria con 10.000 inmuebles toma la mejor de tres `EXPLAIN ANALYZE`; la latencia ya la mide el p95.
+- **Gate de evals en vivo.** El escenario 36 acepta «10» o «diez» (suposición: nadie vio qué respondió el modelo cuando falló). Un `must_contain_any` fallido muestra la respuesta del modelo: antes no había forma de saber qué dijo.
+
+### Precisión de la geocodificación y ADR-0154 aceptado (HU-COB-01, 2026-12-18)
+
+- La geocodificación guarda la precisión aunque LocationIQ no mande `type`. La deduce del detalle de la dirección (`addressdetails`): con número de casa es «exacta», con solo la calle «calle», con solo el barrio «barrio», y así hasta el país. Antes quedaba vacía. En test, «Calle 65 #23-40, La Cumbre, Manizales» se ubicó solo por la calle, a unos 3 km del lugar, y no había forma de saber que era aproximada. La misma regla vale para los candidatos y la geocodificación inversa.
+- El dueño acepta el ADR-0154. Vale para el perfil del lead del CRM y, por la adenda de SPEC-57, para la dirección del cliente de cobranza, con el mismo proveedor, las mismas llaves y los mismos topes. Antes de producción falta validar el contrato de LocationIQ.
+
 ## v0.8.0 — Cobranza de gestores en campo, pagos automáticos del agente y chat web activo (2026-12-18)
 
 ### Qué tiene que hacer el operador

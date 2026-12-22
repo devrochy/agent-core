@@ -1,4 +1,0 @@
-## Precisión de la geocodificación y ADR-0154 aceptado (HU-COB-01, 2026-12-18)
-
-- La geocodificación guarda la precisión aunque LocationIQ no mande `type`. La deduce del detalle de la dirección (`addressdetails`): con número de casa es «exacta», con solo la calle «calle», con solo el barrio «barrio», y así hasta el país. Antes quedaba vacía. En test, «Calle 65 #23-40, La Cumbre, Manizales» se ubicó solo por la calle, a unos 3 km del lugar, y no había forma de saber que era aproximada. La misma regla vale para los candidatos y la geocodificación inversa.
-- El dueño acepta el ADR-0154. Vale para el perfil del lead del CRM y, por la adenda de SPEC-57, para la dirección del cliente de cobranza, con el mismo proveedor, las mismas llaves y los mismos topes. Antes de producción falta validar el contrato de LocationIQ.
