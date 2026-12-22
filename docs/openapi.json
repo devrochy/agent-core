@@ -41962,6 +41962,100 @@
         }
       }
     },
+    "/api/v1/public/web-chat/{key}/audio": {
+      "post": {
+        "tags": [
+          "api",
+          "public · web-chat"
+        ],
+        "summary": "Post Audio",
+        "description": "Nota de voz del visitante (ADR-0234). Mismas barreras que un mensaje, más un cupo propio.\n\nEl cuerpo es la grabación (WebM, OGG o MP4); `X-Visitor-Id` y `X-Turnstile-Token` van en encabezados. Se\nconvierte y se encola al MISMO stream: la transcripción, su costo y las respuestas fijas son las de siempre.",
+        "operationId": "post_audio_api_v1_public_web_chat__key__audio_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/web-chat/{key}/audio/{message_id}": {
+      "get": {
+        "tags": [
+          "api",
+          "public · web-chat"
+        ],
+        "summary": "Get Audio",
+        "description": "El audio de un mensaje de la conversación del visitante. 202 mientras la voz se crea; 404 si no hay, con el\ntexto de respaldo cuando la nota no se pudo crear y nadie lo mandó escrito.",
+        "operationId": "get_audio_api_v1_public_web_chat__key__audio__message_id__get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pack/invoicing/settings": {
       "get": {
         "tags": [

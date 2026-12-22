@@ -172,7 +172,10 @@ async def test_endpoint_publico_resuelve_por_la_conexion_del_negocio_correcto(ap
     key_b = (await _guardar(app_client, tid_b, allowed_origins=["https://otro.example"]))["key"]
 
     r = await app_client.get(_publico(key_a, "config"))
-    assert r.status_code == 200 and r.json() == {
+    config = r.json()
+    assert isinstance(config.pop("audio"), bool)  # depende de la llave de transcripción del ambiente (ADR-0234)
+    assert r.status_code == 200 and config == {
+        "audio_max_segundos": 60,
         "enabled": True,
         "allowed_origins": [ORIGEN],
         "turnstile": False,
