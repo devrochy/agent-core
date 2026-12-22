@@ -306,16 +306,7 @@ async def _procesar_audio(
         language=(getattr(app_settings, "language", None) or "es"),
     )
     latencia = int((time.monotonic() - inicio) * 1000)
-    if not resultado.text:
-        return await _outcome_fijo(
-            "media_audio_unreadable",
-            content=caption or "[Nota de voz]",
-            media_type=mime_type,
-            media_key=media_key,
-            media_transcription=None,
-            decision="audio_ilegible",
-        )
-
+    # Antes de mirar el texto: un audio en silencio también se le paga al proveedor.
     await _registrar_consumo(
         kind="stt",
         conversation_id=conversation_id,
@@ -331,6 +322,15 @@ async def _procesar_audio(
             "media_key": media_key,
         },
     )
+    if not resultado.text:
+        return await _outcome_fijo(
+            "media_audio_unreadable",
+            content=caption or "[Nota de voz]",
+            media_type=mime_type,
+            media_key=media_key,
+            media_transcription=None,
+            decision="audio_ilegible",
+        )
     log.info(
         "media_audio_transcrito",
         conversation_id=str(conversation_id),

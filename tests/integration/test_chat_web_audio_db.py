@@ -244,6 +244,16 @@ async def test_barreras_de_la_entrada(app_client, monkeypatch, grabacion) -> Non
     assert (await _enviar(app_client, key, nuevo, grabacion)).status_code == 429
     assert (await _enviar(app_client, key, _visitante(), grabacion)).status_code == 200
 
+    from core.billing.enforcement import QuotaExceeded
+
+    async def _agotado(*_a: Any, **_k: Any) -> None:
+        raise QuotaExceeded("creditos", 10, 10)
+
+    with monkeypatch.context() as sin_saldo:
+        sin_saldo.setattr(chat_web_audio, "alcanza", _agotado)
+        r = await _enviar(app_client, key, _visitante(), grabacion)
+        assert (r.status_code, r.json()["error"]) == (409, "audio_unavailable")
+
     async def _no() -> bool:
         return False
 

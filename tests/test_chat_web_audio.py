@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
 import uuid
 
@@ -38,6 +39,11 @@ async def test_una_grabacion_larga_se_corta_en_el_maximo() -> None:
     assert duracion_ogg_opus(ogg) == pytest.approx(cwa.MAX_SEGUNDOS, abs=0.5)
 
 
+async def test_marcas_de_tiempo_falsas_no_alargan_la_grabacion() -> None:
+    falso = _grabacion("-c:a", "libopus", "-bsf:a", "setts=ts=N/100", "-f", "webm", segundos=cwa.MAX_SEGUNDOS + 60)
+    assert duracion_ogg_opus(await cwa.normalizar(falso)) <= cwa.MAX_SEGUNDOS + 1
+
+
 @pytest.mark.parametrize(
     "datos",
     [
@@ -57,6 +63,13 @@ async def test_lo_que_no_es_una_grabacion_se_rechaza(datos: bytes) -> None:
 async def test_un_toque_sin_querer_se_rechaza() -> None:
     with pytest.raises(cwa.AudioInvalido):
         await cwa.normalizar(_grabacion(*CHROME, segundos=0.1))
+
+
+async def test_sin_turno_para_convertir_avisa_y_no_se_queda_esperando(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cwa, "_conversiones", asyncio.Semaphore(0))
+    monkeypatch.setattr(cwa, "_ESPERA_TURNO_S", 0.01)
+    with pytest.raises(cwa.AudioOcupado):
+        await cwa.normalizar(_grabacion(*CHROME, segundos=1))
 
 
 async def test_un_visitante_cortado_no_gasta_el_cupo_del_widget(monkeypatch: pytest.MonkeyPatch) -> None:

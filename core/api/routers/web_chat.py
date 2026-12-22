@@ -626,6 +626,10 @@ async def post_audio(key: str, request: Request) -> JSONResponse:
     if await _visitantes_nuevos_excedidos(key, ip, visitor_id) or await chat_web_audio.excede_cupo(key, huella):
         log.warning("web_chat_audio_excedido", key=key, tenant_id=str(tenant_id))
         return JSONResponse({"error": "rate_limited"}, status_code=429)
+    async with tenant_scope(tenant_id):
+        if not await chat_web_audio.con_saldo(tenant_id):
+            # El texto sí entra: el turno decide qué contestar sin crédito.
+            return JSONResponse({"error": "audio_unavailable"}, status_code=409)
 
     datos = await _leer_con_tope(request, chat_web_audio.MAX_BYTES)
     if datos is None:
@@ -635,6 +639,9 @@ async def post_audio(key: str, request: Request) -> JSONResponse:
     except chat_web_audio.AudioInvalido as exc:
         log.info("web_chat_audio_invalido", tenant_id=str(tenant_id), motivo=str(exc), bytes=len(datos))
         return JSONResponse({"error": "invalid_audio"}, status_code=422)
+    except chat_web_audio.AudioOcupado:
+        log.warning("web_chat_audio_ocupado", tenant_id=str(tenant_id))
+        return JSONResponse({"error": "busy"}, status_code=503)
 
     external_message_id = f"web:{uuid.uuid4()}"
     descriptor = await chat_web_audio.dejar_en_redis(tenant_id, external_message_id, ogg)
