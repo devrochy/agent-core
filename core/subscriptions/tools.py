@@ -718,6 +718,8 @@ class SubscriptionSkill(BaseSkill):
                 f"💳 Para activar {vista.get('plan') or 'tu plan'} pagas "
                 f"{format_amount(cargo.get('monto'), vista.get('moneda'))} aquí: {cargo['link']}"
             )
+        elif cargo.get("datos_transferencia"):
+            resultado["_safe_append"] = str(cargo["datos_transferencia"])
         return resultado
 
     # ------------------------------------------------- procedimiento `cambiar_plan` (HU-AOS-08)

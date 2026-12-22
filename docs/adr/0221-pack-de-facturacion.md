@@ -221,3 +221,17 @@ Mismo pedido en dos negocios: dos facturas independientes. Un negocio pide por l
 - ⏳ **Mensaje proactivo** para pedir los datos y plantilla fuera de las 24 horas de WhatsApp: decisión propia posterior.
 
 > Nota para HU-FAC-03/04: `order_id` y `customer_id` de las facturas no llevan FK; el handler y las tools deben validar que el pedido y el cliente pertenecen al negocio antes de insertar.
+
+## Adenda 2026-12-22 — la contraentrega nace pendiente y queda pagada al entregar
+
+- **Estado de la adenda:** propuesta, por revisar por el dueño. Corrige el hecho descrito en el Contexto §3 de este ADR y en el Contexto §5 del ADR-0230.
+
+**Problema.** Un pedido `efectivo_contraentrega` nacía `pagado`: el panel mostraba como cobrado un dinero que nadie había recibido.
+
+**Decisión.**
+
+- Nace `pendiente`. Al pasar a `entregado`, `_emitir_pedido_entregado` lo marca `pagado` («Cobrado al entregar») en la misma transacción.
+- **No emite `order.paid`** en ese paso: la factura sigue saliendo de `order.delivered` (§3), así que no se duplica.
+- `confirmar_pago_pedido` no genera link para un pedido contraentrega.
+
+**Consecuencias.** Los pedidos anteriores no se tocan. Los totales de «pagado» dejan de contar pedidos contraentrega sin entregar.

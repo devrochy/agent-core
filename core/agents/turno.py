@@ -19,7 +19,7 @@ omite: `core/mcp/declarative.py` solo resuelve referencias en headers (incluirla
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -200,6 +200,25 @@ def enabled_business_packs(agente: _ConPacks) -> set[str]:
     return set(agente.packs) - {CORE_PACK_ID}
 
 
+def pack_de_la_tool(nombre: str, plugin_id: str) -> str:
+    """El pack que responde por una tool: el que la registra o, si es del core, el que la despacha (`sub_*`)."""
+    from core.mcp.host import TOOLS_DEL_CORE_POR_PACK
+
+    return next((pack for prefijo, pack in TOOLS_DEL_CORE_POR_PACK.items() if nombre.startswith(prefijo)), plugin_id)
+
+
+def packs_que_gobiernan(
+    enabled: set[str], propias: frozenset[str] | None, de_sus_tools: Iterable[str] = ()
+) -> set[str]:
+    """Habilidades cuyos controles y referencias aplican al agente del turno (ADR-0190, Decisión 2): las instaladas en él, más
+    las de las tools que tiene concedidas, siempre dentro de lo habilitado en la conexión. Sin instalaciones
+    congeladas (`propias` None, releases anteriores) rige la conexión entera. Así un agente no responde por los
+    controles de otro que comparte su canal."""
+    if propias is None:
+        return set(enabled)
+    return ({CORE_PACK_ID, *propias, *de_sus_tools}) & (enabled | {CORE_PACK_ID})
+
+
 def agente_desde_defaults(
     datos: Any, *, packs: Sequence[str] = (), key: str = "evals", tenant_plugins: Sequence[str] = ()
 ) -> AgenteDelTurno:
@@ -274,5 +293,7 @@ __all__ = [
     "del_turno",
     "enabled_business_packs",
     "enabled_packs",
+    "pack_de_la_tool",
+    "packs_que_gobiernan",
     "validar_componentes",
 ]

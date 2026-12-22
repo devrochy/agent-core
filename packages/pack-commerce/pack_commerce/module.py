@@ -1467,7 +1467,13 @@ class CRMModule(BaseModule):
         from core.events.outbox import emit_domain
         from core.shared.events import ON_ORDER_DELIVERED
         from pack_commerce.foto_pedido import construir_foto
+        from pack_commerce.skills import CONTRA_ENTREGA
 
+        # Contra entrega: se cobra al entregar. No emite `order.paid`: la factura sale de `order.delivered`.
+        if order.payment_method == CONTRA_ENTREGA and order.payment_status == "pendiente":
+            order.payment_status = "pagado"
+            order.payment_status_changed_at = datetime.now(UTC)
+            order.payment_status_reason = "Cobrado al entregar"
         await emit_domain(
             session,
             tenant_id=tenant_id,

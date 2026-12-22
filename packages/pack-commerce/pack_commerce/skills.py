@@ -618,12 +618,13 @@ async def _get_variant_with_stock(variant_id_or_sku) -> dict[str, Any] | None:  
 
 # Métodos de pago que se confirman después (comprobante manual o webhook de pack-payments).
 METODOS_DIFERIDOS = ("transferencia", "pago_en_linea")
+CONTRA_ENTREGA = "efectivo_contraentrega"
 
 
 def _estado_pago_inicial(payment_method: str) -> str:
-    """Estado de pago con el que nace un pedido: diferido si hay que confirmar el pago; la
-    contraentrega se da por pagada al entregar."""
-    return "pendiente" if payment_method in METODOS_DIFERIDOS else "pagado"
+    """Estado de pago con el que nace un pedido: `pendiente` si se confirma después o si se paga al recibir
+    (la contraentrega pasa a `pagado` cuando el pedido se marca entregado, `_emitir_pedido_entregado`)."""
+    return "pendiente" if payment_method in (*METODOS_DIFERIDOS, CONTRA_ENTREGA) else "pagado"
 
 
 async def _motor_activo_seguro() -> bool:
@@ -1682,7 +1683,7 @@ class OrderSkill(BaseSkill):
                 delivery_city=customer_data.get("city"),
                 status="abierto",
                 # transferencia/pago_en_linea se confirman después (comprobante manual o
-                # webhook de pack-payments); contraentrega se da por pagado al entregar.
+                # webhook de pack-payments); la contraentrega queda pagada al entregar.
                 payment_status=_estado_pago_inicial(payment_method),
             )
             session.add(order)
@@ -1911,6 +1912,11 @@ class OrderSkill(BaseSkill):
                     "status": "pagado",
                     "public_order_number": order.public_order_number,
                     "message": "Este pedido ya está pagado.",
+                }
+            if order.payment_method == CONTRA_ENTREGA:
+                return {
+                    "error": "Este pedido se paga al recibirlo: no lleva link de pago.",
+                    "hint": "Dile al cliente que paga al recibir su pedido.",
                 }
             if order.status != "abierto":
                 return {"error": "El pedido ya no está abierto; no se puede generar un link."}

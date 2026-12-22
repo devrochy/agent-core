@@ -39,6 +39,7 @@ from core.shared.tenant import get_current_tenant_id
 from core.shared.tiempo_negocio import zona_del_negocio
 from pack_inmobiliario import desplazamiento, ficha
 from pack_inmobiliario.config import InmobiliarioConfig
+from pack_inmobiliario.inventario import listar_asesores
 from pack_inmobiliario.models import ESTADOS_VISITA_ACTIVA, Inmueble, Visita
 from pack_inmobiliario.suprimir import clave_redis
 
@@ -365,6 +366,12 @@ async def _agenda(context: ToolContext) -> Any:
     return agenda
 
 
+async def _hay_equipo() -> bool:
+    """¿El negocio registró asesores? Sin ninguno lo atiende una sola persona: las visitas van a la agenda principal
+    (`admin_id=None`, ADR-0159). Con equipo, un inmueble sin asesor lo coordina una persona, como siempre."""
+    return bool(await listar_asesores(solo_activos=False))
+
+
 def _error_agenda(exc: SchedulingError) -> dict[str, Any]:
     mensajes = {
         "sin_agenda_del_asesor": "El asesor de este inmueble aún no tiene una agenda para visitas: dile al cliente que un asesor lo contactará.",
@@ -477,7 +484,7 @@ async def disponibilidad(
                     "ya_tiene_visita",
                     "El cliente ya tiene una visita agendada a este inmueble. Si quiere cambiarla, usa `visita` en lugar de `indice`.",
                 )
-        if asesor is None:
+        if asesor is None and arguments.get("visita") is None and await _hay_equipo():
             return _rechazo(
                 "sin_asesor",
                 "Este inmueble no tiene un asesor asignado: no ofrezcas horarios. Dile al cliente que un asesor lo contactará "
@@ -613,7 +620,7 @@ async def _registrar_oportunidad(
 async def _crear_fila(
     context: ToolContext,
     inmueble: Inmueble,
-    asesor: uuid.UUID,
+    asesor: uuid.UUID | None,
     visita_id: uuid.UUID,
     referencia: str,
     reserva: dict[str, Any],
@@ -662,7 +669,7 @@ async def _crear_fila(
                     "visita_id": str(visita_id),
                     "inmueble_id": str(inmueble.id),
                     "customer_id": str(context.customer_id),
-                    "asesor_admin_id": str(asesor),
+                    "asesor_admin_id": str(asesor) if asesor is not None else None,
                     "inicio": inicio.isoformat(),
                 },
             )
@@ -725,7 +732,7 @@ async def agendar(
             f"El cliente ya tiene una visita a este inmueble el {etiqueta(existente.inicio)}. Si quiere cambiarla, reprográmala.",
         )
     asesor = inmueble.asesor_admin_id
-    if asesor is None:
+    if asesor is None and await _hay_equipo():
         return _rechazo(
             "sin_asesor",
             "Este inmueble no tiene asesor asignado: no agendes. Un asesor contactará al cliente.",

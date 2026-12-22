@@ -236,6 +236,11 @@ async def simular_confirmar_pago_pedido(arguments: dict[str, Any], context: Tool
             "public_order_number": order["public_order_number"],
             "message": "Este pedido ya está pagado.",
         }
+    if order.get("payment_method") == "efectivo_contraentrega":
+        return {
+            "error": "Este pedido se paga al recibirlo: no lleva link de pago.",
+            "hint": "Dile al cliente que paga al recibir su pedido.",
+        }
     numero = order["public_order_number"]
     link = f"https://prueba.local/pago/{numero}"
     order["payment_reference"] = numero

@@ -245,9 +245,37 @@ async def _redis_get(tid: uuid.UUID, conversacion: uuid.UUID) -> str:
     return await get_redis().get(clave_redis(tid, conversacion, "visita_horarios"))
 
 
-async def test_inmueble_sin_asesor_no_ofrece_horarios() -> None:
+async def test_sin_equipo_registrado_la_visita_va_a_la_agenda_principal() -> None:
+    """Un negocio de una sola persona no registra asesores: se agenda en la agenda principal, sin responsable."""
+    from pack_inmobiliario.models import Visita
+    from sqlalchemy import select
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
     tid = await _negocio()
-    await _asesor(tid)
+    inmueble = await _inmueble(tid, None)
+    cliente = _Cliente(tid, await _cliente(tid))
+    await cliente.mostrar(inmueble)
+    r = await cliente.llamar("disponibilidad", {"indice": 1})
+    assert r.get("horarios"), r
+    r = await cliente.llamar("agendar", {"indice": 1, "horario": 1})
+    assert "error" not in r, r
+    async with tenant_scope(tid), get_session() as session:
+        visita = (await session.execute(select(Visita).where(Visita.tenant_id == tid))).scalar_one()
+    assert visita.asesor_admin_id is None and visita.reserva_id is not None
+
+
+async def test_con_equipo_un_inmueble_sin_asesor_no_ofrece_horarios() -> None:
+    from pack_inmobiliario.models import Asesor
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid = await _negocio()
+    admin = await _asesor(tid)
+    async with tenant_scope(tid), get_session() as session:
+        session.add(Asesor(tenant_id=tid, admin_id=admin, operaciones=["arriendo"]))
     inmueble = await _inmueble(tid, None)
     cliente = _Cliente(tid, await _cliente(tid))
     await cliente.mostrar(inmueble)

@@ -35,7 +35,7 @@ def test_plan_pago_sin_prueba_es_valido() -> None:
 @pytest.mark.parametrize(
     ("metodo", "esperado"),
     [
-        ("efectivo_contraentrega", "pagado"),  # un producto contra entrega se da por pagado al entregar
+        ("efectivo_contraentrega", "pendiente"),  # pasa a pagado al marcarlo entregado
         ("transferencia", "pendiente"),
         ("pago_en_linea", "pendiente"),
     ],
