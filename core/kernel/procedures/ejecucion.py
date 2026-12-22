@@ -42,7 +42,13 @@ from core.db.models import ConversationTask
 from core.kernel import state
 from core.kernel.procedures import comandos, motor, registro
 from core.kernel.procedures.catalogo import CORE_OWNER
-from core.kernel.procedures.textos import confirmacion_suficiente, error_de_resolver, mensaje
+from core.kernel.procedures.clasificador import es_si_directo
+from core.kernel.procedures.textos import (
+    confirmacion_suficiente,
+    error_de_resolver,
+    mensaje,
+    normalizar,
+)
 from core.kernel.state import Evento, Proyeccion
 from core.kernel.tarjeta import escapar
 from core.shared import turno as turno_vigente
@@ -318,6 +324,9 @@ async def _contesta_el_mensaje_del_kernel(
     return bool(fila.entrada > fila.salida)
 
 
+_MAX_ECO = 2000  # caracteres del mensaje del kernel que se leen
+
+
 async def _texto_del_mensaje_del_kernel(
     session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID, peticion: Evento | None
 ) -> str:
@@ -331,7 +340,7 @@ async def _texto_del_mensaje_del_kernel(
     filas = (
         await session.execute(
             text(
-                "SELECT left(content, 2000) AS content, created_at, "
+                f"SELECT left(content, {_MAX_ECO}) AS content, created_at, "
                 "(SELECT max(i.created_at) FROM messages i WHERE i.tenant_id = :t AND i.conversation_id = :c "
                 " AND i.deleted_at IS NULL AND i.direction = 'inbound' AND i.created_at > :p) AS entrada "
                 "FROM messages WHERE tenant_id = :t AND conversation_id = :c "
@@ -344,6 +353,53 @@ async def _texto_del_mensaje_del_kernel(
     if len(filas) != 1 or not filas[0].content or filas[0].entrada is None:
         return ""
     return str(filas[0].content) if filas[0].entrada > filas[0].created_at else ""
+
+
+async def _mensaje_contestado_por_el_turno(
+    session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID, peticion: Evento | None, texto_cliente: str
+) -> str:
+    """Como `_texto_del_mensaje_del_kernel`, más estricto, para el «sí» a secas (revisión de seguridad
+    2026-12-22): el texto del único mensaje que salió después de la petición, o "" si
+    - hubo otra salida, aunque fallara (un resumen partido con un pedazo que no llegó);
+    - todavía está en cola: el cliente no lo ha visto;
+    - lo que el turno lee no es exactamente lo que el cliente escribió DESPUÉS de esa salida: un «sí»
+      escrito antes, que el debounce juntó con un «gracias» posterior, no contesta el resumen."""
+    if peticion is None:
+        return ""
+    filas = (
+        await session.execute(
+            text(
+                f"SELECT direction, status, left(content, {_MAX_ECO}) AS content FROM messages "
+                "WHERE tenant_id = :t AND conversation_id = :c AND deleted_at IS NULL AND created_at > :p "
+                "ORDER BY created_at, id LIMIT 12"
+            ),
+            {"t": tenant_id, "c": conversation_id, "p": peticion.created_at},
+        )
+    ).all()
+    salidas = [i for i, f in enumerate(filas) if f.direction == "outbound"]
+    if len(filas) == 12 or len(salidas) != 1 or filas[salidas[0]].status not in ("sent", "delivered", "read"):
+        return ""
+    escrito = " ".join(str(f.content or "") for f in filas[salidas[0] + 1 :])
+    if not normalizar(escrito) or normalizar(escrito) != normalizar(texto_cliente):
+        return ""
+    return str(filas[salidas[0]].content or "")
+
+
+def _contesta_el_resumen(eco: str, peticion: Evento | None, pendiente: Mapping[str, Any]) -> bool:
+    """¿`eco` (el único mensaje que salió después de la petición y que el cliente contesta) es el
+    resumen que armó el kernel? Solo a ese mensaje un «sí» a secas confirma una acción o una etapa
+    (adenda 2026-12-22 de ADR-0113). No vale si la petición se renovó (el mensaje que contesta es un
+    aviso, no el resumen), si el resumen pide aceptar documentos (ahí se exige la frase explícita) ni
+    si el texto llegó cortado y no se sabe si los pide."""
+    if not eco or len(eco) >= _MAX_ECO or pendiente.get("kind") not in ("action", "stage"):
+        return False
+    if peticion is None or peticion.data.get("renovada"):
+        return False
+    from core.kernel.confirmacion import rotulos_del_playbook
+
+    rotulos = rotulos_del_playbook().textos
+    encabezado = rotulos["encabezado"].partition("{")[0].strip()
+    return bool(encabezado) and encabezado in eco and rotulos["encabezado_documentos"] not in eco
 
 
 def _datos_de_peticion(peticion: Evento | None, pendiente: Mapping[str, Any]) -> dict[str, Any]:
@@ -1339,7 +1395,11 @@ class ContextoMotor:
         - Sin pendiente y con un dato que es lo único que bloquea la etapa (una tarea que quedó
           así, p. ej. por un dato que llegó con un botón): se pide.
 
-        Acciones y etapas no cambian: siguen con su confirmación estricta. Sin nada de eso en la
+        - Pendiente de una acción o una etapa y el cliente contesta «sí» a secas al resumen del
+          kernel: la confirma el kernel, como el toque del botón (adenda 2026-12-22 de ADR-0113).
+          La confirmación explícita («Sí, confirmo») sigue entrando por `confirmar_tarea`.
+
+        Sin nada de eso en la
         proyección que ya se leyó, no toca la base. Best-effort: un fallo se loguea y el turno sigue.
 
         Antes, una regla `start` del router (HU-AOS-17) inicia su procedimiento por `_iniciar`
@@ -1350,7 +1410,9 @@ class ContextoMotor:
         tarea, proc, stage = self._foco.tarea, self._foco.proc, self._foco.stage
         pendiente = tarea.pending_confirmation
         de_dato = isinstance(pendiente, Mapping) and pendiente.get("kind") == "slot"
-        if not de_dato and motor.dato_por_confirmar(proc, stage, tarea) is None:
+        de_accion = isinstance(pendiente, Mapping) and pendiente.get("kind") in ("action", "stage")
+        si_directo = de_accion and es_si_directo(self.texto_cliente)
+        if not de_dato and not si_directo and motor.dato_por_confirmar(proc, stage, tarea) is None:
             return
         task_id = self._foco.fila.id
         try:
@@ -1458,7 +1520,7 @@ class ContextoMotor:
             await self._releer_seguro()
 
     async def _confirmaciones_al_empezar(self, task_id: uuid.UUID) -> bool:
-        """True si confirmó un dato. Todo se relee bajo el lock (el botón del consumer compite)."""
+        """True si confirmó lo pendiente. Todo se relee bajo el lock (el botón del consumer compite)."""
         async with _con_lock(self.tenant_id, self.conversation_id) as s:
             foco = await _foco(s, self.tenant_id, self.conversation_id, self._permitidos)
             if foco is None or foco.fila.id != task_id:
@@ -1471,7 +1533,7 @@ class ContextoMotor:
                     log.info("motor_dato_por_confirmar", procedure_id=foco.proc.id, etapa=foco.stage.id)
                 return False
             if pendiente.get("kind") != "slot":
-                return False
+                return await self._si_al_resumen(s, foco, pendiente)
             slot = foco.proc.slots.get(str(pendiente.get("name") or ""))
             clase = slot.dataClass if slot is not None else "payment"
             if not confirmacion_suficiente(self.texto_cliente, kind="slot", data_class=clase):
@@ -1484,6 +1546,22 @@ class ContextoMotor:
             await _confirmar_pendiente(s, foco)
             log.info("motor_dato_confirmado_al_empezar", procedure_id=foco.proc.id)
             return True
+
+    async def _si_al_resumen(self, s: AsyncSession, foco: _Foco, pendiente: Mapping[str, Any]) -> bool:
+        """Un «sí» a secas que contesta directo el resumen confirma la acción o la etapa. Bajo el lock."""
+        if not es_si_directo(self.texto_cliente):
+            return False
+        peticion = _evento_por_seq(await _eventos(s, foco), pendiente.get("seq"))
+        if not _fresca(peticion, await _ultimo_inbound_respondido(s, self.tenant_id, self.conversation_id)):
+            return False
+        eco = await _mensaje_contestado_por_el_turno(
+            s, self.tenant_id, self.conversation_id, peticion, self.texto_cliente
+        )
+        if not _contesta_el_resumen(eco, peticion, pendiente):
+            return False
+        await _confirmar_pendiente(s, foco)
+        log.info("motor_resumen_confirmado_al_empezar", procedure_id=foco.proc.id, kind=pendiente.get("kind"))
+        return True
 
     async def _avanzar(self, task_id: uuid.UUID) -> None:
         for _ in range(_MAX_AVANCES):
@@ -2058,6 +2136,8 @@ class ContextoMotor:
                 if pedida_en_este_turno or (kind == "slot" and clase == "pii")
                 else await _texto_del_mensaje_del_kernel(s, self.tenant_id, self.conversation_id, peticion)
             )
+            # El «sí» a secas al resumen ya se resolvió al empezar el turno (`_si_al_resumen`): aquí
+            # solo llega lo que no cumplió, y sigue el criterio estricto.
             suficiente = confirmacion_suficiente(self.texto_cliente, kind=kind, data_class=clase, eco=eco)
             if kind == "slot" and slot is not None and slot.dataClass == "pii":
                 # El sí a secas de un dato contesta solo el mensaje que llevó la petición.

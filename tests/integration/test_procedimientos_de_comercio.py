@@ -237,6 +237,81 @@ async def test_pedido_a_domicilio_no_pasa_a_confirmar_sin_la_direccion_confirmad
     assert [(f.delivery_address, float(f.total)) for f in pedido] == [("Calle 1 # 2-3", 50000)]
 
 
+async def _hasta_el_resumen(ctx: Any, monkeypatch: Any) -> Any:
+    resultado, _ = await _turno(ctx, monkeypatch, "Dos hamburguesas para recoger, pago por transferencia", [
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO}),
+        ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
+        ("actualizar_tarea", {"slots": {"delivery_method": "recoger_en_tienda", "payment_method": "transferencia"}}),
+        ("confirmar_cotizacion", {}),
+        "Te muestro el total.",
+    ])
+    assert resultado.confirmacion is not None and "Total: $50.000" in resultado.text
+    return resultado
+
+
+async def test_un_si_a_secas_al_resumen_confirma_el_pedido(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Adenda 2026-12-22 de ADR-0113: el «sí» contesta el resumen; el modelo no tiene que llamar `confirmar_tarea`."""
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    await _hasta_el_resumen(ctx, monkeypatch)
+    resultado, _ = await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "Sigo con tu pedido."])
+    assert (await _tarea(ctx)).stage == "pagar"
+    assert "revisa que todo esté bien" not in resultado.text
+
+
+async def test_un_si_que_no_contesta_el_resumen_no_confirma(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Con otro turno en el medio, el «sí» contesta otra cosa: se vuelve a pedir y nada se ejecuta."""
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    await _hasta_el_resumen(ctx, monkeypatch)
+    await _turno(ctx, monkeypatch, "¿Abren los domingos?", ["Sí, abrimos. ¿Te sirve?"])
+    resultado, _ = await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "Listo."])
+    assert (await _tarea(ctx)).stage == "confirmar"
+    assert "revisa que todo esté bien" in resultado.text
+
+
+@pytest.mark.parametrize("caso", ["escrito_antes", "en_cola", "otra_salida_fallida", "directo"])
+async def test_el_si_tiene_que_ser_posterior_al_resumen_ya_enviado(negocio, caso) -> None:  # type: ignore[no-untyped-def]
+    """Revisión de seguridad 2026-12-22: una ráfaga «sí» + «gracias» con el «sí» anterior al resumen, un resumen
+    que sigue en cola o un pedazo que falló no cuentan como respuesta directa."""
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from core.db.models import Message
+    from core.db.session import get_session
+    from core.kernel.procedures.ejecucion import _mensaje_contestado_por_el_turno
+    from core.shared.tenant import tenant_scope
+
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    t0 = datetime.now(UTC)
+    filas = [("outbound", "queued" if caso == "en_cola" else "sent", "Resumen", 2)]
+    if caso == "escrito_antes":
+        filas = [("inbound", "delivered", "sí", 1), *filas, ("inbound", "delivered", "gracias", 3)]
+    else:
+        filas.append(("inbound", "delivered", "sí, gracias", 4))
+    if caso == "otra_salida_fallida":
+        filas.append(("outbound", "failed", "Documentos", 3))
+    async with tenant_scope(tid), get_session() as s:
+        for direccion, estado, contenido, segundos in filas:
+            s.add(Message(tenant_id=tid, conversation_id=ctx.conversation_id, direction=direccion, status=estado,
+                          sender_type="customer" if direccion == "inbound" else "agent",
+                          content=contenido, created_at=t0 + timedelta(seconds=segundos)))
+        await s.flush()
+        eco = await _mensaje_contestado_por_el_turno(
+            s, tid, ctx.conversation_id, SimpleNamespace(created_at=t0), "sí\ngracias"  # type: ignore[arg-type]
+        )
+    assert eco == ("Resumen" if caso == "directo" else "")
+
+
+async def test_ok_a_secas_al_resumen_no_confirma(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    await _hasta_el_resumen(ctx, monkeypatch)
+    await _turno(ctx, monkeypatch, "ok", [("confirmar_tarea", {}), "¿Me confirmas?"])
+    assert (await _tarea(ctx)).stage == "confirmar"
+
+
 async def test_una_direccion_sin_confirmar_atascada_se_desatasca(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     """El caso de test del 2026-10-12 (adenda de ADR-0113), ahora con la dirección de `tomar_pedido`
     (desde `contratar_plan` 1.2.0 el correo se confirma en el resumen único): con el código de antes

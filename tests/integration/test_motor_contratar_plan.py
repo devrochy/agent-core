@@ -132,21 +132,30 @@ async def _hasta_confirmar(conv: Any, monkeypatch: Any) -> Any:  # type: ignore[
     return resultado
 
 
-async def test_el_resumen_es_el_del_kernel_y_un_si_a_secas_no_confirma(packs_registrados, monkeypatch) -> None:  # noqa: F811
-    tid, conv = await _listo()
+async def test_el_resumen_es_el_del_kernel_y_un_si_a_secas_lo_confirma(packs_registrados, monkeypatch) -> None:  # noqa: F811
+    _tid, conv = await _listo()
     resultado = await _hasta_confirmar(conv, monkeypatch)
     assert resultado.confirmacion is not None and resultado.confirmacion.modo == "interactive_button"
     assert "600.000" in resultado.text and "¿Confirmás todo?" not in resultado.text  # el texto del modelo no sale
 
-    # Un «Si» a secas NO confirma la acción con monto (HU-AOS-09 sigue estricto).
-    guion = _Guion([("confirmar_tarea", {}), "Para confirmar toca «Confirmar» o escribe «confirmo»."])
+    # Un «Si» a secas que contesta directo el resumen confirma (adenda 2026-12-22 de ADR-0113).
+    guion = _Guion([("sub_confirmar_inscripcion", {"plan_code": "PREMIUM", "monto_a_pagar": 600000}), "Sigo con tu inscripción."])
     await _turno(conv, guion, monkeypatch, "Si")
+    tarea, _ = await _tarea(conv, PROC)
+    assert tarea.stage == "pagar", guion.vistos[-1][-800:]
+
+
+async def test_un_ok_a_secas_al_resumen_no_confirma_la_inscripcion(packs_registrados, monkeypatch) -> None:  # noqa: F811
+    tid, conv = await _listo()
+    await _hasta_confirmar(conv, monkeypatch)
+    guion = _Guion([("confirmar_tarea", {}), "Para confirmar toca «Confirmar» o escribe «confirmo»."])
+    await _turno(conv, guion, monkeypatch, "ok")
     assert "Falta la confirmación explícita" in guion.vistos[-1]
     tarea, _ = await _tarea(conv, PROC)
     assert tarea.stage == "confirmar"
     async with _scope(tid) as s:
         n = (await s.execute(text("select count(*) from pack_subscriptions_subscriptions where tenant_id = :t"), {"t": tid})).scalar_one()
-    assert n == 0  # nada se inscribe sin el «confirmo» explícito
+    assert n == 0  # nada se inscribe sin una confirmación clara
 
 
 async def test_accion_antes_de_confirmar_tarea_sigue_funcionando(packs_registrados, monkeypatch) -> None:  # noqa: F811
@@ -328,6 +337,26 @@ async def test_en_el_negocio_vendedor_el_resumen_lleva_los_documentos_y_el_confi
         "terminos": "motor", "privacidad": "motor", "dpa": "motor",
     }
     assert registro.aceptacion["mensaje_id"] == str(confirmo)  # el «Sí, confirmo» del cliente
+
+
+async def test_un_si_a_secas_no_acepta_los_terminos(packs_registrados, monkeypatch) -> None:  # noqa: F811
+    """Con documentos que se aceptan en el resumen se exige la frase explícita (adenda 2026-12-22 de ADR-0113)."""
+    from test_loop_release_v3 import journeys
+
+    tid, conv = await _listo()
+    monkeypatch.setattr("core.provisioning.vendedores.vendedores_configurados", lambda: frozenset({tid}))
+    await journeys.publicar_documentos_legales(tid, [
+        {"tipo": t, "version": "motor", "url": f"https://solvershub.test/legal/{t}"}
+        for t in ("terminos", "privacidad", "dpa")
+    ])
+    resultado = await _hasta_confirmar(conv, monkeypatch)
+    assert "https://solvershub.test/legal/terminos" in resultado.text
+    guion = _Guion([("confirmar_tarea", {}), "Para aceptar escribe «Sí, confirmo»."])
+    await _turno(conv, guion, monkeypatch, "Sí")
+    assert "Falta la confirmación explícita" in guion.vistos[-1]
+    tarea, _ = await _tarea(conv, PROC)
+    assert tarea.stage == "confirmar"
+    assert await _inscripciones(tid) == []
 
 
 async def test_dos_negocios_no_se_cruzan(packs_registrados, monkeypatch) -> None:  # noqa: F811
