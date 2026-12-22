@@ -1,0 +1,36 @@
+{
+  "nombre": "anota-con-hora",
+  "semilla": 17,
+  "procedimientos": [
+    "pack_personal.crear_recordatorio"
+  ],
+  "descripcion": "HU-PERS-07: la persona dice a qué hora quiere el aviso («a las 5 de la tarde»); queda guardada en formato de 24 horas. Para medir pass^4 en vivo (con OK del dueño).",
+  "pasos": [
+    {
+      "simulado": {
+        "objetivo": "Pedir que te recuerden pagar el internet dentro de dos semanas, avisándote ese día a las 5 de la tarde. Di la hora en tu primer mensaje. Cuando te resuman lo que van a anotar, confirma. Tu objetivo se cumple cuando te dicen que quedó anotado.",
+        "datos": {
+          "nombre": "Ana Gómez"
+        },
+        "max_turnos": 10
+      },
+      "espera_fin": [
+        "objetivo"
+      ]
+    },
+    {
+      "nota": "queda con la hora que dijo la persona",
+      "verifica": {
+        "tabla": "pack_personal_recordatorios",
+        "donde": {
+          "customer_id": "{cliente.id}",
+          "hora": "17:00:00"
+        },
+        "filas": 1,
+        "espera": {
+          "recurrencia": "ninguna"
+        }
+      }
+    }
+  ]
+}

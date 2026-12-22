@@ -8,13 +8,19 @@ from __future__ import annotations
 
 import calendar
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 RECURRENCIAS = ("ninguna", "semanal", "mensual", "anual")
 TITULO_MAXIMO = 120
 AVISO_MAXIMO_DIAS = 60
+# El aviso previo es menor que la repetición: si no, el aviso de una ocurrencia caería antes de la anterior.
+AVISO_MAXIMO_POR_RECURRENCIA = {"semanal": 6, "mensual": 27}
+HORA_POR_DEFECTO = time(8, 0)
+# Cuánto puede atrasarse un aviso (cron caído) antes de darse por perdido.
+PLAZO_DEL_AVISO = timedelta(hours=24)
+YA_PASO = "Esa hora ya pasó: pide otra hora o menos días de aviso."
 # Por debajo del tope de `numeric(14,2)` y de la restricción de la tabla.
 MONTO_MAXIMO = Decimal("999999999999.99")
 _CENTAVOS = Decimal("0.01")
@@ -31,6 +37,7 @@ class Datos:
     monto: Decimal | None
     recurrencia: str
     aviso_dias_antes: int
+    hora: time = HORA_POR_DEFECTO
 
 
 def titulo(valor: Any) -> str:
@@ -87,15 +94,74 @@ def aviso(valor: Any) -> int:
     return n
 
 
+def hora(valor: Any) -> time:
+    """HH:MM en la hora del negocio; sin valor, las 8:00."""
+    texto = str(valor or "").strip()
+    if not texto:
+        return HORA_POR_DEFECTO
+    partes = texto.split(":")
+    if len(partes) == 2 and all(p.isdigit() and len(p) <= 2 for p in partes):
+        h, m = int(partes[0]), int(partes[1])
+        if h < 24 and m < 60:
+            return time(h, m)
+    raise ReglaError("Hora inválida: usa el formato HH:MM de 24 horas.")
+
+
+def cabe_aviso(dias: int, recurrencia_: str) -> None:
+    maximo = AVISO_MAXIMO_POR_RECURRENCIA.get(recurrencia_)
+    if maximo is not None and dias > maximo:
+        raise ReglaError(f"Con repetición {recurrencia_} el aviso previo es de máximo {maximo} días.")
+
+
+def acotar_aviso(dias: int, recurrencia_: str) -> int:
+    return min(dias, AVISO_MAXIMO_POR_RECURRENCIA.get(recurrencia_, AVISO_MAXIMO_DIAS))
+
+
+def momento(fecha_: date, hora_: time, dias_antes: int, zona: tzinfo) -> datetime:
+    """Cuándo se avisa la ocurrencia de `fecha_`, en UTC."""
+    local = datetime.combine(fecha_ - timedelta(days=dias_antes), hora_, tzinfo=zona)
+    return local.astimezone(UTC)
+
+
+def toca(momento_: datetime, *, avisado_para: datetime | None, ahora: datetime) -> bool:
+    return avisado_para != momento_ and momento_ <= ahora < momento_ + PLAZO_DEL_AVISO
+
+
+def avanzar(
+    fecha_: date,
+    recurrencia_: str,
+    dia_ancla: int,
+    *,
+    momento_: datetime,
+    avisado_para: datetime | None,
+    ahora: datetime,
+    hoy: date,
+) -> date:
+    """La fecha vigente de un recurrente. Solo avanza cuando la fecha ya pasó Y su aviso salió o venció el plazo:
+    así no se pierde un aviso de última hora del día."""
+    resuelta = avisado_para == momento_ or ahora >= momento_ + PLAZO_DEL_AVISO
+    if fecha_ >= hoy or not resuelta:
+        return fecha_
+    while fecha_ < hoy:
+        siguiente = siguiente_fecha(fecha_, recurrencia_, dia_ancla)
+        if siguiente is None:
+            break
+        fecha_ = siguiente
+    return fecha_
+
+
 def validar(arguments: dict[str, Any], *, hoy: date) -> Datos:
     """Todos los datos de un recordatorio nuevo."""
-    return Datos(
+    datos = Datos(
         titulo=titulo(arguments.get("titulo")),
         fecha=fecha(arguments.get("fecha"), hoy=hoy),
         monto=monto(arguments.get("monto")),
         recurrencia=recurrencia(arguments.get("recurrencia")),
         aviso_dias_antes=aviso(arguments.get("aviso_dias_antes")),
+        hora=hora(arguments.get("hora")),
     )
+    cabe_aviso(datos.aviso_dias_antes, datos.recurrencia)
+    return datos
 
 
 def siguiente_fecha(actual: date, recurrencia_: str, dia_ancla: int) -> date | None:

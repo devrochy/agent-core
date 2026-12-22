@@ -12,8 +12,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
+import pack_personal.jobs  # noqa: F401  # registra el @register_cron (HU-PERS-07)
+from core.gateway.aviso_registry import AvisoDeclarado
 from core.mcp.types import BaseModule
 from pack_personal import procedimientos
+from pack_personal.aviso import AVISOS, PersonalConfig
 from pack_personal.skills import PersonalSkill
 
 if TYPE_CHECKING:
@@ -38,15 +41,16 @@ class PersonalModule(BaseModule):
     etiquetas_de_grupos_de_procedimientos: ClassVar[dict[str, str]] = {"recordatorios": "Recordatorios de pago"}
     id = PLUGIN_ID
     name = "Asistente personal"
-    version = "0.3.4"  # 0.3.4: busca en los documentos aunque antes haya dicho que no. 0.3.3: tampoco al elegir. 0.3.2: cambiar no repite el monto antes de la confirmación. 0.3.1: el slot lleva el uuid, no el título. 0.3: cancelar es un procedimiento con confirmación. 0.2: recordatorios de pago propios (HU-PERS-06). 0.1: pack y tipo (HU-PERS-05)
+    version = "0.4.0"  # 0.4: aviso a su hora (HU-PERS-07). 0.3.4: busca en los documentos aunque antes haya dicho que no. 0.3.3: tampoco al elegir. 0.3.2: cambiar no repite el monto antes de la confirmación. 0.3.1: el slot lleva el uuid, no el título. 0.3: cancelar es un procedimiento con confirmación. 0.2: recordatorios de pago propios (HU-PERS-06). 0.1: pack y tipo (HU-PERS-05)
     description = "Un asistente para una sola persona: su agenda, su conocimiento y sus recordatorios de pago"
     display_name = "Asistente personal"
     category = "Personal"
     min_plan = "free"
     action_summary: ClassVar[list[str]] = ["Anotar recordatorios de pago propios"]
     setup_guide = "Crea un Asistente personal desde el asistente de creación de agentes y conéctalo a una conexión restringida."
-    requires_config = False
-    config_schema = None
+    requires_config = False  # todos los campos tienen valor por defecto
+    config_schema = PersonalConfig
+    declared_avisos: ClassVar[list[AvisoDeclarado]] = AVISOS  # ADR-0157, ADR-0233
     declared_skills: ClassVar[list[type]] = [PersonalSkill]
 
     def on_activate(self, host: MCPHost) -> None:
