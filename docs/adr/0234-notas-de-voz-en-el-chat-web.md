@@ -21,6 +21,6 @@ El chat web solo manejaba texto y botones. El dueño pidió enviar y recibir not
 - **Transcribir en el navegador:** no hay soporte parejo y el costo dejaría de medirse.
 
 ## Consecuencias
-- La landing se despliega antes o junto con el backend: un widget viejo pintaría vacía la burbuja de una respuesta en voz.
+- Backend y landing se despliegan en cualquier orden: sin `audio` en `/config` no hay micrófono, y sin micrófono no hay respuestas en voz.
 - Quien cambie de `visitor_id` puede gastar el cupo del widget entero (120 por hora) y dejar a otros sin notas de voz mientras insista (los intentos rechazados también cuentan); el texto sigue. Turnstile lo encarece.
 - La grabación se guarda como la de los demás canales, hoy sin retención automática.
