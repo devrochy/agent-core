@@ -1,0 +1,252 @@
+# ADR-0234 — Tienda virtual por negocio: configuración versionada, superficie pública y pedido de origen `tienda`
+
+- **Estado:** propuesto (2026-12-22). El dueño aprobó el diseño de SPEC-63 (D-92 y D-SPEC-63-1 a 11, solvershub-docs#449); falta que acepte este ADR.
+- **Fecha:** 2026-12-22
+- **Enmienda:** ADR-0045 (qué clientes cuentan), ADR-0067 (vencimiento y consulta del link), ADR-0085 (perfil de archivos `marca`), ADR-0189 (contenedor nuevo), ADR-0194 (IA estructurada en segundo plano), ADR-0203 (comprobante sin lectura y vínculo de un pedido), ADR-0206 §5 (excepción acotada), ADR-0221 §4, §9 y §15 y ADR-0231 §1 y §4 (factura de un pedido de tienda) y ADR-0230 (origen `tienda`, reposición). Sigue ADR-0057 en las rutas públicas.
+- **Contexto:** SPEC-63, HU-TDA-01 a 17. Depende de HU-MOS-03 (reposición) y del ajuste por diferencia de HU-MOS-09.
+
+## Contexto
+
+Cada negocio con Comercio quiere una tienda con carrito, su marca, su dirección y su asistente web. Las piezas base existen (catálogo, descuento atómico, pedido sin conversación, links de pago, chat web), pero el código de hoy tiene supuestos que una tienda pública rompe:
+
+1. **El pago se aplica sin mirar el estado del pedido.** El webhook (`module.py`), el comprobante (`comprobar_transferencia.py`) y el pago manual (`admin_api.py`) marcan `pagado` cada uno por su lado. Un pedido cancelado o vencido quedaría pagado y facturado.
+2. **Un pago se pierde sin agente de Comercio activo.** El webhook sale en silencio si el pack no está en `packs_del_negocio`.
+3. **El link vive lo que diga la cuenta** (`link_expira_horas`, 24 por defecto) y no se puede anular: sobrevive a cualquier reserva corta.
+4. **Nadie vence un pedido.** `expirado` existe como estado, pero no hay cron que lo use ni función que reponga stock.
+5. **Casi todo cliente nuevo cuenta en la cuota** (`metrics.py` solo excluye el de prueba y el genérico del mostrador). Al llegar al tope se descartan los clientes nuevos de todos los canales: pedidos falsos en la tienda silenciarían el WhatsApp del negocio.
+6. **Un comprobante que no se puede leer** por créditos o por el servicio no deja registro.
+7. **La factura supone conversación:** toma los datos fiscales del perfil del cliente y se entrega por chat.
+
+## Decisión
+
+### 1. Una sola aplicación y configuración como dato
+
+- Repositorio propio `solvershub-tienda`, una instancia para todos los negocios. No hay código, CSS, HTML ni scripts por negocio (invariante 2).
+- `pack_commerce` es dueño de la tienda. No nace un pack nuevo: tendría que importar catálogo, stock y pedidos (invariante 5).
+- La configuración es un JSON con `schema_version`, validado con Pydantic y lista cerrada de bloques, campos, tipografías y largos. No lleva precios, stock, secretos ni URL externas. Se rechaza un contraste por debajo de WCAG AA.
+- **Las versiones publicadas son inmutables.** Volver atrás es publicar una anterior. Publicar exige el `version_id` previsualizado y la aceptación guardada.
+- Encendido: `features.tienda` en el catálogo de planes (Basic, Premium y Empresarial) y una bandera de plataforma, apagada por defecto. El plan se valida al generar, al publicar y al crear un pedido. El dominio propio exige `features.marca_propia`.
+
+### 2. Tablas
+
+Todas con `tenant_id`, RLS forzada con policy, `deleted_at`, índices que empiezan por `tenant_id` y FK compuestas `(tenant_id, …)` entre ellas, incluida la versión publicada.
+
+| Tabla | Contenido | Restricciones |
+|---|---|---|
+| `pack_commerce_storefronts` | Subdominio, estado (`borrador`, `publicada`, `pausada`, `retirada`), versión publicada, `lock_version` | Una viva por negocio. Subdominio único global, también contra las borradas |
+| `pack_commerce_storefront_versions` | `config`, `schema_version`, origen (`manual`, `ia`), versión base, autor | Inmutable después de publicada |
+| `pack_commerce_storefront_domains` | Dominio, verificación, identificador del proveedor, site key de Turnstile | Único global **solo entre verificados**: uno sin verificar no bloquea a su verdadero dueño |
+| `pack_commerce_storefront_generations` | Trabajo de IA: tipo, estado, huella de la entrada, clave de idempotencia, versión base, créditos estimados y reales, `error_code` | Una activa por negocio (índice único parcial) |
+
+Los dos únicos globales son una excepción declarada a «el índice empieza por `tenant_id`». Revelan que un nombre está tomado, no de quién es.
+
+`purge_tenant` borra filas de verdad, así que el único «contra las borradas» no sobrevive a una purga. Por eso el subdominio pasa antes a `storefront_reserved_names`, **tabla de sistema** (excepción a la invariante 1): solo nombre y fecha, sin `tenant_id` ni datos personales. Ahí viven también los nombres reservados de la plataforma.
+
+`pack_commerce_orders` gana `expires_at`, `extended_at`, `confirmed_at`, `confirmed_by`, `public_token_hash`, `link_code_hash`, `linked_at`, `buyer_customer_id`, `buyer_phone` y `buyer_email`. `origin` admite `tienda`, con un CHECK `NOT VALID` seguido de `VALIDATE`. Índices parciales: `(tenant_id, expires_at)` para vencer y únicos `(tenant_id, public_token_hash)` y `(tenant_id, link_code_hash)`.
+
+### 3. Resolver el negocio antes de conocerlo
+
+`storefront_resolve(host text)` es una función `SECURITY DEFINER` que devuelve solo `tenant_id`, `storefront_id` y estado. Sigue el molde completo de `webchat_resolve` (0159): `search_path` fijo, `REVOKE` a PUBLIC, `EXECUTE` solo a `app_runtime`, y la migración aborta si el rol no puede saltar la RLS.
+
+- Compara por igualdad el host normalizado: minúsculas, sin puerto ni punto final.
+- Solo resuelve filas vivas, dominios verificados y negocios con `tenants.status = 'active'`. Borrador, retirada, inexistente o suspendido dan el mismo 404. Los fallos cuentan en un cupo por IP.
+- Las rutas con `{subdominio}` usan la misma función. Todo lo demás se lee dentro de `tenant_scope` con RLS. Un `tenant_id` del cuerpo se ignora.
+- Un dominio propio se vuelve a verificar periódicamente; si falla, deja de resolver. Al retirarlo, cambiarlo o purgar el negocio se eliminan el hostname del proveedor y su origen del chat web.
+- Un negocio en mora o que baja a Free conserva la vitrina con la compra apagada y se retira a los 30 días.
+
+### 4. Superficie pública (ADR-0057)
+
+Prefijo `/api/pack/pack_commerce/tienda/…`, declarado en `public_routes()`:
+
+| Ruta | Efecto |
+|---|---|
+| `GET /resolver`, `GET /{subdominio}/catalogo`, `GET /{subdominio}/productos/{id}`, `GET /{subdominio}/fotos/{id}`, `GET /{subdominio}/logo` | Solo lectura |
+| `POST /{subdominio}/cotizar` | Recalcula sin escribir |
+| `POST /{subdominio}/pedidos` | Crea el pedido |
+| `GET /{subdominio}/pedidos/estado` y `POST /{subdominio}/pedidos/codigo` | Estado y código de WhatsApp, con el token en la cabecera `X-Pedido-Token` |
+
+1. **Primero el negocio, después el token.** Se resuelve la tienda y, dentro de su `tenant_scope`, se busca `(tenant_id, public_token_hash)`. Un token de otra tienda da el mismo 404. No hay función `SECURITY DEFINER` por token.
+2. **Cupos** por IP y tienda; el de crear pedidos usa `fail_closed=True`. La IP sale de `client_ip` y la tienda reenvía `X-Forwarded-For` completa, con prueba: sin eso, todos los compradores compartirían un cupo. Hoy `TRUSTED_PROXY_CIDRS` confía en todas las redes privadas, así que otro contenedor podría falsificar la IP: antes de abrir el checkout se acota a los proxies reales. **La red interna no es autenticación:** cada ruta se trata como pública.
+3. **Turnstile de la plataforma**, obligatorio al crear el pedido, con `hostname` y `action` verificados. El hostname `solvershub.site` cubre todos los subdominios. Un dominio propio se agrega a un widget del grupo de tiendas: el plan gratis admite 10 hostnames por widget y 20 widgets por cuenta, así que el tope práctico queda por debajo de 200 dominios. Se acepta el conjunto {subdominio, dominios verificados} de la tienda resuelta.
+4. **El dinero lo pone el servidor.** El comprador manda `variant_id`, cantidad, entrega y forma de pago. El precio cotizado viaja solo para avisar si cambió: nunca se cobra por él.
+5. El catálogo publica «disponible», «pocas unidades» o «agotado», no la cantidad. El checkout exige `ProductVariant.active` y `Product.deleted_at is null`.
+6. **Token del pedido:** 256 bits aleatorios; en la base solo su SHA-256. No va en la ruta de la API ni en logs. La página no repite dirección ni documento completos y no se indexa.
+7. **Archivos:** fotos y logo se abren con `dentro_de=carpeta_de(…, slug)`, al guardar y al servir. El servidor nunca descarga `image_url`: sería SSRF. El manual de marca no tiene ruta pública.
+8. **Vista previa:** el enlace firma propósito, negocio, tienda, versión y vencimiento.
+9. **Caché de la tienda:** toda clave lleva `storefront_id` y `version_id`. Pedido, cotización y vista previa van con `no-store`. Publicar, pausar o retirar invalida. Ningún dato de un negocio vive en variables de módulo.
+
+### 5. El comprador y la cuota
+
+- Cada compra crea un `Customer` de canal `web`, `external_id` `tienda:<uuid>`, guardado en `orders.customer_id` y `orders.buyer_customer_id`. **No se busca ni se fusiona por teléfono**, y `contact_phone` queda vacío: nadie verificó ese número y el core lo usa para cruzar canales. El contacto queda en `buyer_phone` y `buyer_email`. Nombre, teléfono, correo y datos fiscales van también al perfil (`attributes`) de ese cliente, porque Facturación solo lee el perfil.
+- `customers` gana `cuenta_en_cuota boolean not null default true`. El comprador nace en `false`. Pasa a `true` cuando su pedido queda pagado o confirmado, **salvo** que su teléfono ya sea el de un cliente que cuenta, o el de otra compra que ya contó (D-SPEC-63-7). Se comparan en E.164 `contact_phone`, el `external_id` de los canales que guardan ahí el número y `buyer_phone`. Solo decide si cuenta: no une clientes ni muestra datos. **Queda un caso sin cubrir:** quien compra primero en la tienda y después escribe por WhatsApp sin vincular el pedido cuenta dos veces, porque el alta de WhatsApp no consulta pedidos. Si el pedido se vincula a WhatsApp, el cliente web sigue en `false`.
+- La métrica `clientes` filtra por esa columna, que es del core para que billing no conozca Comercio. El cambio a `true` nunca se bloquea por el tope: la venta ya ocurrió.
+- Mientras está en `false` y no ha pagado ni confirmado, el comprador no sale en Clientes, «Clientes nuevos», leads, segmentos ni campañas, y su pedido no suma en «Por despachar».
+- El detalle del pedido en panel y APK muestra teléfono y correo a quien tiene permiso de Comercio: sin ellos no se puede atender un contra entrega. No salen en listados, exportaciones, eventos ni tools.
+- La autorización se guarda en `customer_consents` con la huella del aviso; sin ella no se crea nada.
+- Comercio implementa `suprimir_titular`, que hoy no tiene, por `customer_id` y `buyer_customer_id`, salvo lo que la ley fiscal obligue a conservar. Los campos `buyer_*` y la cabecera `X-Pedido-Token` entran al filtro de Sentry.
+
+### 6. Crear el pedido
+
+`Idempotency-Key` guardada como `tienda:<storefront_id>:<clave>`, con la huella del cuerpo: la misma clave con otro cuerpo da 409 (ADR-0230 §7). Una transacción descuenta en orden de `variant_id` con `permitir_faltante=False`, asigna número e inserta. `vender_sin_stock` no aplica a la tienda. Si falta stock, 409 con los renglones y nada queda descontado.
+
+El link se pide **después** del commit, fuera de la transacción. Si la pasarela falla, el pedido queda sin link y la página lo reintenta: `create_link` es idempotente por referencia.
+
+### 7. Estados: una sola función aplica pagos y otra cambia estados
+
+`pack_commerce/pagos_pedido.py::aplicar_pago` bloquea el pedido y es el único camino a `pagado` del webhook, el comprobante y el pago manual, para **todos** los orígenes. Única excepción: la contraentrega, que `_emitir_pedido_entregado` marca pagada al entregar (adenda 2026-12-22 de ADR-0221); ahí también se activa `cuenta_en_cuota`.
+
+**Pagos**
+
+| Llega | Pedido | Resultado |
+|---|---|---|
+| Aprobado | `abierto`, `despachado`, `entregado` | `pagado` y `order.paid` una vez |
+| Aprobado | `expirado`, con stock para lo repuesto | Descuenta lo repuesto, vuelve a `abierto` y queda `pagado` |
+| Aprobado | `expirado` sin stock completo, o `cancelado` | `en_revision`, sin `order.paid`, con aviso |
+| `monto_distinto` (lo informa la consulta de §9) | Origen `tienda` | `en_revision` con aviso; no se repone |
+| Rechazo de la pasarela | `pendiente` | `rechazado`; puede reintentar hasta `expires_at` |
+| Rechazo de la pasarela | `pagado` o `en_revision` | No cambia |
+| Rechazo automático de un comprobante | `pendiente` o `rechazado` | `rechazado`, con plazo de §8. Sobre `en_revision` no cambia: hoy una segunda foto lo pisa |
+| Una persona rechaza un comprobante | `en_revision` | `rechazado`, con motivo y plazo de §8 |
+| Marcar pagado a mano | `expirado` o `cancelado` | 409: primero se reabre |
+
+**Estados del pedido de origen `tienda`**
+
+| De | A | Efecto |
+|---|---|---|
+| `abierto` | `despachado` | Exige pago `pagado` o pedido confirmado |
+| `abierto`, `despachado` | `entregado` | La misma exigencia. `order.delivered`; la contraentrega queda pagada |
+| `abierto`, `despachado` | `cancelado` | Repone. Si estaba pagado, el pago no cambia y se avisa que hay que devolver el dinero |
+| `abierto` | `expirado` | Solo el cron; repone |
+| `expirado`, `cancelado` | `abierto` | Descuenta todo lo repuesto o responde 409. `expires_at` nuevo según la forma de pago; no vence si está pagado |
+
+Otro salto responde 409. La regla vive en una función que usan la API y la ruta SSR `/crm/pedidos/{id}/estado`. Los demás orígenes conservan sus saltos hasta HU-MOS-03.
+
+- **Reponer** suma `stock_descontado` y lo deja en 0, en la misma transacción.
+- **Volver a descontar** solo toca renglones con `stock_descontado = 0`, todo o nada, en un savepoint. Mayor que 0 o nulo significa que no se repuso: no se descuenta otra vez. Importa porque hoy cancelar o expirar un pedido del agente no repone. `agregar_item_pedido` empieza a guardar ese valor.
+- **Salir de `en_revision`**, con autor y motivo. Ninguna exige comprobante, porque un pago en línea no lo tiene:
+  - *Aceptar:* el pedido se reabre si hace falta y queda `pagado`.
+  - *Registrar la devolución:* `payment_status = 'devuelto'`, estado nuevo y final. También vale para un pedido `pagado` y cancelado. Si el pedido sigue `abierto` o `despachado`, lo cancela y repone. El dinero se devuelve en la pasarela.
+  - *No llegó el pago:* queda `rechazado` y el pedido vence en la pasada siguiente.
+  - Un `devuelto` no se reabre ni cambia por pagos o comprobantes posteriores; si llega otro, se avisa. El agente lo nombra «pago devuelto», no «pendiente».
+- **Confirmar** (panel y APK) aplica a contraentrega: guarda `confirmed_at` y `confirmed_by`, y deja de vencer.
+- **Aviso al negocio** por cada pedido de tienda, con texto propio: el actual dice que lo tomó el asistente.
+
+**Cambio visible fuera de la tienda:** un pedido del agente o del mostrador que se paga después de cancelado hoy queda `pagado` y puede facturarse. Pasará a `en_revision`.
+
+### 8. Vencimiento
+
+| Forma de pago | Link | `expires_at` |
+|---|---|---|
+| En línea | Vence 15 minutos antes de `expires_at`, sin importar cuándo se cree | 75 minutos desde que se crea o se reabre el pedido |
+| Contraentrega | — | 24 horas, hasta que el negocio confirme |
+| Transferencia | — | 60 minutos; al vincular, 30 más, una vez; comprobante rechazado, 24 horas desde el **primer** rechazo, una vez por pedido |
+
+- Un cron cada 5 minutos vence solo `origin = 'tienda'`, `status = 'abierto'`, sin confirmar, con pago `pendiente` o `rechazado` y `expires_at` pasado.
+- Lista los negocios y abre un `tenant_scope` por cada uno, con el error aislado, como el cron de `pack_payments`. Una consulta global daría 0 filas por RLS, y `_tenant_ids` de Comercio filtra por agente activo. Entra en `core/tasks/cron_catalog.py` como tarea de plataforma.
+- **Antes de vencer un pago en línea se consulta la pasarela**, fuera del bloqueo, y se revalida con el pedido bloqueado. Si no responde o hay un pago en proceso, se espera. A las 24 horas sin respuesta clara, el pedido pasa a `en_revision` con aviso: una cuenta borrada no puede retener stock en silencio para siempre.
+
+**Excepción a ADR-0206 §5.** Para aplicar un pago y vencer un pedido basta con que el pedido exista. Todo lo demás (ofrecer la tienda, crear pedidos, tools) sigue exigiendo Comercio activo. Un evento sin pedido se ignora, como hoy.
+
+### 9. Pagos del core (enmienda ADR-0067)
+
+- `create_link` admite `expires_at: datetime | None = None`, **absoluto**. Sin él, rige la cuenta, como hoy. Con una duración relativa no sirve: `create_link` reemplaza un link 15 minutos antes de vencer, y el nuevo viviría otra hora, más que la reserva.
+- Con menos de 15 minutos por delante no se crea ni se reemplaza el link; la página ofrece volver a armar el carrito.
+- El vencimiento se guarda en la transacción y manda sobre la configuración actual. Las filas anteriores, con nulo, conservan el cálculo de hoy.
+- Operación opcional `comprobar(referencias)`: responde por cada una `aprobado`, `monto_distinto`, `en_proceso`, `sin_pago` o `desconocido`. Mira también las transacciones `rechazado` y las reemplazadas, que la comprobación actual omite. `monto_distinto` hace falta porque Pagos no emite `payment.confirmed` en ese caso.
+- Una sola consulta por cuenta y pasada, no una por pedido: la API de Wompi lista todas las transacciones del rango y el cliente falla si pasan del tope de páginas.
+- `@agentcore/contracts` no cambia.
+
+### 10. Transferencia por WhatsApp (enmienda ADR-0203)
+
+- La página muestra un enlace con un mensaje escrito y un código de al menos 80 bits, que vence con el pedido y sirve para una sola conversación. En la base queda su hash; recargar la página emite otro mientras no esté vinculado.
+- Tool `vincular_pedido_de_tienda`, **sin argumentos**, en la etapa `elegir_pedido` de `comprobar_transferencia`. El servidor lo busca solo en los últimos mensajes entrantes de esa conversación, un candidato por mensaje, por `(tenant_id, link_code_hash)`. Los intentos se limitan por conversación y por negocio, con `fail_closed=True`: una tool no tiene IP. Total, estado y cuentas salen de la base; las cuentas van por `_safe_append`.
+- Vincular bloquea el pedido y fija `customer_id`, `conversation_id` y `linked_at`. `buyer_customer_id` conserva a quien compró. Repetirlo en la misma conversación devuelve el mismo pedido; en otra, una respuesta neutra. La tool define `resumen_de_auditoria` sin el código, porque la redacción actual no reconoce un alfanumérico. En el historial queda a la vista: se acepta porque ya no sirve.
+- `agregar_item_pedido` y `confirmar_pago_pedido` rechazan pedidos de origen `tienda`.
+- **Un comprobante que se pudo abrir siempre se guarda.** Los motivos `sin_cuota`, `vision_no_disponible` y `vision_no_respondio` crean un `PaymentProof` y dejan el pago `en_revision`, además de escalar. Vale para todos los pedidos. Si la foto no se puede abrir, el agente la pide de nuevo, como hoy.
+- **Disponibilidad:** una sola función, usada al mostrar el checkout y al crear el pedido. Exige conexión de WhatsApp activa (y conectada si es por QR) con número visible, release activa que conceda la tool, agente sin pausa y en horario, cuentas de ese agente, cupo de clientes y créditos. Ante la duda, no se ofrece.
+- Las releases congelan los procedimientos: un agente actual ofrece transferencia solo después de republicarse. No se republica en lote desde este ADR.
+
+### 11. Factura (enmienda ADR-0221 y ADR-0231)
+
+- `construir_foto` emite `channel: "tienda"` cuando `origin = 'tienda'`, antes de mirar la conversación, y suma `fiscal_customer_id` (el `buyer_customer_id`; nulo en los demás orígenes). `snapshot` sigue en `order/1`.
+- **Los datos personales siguen sin viajar en el evento.** Facturación ya lee el perfil del cliente: ahora usa `fiscal_customer_id` si viene. Al vincular, `customer_id` cambia para poder entregar por el chat y los datos fiscales no se mueven.
+- Sin datos fiscales, y si el negocio lo permite, sale a consumidor final sin esperar las 72 horas. Una factura que exige aprobación la sigue exigiendo.
+- El core gana un contrato **en un solo sentido**, que implementa Facturación y consulta Comercio: `requisitos_del_checkout()`, para saber si hay que pedir datos fiscales, y `documento_del_pedido(order_id)`. Sin `tenant_id` en la firma, falla sin scope y filtra por negocio y pedido. Sin Facturación activa, no se pide ni se muestra nada.
+- Sin conversación, la factura se descarga desde la página del pedido, con un enlace firmado de 15 minutos o menos que se emite tras validar el token. No termina en `SIN_CONVERSACION`.
+
+### 12. Generador con IA (enmienda ADR-0194)
+
+- **Dos pasos:** extraer la marca, una vez por archivo y guardada por sha256, y componer la configuración, solo texto. Las dos direcciones visuales salen de una sola llamada.
+- Usa `core/ia/estructurado.py`, con un playbook genérico del kernel. El esquema y los datos los pasa el pack (invariante 3). El consumo va con `kind='generacion'` y `result.proposito='tienda_marca'` o `'tienda_composicion'` (ADR-0194 §2): no hace falta migrar el ledger.
+- **Tarea con `acks_late=False`** y barrido de colgadas, como ADR-0212: la reentrega por defecto generaría y cobraría dos veces. Un trabajo interrumpido queda fallido y no se repite solo.
+- Siempre con la llave de la plataforma. Se muestra un estimado propio, se comprueba `alcanza` y hay tope de 5 por negocio y día, contado en la base. El tope es obligatorio: `alcanza` no limita un plan sin crédito definido. Una salida inválida se mide y cuenta para el tope.
+- El resultado es una versión nueva. Si la versión base cambió, el dueño elige.
+- **Un validador determinista** rechaza cifras, porcentajes y promesas de envío, garantía o descuento en los textos de la IA. Logo, manual y catálogo entran como datos delimitados (invariante 7).
+- **PDF: la dependencia no se decide aquí.** La fija una adenda con HU-TDA-16, su único consumidor. Hay dos candidatas: convertir las páginas a imágenes en el navegador del panel, sin analizador de PDF en el servidor, o `pypdfium2` en un subproceso sin secretos y con límites de memoria, CPU y tiempo. Queda fijo desde ya: 20 MB y 20 páginas como máximo, y ningún pack importa a otro para leerlo.
+- Perfil de archivo `marca`, por negocio: PNG, JPEG, WebP y PDF, sin SVG. La marca extraída se busca por `(tenant_id, sha256)`. El manual se borra a los 30 días con un cron propio, porque hoy nadie aplica `retencion_dias`. Quedan el logo y la marca extraída.
+
+### 13. Dirección y despliegue
+
+- Una ruta comodín `*.solvershub.site` en el túnel existente y un registro DNS comodín, una sola vez y con OK del dueño. No hay un túnel por negocio. Lista de nombres reservados.
+- En test, `tienda-test.solvershub.site/<negocio>`, sin indexar.
+- Dominio propio con Cloudflare for SaaS. Al activarse, su origen se agrega a los del chat web, sin quitar los existentes.
+
+## Alternativas descartadas
+
+- **Código generado por negocio.** Cada tienda sería un checkout más que asegurar y mantener.
+- **Un pack `pack_storefront`.** No puede importar Comercio; obligaría a llevar catálogo, stock y pedidos al core.
+- **Dentro de la landing.** Un despliegue de la web tumbaría las tiendas de los clientes.
+- **Descontar al pagarse.** Dos personas pueden pagar la última unidad.
+- **Leer los datos fiscales de `customer_id`.** Al vincular, el pedido cambia de cliente y la factura saldría a nombre de otro.
+- **Un contrato de factura en los dos sentidos** o una copia fiscal en el pedido. El perfil del comprador ya existe y Facturación ya sabe leerlo.
+- **Filtrar la cuota por `external_id`.** El valor cambia con el tiempo: el comprador empieza sin contar y después cuenta.
+- **Buscar al comprador por teléfono.** Cualquiera podría escribir el número de otro y mezclarse con su historial.
+- **Pasar el código como argumento de la tool.** El modelo podría transcribirlo mal o probar otros.
+
+## Consecuencias
+
+**Positivas:** una sola tienda que asegurar; un pago ya no puede marcar un pedido cancelado, tampoco en los demás orígenes; un comprobante recibido no se pierde por falta de créditos.
+
+**Lo que aceptamos pagar:** otro servicio y otro repositorio; una superficie pública que escribe; una tabla de sistema más; agentes por republicar antes de ofrecer transferencia; un contrato más en el core. La comparación de teléfonos para la cuota no está verificada: quien escriba un número ajeno puede no contar.
+
+**Riesgos:** la unificación de pagos toca pedidos vivos del agente y del mostrador. Sale sola, antes que la tienda, con el replay de evals de comercio.
+
+**Qué haría que lo revisáramos:** más de 150 dominios propios (tope de Turnstile), un negocio que necesite código a la medida, o un segundo pack que quiera publicar páginas.
+
+## Orden de despliegue
+
+1. Migraciones aditivas: core (`cuenta_en_cuota`, nombres reservados), pagos (`expires_at`) y Comercio.
+2. `aplicar_pago`, comprobante sin lectura y excepción de agente activo. Valen por sí solos.
+3. Vitrina con la bandera apagada; en test, con datos de prueba.
+4. Generador, sin PDF. Después, PDF y ajustes.
+5. Checkout, vencimiento, confirmación y transferencia, después de HU-MOS-03 y el ajuste de HU-MOS-09.
+6. Comodín en producción y un negocio piloto, con OK del dueño.
+
+**Contrato con panel y APK:** `OrderOut` gana origen `tienda`, vencimiento, confirmación y contacto; `payment_status` gana `devuelto`; `EstadoDePagoIn` gana aceptar y registrar devolución. La APK instalada debe mostrar valores desconocidos sin romperse: se revisa con `contrato-api-reviewer` antes del paso 2.
+
+**Reversa:** pausar la tienda o apagar la bandera. El cron de vencimiento y `aplicar_pago` quedan activos para los pedidos ya creados.
+
+## Pruebas exigidas
+
+- Aislamiento entre negocios en cada tabla y ruta, incluidos host, token, código, archivos y borradores.
+- Carreras: última unidad entre tienda, agente y mostrador; pago contra vencimiento; confirmar contra vencer; vincular contra vencer; comprobante contra cancelar.
+- Pago aprobado sobre cada estado, y sin agente de Comercio activo.
+- Reponer, reactivar y cancelar deja el stock exacto, también en pedidos del agente cancelados antes de este cambio.
+- Un link pedido tarde nunca vive más que la reserva.
+- Un comprador que repite, o que ya escribía por WhatsApp, cuenta una vez.
+- Ningún pedido `en_revision` o `devuelto` retiene stock sin una salida.
+- Factura de un pedido vinculado, con los datos escritos en la tienda.
+- Generación: doble clic, worker caído, salida inválida, tope y edición simultánea.
+- PDF con clave, dañado, enorme y con instrucciones escondidas.
+- Evals de comercio en replay; con LLM real, solo con OK del dueño.
+
+## Pendientes de verificación
+
+- Que ninguna aplicación de Cloudflare Access cubra el comodín y que el orden de reglas del túnel no cambie las rutas actuales.
+- Qué devuelve Wompi mientras un pago por PSE está en proceso, y si un link admite otro intento después de un rechazo.
+- El número visible de una conexión de Twilio.
+- Si la tool se ofrece cuando la conversación tiene otra tarea abierta, y si la regla del tipo de agente llega a los agentes ya creados al republicar.
+- Qué origen recibe la API cuando el chat web se embebe en la tienda.
+- Qué conserva Cloudflare for SaaS al retirar un dominio, y si el túnel expone hoy `/api/pack`.
+- El costo real por generación: los créditos de SPEC-63 son estimados.
+- El texto de autorización de datos (revisión legal, P-37).
