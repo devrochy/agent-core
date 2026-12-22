@@ -1,7 +1,7 @@
 {
   "contract": "procedure/1",
   "id": "pack_personal.cambiar_recordatorio",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "title": "Cambiar un recordatorio de pago propio",
   "triggers": {
     "description": "La persona quiere cambiar la fecha, el monto o algún dato de un recordatorio que ya tiene",
@@ -22,6 +22,9 @@
     },
     "fecha": {
       "type": "date"
+    },
+    "hora": {
+      "type": "string"
     },
     "monto": {
       "type": "number"
@@ -45,7 +48,7 @@
   "stages": [
     {
       "id": "elegir",
-      "goal": "Listar los recordatorios de la persona, saber cuál quiere cambiar y qué dato nuevo quiere; no inventar ninguno. El slot recordatorio_id lleva el identificador (uuid) que devuelve pers_listar_recordatorios, nunca el título ni una descripción. Al responder, no repitas con tus palabras el monto ni la fecha nueva que dijo la persona: solo di cuál recordatorio encontraste y qué se va a cambiar, sin cifras nuevas",
+      "goal": "Listar los recordatorios de la persona, saber cuál quiere cambiar y qué dato nuevo quiere; no inventar ninguno. El slot recordatorio_id lleva el identificador (uuid) que devuelve pers_listar_recordatorios, nunca el título ni una descripción. Al responder, no repitas con tus palabras el monto ni la fecha nueva que dijo la persona: solo di cuál recordatorio encontraste y qué se va a cambiar, sin cifras nuevas. La hora del aviso (HH:MM de 24 horas) solo se cambia si la persona la dijo",
       "actions": [
         "pers_listar_recordatorios"
       ],

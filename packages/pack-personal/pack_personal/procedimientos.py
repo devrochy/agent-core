@@ -8,14 +8,15 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from datetime import UTC, datetime, time
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
 from core.mcp.types import DatoDeResumen, ToolContext
-from core.shared.tiempo_negocio import hoy_del_negocio
-from pack_personal import reglas
+from core.shared.tiempo_negocio import hoy_del_negocio, zona_del_negocio
+from pack_personal import avisado, reglas
 
 ROTULO_RECURRENCIA = {
     "ninguna": "Una sola vez",
@@ -30,9 +31,14 @@ async def resumen_de_crear(args: dict[str, Any], ctx: ToolContext) -> list[DatoD
     datos no pasan las reglas."""
     try:
         d = reglas.validar(args, hoy=await hoy_del_negocio())
+        if d.recurrencia == "ninguna":
+            avisado.al_programar(
+                d.fecha, d.hora, d.aviso_dias_antes, d.recurrencia,
+                zona=await zona_del_negocio(), ahora=datetime.now(UTC),
+            )
     except reglas.ReglaError:
         return None
-    return await _lineas(d.titulo, d.fecha.isoformat(), d.monto, d.recurrencia, d.aviso_dias_antes)
+    return await _lineas(d.titulo, d.fecha.isoformat(), d.hora, d.monto, d.recurrencia, d.aviso_dias_antes)
 
 
 async def resumen_de_cambiar(args: dict[str, Any], ctx: ToolContext) -> list[DatoDeResumen] | None:
@@ -54,6 +60,8 @@ async def resumen_de_cambiar(args: dict[str, Any], ctx: ToolContext) -> list[Dat
         lineas[0] = DatoDeResumen("titulo", f"{actual.titulo} → {cambios['titulo']}")
     if "fecha" in cambios:
         lineas.append(DatoDeResumen("fecha", f"{actual.fecha.isoformat()} → {cambios['fecha'].isoformat()}"))
+    if "hora" in cambios:
+        lineas.append(DatoDeResumen("hora", f"{actual.hora:%H:%M} → {cambios['hora']:%H:%M}"))
     if cambios.get("monto") is not None:
         lineas.append(DatoDeResumen("monto", float(cambios["monto"]), es_monto=True))
     if "recurrencia" in cambios:
@@ -101,9 +109,13 @@ async def resumen_de_cancelar(args: dict[str, Any], ctx: ToolContext) -> list[Da
 
 
 async def _lineas(
-    titulo: str, fecha: str, monto: Any, recurrencia: str, aviso: int
+    titulo: str, fecha: str, hora: time, monto: Any, recurrencia: str, aviso: int
 ) -> list[DatoDeResumen]:
-    lineas = [DatoDeResumen("titulo", titulo), DatoDeResumen("fecha", fecha)]
+    lineas = [
+        DatoDeResumen("titulo", titulo),
+        DatoDeResumen("fecha", fecha),
+        DatoDeResumen("hora", hora.strftime("%H:%M")),
+    ]
     if monto is not None:
         lineas.append(DatoDeResumen("monto", float(monto), es_monto=True))
     lineas.append(DatoDeResumen("recurrencia", ROTULO_RECURRENCIA[recurrencia]))

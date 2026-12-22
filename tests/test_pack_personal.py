@@ -73,9 +73,9 @@ def test_el_catalogo_valida_y_el_procedimiento_pasa_el_linter(modulos) -> None:
     errores = validar_catalogo(modulos)
     assert [e for e in errores if "personal" in str(e)] == []
     procedimiento = next(p for p in cargar("pack_personal") if p.id == PROCEDIMIENTO)
-    # Versión 2.0.0 (HU-PERS-06: ahora anota con confirmación). El agente lo declara con `^2.0`
+    # Versión 2.1.0 (HU-PERS-06: anota con confirmación; HU-PERS-07: hora del aviso). El agente lo declara con `^2.0`
     # (core/releases/procedimientos.py); las releases congeladas con 1.0.0 siguen con su copia.
-    assert procedimiento.version == "2.0.0"
+    assert procedimiento.version == "2.1.0"
 
 
 def test_la_accion_que_escribe_va_en_la_misma_etapa_que_la_confirmacion() -> None:
