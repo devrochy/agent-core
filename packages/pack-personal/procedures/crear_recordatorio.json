@@ -1,7 +1,7 @@
 {
   "contract": "procedure/1",
   "id": "pack_personal.crear_recordatorio",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "title": "Anotar un recordatorio de pago propio",
   "triggers": {
     "description": "La persona quiere que le recuerden un pago que ella debe hacer",
@@ -15,6 +15,7 @@
   "slots": {
     "titulo": { "type": "string", "required": true },
     "fecha": { "type": "date", "required": true },
+    "hora": { "type": "string" },
     "monto": { "type": "number" },
     "recurrencia": { "enum": ["ninguna", "semanal", "mensual", "anual"] },
     "aviso_dias_antes": { "type": "number" },
@@ -23,7 +24,7 @@
   "stages": [
     {
       "id": "entender",
-      "goal": "Averiguar qué pago es y para cuándo; el monto, si se repite y con cuántos días de aviso son opcionales y solo se anotan si la persona los dijo. Si falta el título o la fecha, preguntarlo; no inventar ninguno. Si lo que pide es cobrar a otra persona, explicar que solo se anotan pagos propios y no crear nada.",
+      "goal": "Averiguar qué pago es y para cuándo; el monto, si se repite y con cuántos días de aviso son opcionales y solo se anotan si la persona los dijo. Si falta el título o la fecha, preguntarlo; no inventar ninguno. Si lo que pide es cobrar a otra persona, explicar que solo se anotan pagos propios y no crear nada. La hora del aviso es opcional (HH:MM de 24 horas): anótala solo si la persona la dijo y no la preguntes; sin ella se avisa a las 8:00. Si el pago es para hoy y la hora del aviso ya pasó, pedir otra hora",
       "actions": [],
       "exitWhen": { "slots": ["titulo", "fecha"] }
     },

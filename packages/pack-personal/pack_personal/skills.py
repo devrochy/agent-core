@@ -22,12 +22,14 @@ from core.db.models import AppSettings
 from core.db.session import get_session
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
 from core.shared.tenant import get_current_tenant_id
-from core.shared.tiempo_negocio import hoy_del_negocio
-from pack_personal import reglas, sandbox
+from core.shared.tiempo_negocio import hoy_del_negocio, zona_del_negocio
+from pack_personal import avisado, reglas, sandbox
 from pack_personal.models import Recordatorio
 
 SIN_AGENTE = {"error": "No se pudo identificar al asistente: no se anota nada."}
 NO_ENCONTRADO = {"error": "No encuentro ese recordatorio entre los tuyos."}
+# Lo que cambia cuándo se avisa.
+PROGRAMAN_EL_AVISO = frozenset({"fecha", "hora", "aviso_dias_antes", "recurrencia"})
 
 
 def _agente(context: ToolContext) -> uuid.UUID | None:
@@ -50,6 +52,7 @@ def ficha(r: Recordatorio) -> dict[str, Any]:
         "moneda": r.moneda,
         "recurrencia": r.recurrencia,
         "aviso_dias_antes": r.aviso_dias_antes,
+        "hora": r.hora.strftime("%H:%M"),
     }
 
 
@@ -109,6 +112,10 @@ class PersonalSkill(BaseSkill):
                             "type": "number",
                             "description": "Monto, solo si la persona lo dijo",
                         },
+                        "hora": {
+                            "type": "string",
+                            "description": "Hora del aviso (HH:MM de 24 horas), solo si la persona la dijo",
+                        },
                         "recurrencia": {"type": "string", "enum": list(reglas.RECURRENCIAS)},
                         "aviso_dias_antes": {
                             "type": "integer",
@@ -147,6 +154,7 @@ class PersonalSkill(BaseSkill):
                         "monto": {"type": "number"},
                         "recurrencia": {"type": "string", "enum": list(reglas.RECURRENCIAS)},
                         "aviso_dias_antes": {"type": "integer"},
+                        "hora": {"type": "string", "description": "HH:MM de 24 horas"},
                     },
                     "required": ["recordatorio_id"],
                 },
@@ -185,6 +193,7 @@ class PersonalSkill(BaseSkill):
             datos = reglas.validar(arguments, hoy=await hoy_del_negocio())
         except reglas.ReglaError as exc:
             return {"error": str(exc)}
+        zona = await zona_del_negocio(tenant_id)
         async with get_session() as session:
             moneda = (
                 await _moneda_del_negocio(session, tenant_id) if datos.monto is not None else None
@@ -204,6 +213,13 @@ class PersonalSkill(BaseSkill):
             ).scalars().first()
             if repetido is not None:
                 return {"registrado": True, "ya_existe": True, **ficha(repetido)}
+            try:
+                avisado_para = avisado.al_programar(
+                    datos.fecha, datos.hora, datos.aviso_dias_antes, datos.recurrencia,
+                    zona=zona, ahora=datetime.now(UTC),
+                )
+            except reglas.ReglaError as exc:
+                return {"error": str(exc)}
             clave = context.idempotency_key or str(uuid.uuid4())
             # INSERT … ON CONFLICT DO NOTHING y se vuelve a leer: leer-y-luego-insertar tiene una carrera.
             insertado = (
@@ -221,6 +237,8 @@ class PersonalSkill(BaseSkill):
                         moneda=moneda,
                         recurrencia=datos.recurrencia,
                         aviso_dias_antes=datos.aviso_dias_antes,
+                        hora=datos.hora,
+                        avisado_para=avisado_para,
                         idempotency_key=clave,
                     )
                     .on_conflict_do_nothing(
@@ -289,10 +307,22 @@ class PersonalSkill(BaseSkill):
             return {"error": str(exc)}
         if not cambios:
             return {"error": "No dijiste qué cambiar."}
+        zona = await zona_del_negocio(tenant_id)
         async with get_session() as session:
             fila = await _vivo(session, tenant_id, agent_id, rid)
             if fila is None:
                 return dict(NO_ENCONTRADO)
+            # Solo si de verdad cambia cuándo avisar: reenviar la misma fecha no reprograma.
+            if any(cambios[c] != getattr(fila, c) for c in PROGRAMAN_EL_AVISO & cambios.keys()):
+                nuevo = {c: cambios.get(c, getattr(fila, c)) for c in PROGRAMAN_EL_AVISO}
+                try:
+                    reglas.cabe_aviso(nuevo["aviso_dias_antes"], nuevo["recurrencia"])
+                    cambios["avisado_para"] = avisado.al_programar(
+                        nuevo["fecha"], nuevo["hora"], nuevo["aviso_dias_antes"], nuevo["recurrencia"],
+                        zona=zona, ahora=datetime.now(UTC),
+                    )
+                except reglas.ReglaError as exc:
+                    return {"error": str(exc)}
             if "monto" in cambios and cambios["monto"] is not None:
                 fila.moneda = fila.moneda or await _moneda_del_negocio(session, tenant_id)
             for campo, valor in cambios.items():
@@ -315,6 +345,8 @@ class PersonalSkill(BaseSkill):
             cambios["recurrencia"] = reglas.recurrencia(arguments["recurrencia"])
         if arguments.get("aviso_dias_antes") is not None:
             cambios["aviso_dias_antes"] = reglas.aviso(arguments["aviso_dias_antes"])
+        if str(arguments.get("hora") or "").strip():
+            cambios["hora"] = reglas.hora(arguments["hora"])
         return cambios
 
     # ------------------------------------------------------------------ cancelar

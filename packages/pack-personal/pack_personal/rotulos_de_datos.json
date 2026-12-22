@@ -4,5 +4,6 @@
   "monto": "Monto",
   "recurrencia": "Se repite",
   "aviso_dias_antes": "Avisar con (días)",
-  "recordatorio_id": "Recordatorio"
+  "recordatorio_id": "Recordatorio",
+  "hora": "Hora del aviso"
 }

@@ -139,7 +139,7 @@ def test_el_resumen_de_la_confirmacion_lo_arma_el_pack_con_el_monto_como_dinero(
 
 
 def test_el_modulo_registra_la_skill_y_su_version_sube() -> None:
-    assert PersonalModule.version == "0.3.4"
+    assert PersonalModule.version == "0.4.0"
     assert PersonalSkill in PersonalModule.declared_skills
     assert any(m.id == "pack_personal" for m in plugin_manager.scan())
 

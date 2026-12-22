@@ -7,12 +7,13 @@ tabla real. Validan con las mismas reglas que el handler real.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from core.mcp.sandbox import SandboxPrueba
 from core.mcp.types import ToolContext
-from core.shared.tiempo_negocio import hoy_del_negocio
-from pack_personal import reglas
+from core.shared.tiempo_negocio import hoy_del_negocio, zona_del_negocio
+from pack_personal import avisado, reglas
 
 ESPACIO = "personal_recordatorios"
 NO_ENCONTRADO = {"error": "No encuentro ese recordatorio entre los tuyos."}
@@ -33,6 +34,7 @@ def _ficha(rid: str, d: reglas.Datos) -> dict[str, Any]:
         "moneda": "COP" if d.monto is not None else None,
         "recurrencia": d.recurrencia,
         "aviso_dias_antes": d.aviso_dias_antes,
+        "hora": d.hora.strftime("%H:%M"),
     }
 
 
@@ -40,6 +42,10 @@ async def simular_crear(arguments: dict[str, Any], context: ToolContext) -> dict
     sandbox = _sandbox(context)
     try:
         datos = reglas.validar(arguments, hoy=await hoy_del_negocio())
+        avisado.al_programar(
+            datos.fecha, datos.hora, datos.aviso_dias_antes, datos.recurrencia,
+            zona=await zona_del_negocio(), ahora=datetime.now(UTC),
+        )
     except reglas.ReglaError as exc:
         return {"error": str(exc)}
     rid = str(uuid.uuid4())
@@ -73,6 +79,9 @@ async def simular_cambiar(arguments: dict[str, Any], context: ToolContext) -> di
             actual["recurrencia"] = reglas.recurrencia(arguments["recurrencia"])
         if arguments.get("aviso_dias_antes") is not None:
             actual["aviso_dias_antes"] = reglas.aviso(arguments["aviso_dias_antes"])
+        if str(arguments.get("hora") or "").strip():
+            actual["hora"] = reglas.hora(arguments["hora"]).strftime("%H:%M")
+        reglas.cabe_aviso(actual.get("aviso_dias_antes", 0), actual.get("recurrencia", "ninguna"))
     except reglas.ReglaError as exc:
         return {"error": str(exc)}
     await sandbox.guardar(ESPACIO, rid, actual)

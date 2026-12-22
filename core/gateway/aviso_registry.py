@@ -18,6 +18,9 @@ Contrato de un aviso (`AvisoDeclarado`):
   reservadas (el core pone `cliente.nombre` desde la base).
 - `clave_idempotencia`: plantilla `{campo}` sobre campos del esquema tipo id (uuid, entero o texto corto).
 - `texto_respaldo`: campo `str` de la configuración del pack con el texto por defecto (ADR-0017).
+- `destino` (ADR-0233): `whatsapp` (por defecto: la conversación de WhatsApp más reciente del cliente) o
+  `conexion_restringida_del_agente`: el esquema lleva `agent_id: UUID` y sale solo por la conexión restringida que
+  atiende ese agente, a un contacto autorizado, también por Telegram y QR.
 - `categoria`: `utilidad` (por defecto) o `marketing` (HU-CHAN-03, ADR-0229). Un aviso de marketing solo sale a quien
   tiene consentimiento `promociones` vigente, siempre como plantilla `MARKETING` aprobada (nunca texto libre), dentro
   del plan que incluye campañas completas y sin pasar el tope semanal por cliente.
@@ -25,8 +28,8 @@ Contrato de un aviso (`AvisoDeclarado`):
   marketing por cliente en 7 días. Vacío = el tope por defecto del core (1).
 
 Los avisos de pack salen solo por el outbox (`emit_domain_event`): un `event_bus.emit` directo los mandaría en
-línea y sin reintento. Solo por WhatsApp: ni QR ni canales de texto (un aviso de cobro de un pack saldría fuera del
-horario legal por QR).
+línea y sin reintento. Con el destino por defecto, solo por WhatsApp: ni QR ni canales de texto (un aviso de cobro
+de un pack saldría fuera del horario legal por QR).
 """
 
 from __future__ import annotations
@@ -50,6 +53,9 @@ _TIPOS_DE_ID = (uuid.UUID, int, str)
 CATEGORIA_UTILIDAD = "utilidad"
 CATEGORIA_MARKETING = "marketing"
 CATEGORIAS = (CATEGORIA_UTILIDAD, CATEGORIA_MARKETING)
+DESTINO_WHATSAPP = "whatsapp"
+DESTINO_RESTRINGIDO_DEL_AGENTE = "conexion_restringida_del_agente"
+DESTINOS = (DESTINO_WHATSAPP, DESTINO_RESTRINGIDO_DEL_AGENTE)
 
 
 class AvisoInvalido(PluginError):
@@ -65,6 +71,7 @@ class AvisoDeclarado:
     texto_respaldo: str
     categoria: str = "utilidad"
     tope_semanal: str = ""
+    destino: str = DESTINO_WHATSAPP
 
     def manifiesto(self) -> dict[str, Any]:
         """Forma determinista del aviso para `provides.avisos` (el hash del pack la incluye)."""
@@ -78,6 +85,8 @@ class AvisoDeclarado:
         if self.categoria != CATEGORIA_UTILIDAD:  # solo si no es el valor por defecto: los hashes de los avisos de utilidad no cambian
             forma["categoria"] = self.categoria
             forma["tope_semanal"] = self.tope_semanal
+        if self.destino != DESTINO_WHATSAPP:  # idem: no cambia los hashes de los demás packs
+            forma["destino"] = self.destino
         return forma
 
 
@@ -108,6 +117,13 @@ def validar(plugin_id: str, aviso: AvisoDeclarado, config_schema: Any | None) ->
     campos = aviso.esquema.model_fields
     if "customer_id" not in campos or campos["customer_id"].annotation is not uuid.UUID:
         raise falla("el esquema necesita `customer_id: UUID`")
+    if aviso.destino not in DESTINOS:
+        raise falla(f"destino {aviso.destino!r} desconocido (use {' o '.join(DESTINOS)})")
+    if aviso.destino == DESTINO_RESTRINGIDO_DEL_AGENTE:
+        if "agent_id" not in campos or campos["agent_id"].annotation is not uuid.UUID:
+            raise falla("con este destino el esquema necesita `agent_id: UUID`")
+        if aviso.categoria != CATEGORIA_UTILIDAD:
+            raise falla("este destino solo admite avisos de utilidad")
     if not aviso.variables:
         raise falla("sin variables")
     for ruta in aviso.variables:

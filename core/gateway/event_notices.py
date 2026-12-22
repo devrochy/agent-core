@@ -376,6 +376,7 @@ async def send_event_notice(
     frenado: str | None = None,
     marketing: bool = False,
     tope_semanal: int | None = None,
+    texto_de_canal: str = "",
 ) -> NoticeResult:
     """Envía el aviso de `event_key` a la conversación (ver el docstring del módulo).
 
@@ -384,6 +385,8 @@ async def send_event_notice(
     `por_canal`: la bandera `avisos_por_canal` del negocio (la lee quien llama, `avisos_bandera.habilitada_actual`).
     `frenado`: quien emitió el aviso ya decidió que no sale (p. ej. `plan_feature_not_included`, el plan no incluye
     recordatorios, HU-BILL-26): queda un solo `failed` con ese motivo bajo el id estable del aviso, como la pausa.
+    `texto_de_canal` (ADR-0233): texto para QR y Telegram cuando el negocio no definió uno; activa la vía por canal
+    para este aviso aunque la bandera esté apagada.
     `marketing` (HU-CHAN-03, ADR-0229): el aviso es una promoción. Sale solo con consentimiento `promociones` vigente,
     en un plan con campañas completas y sin pasar `tope_semanal` plantillas de marketing por cliente en 7 días, y
     SIEMPRE como plantilla `MARKETING` aprobada (nunca texto libre, tampoco con la ventana abierta ni por canal de
@@ -453,6 +456,13 @@ async def send_event_notice(
         if por_opciones is not None:
             return por_opciones
         por_texto = await _aviso_por_canal(conversation, event_key, context, notice_key, entrada)
+        if por_texto is not None:
+            return por_texto
+    if texto_de_canal and not por_canal and not marketing:
+        # ADR-0233: el aviso que la persona pidió sale como texto en sus canales sin plantillas (QR, Telegram).
+        por_texto = await _aviso_por_canal(
+            conversation, event_key, context, notice_key, entrada, texto_propio=texto_de_canal
+        )
         if por_texto is not None:
             return por_texto
 
@@ -593,7 +603,13 @@ async def _aviso_con_opciones(
 
 
 async def _aviso_por_canal(
-    conversation: Conversation, event_key: str, context: dict[str, Any], notice_key: str, entrada: dict[str, Any]
+    conversation: Conversation,
+    event_key: str,
+    context: dict[str, Any],
+    notice_key: str,
+    entrada: dict[str, Any],
+    *,
+    texto_propio: str = "",
 ) -> NoticeResult | None:
     """La vía de un aviso con la bandera `avisos_por_canal` encendida (ADR-0178 D2). Devuelve el resultado si este
     camino lo resolvió (salió el texto del canal, o se omitió), o None para seguir con el camino de siempre
@@ -604,7 +620,7 @@ async def _aviso_por_canal(
 
     proveedor = await ac.proveedor_de_conversacion(conversation)
     tipo = ac.tipo_de_conexion(conversation.channel, proveedor)
-    texto = ac.texto_del_canal(entrada, tipo)
+    texto = ac.texto_del_canal(entrada, tipo) or texto_propio
     expira = conversation.service_window_expires_at
     decision = ac.decidir_via_aviso(
         canal=conversation.channel,
