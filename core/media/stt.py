@@ -14,6 +14,7 @@ import httpx
 
 from core.config import get_settings
 from core.media.catalog import AUDIO_CATALOG, audio_cost_usd
+from core.media.duracion import duracion_de_audio
 from core.media.errors import MediaProviderError, error_from_status
 
 # OGG/Opus de 1 s de silencio (mismo audio de prueba de agent-sale): sirve para
@@ -135,7 +136,8 @@ async def transcribir_audio(
 
     text = payload.get("text")
     texto = str(text).strip() if isinstance(text, str) else ""
-    duration_s = _duration(payload)
+    # Los modelos `gpt-4o-*-transcribe` no informan la duración: sin medirla, el costo quedaba en 0.
+    duration_s = _duration(payload) or await duracion_de_audio(contenido)
     return TranscriptionResult(
         text=texto or None,
         duration_s=duration_s,

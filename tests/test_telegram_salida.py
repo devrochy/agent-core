@@ -323,4 +323,5 @@ async def test_voz_con_error_transitorio_se_reintenta_como_voz(monkeypatch):
     monkeypatch.setattr(mcp_host, "synthesize_voice", sintetizar)
     error = await _send_one(msg.id, tenant_id)
     assert error is not None and error.category == "TRANSIENT"
-    assert msg.media_type == "audio/tts" and getattr(msg, "media_url", None) is None
+    # La nota sintetizada se guarda para que el reintento la mande sin pagarla otra vez.
+    assert msg.media_type == "audio/tts" and msg.media_url == "https://x/voz.ogg"

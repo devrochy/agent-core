@@ -16,7 +16,7 @@ from core.mcp.types import VoicePlan
 async def test_entregar_usa_voz_si_la_politica_lo_pide(monkeypatch: pytest.MonkeyPatch) -> None:
     llamadas: dict[str, object] = {}
 
-    async def _resolve(_cid: uuid.UUID, _texto: str) -> VoicePlan:
+    async def _resolve(_cid: uuid.UUID, _texto: str, **_k: object) -> VoicePlan:
         return VoicePlan(include_text=True, plugin_id="pack_voice")
 
     async def _voz(cid: uuid.UUID, texto: str, **kwargs: object) -> bool:
@@ -48,7 +48,7 @@ async def test_entregar_no_usa_voz_si_la_respuesta_lleva_imagen(
 ) -> None:
     llamadas: dict[str, object] = {}
 
-    async def _resolve(_cid: uuid.UUID, _texto: str) -> VoicePlan:
+    async def _resolve(_cid: uuid.UUID, _texto: str, **_k: object) -> VoicePlan:
         raise AssertionError("con imagen no se consulta la política de voz")
 
     async def _texto(_cid: uuid.UUID, _texto: str, **kwargs: object) -> bool:
@@ -75,7 +75,7 @@ async def test_entregar_no_convierte_una_confirmacion_en_voz(
 ) -> None:
     llamadas: dict[str, object] = {}
 
-    async def _resolve(_cid: uuid.UUID, _texto: str) -> VoicePlan:
+    async def _resolve(_cid: uuid.UUID, _texto: str, **_k: object) -> VoicePlan:
         raise AssertionError("una confirmación no pasa por la política de voz")
 
     async def _texto(*_a: object, **_k: object) -> bool:

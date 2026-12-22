@@ -406,6 +406,18 @@ async def _preparar_envio(
     return provider, credentials, adapter
 
 
+# La URL firmada de la nota dura `URL_TTL_CANAL` (1 h) desde la síntesis, que es posterior a la fila: contar desde
+# `created_at` con margen nunca reusa una vencida (p. ej. tras una pausa anti-baneo larga).
+_NOTA_REUSABLE_S = 45 * 60
+
+
+def _nota_ya_sintetizada(message: Message) -> str | None:
+    creado = getattr(message, "created_at", None)
+    if not message.media_url or creado is None:
+        return None
+    return message.media_url if (utcnow() - creado).total_seconds() < _NOTA_REUSABLE_S else None
+
+
 async def _send_one(message_id: uuid.UUID, tenant_id: uuid.UUID) -> ProviderError | None:
     """Devuelve el `ProviderError` si falló (para que el caller decida retry/DLQ),
     `None` si se envió bien o si no había nada que hacer (idempotencia)."""
@@ -492,6 +504,11 @@ async def _send_one(message_id: uuid.UUID, tenant_id: uuid.UUID) -> ProviderErro
             await _release_claim(message.id, message.conversation_id, tenant_id)
             return preparado
         provider, credentials, adapter = preparado
+        if provider == "waweb":
+            # El reintento de esta misma fila reconoce el envío anterior si la confirmación llegó tarde.
+            from core.waweb.handoff import clave_de_envio
+
+            clave_de_envio.set(str(message.id))
 
         # Presentación del correo (ADR-0204); `getattr` tolera filas/objetos viejos sin la columna.
         html_correo = getattr(message, "html", None)
@@ -580,8 +597,18 @@ async def _send_one(message_id: uuid.UUID, tenant_id: uuid.UUID) -> ProviderErro
                 from core.mcp.host import mcp_host
 
                 texto = message.media_transcription or message.content
-                sintesis = await mcp_host.synthesize_voice(message.conversation_id, texto)
-                if sintesis is None:
+                # Un reintento reusa la nota ya sintetizada (y ya cobrada) mientras su URL firmada siga viva.
+                audio_url = _nota_ya_sintetizada(message)
+                sintesis = (
+                    None if audio_url else await mcp_host.synthesize_voice(message.conversation_id, texto)
+                )
+                if sintesis is not None:
+                    audio_url = sintesis.audio_url
+                    async with get_session() as session:
+                        db_message = await session.get(Message, message_id)
+                        if db_message is not None:
+                            db_message.media_url = audio_url
+                if audio_url is None:
                     async with get_session() as session:
                         db_message = await session.get(Message, message_id)
                         if db_message is not None:
@@ -590,17 +617,17 @@ async def _send_one(message_id: uuid.UUID, tenant_id: uuid.UUID) -> ProviderErro
                             db_message.media_url = None
                     wamid = await adapter.send_text(credentials, customer.external_id, texto)
                 else:
-                    # El audio se registra en el mensaje solo si salió: un reintento (red, ritmo) vuelve por esta rama
-                    # `audio/tts` y no por el texto, que en la fila de la nota está vacío.
+                    # El tipo pasa a audio solo si salió: un reintento (red, ritmo) vuelve por esta rama `audio/tts` y no
+                    # por el texto, que en la fila de la nota está vacío.
                     try:
                         wamid = await adapter.send_audio(
-                            credentials, customer.external_id, sintesis.audio_url
+                            credentials, customer.external_id, audio_url
                         )
                         async with get_session() as session:
                             db_message = await session.get(Message, message_id)
                             if db_message is not None:
-                                db_message.media_type = sintesis.mimetype
-                                db_message.media_url = sintesis.audio_url
+                                db_message.media_type = sintesis.mimetype if sintesis else "audio/ogg"
+                                db_message.media_url = audio_url
                     except (ProviderError, ChannelError) as exc:
                         # El canal no sabe mandar voz (`ChannelError`) o rechazó el audio (`CONTENT`): sale el texto ya
                         # escrito, como cuando el TTS no puede. Otro error del proveedor sigue su camino de reintento.
