@@ -252,10 +252,14 @@ async def _dentro_del_tope_de_conversacion(conversacion: uuid.UUID) -> bool:
     return int(usadas) <= MAX_GEOCODIFICACIONES_POR_CONVERSACION
 
 
-SIN_GEOCODIFICADOR = (
-    "No pude ubicar ese lugar en este momento. Pídele que comparta su ubicación (el clip → Ubicación) o que te diga el "
-    "barrio; no supongas coordenadas."
+# Sin lugar también se busca: insistir en el barrio dejaba al cliente sin ver ningún inmueble (prueba del 2026-12-22).
+_SIGUE_SIN_LUGAR = (
+    " Si nombró un sitio o una dirección, pídele una sola vez el barrio o que comparta su ubicación (el clip → Ubicación). Si ya "
+    "te dio el barrio o solo sabe la ciudad, no insistas: busca con `inmo_buscar` sin `usar_ubicacion_confirmada`, con lo demás "
+    "que pidió, y dile que son opciones de toda la oferta y no solo de ese lugar."
 )
+SIN_GEOCODIFICADOR = "No pude ubicar ese lugar en este momento; no supongas coordenadas." + _SIGUE_SIN_LUGAR
+NO_ENCONTRADO = "No encontré ese lugar." + _SIGUE_SIN_LUGAR
 
 
 async def resolver_texto(
@@ -269,7 +273,7 @@ async def resolver_texto(
     if locales:
         return Resolucion(ESTADO_POR_CONFIRMAR, [await _con_zona(c) for c in locales])
     if not usar_geocodificador:
-        return Resolucion(ESTADO_NO_ENCONTRADA, mensaje="No encontré ese lugar. Pídele el barrio o que comparta su ubicación.")
+        return Resolucion(ESTADO_NO_ENCONTRADA, mensaje=NO_ENCONTRADO)
 
     tenant_id = _tenant()
     sesgo = normalizar_nombre(ciudad) if ciudad else ""
@@ -294,7 +298,7 @@ async def resolver_texto(
         log.warning("inmobiliario_ubicacion_geocodificador_fallo", tenant_id=str(tenant_id), codigo=exc.code, status=exc.status)
         return Resolucion(ESTADO_NO_DISPONIBLE, mensaje=SIN_GEOCODIFICADOR)
     if not encontrados:
-        return Resolucion(ESTADO_NO_ENCONTRADA, mensaje="No encontré ese lugar. Pídele el barrio o que comparta su ubicación.")
+        return Resolucion(ESTADO_NO_ENCONTRADA, mensaje=NO_ENCONTRADO)
     candidatos = [
         await _con_zona(
             Candidato(

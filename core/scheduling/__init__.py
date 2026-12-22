@@ -30,6 +30,16 @@ from core.shared.logger import get_logger
 
 log = get_logger(__name__)
 
+# Clave del resultado de una tool que usó la agenda por esta capacidad: la lista de lo que ese resultado respalda, para que
+# el control del proveedor de la agenda no exija SU tool a un agente que agenda con la de otro pack. Solo la pone el
+# servidor (nunca sale de los argumentos del modelo).
+RESPALDA_AGENDA = "_respalda_agenda"
+RESPALDA_DISPONIBILIDAD = "disponibilidad"
+RESPALDA_AGENDADA = "agendada"
+RESPALDA_REAGENDADA = "reagendada"
+RESPALDA_CANCELADA = "cancelada"
+RESPALDA_CITA_EXISTENTE = "cita_existente"
+
 
 class SchedulingError(BusinessError):
     """Rechazo de NEGOCIO de la agenda (HU-ARCH-18): resultado controlado, el proveedor sigue

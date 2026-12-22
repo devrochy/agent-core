@@ -12,6 +12,11 @@ from typing import Any
 from core.mcp.sandbox import SandboxPrueba
 from core.mcp.types import ToolContext
 
+AVISO_TRANSFERENCIA = (
+    "El cliente paga por transferencia: no hay link de pago. No llames sub_link_pago ni le anuncies un link; dile que "
+    "transfiera a las cuentas del negocio y que la suscripción se activa cuando se confirme el pago."
+)
+
 _SIN = {
     "encontrado": False,
     "mensaje": "No tienes una suscripción activa en la prueba.",
@@ -38,6 +43,8 @@ async def simular_consultar(arguments: dict[str, Any], context: ToolContext) -> 
 
 async def simular_link_pago(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     suscripcion = await _suscripcion(context)
+    if (suscripcion or {}).get("payment_method") == "transferencia":
+        return {"status": "sin_link", "link": None, "mensaje": AVISO_TRANSFERENCIA}
     numero = (suscripcion or {}).get("id", str(uuid.uuid4()))
     link = f"https://prueba.local/suscripcion/{numero}"
     return {
@@ -115,19 +122,23 @@ async def simular_inscribir(arguments: dict[str, Any], context: ToolContext) -> 
         "plan_code": str(arguments.get("plan_code") or "PLAN-PRUEBA"),
         "valor_periodo": 0,
         "estado": "activa",
+        "payment_method": arguments.get("payment_method"),
     }
     await sandbox.guardar("subscriptions", suscripcion["id"], suscripcion)
+    por_transferencia = arguments.get("payment_method") == "transferencia"
     link = f"https://prueba.local/suscripcion/{suscripcion['id']}"
     return {
         "status": "inscrita",
         "encontrado": True,
         "suscripcion": suscripcion,
         "link": link if arguments.get("payment_method") == "pago_en_linea" else None,
+        **({"mensaje": AVISO_TRANSFERENCIA} if por_transferencia else {}),
         "_safe_append": f"Tu inscripción quedó registrada (simulada): {suscripcion['plan_code']}.",
     }
 
 
 __all__ = [
+    "AVISO_TRANSFERENCIA",
     "simular_aplicar_cambio_plan",
     "simular_cambiar_plan",
     "simular_cancelar",

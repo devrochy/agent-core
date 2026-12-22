@@ -33,7 +33,16 @@ from sqlalchemy.exc import IntegrityError
 from core.db.session import get_session
 from core.mcp.types import ToolContext
 from core.memory.working import get_redis
-from core.scheduling import SchedulingError, scheduling_registry
+from core.scheduling import (
+    RESPALDA_AGENDA,
+    RESPALDA_AGENDADA,
+    RESPALDA_CANCELADA,
+    RESPALDA_CITA_EXISTENTE,
+    RESPALDA_DISPONIBILIDAD,
+    RESPALDA_REAGENDADA,
+    SchedulingError,
+    scheduling_registry,
+)
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 from core.shared.tiempo_negocio import zona_del_negocio
@@ -92,7 +101,8 @@ def _tenant() -> uuid.UUID:
 
 def _rechazo(codigo: str, mensaje: str, **extra: Any) -> dict[str, Any]:
     """`error` falso → `_ok` falso: no respalda un «quedó agendada» del modelo (el verificador del core lo ve)."""
-    return {"estado": codigo, "error": codigo, "mensaje": mensaje, **extra}
+    # Sin nada que respalde, la clave deja constancia de que se intentó: «no pude agendarla» es verdad.
+    return {"estado": codigo, "error": codigo, "mensaje": mensaje, RESPALDA_AGENDA: [], **extra}
 
 
 # ------------------------------------------------------------------------------------------------ texto
@@ -434,6 +444,7 @@ async def _ofrecer(
         "horarios": [{"n": n, "etiqueta": etiqueta(h)} for n, h in enumerate(horarios, start=1)],
         "lista_enviada": enviada,
         "mensaje": _AVISO_HORARIOS,
+        RESPALDA_AGENDA: [RESPALDA_DISPONIBILIDAD],
         **extra,
     }
 
@@ -503,11 +514,28 @@ async def disponibilidad(
             "sin_horarios",
             f"El asesor no tiene horarios libres en los próximos {config.dias_ventana_visitas} días. No inventes uno: dile al "
             "cliente que un asesor lo contactará para coordinar y escala la conversación.",
+            **{RESPALDA_AGENDA: [RESPALDA_DISPONIBILIDAD]},
         )
     return {
         "estado": "ok",
         "inmueble": titulo,
         **await _ofrecer(context, config, objetivo, horarios),
+    }
+
+
+async def disponibilidad_simulada(arguments: dict[str, Any], config: InmobiliarioConfig) -> dict[str, Any]:
+    """Prueba del panel: horarios de ejemplo en horas de oficina del día pedido (o de mañana), sin leer la agenda de nadie."""
+    zona = await zona_del_negocio()
+    ahora = datetime.now(zona)
+    desde, _ = _rango(config, zona, arguments.get("desde"), arguments.get("hasta"))
+    dia = max(desde.date(), ahora.date() + timedelta(days=1))
+    horarios = [datetime.combine(dia, time(hora), tzinfo=zona) for hora in (9, 10, 15)]
+    return {
+        "estado": "ok",
+        "simulado": True,
+        "horarios": [{"n": n, "etiqueta": etiqueta(h)} for n, h in enumerate(horarios, start=1)],
+        "mensaje": _AVISO_HORARIOS,
+        RESPALDA_AGENDA: [RESPALDA_DISPONIBILIDAD],
     }
 
 
@@ -574,6 +602,7 @@ async def _choque(
         return _rechazo(
             "sin_horarios",
             "Ese horario se ocupó y no quedan alternativas cercanas: dile al cliente que un asesor lo contactará y escala.",
+            **{RESPALDA_AGENDA: [RESPALDA_DISPONIBILIDAD]},
         )
     return {
         "estado": "choque",
@@ -781,6 +810,7 @@ async def agendar(
     )
     resultado: dict[str, Any] = {
         "estado": "agendada",
+        RESPALDA_AGENDA: [RESPALDA_AGENDADA, RESPALDA_CITA_EXISTENTE, RESPALDA_DISPONIBILIDAD],
         "visita": str(visita.id),
         "inmueble": titulo,
         "cuando": etiqueta(visita.inicio.astimezone(zona)),
@@ -909,6 +939,7 @@ async def reprogramar(
         return _rechazo("sin_visitas", "Esa visita ya no está vigente.")
     return {
         "estado": "reprogramada",
+        RESPALDA_AGENDA: [RESPALDA_REAGENDADA, RESPALDA_CITA_EXISTENTE, RESPALDA_DISPONIBILIDAD],
         "visita": str(visita.id),
         "inmueble": visita.titulo,
         "cuando": etiqueta(nuevo_inicio.astimezone(zona)),
@@ -963,6 +994,7 @@ async def cancelar(
         return _rechazo("sin_visitas", "Esa visita ya no está vigente.")
     return {
         "estado": "cancelada",
+        RESPALDA_AGENDA: [RESPALDA_CANCELADA],
         "visita": str(visita.id),
         "inmueble": visita.titulo,
         "mensaje": _AVISO_CONFIRMACION,

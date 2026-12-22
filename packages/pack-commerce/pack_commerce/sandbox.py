@@ -109,6 +109,20 @@ async def simular_generar_cotizacion(arguments: dict[str, Any], context: ToolCon
     }
 
 
+async def renglones_de_cotizacion_simulada(
+    quote_id: uuid.UUID, context: ToolContext
+) -> tuple[list[tuple[str, str, int]], float, float] | None:
+    """(renglones, descuento, total) de la cotización simulada en curso, para el resumen que confirma el cliente."""
+    quote = await (await _sandbox(context)).leer("quotes", str(quote_id))
+    if quote is None or quote["status"] != "draft":
+        return None
+    renglones = [
+        (r["product_name"], " ".join(str(v) for v in (r["attributes"] or {}).values()), int(r["quantity"]))
+        for r in quote["items"]
+    ]
+    return renglones, float(quote["discount"]), float(quote["total"])
+
+
 async def simular_aplicar_promocion(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     sandbox = await _sandbox(context)
     quote = await sandbox.leer("quotes", str(arguments.get("quote_id", "")))

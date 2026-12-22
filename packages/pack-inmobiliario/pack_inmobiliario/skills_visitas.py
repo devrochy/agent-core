@@ -13,6 +13,13 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
+from core.scheduling import (
+    RESPALDA_AGENDA,
+    RESPALDA_AGENDADA,
+    RESPALDA_CANCELADA,
+    RESPALDA_DISPONIBILIDAD,
+    RESPALDA_REAGENDADA,
+)
 from pack_inmobiliario import seguimiento, visitas
 from pack_inmobiliario.config import config_del_negocio
 
@@ -49,6 +56,19 @@ async def simular(arguments: dict[str, Any], context: ToolContext) -> dict[str, 
         "estado": "simulado",
         "mensaje": "Visita simulada: en la prueba no se agenda ni se toca la agenda de nadie.",
     }
+
+
+def _simular_y_respaldar(*respalda: str) -> Any:
+    """La misma simulación, pero el control de citas acepta que el agente cuente el cierre como lo haría de verdad."""
+
+    async def simulador(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+        return {**await simular(arguments, context), RESPALDA_AGENDA: list(respalda)}
+
+    return simulador
+
+
+async def simular_disponibilidad(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    return await visitas.disponibilidad_simulada(arguments, await config_del_negocio())
 
 
 def _sin_direccion(resultado: dict[str, Any]) -> dict[str, Any]:
@@ -111,7 +131,7 @@ class VisitasSkill(BaseSkill):
                 },
                 handler=disponibilidad,
                 side_effects=True,
-                simular=simular,
+                simular=simular_disponibilidad,
                 # Guarda en Redis los horarios que ofrece y manda la lista al cliente; no toca la agenda.
                 side_effect="write",
                 always_available=False,
@@ -138,7 +158,7 @@ class VisitasSkill(BaseSkill):
                 },
                 handler=agendar,
                 side_effects=True,
-                simular=simular,
+                simular=_simular_y_respaldar(RESPALDA_AGENDADA, RESPALDA_DISPONIBILIDAD),
                 resumen_de_auditoria=_sin_direccion,
                 sensible=True,  # el cliente confirma inmueble, día y hora antes de que corra
                 side_effect="write",
@@ -157,7 +177,7 @@ class VisitasSkill(BaseSkill):
                 },
                 handler=reprogramar,
                 side_effects=True,
-                simular=simular,
+                simular=_simular_y_respaldar(RESPALDA_REAGENDADA, RESPALDA_DISPONIBILIDAD),
                 sensible=True,
                 side_effect="write",
                 always_available=False,
@@ -171,7 +191,7 @@ class VisitasSkill(BaseSkill):
                 parameters={"type": "object", "properties": {"visita": _NUMERO_VISITA}},
                 handler=cancelar,
                 side_effects=True,
-                simular=simular,
+                simular=_simular_y_respaldar(RESPALDA_CANCELADA),
                 sensible=True,
                 # Libera una cita del asesor y avisa: no se puede deshacer desde el chat (ADR-0207 §2).
                 side_effect="irreversible",
