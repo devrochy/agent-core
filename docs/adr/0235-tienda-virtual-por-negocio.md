@@ -1,4 +1,4 @@
-# ADR-0234 — Tienda virtual por negocio: configuración versionada, superficie pública y pedido de origen `tienda`
+# ADR-0235 — Tienda virtual por negocio: configuración versionada, superficie pública y pedido de origen `tienda`
 
 - **Estado:** propuesto (2026-12-22). El dueño aprobó el diseño de SPEC-63 (D-92 y D-SPEC-63-1 a 11, solvershub-docs#449); falta que acepte este ADR.
 - **Fecha:** 2026-12-22

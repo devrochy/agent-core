@@ -415,6 +415,9 @@ class CapacidadesCanal:
     # El adaptador de salida sabe mandar una nota de voz (`send_audio`, ADR-0197). La política de voz de `pack-voice`
     # elige voz en cualquier conexión con esta capacidad, sin atarse a un proveedor.
     voz: bool = False
+    # La nota de voz solo contesta a un audio del cliente, aunque el agente esté en «siempre» (chat web, ADR-0234: el
+    # visitante es anónimo y cada nota cuesta).
+    voz_solo_a_audio: bool = False
     # Botón que le pide al cliente compartir su teléfono (`interactive.type == "contacto"`, ADR-0199 §10). Lo usa la
     # tool del core `pedir_telefono`; solo Telegram lo tiene (`request_contact` del teclado de respuesta).
     pedir_contacto: bool = False
@@ -459,7 +462,8 @@ CAPACIDADES_POR_TIPO: dict[str, CapacidadesCanal] = {
     # Chat web (ADR-0172, C3): el widget pinta botones y listas igual que el playground, dentro de los topes de
     # Meta. No tiene ventana ni plantilla: `send_interactive_to_conversation` guarda el interactivo y el visitante
     # lo toca en el navegador; el toque entra por `POST /api/v1/public/web-chat/{key}/tap` con el payload firmado.
-    "webchat": CapacidadesCanal(botones=True, lista=True),
+    # La nota de voz se queda guardada y el widget la pide por `GET /audio/{id}` (ADR-0234).
+    "webchat": CapacidadesCanal(botones=True, lista=True, voz=True, voz_solo_a_audio=True),
     "email_smtp": SOLO_TEXTO,
     # Playground (canal `test`, SPEC-40 B1): el navegador pinta los botones; sin proveedor, ventana ni plantilla.
     # `lista=True` porque hoy acepta lo mismo que Meta (`interactivo_valido`); el panel (B2) decide cómo lo pinta.

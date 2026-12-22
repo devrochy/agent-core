@@ -87,10 +87,17 @@ async def test_audio_ilegible_responde_sin_llm(monkeypatch: pytest.MonkeyPatch) 
     ctx = await _preparar(monkeypatch, "audio/ogg")
 
     async def _fake_transcribir(*_a, **_k):  # type: ignore[no-untyped-def]
-        return TranscriptionResult(None, 0, 0, "groq", "whisper-large-v3-turbo")
+        return TranscriptionResult(None, 60, 0.003, "groq", "whisper-large-v3-turbo")
 
     monkeypatch.setattr(ingesta, "resolve_audio_config", lambda _s: AudioConfig(True, "groq", "whisper-large-v3-turbo", "k", "platform"))
     monkeypatch.setattr(ingesta, "transcribir_audio", _fake_transcribir)
+
+    consumos: list[float] = []
+
+    async def _consumo(**k):  # type: ignore[no-untyped-def]
+        consumos.append(k["cost_usd"])
+
+    monkeypatch.setattr(ingesta, "_registrar_consumo", _consumo)
 
     async with tenant_scope(ctx.tid):
         outcome = await ingesta.procesar_media_entrante(ctx.fields, ctx.conversation, _app_settings())
@@ -98,6 +105,7 @@ async def test_audio_ilegible_responde_sin_llm(monkeypatch: pytest.MonkeyPatch) 
     assert outcome.reply_key == "media_audio_unreadable"
     assert outcome.reply
     assert outcome.media_transcription is None
+    assert consumos == [0.003], "un audio en silencio también se le paga al proveedor"
 
 
 async def test_imagen_se_describe(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -24,9 +24,9 @@ _MEDIA_PREFIX = "waweb:media:"
 
 
 async def descargar_media_waweb(
-    item: dict[str, object], *, tenant_id: uuid.UUID
+    item: dict[str, object], *, tenant_id: uuid.UUID, prefijo_media: str = _MEDIA_PREFIX, provider: str = "waweb"
 ) -> DownloadedMedia:
-    """Devuelve el media que el connector dejó en Redis. Lanza `MediaProviderError`."""
+    """Devuelve el media que el connector (o el chat web, ADR-0234) dejó en Redis. Lanza `MediaProviderError`."""
     mime_type = str(item.get("type") or "").split(";", 1)[0].strip().lower()
     clave = str(item.get("redis_key") or "")
     error = str(item.get("error") or "")
@@ -36,7 +36,7 @@ async def descargar_media_waweb(
             code="media_descarga",
         )
 
-    prefijo = f"{_MEDIA_PREFIX}{tenant_id}:"
+    prefijo = f"{prefijo_media}{tenant_id}:"
     if not clave.startswith(prefijo):
         raise MediaProviderError(
             "La referencia del media no pertenece a este negocio.",
@@ -73,7 +73,7 @@ async def descargar_media_waweb(
             code="media_demasiado_grande",
         )
 
-    log.info("media_descargada", provider="waweb", mime_type=mime_type, bytes=len(datos))
+    log.info("media_descargada", provider=provider, mime_type=mime_type, bytes=len(datos))
     return DownloadedMedia(
         contenido=datos,
         mime_type=mime_type,

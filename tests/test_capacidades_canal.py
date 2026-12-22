@@ -22,8 +22,8 @@ from core.gateway.connection_types import (
 
 META = CapacidadesCanal(botones=True, lista=True, plantilla_aprobada=True, ventana_24h=True)
 PLAYGROUND = CapacidadesCanal(botones=True, lista=True)
-# Chat web (ADR-0172, C3): el navegador pinta botones y listas; sin ventana ni plantilla.
-WEB = CapacidadesCanal(botones=True, lista=True)
+# Chat web (ADR-0172, C3): botones, listas y notas de voz (ADR-0234); sin ventana ni plantilla.
+WEB = CapacidadesCanal(botones=True, lista=True, voz=True, voz_solo_a_audio=True)
 
 
 def test_todo_tipo_de_conexion_con_canal_declara_sus_capacidades() -> None:
@@ -117,7 +117,7 @@ def test_canales_con_solo_lista_canales_de_clientes() -> None:
     # El playground (`test`) tiene botones pero no es un canal de clientes. Telegram los tiene como teclado inline
     # (ADR-0199).
     assert canales_con("botones") == ["whatsapp", "telegram", "web"]
-    assert canales_con("voz") == ["whatsapp", "telegram"]
+    assert canales_con("voz") == ["whatsapp", "telegram", "web"]
     assert canales_con("pedir_contacto") == ["telegram"]
     # Atado a `core/events/core_handlers.py` (`_whatsapp_conversation_for`, los avisos por evento solo buscan
     # conversaciones `whatsapp`) y al catálogo de mensajes: si otro canal gana plantilla aprobada, este test obliga
@@ -138,7 +138,8 @@ def test_la_tabla_cubre_los_canales_que_guardan_las_conversaciones() -> None:
 
 def test_el_modulo_no_deja_capacidades_sin_campo() -> None:
     assert set(CapacidadesCanal.__dataclass_fields__) == {
-        "botones", "lista", "plantilla_aprobada", "ventana_24h", "respuesta_numerica", "voz", "pedir_contacto"
+        "botones", "lista", "plantilla_aprobada", "ventana_24h", "respuesta_numerica", "voz",
+        "voz_solo_a_audio", "pedir_contacto",
     }
     assert ct.SOLO_TEXTO is SOLO_TEXTO
 
