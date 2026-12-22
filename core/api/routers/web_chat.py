@@ -6,6 +6,9 @@ recoge la respuesta del asistente por polling.
 `POST /api/v1/public/web-chat/{key}/tap` — el visitante toca un botón interactivo
 (plantilla con opciones, confirmación del motor o dato de un procedimiento); se
 encola con `interactive_id` al mismo stream y el consumer lo atiende como en WhatsApp.
+`POST /api/v1/public/web-chat/{key}/audio` — nota de voz del visitante (ADR-0234): el cuerpo es la
+grabación; el id y el token de Turnstile van en encabezados.
+`GET  /api/v1/public/web-chat/{key}/audio/{message_id}` — el audio de un mensaje de SU conversación.
 `GET  /api/v1/public/web-chat/{key}/config` — config no sensible para el widget (incluye
 `marca_propia`: con `true` el widget no muestra «SolversHub», HU-BILL-25).
 
@@ -28,12 +31,13 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from redis.exceptions import RedisError
 from sqlalchemy import or_, select, text
 
 from core.db.models import Conversation, Customer, Message, utcnow
 from core.db.session import get_session
+from core.gateway import chat_web_audio
 from core.gateway.webhooks import INBOUND_STREAM
 from core.memory.working import get_redis
 from core.security import rate_limit, turnstile
@@ -332,8 +336,16 @@ async def web_chat_config(key: str) -> JSONResponse:
             # tiene la protección configurada (o le falta la site key: el panel lo avisa).
             "turnstile_site_key": _norm(config.get("turnstile_site_key")),
             "marca_propia": await _marca_propia(tenant_id),
+            # Notas de voz: el widget solo ofrece el micrófono si el negocio puede escucharlas.
+            "audio": await _audio_disponible(tenant_id),
+            "audio_max_segundos": chat_web_audio.MAX_SEGUNDOS,
         }
     )
+
+
+async def _audio_disponible(tenant_id: uuid.UUID) -> bool:
+    async with tenant_scope(tenant_id):
+        return await chat_web_audio.disponible()
 
 
 async def _marca_propia(tenant_id: uuid.UUID) -> bool:
@@ -468,6 +480,10 @@ async def get_messages(key: str, request: Request, after: str | None = None) -> 
             # Botones/listas de una plantilla con opciones (C3): el widget los pinta y el toque vuelve
             # por `POST /tap` con el `id` firmado. `None` en un mensaje de texto normal.
             "interactive": dict(m.interactive) if isinstance(m.interactive, dict) else None,
+            # Nota de voz (ADR-0234): `listo` o `pendiente`; se pide a `GET /audio/{id}`. La transcripción es
+            # el respaldo para el navegador que no reproduce el formato.
+            "audio": chat_web_audio.estado(m),
+            "transcripcion": m.media_transcription if chat_web_audio.estado(m) else None,
             "created_at": m.created_at.isoformat(),
         }
         for m in rows
@@ -552,3 +568,134 @@ async def tap_option(key: str, request: Request) -> JSONResponse:
     await get_redis().xadd(INBOUND_STREAM, fields)
     log.info("web_chat_tap", key=key, tenant_id=str(tenant_id), visitor_id_present=True)
     return JSONResponse({"ok": True, "message_id": external_message_id})
+
+
+async def _leer_con_tope(request: Request, tope: int) -> bytes | None:
+    """El cuerpo, o None si pasa de `tope`. Se corta al leer: `Content-Length` lo escribe el cliente."""
+    declarado = request.headers.get("content-length") or ""
+    if declarado.isdigit() and int(declarado) > tope:
+        return None
+    datos = bytearray()
+    async for trozo in request.stream():
+        datos.extend(trozo)
+        if len(datos) > tope:
+            return None
+    return bytes(datos)
+
+
+@router.post("/{key}/audio")
+async def post_audio(key: str, request: Request) -> JSONResponse:
+    """Nota de voz del visitante (ADR-0234). Mismas barreras que un mensaje, más un cupo propio.
+
+    El cuerpo es la grabación (WebM, OGG o MP4); `X-Visitor-Id` y `X-Turnstile-Token` van en encabezados. Se
+    convierte y se encola al MISMO stream: la transcripción, su costo y las respuestas fijas son las de siempre."""
+    ip = client_ip(request)
+    if await _rate_limited(key, ip):
+        return JSONResponse({"error": "rate_limited"}, status_code=429)
+
+    found = await _resolve_by_key(key)
+    if found is None:
+        await rate_limit.record(_miss_bucket(ip), name="web_chat")
+        return JSONResponse({"error": "unknown_key"}, status_code=404)
+    if known := _known_key(key):
+        await rate_limit.remember(known, _KNOWN_TTL_S, name="web_chat")
+    tenant_id, config = found
+    if not config.get("enabled"):
+        return JSONResponse({"error": "disabled"}, status_code=403)
+
+    origin = request.headers.get("origin") or ""
+    if not origin_allowed(origin, list(config.get("allowed_origins", []))):
+        log.warning("web_chat_origin_rejected", key=key, origin=origin)
+        return JSONResponse({"error": "origin_not_allowed"}, status_code=403)
+
+    visitor_id = _norm(request.headers.get("x-visitor-id"))
+    if not visitor_id_valido(visitor_id):
+        return JSONResponse({"error": "validation"}, status_code=422)
+
+    turnstile_secret = await _secreto_turnstile(tenant_id, config)
+    if config.get("turnstile") and not turnstile_secret:
+        return JSONResponse({"error": "turnstile_failed"}, status_code=403)
+    if turnstile_secret and not await _verify_turnstile(
+        _norm(request.headers.get("x-turnstile-token")), turnstile_secret, ip
+    ):
+        return JSONResponse({"error": "turnstile_failed"}, status_code=403)
+
+    if not await _audio_disponible(tenant_id):
+        return JSONResponse({"error": "audio_unavailable"}, status_code=409)
+    huella = hashlib.sha256(visitor_id.encode()).hexdigest()[:32]
+    if await _visitantes_nuevos_excedidos(key, ip, visitor_id) or await chat_web_audio.excede_cupo(key, huella):
+        log.warning("web_chat_audio_excedido", key=key, tenant_id=str(tenant_id))
+        return JSONResponse({"error": "rate_limited"}, status_code=429)
+
+    datos = await _leer_con_tope(request, chat_web_audio.MAX_BYTES)
+    if datos is None:
+        return JSONResponse({"error": "audio_too_large"}, status_code=413)
+    try:
+        ogg = await chat_web_audio.normalizar(datos)
+    except chat_web_audio.AudioInvalido as exc:
+        log.info("web_chat_audio_invalido", tenant_id=str(tenant_id), motivo=str(exc), bytes=len(datos))
+        return JSONResponse({"error": "invalid_audio"}, status_code=422)
+
+    external_message_id = f"web:{uuid.uuid4()}"
+    descriptor = await chat_web_audio.dejar_en_redis(tenant_id, external_message_id, ogg)
+    fields = {
+        "tenant_id": str(tenant_id),
+        "provider": "web",
+        "channel": "web",
+        "external_message_id": external_message_id,
+        "customer_external_id": f"web:{visitor_id}",
+        "customer_name": "",
+        "content": "",
+        "connection_external_id": key,
+        "media": json.dumps([descriptor]),
+        "media_context": "",
+    }
+    await get_redis().xadd(INBOUND_STREAM, fields)
+    return JSONResponse({"ok": True, "message_id": external_message_id})
+
+
+@router.get("/{key}/audio/{message_id}")
+async def get_audio(key: str, message_id: uuid.UUID, request: Request) -> Response:
+    """El audio de un mensaje de la conversación del visitante. 202 mientras la voz se crea; 404 si no hay, con el
+    texto de respaldo cuando la nota no se pudo crear y nadie lo mandó escrito."""
+    found = await _resolve_by_key(key)
+    if found is None:
+        return JSONResponse({"error": "unknown_key"}, status_code=404)
+    tenant_id, config = found
+    if not config.get("enabled"):
+        return JSONResponse({"error": "disabled"}, status_code=403)
+    if not origin_allowed(request.headers.get("origin") or "", list(config.get("allowed_origins", []))):
+        return JSONResponse({"error": "origin_not_allowed"}, status_code=403)
+    visitor_id = _norm(request.headers.get("x-visitor-id"))
+    if not visitor_id_valido(visitor_id):
+        return JSONResponse({"error": "validation"}, status_code=422)
+
+    async with tenant_scope(tenant_id):
+        conversation = await _conversacion_del_visitante(tenant_id, config, visitor_id)
+        if conversation is None:
+            return JSONResponse({"error": "no_audio"}, status_code=404)
+        async with get_session() as session:
+            message = (
+                await session.execute(
+                    select(Message).where(
+                        Message.id == message_id,
+                        Message.tenant_id == tenant_id,
+                        Message.conversation_id == conversation.id,
+                        Message.deleted_at.is_(None),
+                    )
+                )
+            ).scalar_one_or_none()
+        if message is None:
+            return JSONResponse({"error": "no_audio"}, status_code=404)
+        estado = chat_web_audio.estado(message)
+        if estado == "pendiente":
+            return JSONResponse({"estado": "pendiente"}, status_code=202)
+        ruta = await chat_web_audio.archivo(message) if estado == "listo" else None
+        if ruta is None:
+            respaldo = await chat_web_audio.texto_de_respaldo(message)
+            return JSONResponse({"error": "no_audio", "texto": respaldo}, status_code=404)
+    return FileResponse(
+        ruta,
+        media_type=chat_web_audio.MIME_SALIDA if ruta.suffix == ".ogg" else None,
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )

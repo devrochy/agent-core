@@ -481,7 +481,11 @@ async def procesar_media_entrante(
     # Los demás canales conservan su camino actual.
     es_whatsapp = fields.get("provider") in ("meta", "twilio", "waweb") and fields.get("channel") == "whatsapp"
     es_telegram = fields.get("provider") == "telegram" and fields.get("channel") == "telegram"
-    if not (es_whatsapp or es_telegram):
+    # Chat web (ADR-0234): solo notas de voz; el widget no sube imágenes.
+    es_chat_web = (
+        fields.get("provider") == "web" and fields.get("channel") == "web" and mime_type.startswith("audio/")
+    )
+    if not (es_whatsapp or es_telegram or es_chat_web):
         log.info(
             "media_canal_no_soportado",
             provider=fields.get("provider"),
@@ -497,11 +501,18 @@ async def procesar_media_entrante(
             return cacheado
 
     provider_esperado = fields.get("provider", "")
-    if provider_esperado == "waweb":
-        # El connector ya descargó el archivo y lo dejó en Redis: no hay
+    if provider_esperado in ("waweb", "web"):
+        # El connector (o la ruta pública del chat web) ya dejó el archivo en Redis: no hay
         # credenciales de Meta/Twilio que resolver.
         try:
-            media = await descargar_media_waweb(item, tenant_id=tenant_id)
+            if es_chat_web:
+                from core.gateway.chat_web_audio import MEDIA_PREFIX
+
+                media = await descargar_media_waweb(
+                    item, tenant_id=tenant_id, prefijo_media=MEDIA_PREFIX, provider="web"
+                )
+            else:
+                media = await descargar_media_waweb(item, tenant_id=tenant_id)
         except MediaProviderError as exc:
             if exc.transient:
                 raise

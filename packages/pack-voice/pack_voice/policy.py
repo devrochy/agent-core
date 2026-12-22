@@ -60,7 +60,7 @@ async def _estado_de_la_conversacion(
     conversation_id: uuid.UUID,
 ) -> tuple[bool, bool, bool] | None:
     """(la conexión manda voz, el cliente mandó audio en este grupo de mensajes, última respuesta fue voz).
-    `None` si la conversación no tiene una conexión viva cuyo tipo declare la capacidad `voz` (sin atarse a un proveedor: QR, Telegram y los que
+    `None` si la conversación no tiene una conexión viva cuyo tipo declare la capacidad `voz`, o si ese tipo solo contesta con voz a un audio y no lo hubo (sin atarse a un proveedor: QR, Telegram y los que
     la sumen después)."""
     from core.gateway.connection_types import capacidades_de
 
@@ -78,7 +78,10 @@ async def _estado_de_la_conversacion(
                 )
             )
         ).scalar_one_or_none()
-        if connection is None or not capacidades_de(conversation.channel, connection.provider).voz:
+        if connection is None:
+            return None
+        capacidades = capacidades_de(conversation.channel, connection.provider)
+        if not capacidades.voz:
             return None
 
         ultimo_out = (
@@ -118,6 +121,8 @@ async def _estado_de_la_conversacion(
             if ultimo_out is not None:
                 del_grupo = del_grupo.where(Message.created_at > ultimo_out.created_at)
             es_audio = (await session.execute(del_grupo.limit(1))).scalar_one_or_none() is not None
+    if capacidades.voz_solo_a_audio and not es_audio:
+        return None
     return True, es_audio, voz_anterior
 
 
