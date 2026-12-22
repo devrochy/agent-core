@@ -1203,3 +1203,23 @@ Sale de la grabación del golden set del asistente personal (HU-PERS-07): el mod
 - En `antes_de_accion`, si la misma acción acumula `MAX_FALLOS_DE_ACCION_POR_TURNO` (3) eventos `action_failed` en el turno vigente y desde entonces no hubo un evento que cambie el recorrido (`started`, `slot_set`, `slot_cleared`, `stage_entered`, `revalidated`, `confirmed`, `resumed`, `owner_changed`), el motor no la ejecuta y devuelve el mensaje `accion_repetida` (catálogo del kernel, `core/playbooks/kernel/motor.md`): el modelo explica lo que falta con el error anterior y espera la respuesta del cliente.
 - Cuenta por acción y no por hash de argumentos: el modelo varía los argumentos y el fallo es el mismo. Se permiten dos fallos para no castigar un error transitorio o un dato que el modelo corrige solo. Los fallos de turnos anteriores no cuentan: entre turnos el cliente pudo arreglar lo que faltaba.
 - No toca `maxToolCallsPerTurn` ni `VUELTAS_LIBRES_DE_COMANDOS`: ese tope sigue siendo la red de seguridad. No cambia ningún contrato ni agrega eventos (se lee de `task_events`).
+
+## Adenda (2026-12-22): un «sí» a secas confirma si contesta directo el resumen
+
+**Estado:** pedida por el dueño (2026-12-22). Revierte, solo en este caso, la decisión de HU-AOS-09 y de la adenda del 2026-10-12 («el sí a secas no confirma» una acción o una etapa).
+
+Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cliente leyó el resumen y respondió «Sí»; el modelo le pidió escribir «Sí, confirmo», y como ese turno venció la petición, la frase pedida volvió a sacar el mismo resumen.
+
+- **Regla.** Una acción o una etapa pendiente se confirma con «sí», «sí, gracias» o «claro que sí» (`clasificador.es_si_directo`, secciones `si_directo` y `acompana_si_directo` del léxico) solo si el mensaje contesta directo el resumen del kernel (`ejecucion._contesta_el_resumen`):
+  - después de la petición salió un solo mensaje (contando los fallidos), ese mensaje es el resumen y ya está enviado, no en cola;
+  - lo que lee el turno es exactamente lo que el cliente escribió después del resumen: un «sí» anterior que el debounce junta con un «gracias» posterior no confirma;
+  - la petición es la del turno inmediatamente anterior y no es una renovada.
+- **La confirma el kernel al empezar el turno**, como el toque del botón; el modelo no tiene que llamar `confirmar_tarea`. El hash y la huella siguen atando la acción a lo que el cliente vio.
+- **Sigue exigiendo la frase explícita:** un resumen que pide aceptar documentos (términos), un dato `public` o `payment`, y «ok», «dale», «listo» o 👍 solos. `es_confirmacion` y su set etiquetado no cambian.
+- **Riesgo aceptado:** un «sí» que el cliente escriba después del resumen pensando en otra cosa confirma. Lo acota que no haya ningún otro mensaje en el medio.
+- **Queda abierto:**
+  - con documentos, un «sí» a secas todavía vence la petición y el resumen se repite;
+  - lo que una persona del equipo escribe desde su celular (WhatsApp por QR, Messenger, Instagram) no se guarda, así que el kernel no lo ve en el medio: un «sí» dirigido a esa persona confirmaría el resumen. Pasa igual con «Sí, confirmo» y con el «sí» de un dato; con el «sí» a secas es más probable. Lo escrito desde el panel sí se guarda y bloquea;
+  - el orden usa la hora en que se guarda el mensaje, no la del proveedor: con el cupo de turnos lleno, un «sí» enviado antes del resumen puede guardarse después;
+  - el «sí» no revisa a qué mensaje cita, ni si el resumen de una acción sin resumen propio (una cita) salió recortado.
+- No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.

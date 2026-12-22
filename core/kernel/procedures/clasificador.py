@@ -39,6 +39,10 @@ además las secciones `asiente_dato` y `objetos_de_dato` del léxico, que `es_co
 "confirmo el correo" nunca confirma una acción con monto. Mismas guardas (pregunta, símbolos,
 largo, negaciones). Solo lo usa el motor para una confirmación pendiente de tipo dato.
 
+**«Sí» que contesta directo el resumen** (`es_si_directo`, adenda 2026-12-22 de ADR-0113, decisión
+del dueño): "sí", "sí, gracias", "claro que sí". Sirve para una acción o una etapa SOLO cuando quien
+llama comprobó que contesta el resumen que armó el kernel; `es_confirmacion` no cambia.
+
 El léxico vive en el playbook del kernel `confirmacion` (invariante 3): aquí solo está la gramática.
 Se mide con `tests/fixtures/confirmacion/etiquetado.jsonl`, sin LLM: el test exige precisión 1.0.
 """
@@ -74,7 +78,8 @@ def _solo_lo_legible(crudo: str) -> bool:
             if c not in _EMOJIS_OK and c not in _TONOS and c != "\ufe0f":
                 return False
     return True
-_SECCIONES = ("si", "nucleo", "prefijos", "cortesia", "negaciones", "asiente_dato", "objetos_de_dato")
+_SECCIONES = ("si", "nucleo", "prefijos", "cortesia", "negaciones", "asiente_dato", "objetos_de_dato",
+              "si_directo", "acompana_si_directo")
 
 
 @dataclass(frozen=True)
@@ -87,6 +92,9 @@ class Lexico:
     # Solo para confirmar un DATO (`es_asentimiento`), nunca una acción o una etapa.
     asiente_dato: frozenset[str] = frozenset()
     objetos_de_dato: frozenset[str] = frozenset()
+    # Solo para un «sí» que contesta directo el resumen del kernel (`es_si_directo`).
+    si_directo: frozenset[str] = frozenset()
+    acompana_si_directo: frozenset[str] = frozenset()
 
     @property
     def permitidas(self) -> frozenset[str]:
@@ -117,14 +125,16 @@ def parsear_lexico(contenido: str) -> Lexico:
         exactas=valores["si"], nucleo=valores["nucleo"], prefijos=valores["prefijos"],
         cortesia=valores["cortesia"], negaciones=valores["negaciones"],
         asiente_dato=valores["asiente_dato"], objetos_de_dato=valores["objetos_de_dato"],
+        si_directo=valores["si_directo"], acompana_si_directo=valores["acompana_si_directo"],
     )
-    choque = lexico.permitidas_dato & lexico.negaciones
+    permitidas = lexico.permitidas_dato | lexico.si_directo | lexico.acompana_si_directo
+    choque = permitidas & lexico.negaciones
     if choque:
         raise RotulosInvalidos(f"frases permitidas y negadas a la vez: {sorted(choque)}")
     # Por palabra también: una frase permitida de varias palabras con una negación adentro ("no hay
     # problema") se tragaría el "no" al partir el texto (la frase más larga gana).
     sueltas = {n for n in lexico.negaciones if " " not in n}
-    con_negacion = sorted(f for f in lexico.permitidas_dato if sueltas & set(f.split()))
+    con_negacion = sorted(f for f in permitidas if sueltas & set(f.split()))
     if con_negacion:
         raise RotulosInvalidos(f"frases permitidas con una negación adentro: {con_negacion}")
     return lexico
@@ -233,4 +243,15 @@ def es_asentimiento(texto: str, lex: Lexico | None = None) -> bool:
     return any(f in lx.nucleo or f in lx.prefijos or f in lx.asiente_dato for f in frases)
 
 
-__all__ = ["MAX_PALABRAS", "Lexico", "es_asentimiento", "es_confirmacion", "lexico", "parsear_lexico"]
+def es_si_directo(texto: str, lex: Lexico | None = None) -> bool:
+    """¿El texto es un «sí» a secas (con cortesía)? No basta por sí solo: quien llama comprueba que
+    contesta directo el resumen del kernel (`ejecucion._contesta_el_resumen`)."""
+    lx = lex if lex is not None else lexico()
+    norm = _normalizado_seguro(texto)
+    if norm is None:
+        return False
+    frases = _frases_sin_negacion(norm, lx.si_directo | lx.prefijos | lx.acompana_si_directo, lx)
+    return frases is not None and any(f in lx.si_directo for f in frases)
+
+
+__all__ = ["MAX_PALABRAS", "Lexico", "es_asentimiento", "es_confirmacion", "es_si_directo", "lexico", "parsear_lexico"]

@@ -189,7 +189,10 @@ def confirmacion_suficiente(
     - cualquier otra cosa (una acción o una etapa, un dato `public` que puede llevar monto o
       efecto, un dato `payment`): solo la confirmación explícita de HU-AOS-09. Lista permitida, no
       exclusión (revisión de seguridad). `eco` (el mensaje del kernel que contesta) solo ayuda a
-      esta vía: el asentimiento de un dato no lo usa."""
+      esta vía: el asentimiento de un dato no lo usa.
+
+    Un «sí» a secas que contesta directo el resumen de una acción o una etapa lo resuelve el kernel al
+    empezar el turno (`ejecucion._si_al_resumen`, adenda 2026-12-22 de ADR-0113), no esta función."""
     if kind == "slot" and data_class == "pii":
         from core.kernel.procedures.clasificador import es_asentimiento
 

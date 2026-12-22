@@ -140,8 +140,8 @@ class VisitasSkill(BaseSkill):
                 name=TOOL_AGENDAR,
                 description=(
                     "Agenda la visita a un inmueble que le mostraste al cliente, en uno de los horarios que le ofreciste con "
-                    "`inmo_disponibilidad_visita`. Antes de llamarla, confirma con el cliente el inmueble, el día y la hora (usa "
-                    "la `etiqueta` del horario). El servidor rechaza un horario que no ofreció y deja la visita en la agenda del "
+                    "`inmo_disponibilidad_visita`. Llámala en cuanto elija el horario, sin preguntarle antes si confirma: la "
+                    "primera llamada no agenda, te pide preguntarle una sola vez por el inmueble, el día y la hora (usa la `etiqueta`). El servidor rechaza un horario que no ofreció y deja la visita en la agenda del "
                     "asesor; repetirla no la duplica. La confirmación con la dirección la agrega el servidor: no la inventes."
                 ),
                 parameters={
@@ -168,7 +168,8 @@ class VisitasSkill(BaseSkill):
                 name=TOOL_REPROGRAMAR,
                 description=(
                     "Mueve una visita del cliente a otro de los horarios que le ofreciste con `inmo_disponibilidad_visita` "
-                    "(llamada con `visita`). Solo ve las visitas del propio cliente. Confirma con él el nuevo día y hora antes."
+                    "(llamada con `visita`). Solo ve las visitas del propio cliente. Llámala en cuanto elija, sin "
+                    "preguntarle antes si confirma: la primera llamada no la mueve, te pide preguntarle el nuevo día y hora."
                 ),
                 parameters={
                     "type": "object",
@@ -186,7 +187,8 @@ class VisitasSkill(BaseSkill):
                 name=TOOL_CANCELAR,
                 description=(
                     "Cancela una visita del cliente y libera la agenda del asesor. Solo ve las visitas del propio cliente. "
-                    "Confirma con él cuál va a cancelar antes de llamarla."
+                    "Si tiene varias, aclara cuál. Llámala sin preguntarle antes si confirma: la primera llamada no cancela, te pide "
+                    "preguntarle."
                 ),
                 parameters={"type": "object", "properties": {"visita": _NUMERO_VISITA}},
                 handler=cancelar,

@@ -78,7 +78,7 @@ _AVISO_CONFIRMACION = (
     "no la repitas ni la inventes. Dile al cliente solo una frase corta de cierre."
 )
 _AVISO_HORARIOS = (
-    "Al cliente le llegó la lista de horarios (o van numerados abajo). Pídele que elija uno. Cuando elija y confirme, llama la "
+    "Al cliente le llegó la lista de horarios (o van numerados abajo). Pídele que elija uno. Cuando elija, llama la "
     "acción con el NÚMERO de `horario`: nunca con una hora que no esté en esta lista."
 )
 
