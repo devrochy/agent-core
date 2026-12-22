@@ -179,7 +179,7 @@ async def _alertar_bloqueo(bloqueado: NegocioBloqueado) -> None:
                 str(vendedor),
                 "Un negocio dejó de responder",
                 f"{bloqueado.slug}: su plan quedó en {bloqueado.estado} con {bloqueado.conexiones} conexión(es) activa(s).",
-                {"kind": "negocio_bloqueado_por_plan", "tenant_id": str(bloqueado.tenant_id)},
+                {"kind": "negocio_bloqueado_por_plan", "negocio_bloqueado_id": str(bloqueado.tenant_id)},
             )
     except Exception:
         log.warning("billing_alerta_bloqueo_push_fallido", tenant_id=str(bloqueado.tenant_id), exc_info=True)

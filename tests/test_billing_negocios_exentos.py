@@ -132,7 +132,7 @@ async def test_alerta_de_bloqueo_critica_y_push_a_vendedores(monkeypatch):
     assert "perro-amor" in titulo and "past_due" in titulo
     assert "2 conexión(es) activa(s)" in detalle
     assert [p[0] for p in pushes] == [str(CASA)]
-    assert pushes[0][3] == {"kind": "negocio_bloqueado_por_plan", "tenant_id": str(OTRO)}
+    assert pushes[0][3] == {"kind": "negocio_bloqueado_por_plan", "negocio_bloqueado_id": str(OTRO)}
 
 
 async def test_alerta_de_bloqueo_no_rompe_si_falla(monkeypatch):
