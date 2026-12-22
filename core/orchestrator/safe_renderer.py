@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from core.orchestrator.verificador.evidencia import URL_RE
+from core.scheduling import RESPALDA_AGENDA
 
 SAFE_APPEND_KEY = "_safe_append"
 IMAGE_URL_KEY = "_image_url"
@@ -120,4 +121,4 @@ def _sin_lineas_huerfanas(texto: str, appends: list[str]) -> str:
 
 def strip_reserved_keys(result: dict[str, Any]) -> dict[str, Any]:
     """Lo que ve el LLM: el resultado SIN las claves reservadas (no puede parafrasearlas)."""
-    return {k: v for k, v in result.items() if k not in (SAFE_APPEND_KEY, IMAGE_URL_KEY, TOOL_NAME_KEY)}
+    return {k: v for k, v in result.items() if k not in (SAFE_APPEND_KEY, IMAGE_URL_KEY, TOOL_NAME_KEY, RESPALDA_AGENDA)}

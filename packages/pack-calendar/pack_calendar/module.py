@@ -18,6 +18,7 @@ from fastapi import APIRouter
 
 import pack_calendar.jobs  # noqa: F401  # registra el @register_cron (HU-SH-02)
 from core.mcp.types import BaseModule, GuardrailResult, config_de_agente
+from core.scheduling import RESPALDA_AGENDA
 from core.shared.logger import get_logger
 from pack_calendar import google_api
 
@@ -286,8 +287,15 @@ def _listado_vacio(results: list[dict[str, Any]]) -> bool:
     return any(r.get("_ok") and r.get("total") == 0 for r in _of(results, "list_client_appointments"))
 
 
+def _respaldada_por_otro_pack(label: str, results: list[dict[str, Any]]) -> bool:
+    """Un pack que agenda por la capacidad del core (las visitas de Inmobiliaria) declara qué respalda su resultado."""
+    return any(label in (r.get(RESPALDA_AGENDA) or ()) for r in results)
+
+
 def _affirmation_backed(label: str, results: list[dict[str, Any]]) -> bool:
     """Evidencia REAL de una afirmación en los resultados del turno actual."""
+    if _respaldada_por_otro_pack(label, results):
+        return True
     if label == "agendada":
         creates = _of(results, "create_calendar_event")
         return any(r.get("status") == "created" for r in creates) or (not creates and _listed_ok(results))
@@ -317,7 +325,7 @@ def _denial_backed(label: str, results: list[dict[str, Any]]) -> bool:
     """Decir "no pude…" exige haberlo intentado en el turno (o, para mover o
     cancelar, haber verificado con el listado que la cita no está)."""
     claim = _CLAIMS[label]
-    if _of(results, *claim.tools):
+    if _of(results, *claim.tools) or any(RESPALDA_AGENDA in r and r.get("error") for r in results):
         return True
     return label in ("reagendada", "cancelada") and _listed_ok(results)
 
@@ -455,7 +463,7 @@ class GoogleCalendarModule(BaseModule):
     config_agente = config_de_agente(CalendarConfig, ("multi_agenda_modo", "slot_minutes", "appointments_cancelled_summary", "confirmacion_texto", "completion_claims_disabled", "completion_claims_custom",), "ConfigDeAgenteDeAgenda")
     id = PLUGIN_ID
     name = "Calendario y citas"
-    version = "2.10.1"  # 2.10.1: un ejemplo más de cuándo atiende (agendar con fecha). 2.10: el tipo ya no admite Pagos como habilidad (ADR-0220). 2.9: 2.9: el tipo de cita se pregunta antes del horario y es obligatorio con tipos activos (HU-CAL-09). 2.8: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 2.7: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92)
+    version = "2.10.2"  # 2.10.2: una visita agendada por otro pack con la agenda del core respalda la afirmación. 2.10.1: un ejemplo más de cuándo atiende (agendar con fecha). 2.10: el tipo ya no admite Pagos como habilidad (ADR-0220). 2.9: 2.9: el tipo de cita se pregunta antes del horario y es obligatorio con tipos activos (HU-CAL-09). 2.8: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 2.7: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92)
     description = "Agendamiento con agenda interna (sin Google) o Google Calendar (ADR-0084)"
     display_name = "Agenda"
     category = "Agenda"

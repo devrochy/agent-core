@@ -719,6 +719,7 @@ class SubscriptionSkill(BaseSkill):
                 f"{format_amount(cargo.get('monto'), vista.get('moneda'))} aquí: {cargo['link']}"
             )
         elif cargo.get("datos_transferencia"):
+            resultado["mensaje"] = sandbox_prueba.AVISO_TRANSFERENCIA
             resultado["_safe_append"] = str(cargo["datos_transferencia"])
         return resultado
 

@@ -110,6 +110,12 @@ async def resumen_de_cotizacion(args: dict[str, Any], ctx: ToolContext) -> list[
         quote_id = uuid.UUID(str(args.get("quote_id") or ""))
     except ValueError:
         return None
+    if ctx.sandbox is not None:
+        # En la prueba del panel la cotización es simulada y no está en la base (HU-ARCH-14).
+        from pack_commerce.sandbox import renglones_de_cotizacion_simulada
+
+        simulada = await renglones_de_cotizacion_simulada(quote_id, ctx)
+        return _datos_del_resumen(*simulada) if simulada is not None else None
     async with get_session() as session:
         quote = await _quote_del_cliente(session, quote_id, ctx.customer_id)
         if quote is None or quote.status not in QUOTE_STATUS_VIGENTE:
@@ -129,15 +135,24 @@ async def resumen_de_cotizacion(args: dict[str, Any], ctx: ToolContext) -> list[
             )
         ).all()
         descuento, total = _float(quote.discount), _float(quote.total)
-    if not lineas:
+    return _datos_del_resumen(
+        [(product.name, variant.sku, int(item.quantity)) for item, variant, product in lineas], descuento, total
+    )
+
+
+def _datos_del_resumen(
+    renglones: list[tuple[str, str, int]], descuento: float, total: float
+) -> list[DatoDeResumen] | None:
+    """`renglones`: (producto, lo que lo distingue de otro igual, cantidad)."""
+    if not renglones:
         return None
     # Lo que se compra y después los montos (el kernel no los recorta).
     datos: list[DatoDeResumen] = []
     vistos: set[str] = set()
-    for item, variant, product in lineas:
-        nombre = product.name if product.name not in vistos else f"{product.name} {variant.sku}"
+    for producto, distintivo, cantidad in renglones:
+        nombre = producto if producto not in vistos else f"{producto} {distintivo}"
         vistos.add(nombre)
-        datos.append(DatoDeResumen(nombre, int(item.quantity)))
+        datos.append(DatoDeResumen(nombre, cantidad))
     if descuento > 0:
         datos.append(DatoDeResumen("descuento", descuento, es_monto=True))
     datos.append(DatoDeResumen("total", total, es_monto=True))

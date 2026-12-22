@@ -107,7 +107,7 @@ from core.shared.exceptions import BusinessError, LLMProviderError, PluginError
 from core.shared.logger import get_logger
 from core.shared.release_vigente import AgenteCongelado, con_valores_de_release
 from core.shared.tenant import get_current_tenant_id
-from core.shared.test_mode import consumir_simulado, is_test_channel, reset_simulado
+from core.shared.test_mode import consumir_simulado, is_panel_test, is_test_channel, reset_simulado
 from core.tools.core_skill import conversation_spent
 
 log = get_logger(__name__)
@@ -507,6 +507,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     )
     if motor is not None:
         motor.ejecutor = _ejecutor_del_motor(conversation, customer, spec)
+        motor.en_prueba = is_panel_test(conversation)
         motor.ejecutor_de_consulta = _ejecutor_de_consulta(conversation, customer)
         # Confirmaciones de datos al empezar el turno (adenda 2026-10-12 de ADR-0113).
         await motor.al_empezar_turno()
@@ -1295,8 +1296,6 @@ async def _execute_tool_safely(
     declarative = {t.name: t for t in tools_for_spec(spec)} if spec is not None else {}
     agente = identidad or release_vigente.agente_del_turno()
     conocimiento = agente.content.get("knowledge") if agente is not None else None
-    from core.shared.test_mode import is_panel_test
-
     sandbox = None
     if is_panel_test(conversation):
         from core.mcp.sandbox import SandboxPrueba

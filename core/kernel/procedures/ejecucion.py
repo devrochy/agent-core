@@ -599,11 +599,17 @@ async def _validar_dato(
 
 
 def _contexto_de_herramienta(
-    conversation_id: uuid.UUID, customer_id: uuid.UUID, channel: str, clave: str, identidad: Any = None
+    conversation_id: uuid.UUID,
+    customer_id: uuid.UUID,
+    channel: str,
+    clave: str,
+    identidad: Any = None,
+    en_prueba: bool = False,
 ) -> Any:
     """`identidad` (HU-AOS-19): el agente destino de un encargo; sus resolvers corren con su
     identidad y sin escribir memoria."""
     from core.mcp.host import new_tool_context
+    from core.mcp.sandbox import SandboxPrueba
     from core.shared import release_vigente
 
     agente = identidad or release_vigente.agente_del_turno()
@@ -619,6 +625,7 @@ def _contexto_de_herramienta(
         agent_id=agente.agent_id if agente is not None else None,
         agent_version_id=agente.version_id if agente is not None else None,
         knowledge=conocimiento if isinstance(conocimiento, dict) else None,
+        sandbox=SandboxPrueba.de_contexto(conversation_id) if en_prueba else None,
     )
 
 
@@ -654,6 +661,9 @@ class ContextoMotor:
         a2a: Any = None,
         colaboracion: Any = None,
     ) -> None:
+        # Prueba del panel (HU-ARCH-14): lo que escriben las acciones vive en su sandbox, y el resumen se lee de ahí.
+        # Lo fija el loop, que conoce la conversación.
+        self.en_prueba = False
         # HU-AOS-20: banderas de la colaboración del negocio (`banderas.Colaboracion`), ya leídas
         # con el resto de banderas del turno; las usa el verificador (horarios y preguntas).
         self.colaboracion = colaboracion
@@ -2298,7 +2308,11 @@ class ContextoMotor:
         if fn is None:
             return None
         ctx = _contexto_de_herramienta(
-            self.conversation_id, self.customer_id, self.channel, f"{self.conversation_id}:resumen"
+            self.conversation_id,
+            self.customer_id,
+            self.channel,
+            f"{self.conversation_id}:resumen",
+            en_prueba=self.en_prueba,
         )
         try:
             async with asyncio.timeout(_TIMEOUT_RESUMEN_S):
