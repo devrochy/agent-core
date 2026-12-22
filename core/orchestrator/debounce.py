@@ -11,7 +11,8 @@ Mecánica (Redis Sorted Set):
 - Payload en clave aparte: debounce:payload:{conversation_id}.
 
 Crash recovery: al arrancar, barrido de conversaciones abiertas cuyo último
-mensaje es inbound sin timer vivo => se reprograman con delay 0.
+mensaje es inbound sin timer vivo => se reprograman con delay 0. Solo mensajes de la última
+hora (`ORPHAN_MAX_AGE_S`) y de negocios que pueden operar (activos y con el plan al día).
 
 Incidente real (tenant `yopoldo`, 2026-09-12): el cliente mandó "Domicilio,
 calle 68 # 29a 47" y 4s después "Pago en línea" (dos burbujas de WhatsApp,
@@ -103,8 +104,9 @@ IN_FLIGHT_KEY = "debounce:en_curso:{tenant_id}:{conversation_id}"
 # Mensaje ya recuperado por el barrido periódico: no se recupera dos veces (un mensaje que una
 # política deja sin respuesta a propósito no se re-dispara cada ciclo).
 RECOVERED_KEY = "debounce:recuperado:{tenant_id}:{message_id}"
-# Barrido periódico de huérfanos (además del de arranque) y su ventana: más viejo que lo que
-# puede durar un turno (para no pisar uno en curso) y más nuevo que una hora.
+# Barrido periódico de huérfanos (además del de arranque): solo mira inbound más viejos que lo que
+# puede durar un turno, para no pisar uno en curso. El tope de una hora vale para los dos barridos:
+# un mensaje más viejo queda en la bandeja para una persona.
 ORPHAN_SWEEP_EVERY_S = 300
 ORPHAN_MAX_AGE_S = 3600
 
@@ -461,15 +463,21 @@ async def recover_orphaned_conversations(*, periodico: bool = False) -> None:
     Recorre los tenants uno a uno dentro de tenant_scope: la query es RLS-aware
     (ADR-0012), así que cada tenant recupera solo sus conversaciones.
 
-    Al arrancar (`periodico=False`) no hay turnos en vuelo y se recupera todo, como siempre. El
-    barrido periódico (H2) corre con turnos en vuelo, así que solo mira inbound más viejos que lo
-    que puede durar un turno y más nuevos que `ORPHAN_MAX_AGE_S`, salta la conversación con un
-    turno diferido en curso y recupera cada mensaje una sola vez (un mensaje que una política dejó
-    sin respuesta a propósito no se re-dispara cada ciclo; si su turno falla, lo sigue el contador).
+    Los dos barridos solo miran inbound más nuevos que `ORPHAN_MAX_AGE_S` y saltan al negocio que
+    no puede operar (suspendido o con el plan vencido), igual que el consumer. Sin ese tope, el
+    arranque tras un despliegue contestaba mensajes de hace días de un agente recién reanudado
+    (test, 2026-12-22: respuestas a mensajes de hasta 9 días, con el plan vencido).
+
+    Al arrancar (`periodico=False`) no hay turnos en vuelo y se recupera todo lo de esa ventana. El
+    barrido periódico (H2) corre con turnos en vuelo, así que además solo mira inbound más viejos
+    que lo que puede durar un turno, salta la conversación con un turno diferido en curso y recupera
+    cada mensaje una sola vez (un mensaje que una política dejó sin respuesta a propósito no se
+    re-dispara cada ciclo; si su turno falla, lo sigue el contador).
     """
     from sqlalchemy import text
 
     from core.admin.kill_switch_service import ultima_reactivacion
+    from core.billing.enforcement import is_tenant_operational
     from core.db.session import get_session
     from core.shared import kill_switch
 
@@ -481,12 +489,10 @@ async def recover_orphaned_conversations(*, periodico: bool = False) -> None:
     r = get_redis()
     try:
         desde = await ultima_reactivacion()
-        # Ventana del barrido periódico. El piso va en la query (si el último mensaje es más viejo,
-        # todos lo son); el techo se mira en Python sobre el ÚLTIMO mensaje: en la query tomaría
+        # Ventana del barrido (el techo, solo en el periódico). El piso va en la query (si el último
+        # mensaje es más viejo, todos lo son); el techo se mira en Python sobre el ÚLTIMO mensaje: en la query tomaría
         # un inbound viejo de una conversación que ya se respondió.
-        desde_ventana = (
-            datetime.now(UTC) - timedelta(seconds=ORPHAN_MAX_AGE_S) if periodico else None
-        )
+        desde_ventana = datetime.now(UTC) - timedelta(seconds=ORPHAN_MAX_AGE_S)
         hasta_ventana = datetime.now(UTC) - timedelta(seconds=_orphan_min_age_s()) if periodico else None
         async with get_session() as session:
             tenant_ids = (
@@ -511,23 +517,32 @@ async def recover_orphaned_conversations(*, periodico: bool = False) -> None:
                                   AND m.tenant_id = :tid AND c.tenant_id = :tid
                                   AND (CAST(:desde AS timestamptz) IS NULL
                                        OR m.created_at > CAST(:desde AS timestamptz))
-                                  AND (CAST(:desde_ventana AS timestamptz) IS NULL
-                                       OR m.created_at > CAST(:desde_ventana AS timestamptz))
+                                  AND m.created_at > CAST(:desde_ventana AS timestamptz)
                                 ORDER BY m.conversation_id, m.created_at DESC
                                 """
                             ),
                             {"desde": desde, "tid": tenant_id, "desde_ventana": desde_ventana},
                         )
                     ).all()
+                huerfanas = [fila for fila in rows if fila.direction == "inbound"]
+                if not huerfanas:
+                    continue
+                # El turno diferido solo mira si el negocio está activo; el plan lo corta el
+                # consumer, y la recuperación no pasa por él.
+                if not await is_tenant_operational(tenant_id):
+                    log.info(
+                        "orphan_recovery_tenant_not_operational",
+                        tenant_id=str(tenant_id),
+                        conversaciones=len(huerfanas),
+                    )
+                    continue
                 # DENTRO del tenant_scope (bug encontrado por auditor-multitenant,
                 # 2026-09-12): `schedule_debounce` lee `get_current_tenant_id()`
                 # para sembrar `tenant_id` en el payload -- afuera de este bloque
                 # el ContextVar ya volvió a None y la recuperación quedaba
                 # silenciosamente inoperante para TODOS los tenants (el payload
                 # sin tenant_id hace que `_fire_conversation` descarte el turno).
-                for conversation_id, message_id, direction, content, created_at in rows:
-                    if direction != "inbound":
-                        continue
+                for conversation_id, message_id, _direction, content, created_at in huerfanas:
                     if hasta_ventana is not None and created_at > hasta_ventana:
                         continue  # puede seguir en su ventana de debounce o en turno
                     has_timer = await r.zscore(PENDING_KEY, str(conversation_id))
