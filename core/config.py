@@ -382,6 +382,10 @@ class Settings(BaseSettings):
     # Días antes del fin del período en que el job de renovación genera el cobro del
     # siguiente y avisa por el canal preferido del negocio (HU-SH-04).
     billing_dias_renovacion: int = Field(default=5, ge=1, le=28, alias="BILLING_DIAS_RENOVACION")
+    # Negocios exentos del bloqueo por vencimiento, por UUID separados por coma: el de la casa
+    # (`solvershub`). No se bloquean, no pasan a `past_due` ni reciben cobros de renovación
+    # (`core/billing/exentos.py`, enmienda 2026-12-22 de ADR-0045). Vacío = nadie exento.
+    billing_negocios_exentos: str = Field(default="", alias="BILLING_NEGOCIOS_EXENTOS")
 
     # --- Aprovisionamiento automático de negocios (HU-SH-03, ADR-0121) ---
     # Negocios VENDEDORES por UUID, separados por coma (p. ej. el de `solvershub`): solo

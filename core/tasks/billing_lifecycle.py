@@ -19,13 +19,22 @@ créditos que acaba de terminar y arrastra recargas y acumulado al siguiente (`c
 
 No suspende el tenant ni borra nada: eso es billing (operacional), no el ciclo
 de vida `active|suspended` de `docs/MULTITENANT.md`.
+
+Enmienda 2026-12-22 de ADR-0045:
+- un negocio de `BILLING_NEGOCIOS_EXENTOS` (el de la casa) no pasa a `expired`/`past_due`;
+- cuando un negocio con conexiones activas pasa a `expired`/`past_due` (desde ese momento sus
+  clientes no reciben respuesta), alerta al master: `send_alert` crítica y push a los dueños de los
+  negocios vendedores (como la conciliación). Sin conexiones activas no hay a quién dejar sin
+  respuesta y no se alerta.
 """
 
 from __future__ import annotations
 
+import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from core.db.models import SubscriptionPayment, Tenant, TenantSubscription
+from core.db.models import ChannelConnection, SubscriptionPayment, Tenant, TenantSubscription
 from core.db.session import get_session
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
@@ -42,17 +51,21 @@ async def normalize_expired_subscriptions() -> dict[str, int]:
     """
     from sqlalchemy import select
 
+    from core.billing.exentos import es_exento
+
     now = datetime.now(UTC)
     counts = {"expired": 0, "past_due": 0, "periodo_nuevo": 0}
+    bloqueados: list[NegocioBloqueado] = []
 
     async with get_session() as session:
-        tenant_ids = (
+        tenants = (
             await session.execute(
-                select(Tenant.id).where(Tenant.deleted_at.is_(None))
+                select(Tenant.id, Tenant.slug).where(Tenant.deleted_at.is_(None))
             )
-        ).scalars().all()
+        ).all()
 
-    for tenant_id in tenant_ids:
+    for tenant_id, slug in tenants:
+        exento = es_exento(tenant_id)
         async with tenant_scope(tenant_id):
             async with get_session() as session:
                 sub = (
@@ -67,13 +80,16 @@ async def normalize_expired_subscriptions() -> dict[str, int]:
                     continue
                 if sub.status == "trialing":
                     deadline = sub.trial_ends_at or sub.period_end
-                    if deadline is not None and deadline < now:
+                    if deadline is not None and deadline < now and not exento:
                         sub.status = "expired"
                         counts["expired"] += 1
+                        await _anotar_si_tiene_conexiones(session, bloqueados, tenant_id, slug, sub)
                 elif sub.status == "active":
                     if sub.period_end is not None and sub.period_end < now:
-                        sub.status = "past_due"
-                        counts["past_due"] += 1
+                        if not exento:
+                            sub.status = "past_due"
+                            counts["past_due"] += 1
+                            await _anotar_si_tiene_conexiones(session, bloqueados, tenant_id, slug, sub)
                     else:
                         vigente = (
                             await session.execute(
@@ -99,7 +115,74 @@ async def normalize_expired_subscriptions() -> dict[str, int]:
 
     if any(counts.values()):
         log.info("subscriptions_normalized", **counts)
+    for bloqueado in bloqueados:
+        await _alertar_bloqueo(bloqueado)
     return counts
+
+
+@dataclass(frozen=True)
+class NegocioBloqueado:
+    tenant_id: uuid.UUID
+    slug: str
+    estado: str
+    plan_id: str
+    conexiones: int
+
+
+async def _anotar_si_tiene_conexiones(
+    session, bloqueados: list[NegocioBloqueado], tenant_id: uuid.UUID, slug: str, sub: TenantSubscription
+) -> None:
+    """Anota el negocio que acaba de quedar bloqueado si tiene conexiones activas (dentro de su
+    `tenant_scope`: `channel_connections` tiene RLS). La alerta sale después, fuera de la transacción."""
+    from sqlalchemy import func, select
+
+    from core.gateway.conexion_pruebas import CANAL as CANAL_DE_PRUEBAS
+
+    conexiones = (
+        await session.execute(
+            select(func.count())
+            .select_from(ChannelConnection)
+            .where(
+                ChannelConnection.tenant_id == tenant_id,
+                ChannelConnection.active.is_(True),
+                ChannelConnection.deleted_at.is_(None),
+                ChannelConnection.channel != CANAL_DE_PRUEBAS,  # el Centro de pruebas no tiene clientes
+            )
+        )
+    ).scalar_one()
+    if conexiones:
+        bloqueados.append(NegocioBloqueado(tenant_id, slug, sub.status, sub.plan_id, int(conexiones)))
+
+
+async def _alertar_bloqueo(bloqueado: NegocioBloqueado) -> None:
+    """Alerta crítica y push a los dueños de los vendedores. Best-effort: nunca rompe el cron. Solo
+    slug, plan, estado y cuántas conexiones: nada de los clientes del negocio."""
+    titulo = f"El negocio {bloqueado.slug} dejó de responder: su plan quedó en {bloqueado.estado}"
+    detalle = (
+        f"Negocio {bloqueado.slug} ({bloqueado.tenant_id}), plan {bloqueado.plan_id}: la suscripción pasó a "
+        f"{bloqueado.estado} y tiene {bloqueado.conexiones} conexión(es) activa(s). Desde ahora sus clientes no "
+        "reciben respuesta (tenant_operativo). Salida: que pague el período desde /plan, o extenderlo en el panel "
+        "de la plataforma (POST /admin/platform/tenants/{id}/plan)."
+    )
+    try:
+        from core.shared.alerts import send_alert
+
+        await send_alert(titulo, detalle, severity="critical")
+    except Exception:
+        log.exception("billing_alerta_bloqueo_fallo", tenant_id=str(bloqueado.tenant_id))
+    try:
+        from core.provisioning.vendedores import vendedores_configurados
+        from core.tasks.push_tasks import notify_owners_push
+
+        for vendedor in vendedores_configurados():
+            notify_owners_push.delay(
+                str(vendedor),
+                "Un negocio dejó de responder",
+                f"{bloqueado.slug}: su plan quedó en {bloqueado.estado} con {bloqueado.conexiones} conexión(es) activa(s).",
+                {"kind": "negocio_bloqueado_por_plan", "negocio_bloqueado_id": str(bloqueado.tenant_id)},
+            )
+    except Exception:
+        log.warning("billing_alerta_bloqueo_push_fallido", tenant_id=str(bloqueado.tenant_id), exc_info=True)
 
 
 # Tras cuánto del ciclo nuevo se deja de intentar cerrar el anterior. El cron corre cada hora y el cierre es
