@@ -199,7 +199,12 @@ async def _turno(conv: Any, modelo: _Guion, monkeypatch, texto: str) -> Any:  # 
                       content=texto))
     monkeypatch.setattr("core.orchestrator.loop.resolve_provider", lambda *a, **k: modelo)
     async with tenant_scope(conv.tenant_id):
-        return await process_conversation(conv.id, texto)
+        resultado = await process_conversation(conv.id, texto)
+    # La respuesta enviada: sin ella, un «sí» escrito no contesta ninguna petición.
+    async with _scope(conv.tenant_id) as s:
+        s.add(Message(tenant_id=conv.tenant_id, conversation_id=conv.id, direction="outbound", sender_type="agent",
+                      content=resultado.text if resultado else ""))
+    return resultado
 
 
 def _peticiones(eventos: list[Any]) -> list[Any]:
@@ -284,4 +289,50 @@ async def test_un_resumen_que_no_se_puede_leer_no_pide_confirmacion(negocio: uui
     assert not _peticiones(eventos)
     assert not [e for e in eventos if e.type == "slot_cleared"]
     assert "No pude armar el resumen" not in modelo.leido
+    assert not [n for n, _ in LLAMADAS if n == "cancelar_b"]
+
+
+async def test_un_si_ya_dado_vale_si_el_resumen_vuelve_identico(negocio: uuid.UUID, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """La negación no registra nada: con el mismo resumen se ejecuta lo que el cliente vio (ADR-0113)."""
+    from core.mcp.host import mcp_host
+
+    async def vacio(args: dict[str, Any], ctx: Any) -> Any:
+        return None
+
+    conv = await _conversacion(negocio)
+    await _tarea(conv)
+    modelo = _Guion()
+    modelo.pasos = [("actualizar_tarea", {"slots": {"item_id": BUENO}}), ("cancelar_b", {"item_id": BUENO})]
+    await _turno(conv, modelo, monkeypatch, "cancela el de la luz")
+
+    with monkeypatch.context() as sin:
+        sin.setitem(mcp_host._resumenes, "cancelar_b", (vacio, PACK))
+        modelo.pasos = [("confirmar_tarea", {}), ("cancelar_b", {"item_id": BUENO})]
+        await _turno(conv, modelo, monkeypatch, "sí, confirmo")
+    assert not [n for n, _ in LLAMADAS if n == "cancelar_b"]
+
+    modelo.pasos = [("cancelar_b", {"item_id": BUENO})]
+    await _turno(conv, modelo, monkeypatch, "¿ya?")
+    assert [n for n, _ in LLAMADAS if n == "cancelar_b"] == ["cancelar_b"]
+
+
+async def test_un_si_a_una_peticion_anulada_no_ejecuta(negocio: uuid.UUID, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from core.kernel import state
+
+    conv = await _conversacion(negocio)
+    task = await _tarea(conv)
+    async with _scope(negocio) as s:
+        for tipo, data, actor in (
+            ("slot_set", {"slot": "item_id", "value": MALO, "source": "llm", "data_class": "public"}, "llm"),
+            ("stage_entered", {"from_stage": "elegir", "to_stage": "cancelar"}, "kernel"),
+            ("confirmation_requested", {"target": {"kind": "action", "name": "cancelar_b"}, "args_hash": "anulada"},
+             "kernel"),
+        ):
+            await state.registrar(
+                s, tenant_id=conv.tenant_id, conversation_id=conv.id, task_id=task, tipo=tipo, data=data, actor=actor,
+            )
+    modelo = _Guion()
+    modelo.pasos = [("confirmar_tarea", {}), ("cancelar_b", {"item_id": MALO})]
+    await _turno(conv, modelo, monkeypatch, "sí, confirmo")
+
     assert not [n for n, _ in LLAMADAS if n == "cancelar_b"]
