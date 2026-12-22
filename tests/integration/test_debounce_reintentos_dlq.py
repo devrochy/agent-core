@@ -3,7 +3,9 @@
 - La DLQ del turno diferido se arma con los campos de un entrante (conversación, cliente y
   conexión), solo del negocio del payload.
 - El barrido periódico de huérfanos solo recupera inbound fuera de la ventana de un turno en
-  curso, y cada mensaje una sola vez. El de arranque sigue recuperando todo.
+  curso, y cada mensaje una sola vez. El de arranque recupera también los más recientes.
+- Ninguno de los dos recupera mensajes de más de `ORPHAN_MAX_AGE_S` ni de un negocio con el plan
+  vencido (2026-12-22: tras un despliegue se contestaron mensajes de hasta 9 días).
 
 La lógica de reintentos (contador, `TurnTimeout`, DLQ) está en `tests/test_debounce_reintentos.py`.
 """
@@ -134,9 +136,69 @@ async def test_barrido_periodico_respeta_la_ventana_y_recupera_una_vez(tenant_se
         await recover_orphaned_conversations(periodico=True)
         assert await r.zscore(PENDING_KEY, str(vieja["conversation"])) is None
 
-        # Al arrancar no hay turnos en vuelo: se recupera todo, como siempre.
+        # Al arrancar no hay turnos en vuelo: se recupera también el reciente.
         await recover_orphaned_conversations()
         assert await r.zscore(PENDING_KEY, str(reciente["conversation"])) is not None
     finally:
         await _borrar(t1, reciente)
         await _borrar(t1, vieja)
+
+
+@pytest.mark.parametrize("periodico", [False, True])
+async def test_recuperacion_no_responde_mensajes_viejos(tenant_setup, monkeypatch, periodico: bool) -> None:
+    from core.admin import kill_switch_service
+    from core.memory.working import get_redis
+    from core.orchestrator.debounce import (
+        ORPHAN_MAX_AGE_S,
+        PENDING_KEY,
+        recover_orphaned_conversations,
+    )
+
+    async def _nunca_desactivado():
+        return None
+
+    monkeypatch.setattr(kill_switch_service, "ultima_reactivacion", _nunca_desactivado)
+    t1, _ = tenant_setup
+    r = get_redis()
+    dentro = await _conversacion(t1, con_conexion=False, edad_s=ORPHAN_MAX_AGE_S - 600)
+    vieja = await _conversacion(t1, con_conexion=False, edad_s=ORPHAN_MAX_AGE_S + 600)
+    try:
+        await recover_orphaned_conversations(periodico=periodico)
+        assert await r.zscore(PENDING_KEY, str(dentro["conversation"])) is not None
+        assert await r.zscore(PENDING_KEY, str(vieja["conversation"])) is None
+    finally:
+        await r.zrem(PENDING_KEY, str(dentro["conversation"]), str(vieja["conversation"]))
+        await _borrar(t1, dentro)
+        await _borrar(t1, vieja)
+
+
+@pytest.mark.parametrize("periodico", [False, True])
+async def test_recuperacion_salta_al_negocio_con_el_plan_vencido(tenant_setup, monkeypatch, periodico: bool) -> None:
+    from core.admin import kill_switch_service
+    from core.billing import enforcement
+    from core.memory.working import get_redis
+    from core.orchestrator.debounce import PENDING_KEY, recover_orphaned_conversations
+
+    async def _nunca_desactivado():
+        return None
+
+    t1, t2 = tenant_setup
+    operativo = enforcement.is_tenant_operational
+
+    async def _t1_vencido(tenant_id):
+        return False if tenant_id == t1 else await operativo(tenant_id)
+
+    monkeypatch.setattr(kill_switch_service, "ultima_reactivacion", _nunca_desactivado)
+    monkeypatch.setattr(enforcement, "is_tenant_operational", _t1_vencido)
+    r = get_redis()
+    vencido = await _conversacion(t1, con_conexion=False, edad_s=600)
+    al_dia = await _conversacion(t2, con_conexion=False, edad_s=600)
+    try:
+        await recover_orphaned_conversations(periodico=periodico)
+        assert await r.zscore(PENDING_KEY, str(vencido["conversation"])) is None
+        # El negocio vencido no frena a los demás.
+        assert await r.zscore(PENDING_KEY, str(al_dia["conversation"])) is not None
+    finally:
+        await r.zrem(PENDING_KEY, str(vencido["conversation"]), str(al_dia["conversation"]))
+        await _borrar(t1, vencido)
+        await _borrar(t2, al_dia)
