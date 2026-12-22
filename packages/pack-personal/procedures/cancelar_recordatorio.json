@@ -1,7 +1,7 @@
 {
   "contract": "procedure/1",
   "id": "pack_personal.cancelar_recordatorio",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "title": "Cancelar un recordatorio de pago propio",
   "triggers": {
     "description": "La persona quiere cancelar un recordatorio de pago que ya tiene anotado",
@@ -25,7 +25,7 @@
   "stages": [
     {
       "id": "elegir",
-      "goal": "Listar los recordatorios de la persona y saber cuál quiere cancelar; no cancelar uno que no identificó con certeza. El slot recordatorio_id lleva el identificador (uuid) que devuelve pers_listar_recordatorios, nunca el título ni una descripción",
+      "goal": "Listar los recordatorios de la persona y saber cuál quiere cancelar; no cancelar uno que no identificó con certeza. El slot recordatorio_id lleva el identificador (uuid) que devuelve pers_listar_recordatorios, nunca el título ni una descripción. Se cancela uno a la vez: si pide varios, el slot lleva el uuid de uno solo, el primero, y los demás se cancelan después, cada uno con su confirmación",
       "actions": [
         "pers_listar_recordatorios"
       ],
