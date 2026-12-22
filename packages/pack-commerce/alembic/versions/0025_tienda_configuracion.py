@@ -2,7 +2,7 @@
 
 `pack_commerce_storefronts` es la tienda (una viva por negocio) y `pack_commerce_storefront_versions` cada
 configuración guardada. **Una versión no se edita**: guardar crea otra y volver atrás es publicar una anterior.
-Lo garantiza el permiso: `app_runtime` solo puede actualizar las marcas de publicación y de retiro, no `config`.
+Lo garantiza el permiso: `app_runtime` solo puede actualizar la marca de primera publicación, no `config`.
 
 El subdominio y los nombres reservados llegan con HU-TDA-04, los dominios con HU-TDA-10 y las generaciones con
 IA con HU-TDA-14. Migración aditiva: tablas nuevas y vacías.
@@ -63,8 +63,13 @@ def upgrade() -> None:
             "status in ('borrador','publicada','pausada','retirada')", name="ck_pack_commerce_storefronts_status"
         ),
         sa.CheckConstraint(
-            "status = 'borrador' or published_version_id is not null",
+            "(status = 'borrador') = (published_version_id is null) "
+            "and (published_version_id is null) = (published_at is null)",
             name="ck_pack_commerce_storefronts_publicada_con_version",
+        ),
+        sa.CheckConstraint(
+            "status <> 'retirada' or ineligible_since is not null",
+            name="ck_pack_commerce_storefronts_retirada_desde",
         ),
         sa.CheckConstraint(
             "(status = 'retirada') = (retired_from is not null) "
@@ -126,11 +131,12 @@ def upgrade() -> None:
         )
     _rls(_TIENDAS)
     _rls(_VERSIONES)
-    op.execute(f"grant select, insert, update, delete on {_TIENDAS} to app_runtime")
-    # Los privilegios por defecto (0003) dan `update` y `delete` completos: aquí se quitan.
-    op.execute(f"revoke update, delete on {_VERSIONES} from app_runtime")
+    # Los privilegios por defecto (0003) dan `update` y `delete` completos: aquí se quitan (sin borrado físico).
+    op.execute(f"revoke all on {_TIENDAS} from app_runtime")
+    op.execute(f"grant select, insert, update on {_TIENDAS} to app_runtime")
+    op.execute(f"revoke all on {_VERSIONES} from app_runtime")
     op.execute(f"grant select, insert on {_VERSIONES} to app_runtime")
-    op.execute(f"grant update (first_published_at, deleted_at, updated_at) on {_VERSIONES} to app_runtime")
+    op.execute(f"grant update (first_published_at, updated_at) on {_VERSIONES} to app_runtime")
 
 
 def downgrade() -> None:

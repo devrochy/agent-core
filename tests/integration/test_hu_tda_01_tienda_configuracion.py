@@ -267,11 +267,35 @@ async def test_la_base_no_deja_editar_una_version_ni_cruzar_negocios(app_client)
     for sql in (
         "update pack_commerce_storefront_versions set config = '{}'::jsonb where tenant_id = :t",
         "delete from pack_commerce_storefront_versions where tenant_id = :t",
+        "delete from pack_commerce_storefronts where tenant_id = :t",
     ):
         with pytest.raises(DBAPIError, match="permission denied"):
             await _sql(a, sql)
     with pytest.raises(DBAPIError, match="fk_pack_commerce_storefronts_publicada"):
         await _sql(b, "update pack_commerce_storefronts set published_version_id = :v where tenant_id = :t", v=version_a)
+
+
+async def test_no_se_inserta_una_tienda_a_nombre_de_otro() -> None:
+    a, b = await _negocio(), await _negocio()
+    with pytest.raises(DBAPIError, match="row-level security"):
+        await _sql(a, "insert into pack_commerce_storefronts (id, tenant_id) values (gen_random_uuid(), :b)", b=b)
+
+
+async def test_el_cron_revisa_con_el_agente_archivado_y_el_negocio_suspendido(app_client) -> None:
+    tid = await _negocio()
+    h = await api_headers(app_client, tid)
+    antes = await _publicada(app_client, h)
+    await _sql(tid, "update agents set status = 'archived' where tenant_id = :t")
+    await _sql(tid, "update tenants set status = 'suspended' where id = :t")
+    ahora = datetime.now(UTC)
+    await _revisar(ahora)
+    await _revisar(ahora + timedelta(days=30))
+    estado = "select status, published_version_id from pack_commerce_storefronts where tenant_id = :t"
+    assert (await _sql(tid, estado))[0].status == "retirada"
+    await _sql(tid, "update tenants set status = 'active' where id = :t")
+    await _revisar(ahora + timedelta(days=31))
+    [fila] = await _sql(tid, estado)
+    assert fila.status == "publicada" and str(fila.published_version_id) == antes["published"]["id"]
 
 
 async def test_apagada_en_la_plataforma_o_sin_comercio(app_client, monkeypatch) -> None:

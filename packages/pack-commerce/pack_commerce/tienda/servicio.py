@@ -262,16 +262,11 @@ async def revisar_derecho(tenant_id: uuid.UUID, *, ahora: datetime) -> str | Non
     from core.billing.enforcement import is_tenant_operational
 
     async with get_session() as session:
-        tienda = await _tienda(session, tenant_id)
-        if tienda is None or tienda.status == "borrador":
-            return None
-    tiene_derecho = await tienda_del_negocio(tenant_id) and await is_tenant_operational(tenant_id)
-
-    async with get_session() as session:
         tienda = await _tienda(session, tenant_id, bloquear=True)
         if tienda is None or tienda.status == "borrador":
             return None
-        if tiene_derecho:
+        # Se lee con la tienda ya bloqueada: un pago que entra mientras tanto no la retira.
+        if await tienda_del_negocio(tenant_id) and await is_tenant_operational(tenant_id):
             volvio = tienda.status == "retirada"
             _recuperar(tienda)
             if volvio:
