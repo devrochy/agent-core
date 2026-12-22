@@ -59,8 +59,8 @@ async def cargar_config() -> VoiceConfig | None:
 async def _estado_de_la_conversacion(
     conversation_id: uuid.UUID,
 ) -> tuple[bool, bool, bool] | None:
-    """(la conexión manda voz, último inbound es audio, última respuesta fue voz). `None` si la conversación no
-    tiene una conexión viva cuyo tipo declare la capacidad `voz` (sin atarse a un proveedor: QR, Telegram y los que
+    """(la conexión manda voz, el cliente mandó audio en este grupo de mensajes, última respuesta fue voz).
+    `None` si la conversación no tiene una conexión viva cuyo tipo declare la capacidad `voz` (sin atarse a un proveedor: QR, Telegram y los que
     la sumen después)."""
     from core.gateway.connection_types import capacidades_de
 
@@ -81,23 +81,6 @@ async def _estado_de_la_conversacion(
         if connection is None or not capacidades_de(conversation.channel, connection.provider).voz:
             return None
 
-        ultimo_in = (
-            await session.execute(
-                select(Message)
-                .where(
-                    Message.conversation_id == conversation_id,
-                    Message.direction == "inbound",
-                    Message.deleted_at.is_(None),
-                )
-                .order_by(Message.created_at.desc(), Message.id.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        es_audio = bool(
-            ultimo_in is not None
-            and str(ultimo_in.media_type or "").startswith("audio/")
-        )
-
         ultimo_out = (
             await session.execute(
                 select(Message)
@@ -114,6 +97,25 @@ async def _estado_de_la_conversacion(
             ultimo_out is not None
             and str(ultimo_out.media_type or "") in ("audio/ogg", "audio/tts")
         )
+
+        entrantes = select(Message.media_type).where(
+            Message.conversation_id == conversation_id,
+            Message.direction == "inbound",
+            Message.deleted_at.is_(None),
+        )
+        ultimo_in = (
+            await session.execute(
+                entrantes.order_by(Message.created_at.desc(), Message.id.desc()).limit(1)
+            )
+        ).scalar_one_or_none()
+        es_audio = str(ultimo_in or "").startswith("audio/")
+        if not es_audio:
+            # Varios mensajes seguidos se contestan juntos: basta un audio desde la última respuesta, aunque el
+            # último sea texto. El último se mira aparte porque pudo llegar mientras salía la respuesta anterior.
+            del_grupo = entrantes.where(Message.media_type.like("audio/%"))
+            if ultimo_out is not None:
+                del_grupo = del_grupo.where(Message.created_at > ultimo_out.created_at)
+            es_audio = (await session.execute(del_grupo.limit(1))).scalar_one_or_none() is not None
     return True, es_audio, voz_anterior
 
 

@@ -531,6 +531,44 @@ async def test_send_one_audio_tts_sintetiza_y_envia_nota(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_el_reintento_de_la_nota_no_vuelve_a_sintetizar(monkeypatch):
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+
+    from core.mcp.host import mcp_host
+    from core.mcp.types import VoiceSynthesis
+    from core.tasks.outbound_send import _send_one
+
+    sintesis, enviados = [], []
+
+    async def _synth(_cid, texto):
+        sintesis.append(texto)
+        return VoiceSynthesis(audio_key="k", audio_url=f"https://api/files/{len(sintesis)}.ogg")
+
+    async def _send_audio(_credentials, _external_id, audio_url):
+        enviados.append(audio_url)
+        if len(enviados) == 1:
+            raise RuntimeError("el proveedor no contestó")
+        return "wamid-audio"
+
+    monkeypatch.setattr(mcp_host, "synthesize_voice", _synth)
+    msg, tenant_id, _calls = _send_one_fixture(monkeypatch, adapter=SimpleNamespace(send_audio=_send_audio))
+    msg.media_type, msg.media_transcription = "audio/tts", "hola en voz"
+
+    assert await _send_one(msg.id, tenant_id) is not None
+    assert msg.media_type == "audio/tts" and msg.media_url == "https://api/files/1.ogg"
+    assert await _send_one(msg.id, tenant_id) is None
+    assert sintesis == ["hola en voz"] and enviados == ["https://api/files/1.ogg"] * 2
+    assert msg.media_type == "audio/ogg" and msg.status == "sent"
+
+    # Pasado el margen, la URL firmada pudo vencer: se sintetiza de nuevo.
+    msg.status, msg.media_type = "queued", "audio/tts"
+    msg.created_at = datetime.now(UTC) - timedelta(hours=1)
+    assert await _send_one(msg.id, tenant_id) is None
+    assert len(sintesis) == 2 and enviados[-1] == "https://api/files/2.ogg"
+
+
+@pytest.mark.asyncio
 async def test_send_one_audio_tts_sin_sintesis_cae_a_texto(monkeypatch):
     from types import SimpleNamespace
 

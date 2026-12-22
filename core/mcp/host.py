@@ -262,9 +262,28 @@ class MCPHost:
             raise PluginError(plugin_id, "Sintetizador de voz ya registrado")
         self._voice_synthesizers[plugin_id] = fn
 
-    async def resolve_voice(self, conversation_id: uuid.UUID, text: str) -> VoicePlan | None:
-        """Plan de voz del primer pack que lo pida, o None. Un fallo no frena a los demás."""
+    async def resolve_voice(
+        self, conversation_id: uuid.UUID, text: str, *, agent_id: uuid.UUID | None
+    ) -> VoicePlan | None:
+        """Plan de voz del primer pack que lo pida, o None. Un fallo no frena a los demás.
+
+        Solo se consultan los packs instalados en `agent_id`, el agente que contestó: la configuración del pack
+        es del negocio y no dice qué agente lo usa. Se mira la instalación viva, así que quitar la habilidad
+        apaga la voz al instante. Sin agente no hay voz."""
+        if agent_id is None or not self._voice_policies:
+            return None
+        from core.agents.instalaciones_agente import instaladas_en_agente
+        from core.shared.tenant import get_current_tenant_id
+
+        tenant_id = get_current_tenant_id()
+        try:
+            instalados = await instaladas_en_agente(tenant_id, agent_id) if tenant_id is not None else []
+        except Exception:
+            log.exception("voice_installations_failed", agent_id=str(agent_id))
+            return None
         for plugin_id, fn in list(self._voice_policies.items()):
+            if plugin_id not in instalados:
+                continue
             try:
                 decision = await fn(conversation_id, text)
             except Exception:

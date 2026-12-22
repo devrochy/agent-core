@@ -67,3 +67,18 @@ el connector.
 `core/gateway/channels/base.py`, `core/waweb/{handoff,outbound,backend,backend_neonize}.py`,
 `packages/channel-waweb`, `packages/pack-voice/**` (nuevo), `core/config.py`
 (`TTS_TIMEOUT_S`). Sin migración y sin cambio de contrato congelado.
+
+## Enmienda 2026-12-22 — voz por agente, un audio basta y sin notas repetidas
+
+Aprobada por el dueño tras la prueba con un WhatsApp por QR real, donde cada nota de voz llegó dos veces.
+
+1. **Por agente.** El host solo consulta la política de un pack si el agente que contestó lo tiene instalado
+   (`pack_installations`, `scope='agent'`). Se mira la instalación viva: quitar la habilidad apaga la voz al
+   instante, sin publicar. Los ajustes (voz, modo, probabilidad) siguen siendo del negocio. El agente viaja en
+   `TurnResult.agent_id`, porque la release del turno ya se cerró cuando `egress` entrega.
+2. **Basta un audio.** «Solo si el cliente mandó audio» mira todos los mensajes desde la última respuesta, no solo
+   el último: los mensajes seguidos se contestan juntos.
+3. **Un reintento no repite.** El id del envío por QR es el de la fila `Message`; el connector guarda
+   `waweb:enviado:{negocio}:{mensaje}` con el `wamid` al enviar y, si el mismo envío vuelve, contesta con él sin
+   mandarlo. El worker reusa la nota ya sintetizada mientras su URL firmada siga viva. Vale para todo mensaje por
+   QR, no solo para voz.

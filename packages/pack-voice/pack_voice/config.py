@@ -20,7 +20,7 @@ class VoiceConfig(BasePluginConfig):
     )
     solo_si_cliente_manda_audio: bool = Field(
         default=True,
-        description="Solo responder con voz si el último mensaje del cliente fue una nota de voz.",
+        description="Solo responder con voz si el cliente mandó una nota de voz en los mensajes que se contestan.",
     )
     probabilidad_voz: int = Field(
         default=50,

@@ -12,6 +12,7 @@ from pack_voice.config import VoiceConfig
 from core.mcp.host import MCPHost
 from core.mcp.types import VoiceSynthesis
 from core.media.tts import SpeechResult
+from core.shared.tenant import tenant_scope
 
 
 def _config(**overrides) -> VoiceConfig:  # type: ignore[no-untyped-def]
@@ -181,11 +182,20 @@ async def test_module_registra_y_retira_los_hooks(monkeypatch: pytest.MonkeyPatc
     voice_module.VoiceModule().on_activate(host)
     host.end_activation()
 
-    plan = await host.resolve_voice(uuid.uuid4(), "hola")
+    con_voz, sin_voz = uuid.uuid4(), uuid.uuid4()
+
+    async def _instaladas(_tid: uuid.UUID, agent_id: uuid.UUID) -> list[str]:
+        return ["pack_voice"] if agent_id == con_voz else ["pack_commerce"]
+
+    monkeypatch.setattr("core.agents.instalaciones_agente.instaladas_en_agente", _instaladas)
+    async with tenant_scope(uuid.uuid4()):
+        plan = await host.resolve_voice(uuid.uuid4(), "hola", agent_id=con_voz)
+        assert await host.resolve_voice(uuid.uuid4(), "hola", agent_id=sin_voz) is None
+        assert await host.resolve_voice(uuid.uuid4(), "hola", agent_id=None) is None
     assert plan is not None and plan.plugin_id == "pack_voice"
     sintesis = await host.synthesize_voice(uuid.uuid4(), "hola")
     assert sintesis is not None and sintesis.audio_key == "k"
 
     host.remove_plugin("pack_voice")
-    assert await host.resolve_voice(uuid.uuid4(), "hola") is None
+    assert await host.resolve_voice(uuid.uuid4(), "hola", agent_id=con_voz) is None
     assert await host.synthesize_voice(uuid.uuid4(), "hola") is None

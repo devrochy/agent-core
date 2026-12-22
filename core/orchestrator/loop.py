@@ -150,6 +150,8 @@ class TurnResult:
     confirmacion: Any = None
     # HU-ARCH-14: el turno ejecutó al menos una tool en modo simulado (canal `test`).
     simulado: bool = False
+    # Agente que contestó el turno. Va aquí porque la release del turno ya se cerró cuando egress entrega.
+    agent_id: uuid.UUID | None = None
 
 
 @dataclass
@@ -323,7 +325,10 @@ async def process_conversation(conversation_id: uuid.UUID, latest_message: str) 
     """Un turno. Si revienta entre llamadas al LLM, el costo ya gastado igual llega al usage_ledger."""
     costo = _CostoDelTurno()
     try:
-        return await _procesar_turno(conversation_id, latest_message, costo)
+        resultado = await _procesar_turno(conversation_id, latest_message, costo)
+        if resultado is not None and (agente := release_vigente.agente_del_turno()) is not None:
+            resultado.agent_id = agente.agent_id
+        return resultado
     except BaseException:  # incluye CancelledError: el gasto ya ocurrió
         await costo.asegurar_ledger()
         raise

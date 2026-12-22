@@ -275,3 +275,43 @@ async def test_la_politica_de_voz_decide_por_la_capacidad_del_tipo(conexion, mon
     )
     assert [f[0] for f in filas] == [None, "audio/tts"] and filas[1][1] == "Tu pedido sale hoy"
     assert len(encolados) == 2
+
+
+async def test_basta_un_audio_en_el_grupo_de_mensajes(conexion) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from pack_voice import policy
+
+    from core.db.models import Conversation, Customer, Message
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    base = datetime.now(UTC) - timedelta(minutes=10)
+    async with tenant_scope(conexion["tid"]):
+        async with get_session() as session:
+            cliente = Customer(tenant_id=conexion["tid"], channel="telegram", external_id=str(uuid.uuid4().int % 10**9))
+            session.add(cliente)
+            await session.flush()
+            conversacion = Conversation(
+                tenant_id=conexion["tid"], customer_id=cliente.id, channel="telegram", connection_id=conexion["connection_id"]
+            )
+            session.add(conversacion)
+            await session.flush()
+            conversation_id = conversacion.id
+
+        async def _llega(minuto: int, direccion: str, tipo: str | None) -> tuple[bool, bool, bool] | None:
+            async with get_session() as session:
+                session.add(
+                    Message(
+                        tenant_id=conexion["tid"], conversation_id=conversation_id, direction=direccion, content="x",
+                        sender_type="customer" if direccion == "inbound" else "agent",
+                        media_type=tipo, created_at=base + timedelta(minutes=minuto),
+                    )
+                )
+            return await policy._estado_de_la_conversacion(conversation_id)
+
+        assert await _llega(0, "inbound", "audio/ogg") == (True, True, False)
+        assert await _llega(1, "inbound", None) == (True, True, False), "audio y después texto: sigue contando"
+        assert await _llega(2, "outbound", None) == (True, False, False), "ya se contestó ese grupo"
+        assert await _llega(3, "inbound", None) == (True, False, False), "un grupo nuevo solo de texto"
+        assert await _llega(4, "inbound", "audio/ogg") == (True, True, False)

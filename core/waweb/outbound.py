@@ -16,9 +16,12 @@ import random
 import uuid
 from typing import Any, Protocol
 
+from core.shared.logger import get_logger
 from core.waweb import handoff
-from core.waweb.handoff import outbox_key, reply_key
+from core.waweb.handoff import enviado_key, outbox_key, reply_key
 from core.waweb.policy import WaWebPolicy
+
+log = get_logger(__name__)
 
 
 class SendBackend(Protocol):
@@ -33,6 +36,14 @@ class SendBackend(Protocol):
     async def send_image(self, *, to: str, image_url: str, caption: str = "") -> str: ...
 
     async def send_audio(self, *, to: str, audio_url: str, ptt: bool = True) -> str: ...
+
+
+async def _marcar_enviado(request_id: str, wamid: str) -> None:
+    """Best-effort: el mensaje ya salió, un fallo de Redis no puede reportarlo como error."""
+    try:
+        await handoff.get_redis().set(enviado_key(request_id), str(wamid or ""), ex=handoff.ENVIADO_TTL_S)
+    except Exception as exc:
+        log.warning("waweb_marca_de_envio_fallida", request_id=request_id, motivo=type(exc).__name__)
 
 
 async def process_job(
@@ -52,8 +63,12 @@ async def process_job(
     """
     request_id = str(job.get("request_id", ""))
     try:
-        if allow is not None and not await allow():
-            reply: dict[str, Any] = {
+        if request_id and (previo := await handoff.get_redis().get(enviado_key(request_id))) is not None:
+            # Reintento de un envío que sí salió (la confirmación no llegó a tiempo): no se manda otra vez.
+            log.warning("waweb_envio_repetido_omitido", request_id=request_id)
+            reply: dict[str, Any] = {"ok": True, "wamid": str(previo)}
+        elif allow is not None and not await allow():
+            reply = {
                 "ok": False,
                 "reason": "policy",
                 "error": "envíos pausados o tope diario alcanzado",
@@ -81,13 +96,17 @@ async def process_job(
                     text=str(job.get("text", "")),
                     image_url=str(job.get("image_url") or "") or None,
                 )
+            if request_id:
+                await _marcar_enviado(request_id, wamid)
             if on_sent is not None:
                 await on_sent()
             reply = {"ok": True, "wamid": wamid}
     except Exception as exc:
         reply = {"ok": False, "error": str(exc)[:200]}
     if request_id:
-        await handoff.get_redis().rpush(reply_key(request_id), json.dumps(reply))
+        r = handoff.get_redis()
+        await r.rpush(reply_key(request_id), json.dumps(reply))
+        await r.expire(reply_key(request_id), handoff.REPLY_TTL_S)
 
 
 async def drain_once(
