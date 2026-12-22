@@ -768,8 +768,10 @@ async def test_un_pago_entre_la_opcion_y_el_si_vuelve_a_las_opciones(packs_regis
 
     guion = _Guion([("cob_registrar_promesa_saldo", {"fecha": viernes, "alcance": "vencido"}), "¿Confirmas?"])
     resultado = await _turno(conv, guion, monkeypatch, "sí, anótala")
-    assert resultado is not None and resultado.confirmacion is not None
-    assert resultado.confirmacion.confirmacion.payload == ""   # sin resumen fiel: sin botón
+    # Sin resumen fiel la acción se niega (adenda 2026-12-21 de ADR-0113): ni botón ni nada por confirmar.
+    # La petición del primer turno sigue ahí, pero no ejecuta: exige el mismo resumen y ya no existe.
+    assert resultado is not None and resultado.confirmacion is None
+    assert await _promesas(tid) == []
 
     guion = _Guion([
         ("cob_opciones_promesa", {}),

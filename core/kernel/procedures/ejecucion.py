@@ -108,6 +108,11 @@ class _EncargoIncompleto(Exception):
         self.faltan = faltan
 
 
+class _ResumenFallo(Exception):
+    """El resumen del pack no se pudo leer (excepción, timeout o resumen malformado): no dice nada de
+    los datos. Distinto de «el pack respondió sin líneas»."""
+
+
 class _NoGobierna(Exception):
     """La tarea en foco no la gobierna el motor (no hay foco o el binario no trae su versión)."""
 
@@ -1033,6 +1038,11 @@ class ContextoMotor:
                     # HU-AOS-07: con resumen del pack, la confirmación vale para ESE resumen (el
                     # total leído del estado): si cambió con los mismos args, se pide otra vez.
                     huella = await self._huella_del_pack(foco, accion, args)
+                    if huella == "":
+                        # El pack no arma un resumen con estos argumentos: pedir el sí sería un
+                        # bucle. No se registra petición; el modelo lee el error y corrige.
+                        log.info("motor_resumen_rechazado", accion=accion, etapa=foco.stage.id)
+                        return Previo(Decision({"error": mensaje("resumen_rechazado", accion=accion)}, "denied", h))
                     confirmada = motor.accion_confirmada(eventos, accion, h) and (
                         huella is None or (huella != "" and huella == motor.huella_pedida(eventos, accion, h))
                     )
@@ -2281,8 +2291,9 @@ class ContextoMotor:
         return registrado[0] if registrado is not None and registrado[1] in self._permitidos else None
 
     async def _lineas_del_pack(self, accion: str, args: Mapping[str, Any]) -> list[Any] | None:
-        """Las líneas del resumen del pack para esos args, o None si falla, tarda, viene vacío, se
-        pasa de 20 líneas (se perdería el total) o trae un monto que no es número."""
+        """Las líneas del resumen del pack para esos args; None si el pack respondió sin líneas.
+        Lanza `_ResumenFallo` si no se pudo leer: falla, tarda, se pasa de 20 líneas (se perdería
+        el total) o trae un monto que no es número."""
         fn = self._resumen_registrado(accion)
         if fn is None:
             return None
@@ -2294,13 +2305,15 @@ class ContextoMotor:
                 lineas = await fn(dict(args), ctx)
         except Exception as exc:
             log.warning("motor_resumen_del_pack_fallo", accion=accion, error=type(exc).__name__)
+            raise _ResumenFallo(accion) from exc
+        if not lineas:
             return None
-        if not lineas or len(lineas) > _MAX_LINEAS_RESUMEN:
-            return None
+        if len(lineas) > _MAX_LINEAS_RESUMEN:
+            raise _ResumenFallo(accion)
         for linea in lineas:
             valor = getattr(linea, "valor", None)
             if getattr(linea, "es_monto", False) and (isinstance(valor, bool) or not isinstance(valor, int | float)):
-                return None
+                raise _ResumenFallo(accion)
         return list(lineas)
 
     async def _lineas_del_resumen(self, foco: _Foco, accion: str, args: Mapping[str, Any]) -> list[Any] | None:

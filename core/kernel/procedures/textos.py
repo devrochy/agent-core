@@ -22,6 +22,7 @@ from core.kernel.tarjeta import RotulosInvalidos
 MENSAJES = {
     "fuera_de_etapa": ("accion", "etapa"),
     "confirmacion_requerida": ("accion",),
+    "resumen_rechazado": ("accion",),
     "falta_confirmacion": (),
     "sin_confirmacion_pendiente": (),
     "sin_tarea": (),
