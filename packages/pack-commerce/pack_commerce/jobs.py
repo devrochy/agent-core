@@ -2,6 +2,8 @@
 
 - follow_up_quotes: reengancha cotizaciones en borrador sin convertir dentro de
   la ventana de 3-20h (ag-sale: ventana de mensajería proactiva).
+- revisar_tiendas: retira la tienda de un negocio con 30 días sin derecho a ella y la devuelve cuando lo recupera
+  (HU-TDA-01, ADR-0235).
 Los crons de leads (reenganche y recordatorios de seguimiento) son del core desde ADR-0193 (`core.leads.jobs`).
 
 El reenganche de cotizaciones es de campañas completas (Premium y Empresarial, HU-BILL-26, decisión del dueño del
@@ -37,6 +39,7 @@ log = get_logger(__name__)
 PACK_ID = "pack_commerce"
 
 CRON_QUOTES = f"{PACK_ID}.follow_up_quotes"
+CRON_TIENDAS = f"{PACK_ID}.revisar_tiendas"
 
 
 async def _tenant_ids() -> list[uuid.UUID]:
@@ -163,3 +166,30 @@ async def _follow_up_quotes_del_negocio(tenant_id: uuid.UUID, config) -> tuple[i
         except Exception:
             log.exception("follow_up_quote_send_failed", quote_id=str(quote.id))
     return total_candidates, total_sent
+
+
+@register_cron(PACK_ID, "40 * * * *")
+async def revisar_tiendas() -> None:
+    await _revisar_tiendas(datetime.now(UTC))
+
+
+async def _revisar_tiendas(ahora: datetime) -> dict[str, int]:
+    """Todos los negocios, uno por uno: sin `tenant_scope` la RLS daría 0 filas. No usa `_tenant_ids`, que filtra por
+    agente activo: una tienda publicada se revisa aunque el negocio haya archivado su agente de Comercio."""
+    from pack_commerce.tienda.servicio import revisar_derecho
+
+    total = {"retirada": 0, "recuperada": 0}
+    async with get_session() as session:
+        ids = (await session.execute(text("select id from tenants where deleted_at is null"))).scalars().all()
+    for raw in ids:
+        tenant_id = uuid.UUID(str(raw))
+        try:
+            async with tenant_scope(tenant_id):
+                resultado = await revisar_derecho(tenant_id, ahora=ahora)
+        except Exception:
+            log.exception("tienda_revision_negocio_fallo", tenant_id=str(tenant_id))
+            continue
+        if resultado is not None:
+            total[resultado] += 1
+            log.info("tienda_revisada", tenant_id=str(tenant_id), resultado=resultado)
+    return total

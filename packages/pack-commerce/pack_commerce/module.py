@@ -59,6 +59,7 @@ from pack_commerce.skills import (
     classify_customer,
     referencias_vigentes,
 )
+from pack_commerce.tienda.api import router as tienda_api_router
 from pack_commerce.vivos import pedido_vivo
 
 if TYPE_CHECKING:
@@ -1127,7 +1128,7 @@ class CRMModule(BaseModule):
 
     def admin_api_routes(self) -> list[Any]:
         """API admin consumida por el panel nuevo (ADR-0079)."""
-        return [admin_api_router]
+        return [admin_api_router, tienda_api_router]
     declared_skills: list[type] = [  # noqa: RUF012
         CatalogSkill,
         OrderSkill,

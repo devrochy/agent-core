@@ -17,7 +17,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, Index, Integer, Numeric, Text, text
+from sqlalchemy import Boolean, DateTime, Index, Integer, Numeric, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -316,6 +316,58 @@ class PaymentProof(TenantMixin, Base):
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     review_note: Mapped[str | None] = mapped_column(Text, default=None)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Storefront(TenantMixin, Base):
+    """La tienda virtual del negocio (HU-TDA-01, ADR-0235, `crm_0025`). Una viva por negocio.
+
+    `status`: borrador|publicada|pausada|retirada. `retirada` la pone solo el cron cuando el negocio lleva 30 días
+    sin derecho a la tienda (`ineligible_since`); `retired_from` es el estado que recupera al ponerse al día."""
+
+    __tablename__ = "pack_commerce_storefronts"
+    __table_args__ = (
+        Index(
+            "uq_pack_commerce_storefronts_tenant_viva",
+            "tenant_id",
+            unique=True,
+            postgresql_where=text("deleted_at is null"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="borrador")
+    draft_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    published_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    published_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    lock_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    ineligible_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    retired_from: Mapped[str | None] = mapped_column(Text, default=None)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class StorefrontVersion(TenantMixin, Base):
+    """Una configuración guardada de la tienda (`crm_0025`). Inmutable: `app_runtime` no puede actualizar `config`."""
+
+    __tablename__ = "pack_commerce_storefront_versions"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "storefront_id", "number", name="uq_pack_commerce_storefront_versions_number"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    storefront_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    schema_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    config: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    origin: Mapped[str] = mapped_column(Text, nullable=False, default="manual")  # manual|ia
+    base_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    first_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
