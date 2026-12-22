@@ -91,9 +91,14 @@ async def renovar_suscripciones(now: datetime | None = None) -> dict[str, int]:
 
 
 async def renovar_negocio(tenant_id: uuid.UUID, *, now: datetime, dias: int) -> str | None:
-    """El cobro del período siguiente del negocio, si le toca. Devuelve su referencia."""
+    """El cobro del período siguiente del negocio, si le toca. Devuelve su referencia. Un negocio exento
+    (el de la casa, `BILLING_NEGOCIOS_EXENTOS`) no tiene cobro: la plataforma no se cobra a sí misma."""
+    from core.billing.exentos import es_exento
     from core.events.outbox import emit_domain
     from core.shared.events import ON_PLATFORM_RENEWAL_DUE
+
+    if es_exento(tenant_id):
+        return None
 
     async with tenant_scope(tenant_id):
         async with get_session() as session:

@@ -8,6 +8,9 @@ Dos niveles, ambos deterministas y calculados en vivo:
   publicar agente, invitar colaborador, subir documento) o, con el crédito del mes agotado,
   el turno (D-79, ADR-0208, HU-BILL-18: el crédito es el único tope de consumo).
 
+Un negocio de `BILLING_NEGOCIOS_EXENTOS` (el de la casa) es operacional aunque su suscripción venza
+(`core/billing/exentos.py`); las cuotas sí le aplican.
+
 Un tenant SIN suscripción se considera operacional (grandfathered): el gate
 solo bloquea ante evidencia positiva de impago, para no cortar datos legados o
 tenants creados fuera de `onboard_tenant`. Todo tenant real recibe su
@@ -78,9 +81,13 @@ def _deadline(sub) -> datetime | None:
 async def tenant_operativo(tenant_id: uuid.UUID | None) -> Tenant | None:
     """La fila del tenant si puede procesar mensajes (ciclo de vida + billing), si no `None`. Es la misma lectura
     que `is_tenant_operational`; el consumer la usa para no volver a leer `tenants` en el mismo mensaje."""
+    from core.billing.exentos import es_exento
+
     tenant = await cargar_tenant_activo(tenant_id)
     if tenant is None:
         return None
+    if es_exento(tenant.id):
+        return tenant  # el negocio de la casa no se calla por su propia suscripción
     sub = await get_active_subscription(tenant.id)
     if sub is None:
         log.debug("billing_no_subscription_grandfathered", tenant_id=str(tenant.id))
