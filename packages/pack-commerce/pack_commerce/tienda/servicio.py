@@ -1,0 +1,290 @@
+"""Borrador, versiones, publicación, pausa y retiro de la tienda (HU-TDA-01, ADR-0235 §1-3).
+
+- **Guardar crea una versión nueva**; ninguna se edita. Así `version_id` identifica exactamente lo que el dueño vio en
+  la vista previa, y volver atrás es publicar una anterior.
+- Toda escritura bloquea la tienda y exige el `lock_version` que leyó quien edita: dos personas a la vez no se pisan.
+- El derecho a la tienda (plan desde Basic y suscripción al día) se comprueba al publicar y al reanudar, y lo revisa el
+  cron: a los 30 días sin derecho la tienda se retira, sin perder la configuración, y vuelve sola al recuperarlo.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+
+from core.billing.features_del_plan import exigir_tienda, tienda_del_negocio
+from core.db.session import get_session
+from core.shared.logger import get_logger
+from pack_commerce.models import Storefront, StorefrontVersion
+
+from .configuracion import ColorPropuesto, ConfigTienda, revisar_contraste
+
+log = get_logger(__name__)
+
+GRACIA = timedelta(days=30)
+
+
+class TiendaError(Exception):
+    """Una regla de la tienda que no se cumple. La API la traduce con `status` y `code`."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        self.status = status
+        self.code = code
+        self.message = message
+        super().__init__(message)
+
+
+class ContrasteInsuficiente(Exception):
+    def __init__(self, colores: list[ColorPropuesto]) -> None:
+        self.colores = colores
+        super().__init__("contraste insuficiente")
+
+
+@dataclass(frozen=True)
+class EstadoTienda:
+    tienda: Storefront | None
+    borrador: StorefrontVersion | None = None
+    publicada: StorefrontVersion | None = None
+
+
+def _cambio() -> TiendaError:
+    return TiendaError(409, "tienda_cambio", "Otra persona cambió la tienda. Actualiza la página y vuelve a intentarlo.")
+
+
+# ------------------------------------------------------------------ lectura
+async def _tienda(session: Any, tenant_id: uuid.UUID, *, bloquear: bool = False) -> Storefront | None:
+    consulta = select(Storefront).where(Storefront.tenant_id == tenant_id, Storefront.deleted_at.is_(None))
+    if bloquear:
+        consulta = consulta.with_for_update()
+    return (await session.execute(consulta)).scalar_one_or_none()
+
+
+async def _version(
+    session: Any, tenant_id: uuid.UUID, storefront_id: uuid.UUID, version_id: uuid.UUID | None
+) -> StorefrontVersion | None:
+    if version_id is None:
+        return None
+    return (
+        await session.execute(
+            select(StorefrontVersion).where(
+                StorefrontVersion.tenant_id == tenant_id,
+                StorefrontVersion.storefront_id == storefront_id,
+                StorefrontVersion.id == version_id,
+                StorefrontVersion.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def _estado(session: Any, tenant_id: uuid.UUID, tienda: Storefront | None) -> EstadoTienda:
+    if tienda is None:
+        return EstadoTienda(None)
+    return EstadoTienda(
+        tienda,
+        borrador=await _version(session, tenant_id, tienda.id, tienda.draft_version_id),
+        publicada=await _version(session, tenant_id, tienda.id, tienda.published_version_id),
+    )
+
+
+async def estado(tenant_id: uuid.UUID) -> EstadoTienda:
+    async with get_session() as session:
+        return await _estado(session, tenant_id, await _tienda(session, tenant_id))
+
+
+async def versiones(tenant_id: uuid.UUID, *, limite: int, antes_de: int | None) -> list[StorefrontVersion]:
+    """Las versiones de la tienda, de la más nueva a la más vieja."""
+    async with get_session() as session:
+        tienda = await _tienda(session, tenant_id)
+        if tienda is None:
+            return []
+        consulta = select(StorefrontVersion).where(
+            StorefrontVersion.tenant_id == tenant_id,
+            StorefrontVersion.storefront_id == tienda.id,
+            StorefrontVersion.deleted_at.is_(None),
+        )
+        if antes_de is not None:
+            consulta = consulta.where(StorefrontVersion.number < antes_de)
+        filas = await session.execute(consulta.order_by(StorefrontVersion.number.desc()).limit(limite))
+        return list(filas.scalars())
+
+
+async def version(tenant_id: uuid.UUID, version_id: uuid.UUID) -> StorefrontVersion | None:
+    async with get_session() as session:
+        tienda = await _tienda(session, tenant_id)
+        return await _version(session, tenant_id, tienda.id, version_id) if tienda else None
+
+
+# ------------------------------------------------------------------ escritura
+def validar(config: ConfigTienda) -> None:
+    """Lo que no cabe en el esquema: hoy, el contraste."""
+    if colores := revisar_contraste(config):
+        raise ContrasteInsuficiente(colores)
+
+
+async def guardar_borrador(
+    tenant_id: uuid.UUID, config: ConfigTienda, *, lock_version: int, autor: uuid.UUID | None
+) -> EstadoTienda:
+    """Guarda la configuración como versión nueva y la deja de borrador. Lo publicado no cambia.
+
+    `lock_version` 0 = todavía no hay tienda. Guardar lo mismo que ya está no crea otra versión."""
+    validar(config)
+    datos = config.model_dump(mode="json")
+    try:
+        async with get_session() as session:
+            tienda = await _tienda(session, tenant_id, bloquear=True)
+            if (tienda.lock_version if tienda else 0) != lock_version:
+                raise _cambio()
+            if tienda is None:
+                tienda = Storefront(tenant_id=tenant_id, status="borrador", lock_version=0)
+                session.add(tienda)
+                await session.flush()
+            vigente_id = tienda.draft_version_id or tienda.published_version_id
+            vigente = await _version(session, tenant_id, tienda.id, vigente_id)
+            if vigente is None or vigente.config != datos:
+                ultimo = (
+                    await session.execute(
+                        select(func.max(StorefrontVersion.number)).where(
+                            StorefrontVersion.tenant_id == tenant_id, StorefrontVersion.storefront_id == tienda.id
+                        )
+                    )
+                ).scalar()
+                nueva = StorefrontVersion(
+                    tenant_id=tenant_id,
+                    storefront_id=tienda.id,
+                    number=(ultimo or 0) + 1,
+                    schema_version=config.schema_version,
+                    config=datos,
+                    base_version_id=vigente_id,
+                    created_by=autor,
+                )
+                session.add(nueva)
+                await session.flush()
+                tienda.draft_version_id = nueva.id
+                tienda.lock_version += 1
+                await session.flush()
+            return await _estado(session, tenant_id, tienda)
+    except IntegrityError as exc:
+        # Dos altas a la vez: el índice único deja una sola tienda viva.
+        if "uq_pack_commerce_storefronts_tenant_viva" in str(exc.orig):
+            raise _cambio() from exc
+        raise
+
+
+async def _exigir_derecho(tenant_id: uuid.UUID) -> None:
+    """Levanta si el plan no incluye la tienda o si la suscripción no está al día."""
+    from core.billing.enforcement import is_tenant_operational
+
+    await exigir_tienda(tenant_id)
+    if not await is_tenant_operational(tenant_id):
+        raise TiendaError(
+            409, "suscripcion_no_vigente", "Tu suscripción no está al día. Renuévala para publicar la tienda."
+        )
+
+
+async def _tienda_para_escribir(session: Any, tenant_id: uuid.UUID, lock_version: int) -> Storefront:
+    tienda = await _tienda(session, tenant_id, bloquear=True)
+    if tienda is None:
+        raise TiendaError(404, "not_found", "Todavía no hay una tienda.")
+    if tienda.lock_version != lock_version:
+        raise _cambio()
+    return tienda
+
+
+async def publicar(
+    tenant_id: uuid.UUID, version_id: uuid.UUID, *, lock_version: int, autor: uuid.UUID | None
+) -> EstadoTienda:
+    """Publica una versión: el borrador que se acaba de ver o una anterior (volver atrás).
+
+    Una tienda pausada recibe la versión nueva pero sigue pausada: solo `reanudar` la abre."""
+    await _exigir_derecho(tenant_id)
+    async with get_session() as session:
+        tienda = await _tienda_para_escribir(session, tenant_id, lock_version)
+        elegida = await _version(session, tenant_id, tienda.id, version_id)
+        if elegida is None:
+            raise TiendaError(404, "not_found", "Esa versión no existe.")
+        ahora = datetime.now(UTC)
+        if elegida.first_published_at is None:
+            elegida.first_published_at = ahora
+        tienda.published_version_id = elegida.id
+        if tienda.draft_version_id == elegida.id:
+            tienda.draft_version_id = None
+        tienda.published_at = ahora
+        tienda.published_by = autor
+        if tienda.status == "borrador":
+            tienda.status = "publicada"
+        _recuperar(tienda)
+        tienda.lock_version += 1
+        await session.flush()
+        return await _estado(session, tenant_id, tienda)
+
+
+async def pausar(tenant_id: uuid.UUID, *, lock_version: int) -> EstadoTienda:
+    """Cierra la tienda al público. No exige plan ni bandera: cerrar siempre se puede."""
+    async with get_session() as session:
+        tienda = await _tienda_para_escribir(session, tenant_id, lock_version)
+        if tienda.status != "publicada":
+            raise TiendaError(409, "estado_invalido", "Solo se pausa una tienda publicada.")
+        tienda.status = "pausada"
+        tienda.lock_version += 1
+        await session.flush()
+        return await _estado(session, tenant_id, tienda)
+
+
+async def reanudar(tenant_id: uuid.UUID, *, lock_version: int) -> EstadoTienda:
+    await _exigir_derecho(tenant_id)
+    async with get_session() as session:
+        tienda = await _tienda_para_escribir(session, tenant_id, lock_version)
+        if tienda.status != "pausada":
+            raise TiendaError(409, "estado_invalido", "Solo se reanuda una tienda pausada.")
+        tienda.status = "publicada"
+        tienda.ineligible_since = None
+        tienda.lock_version += 1
+        await session.flush()
+        return await _estado(session, tenant_id, tienda)
+
+
+# ------------------------------------------------------------------ retiro y regreso (cron)
+def _recuperar(tienda: Storefront) -> None:
+    """El negocio tiene derecho a la tienda: borra el conteo y, si estaba retirada, la devuelve como estaba."""
+    tienda.ineligible_since = None
+    if tienda.status == "retirada":
+        tienda.status = tienda.retired_from or "publicada"
+        tienda.retired_from = None
+
+
+async def revisar_derecho(tenant_id: uuid.UUID, *, ahora: datetime) -> str | None:
+    """Revisa la tienda de un negocio (dentro de su `tenant_scope`). Devuelve `retirada`, `recuperada` o `None`."""
+    from core.billing.enforcement import is_tenant_operational
+
+    async with get_session() as session:
+        tienda = await _tienda(session, tenant_id)
+        if tienda is None or tienda.status == "borrador":
+            return None
+    tiene_derecho = await tienda_del_negocio(tenant_id) and await is_tenant_operational(tenant_id)
+
+    async with get_session() as session:
+        tienda = await _tienda(session, tenant_id, bloquear=True)
+        if tienda is None or tienda.status == "borrador":
+            return None
+        if tiene_derecho:
+            volvio = tienda.status == "retirada"
+            _recuperar(tienda)
+            if volvio:
+                tienda.lock_version += 1
+            return "recuperada" if volvio else None
+        if tienda.status == "retirada":
+            return None
+        if tienda.ineligible_since is None:
+            tienda.ineligible_since = ahora
+            return None
+        if ahora - tienda.ineligible_since < GRACIA:
+            return None
+        tienda.retired_from = tienda.status
+        tienda.status = "retirada"
+        tienda.lock_version += 1
+        return "retirada"

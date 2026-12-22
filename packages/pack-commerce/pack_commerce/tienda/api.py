@@ -1,0 +1,259 @@
+"""API del panel para la tienda virtual (HU-TDA-01, ADR-0235): `/api/v1/pack/commerce/tienda`.
+
+Usa la sección `pack_commerce`. Con `TIENDA_ENABLED` apagada, leer dice `enabled: false` y crear, publicar o reanudar
+responden 404; pausar sigue disponible. Ninguna ruta es pública: la vitrina llega con HU-TDA-02.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict, Field
+
+from core.api.deps import Principal, require
+from core.api.errors import ApiError
+from core.api.plan_limits import plan_limit_error
+from core.billing.enforcement import PlanNoIncluye
+from core.billing.features_del_plan import tienda_del_negocio
+from core.config import get_settings
+from pack_commerce.models import StorefrontVersion
+
+from . import servicio
+from .configuracion import ConfigTienda, leer
+
+router = APIRouter(prefix="/api/v1/pack/commerce/tienda", tags=["pack · comercio"])
+
+PACK_ID = "pack_commerce"
+
+_Lector = Annotated[Principal, Depends(require(PACK_ID))]
+_Editor = Annotated[Principal, Depends(require(PACK_ID, write=True))]
+
+_404: dict[str, Any] = {"description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."}
+_409: dict[str, Any] = {
+    "description": (
+        "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · "
+        "`plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada."
+    )
+}
+_422: dict[str, Any] = {
+    "description": (
+        "`validation_error`: `error.fields` dice qué campo falla · `contraste_insuficiente`: además "
+        "`error.details.colores = [{campo, actual, propuesto}]`."
+    )
+}
+
+
+# ------------------------------------------------------------------ esquemas
+class TiendaVersionOut(BaseModel):
+    id: uuid.UUID
+    number: int
+    origin: Literal["manual", "ia"]
+    base_version_id: uuid.UUID | None
+    created_by: uuid.UUID | None
+    created_at: datetime
+    first_published_at: datetime | None
+
+
+class TiendaVersionDetalleOut(TiendaVersionOut):
+    config: ConfigTienda
+
+
+class TiendaOut(BaseModel):
+    enabled: bool = Field(description="La plataforma tiene encendida la tienda.")
+    included_in_plan: bool = Field(description="El plan del negocio incluye la tienda (desde Basic).")
+    status: Literal["sin_crear", "borrador", "publicada", "pausada", "retirada"]
+    lock_version: int = Field(description="Se devuelve en cada escritura. 0 si todavía no hay tienda.")
+    draft: TiendaVersionDetalleOut | None = Field(default=None, description="Cambios guardados sin publicar.")
+    published: TiendaVersionDetalleOut | None = Field(default=None, description="Lo que ve el público.")
+    published_at: datetime | None = None
+    ineligible_since: datetime | None = Field(
+        default=None, description="Desde cuándo el plan o la suscripción no dan derecho a la tienda. A los 30 días se retira."
+    )
+
+
+class TiendaVersionesOut(BaseModel):
+    items: list[TiendaVersionOut]
+    next_before: int | None = Field(default=None, description="Valor de `before` para la página siguiente.")
+
+
+class _Entrada(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class TiendaValidarIn(_Entrada):
+    config: ConfigTienda
+
+
+class TiendaBorradorIn(_Entrada):
+    config: ConfigTienda
+    lock_version: int = Field(ge=0)
+
+
+class TiendaPublicarIn(_Entrada):
+    version_id: uuid.UUID = Field(description="La versión que se revisó en la vista previa, o una anterior.")
+    lock_version: int = Field(ge=1)
+
+
+class TiendaCambioIn(_Entrada):
+    lock_version: int = Field(ge=1)
+
+
+# ------------------------------------------------------------------ ayudas
+def _tenant(principal: Principal) -> uuid.UUID:
+    if principal.tenant_id is None:
+        raise ApiError.bad_request("Elige un negocio.", "tenant_required")
+    return principal.tenant_id
+
+
+def _version_out(v: StorefrontVersion) -> TiendaVersionOut:
+    return TiendaVersionOut.model_validate(v, from_attributes=True)
+
+
+def _detalle_out(v: StorefrontVersion | None) -> TiendaVersionDetalleOut | None:
+    if v is None:
+        return None
+    return TiendaVersionDetalleOut(**_version_out(v).model_dump(), config=leer(v.config, v.schema_version))
+
+
+async def _tienda_out(tenant_id: uuid.UUID, estado: servicio.EstadoTienda) -> TiendaOut:
+    tienda = estado.tienda
+    comun: dict[str, Any] = {
+        "enabled": get_settings().tienda_enabled,
+        "included_in_plan": await tienda_del_negocio(tenant_id),
+    }
+    if tienda is None:
+        return TiendaOut(**comun, status="sin_crear", lock_version=0)
+    return TiendaOut(
+        **comun,
+        status=tienda.status,  # type: ignore[arg-type]
+        lock_version=tienda.lock_version,
+        draft=_detalle_out(estado.borrador),
+        published=_detalle_out(estado.publicada),
+        published_at=tienda.published_at,
+        ineligible_since=tienda.ineligible_since,
+    )
+
+
+async def _exigir_disponible(tenant_id: uuid.UUID) -> None:
+    """La plataforma la tiene encendida y el negocio tiene Comercio en algún agente activo (ADR-0206 §5)."""
+    if not get_settings().tienda_enabled:
+        raise ApiError.not_found("La tienda todavía no está disponible.")
+    from core.agents.instalaciones_agente import packs_del_negocio
+
+    if PACK_ID not in await packs_del_negocio(tenant_id):
+        raise ApiError(409, "comercio_inactivo", "Activa Comercio en un agente para usar la tienda.")
+
+
+@asynccontextmanager
+async def _errores() -> AsyncIterator[None]:
+    try:
+        yield
+    except servicio.TiendaError as exc:
+        raise ApiError(exc.status, exc.code, exc.message) from exc
+    except PlanNoIncluye as exc:
+        raise plan_limit_error(exc) from exc
+    except servicio.ContrasteInsuficiente as exc:
+        raise ApiError(
+            422,
+            "contraste_insuficiente",
+            "Hay textos que no se leerían bien sobre su fondo.",
+            fields={
+                f"config.{c.campo}": (
+                    f"No se lee bien sobre su fondo. Prueba con {c.propuesto}."
+                    if c.propuesto
+                    else "Ningún color se lee bien sobre los dos fondos: usa un fondo y una superficie más parecidos."
+                )
+                for c in exc.colores
+            },
+            details={"colores": [{**c.model_dump(), "campo": f"config.{c.campo}"} for c in exc.colores]},
+        ) from exc
+
+
+async def _auditar(principal: Principal, accion: str, estado: servicio.EstadoTienda, **datos: Any) -> None:
+    from core.shared.audit import record_audit
+
+    tienda = estado.tienda
+    await record_audit(
+        f"admin:{principal.admin.email}",
+        accion,
+        input_data=datos or None,
+        output_data={"storefront_id": str(tienda.id), "status": tienda.status} if tienda else None,
+    )
+
+
+# ------------------------------------------------------------------ rutas
+@router.get("", response_model=TiendaOut)
+async def ver_tienda(principal: _Lector) -> TiendaOut:
+    """La tienda del negocio con su borrador y lo publicado. Sin tienda, `status = sin_crear`."""
+    return await _tienda_out(_tenant(principal), await servicio.estado(_tenant(principal)))
+
+
+@router.post("/validar", status_code=204, responses={422: _422})
+async def validar_configuracion(payload: TiendaValidarIn, principal: _Editor) -> None:
+    """Revisa una configuración sin guardarla."""
+    async with _errores():
+        servicio.validar(payload.config)
+
+
+@router.put("/borrador", response_model=TiendaOut, responses={404: _404, 409: _409, 422: _422})
+async def guardar_borrador(payload: TiendaBorradorIn, principal: _Editor) -> TiendaOut:
+    """Guarda la configuración como borrador (una versión nueva). La tienda publicada no cambia."""
+    await _exigir_disponible(_tenant(principal))
+    async with _errores():
+        estado = await servicio.guardar_borrador(
+            _tenant(principal), payload.config, lock_version=payload.lock_version, autor=principal.admin.id
+        )
+    return await _tienda_out(_tenant(principal), estado)
+
+
+@router.get("/versiones", response_model=TiendaVersionesOut)
+async def listar_versiones(
+    principal: _Lector,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    before: Annotated[int | None, Query(ge=1, description="Solo versiones con número menor.")] = None,
+) -> TiendaVersionesOut:
+    filas = await servicio.versiones(_tenant(principal), limite=limit + 1, antes_de=before)
+    items = [_version_out(v) for v in filas[:limit]]
+    return TiendaVersionesOut(items=items, next_before=items[-1].number if len(filas) > limit else None)
+
+
+@router.get("/versiones/{version_id}", response_model=TiendaVersionDetalleOut, responses={404: _404})
+async def ver_version(version_id: uuid.UUID, principal: _Lector) -> TiendaVersionDetalleOut:
+    detalle = _detalle_out(await servicio.version(_tenant(principal), version_id))
+    if detalle is None:
+        raise ApiError.not_found("Esa versión no existe.")
+    return detalle
+
+
+@router.post("/publicar", response_model=TiendaOut, responses={404: _404, 409: _409})
+async def publicar(payload: TiendaPublicarIn, principal: _Editor) -> TiendaOut:
+    """Publica una versión. Con una anterior, la tienda vuelve a como estaba. Ninguna versión se borra."""
+    await _exigir_disponible(_tenant(principal))
+    async with _errores():
+        estado = await servicio.publicar(
+            _tenant(principal), payload.version_id, lock_version=payload.lock_version, autor=principal.admin.id
+        )
+    await _auditar(principal, "tienda.publicar", estado, version_id=str(payload.version_id))
+    return await _tienda_out(_tenant(principal), estado)
+
+
+@router.post("/pausar", response_model=TiendaOut, responses={404: _404, 409: _409})
+async def pausar(payload: TiendaCambioIn, principal: _Editor) -> TiendaOut:
+    async with _errores():
+        estado = await servicio.pausar(_tenant(principal), lock_version=payload.lock_version)
+    await _auditar(principal, "tienda.pausar", estado)
+    return await _tienda_out(_tenant(principal), estado)
+
+
+@router.post("/reanudar", response_model=TiendaOut, responses={404: _404, 409: _409})
+async def reanudar(payload: TiendaCambioIn, principal: _Editor) -> TiendaOut:
+    await _exigir_disponible(_tenant(principal))
+    async with _errores():
+        estado = await servicio.reanudar(_tenant(principal), lock_version=payload.lock_version)
+    await _auditar(principal, "tienda.reanudar", estado)
+    return await _tienda_out(_tenant(principal), estado)

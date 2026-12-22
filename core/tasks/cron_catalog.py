@@ -298,6 +298,9 @@ CATALOGO: dict[str, CronMeta] = dict(
            "Escribe a los clientes con cotizaciones sin cerrar.", "30 9,15,20 * * *", sensitive=True,
            writes_to_customers=True, ambito="negocio", configurable=True, pack="pack_commerce",
            ventana=True, requiere_campanas="completas"),
+        _m("pack_commerce.revisar_tiendas", "Comercio y CRM", "Tiendas sin plan vigente",
+           "Retira la tienda virtual de un negocio con 30 días sin plan vigente y la devuelve cuando se pone al día.",
+           "40 * * * *"),
         # ---- Captar leads (core, ADR-0193): solo en negocios con config de Captar leads. Sus parámetros
         # (horas de espera, recordatorios) se editan en la config de Captar leads (parte 3), no en un pack.
         _m("core.leads_follow_up", "Comercio y CRM", "Seguimiento de leads",

@@ -1,6 +1,6 @@
 """Marca propia, historial y exportación por plan (D-79, SPEC-51, HU-BILL-25).
 
-Tres features del catálogo (`core/billing/plans.py`) que no gastan créditos:
+Features del catálogo (`core/billing/plans.py`) que no gastan créditos:
 
 - **`marca_propia`**: el chat web del negocio no muestra «SolversHub». La ruta pública del widget
   (`GET /public/web-chat/{key}/config`) lo expone como `marca_propia`.
@@ -10,10 +10,11 @@ Tres features del catálogo (`core/billing/plans.py`) que no gastan créditos:
   instante. La memoria del agente, el turno, los crons y las rutas de plataforma NO usan este módulo.
 - **`exportar`**: el CSV de conversaciones (`GET /admin/conversations/export.csv`). Sin la feature,
   409 `plan_feature_not_included` con `details = {feature, plan}`.
+- **`tienda`**: publicar la tienda virtual (HU-TDA-01, D-SPEC-63-2), desde Basic. Sin la feature, el mismo 409.
 
 Mismo criterio que `canales_del_plan`: un negocio sin suscripción o con un plan que el catálogo no
-conoce no se limita (sin filtro y con exportación), salvo la marca, que sigue visible (quitarla es lo
-que se paga). Las funciones puras reciben el `plan_id`; las async leen la suscripción del negocio.
+conoce no se limita (sin filtro y con exportación), salvo la marca, que sigue visible, y la tienda,
+que no se publica (son lo que se paga). Las funciones puras reciben el `plan_id`; las async leen la suscripción del negocio.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ log = get_logger(__name__)
 
 FEATURE_EXPORTAR = "exportar"
 FEATURE_HISTORIAL = "historial"
+FEATURE_TIENDA = "tienda"
 
 
 class FeatureNoIncluida(PlanNoIncluye):
@@ -47,6 +49,12 @@ def marca_propia(plan_id: str | None) -> bool:
     """¿El plan quita «SolversHub» del chat web? Un plan vacío o desconocido, no."""
     plan = get_plan(plan_id) if plan_id else None
     return bool(plan and plan.features.get("marca_propia"))
+
+
+def plan_con_tienda(plan_id: str | None) -> bool:
+    """¿El plan incluye la tienda virtual? Un plan vacío o desconocido, no."""
+    plan = get_plan(plan_id) if plan_id else None
+    return bool(plan and plan.features.get(FEATURE_TIENDA))
 
 
 def historial_dias(plan_id: str | None) -> int | None:
@@ -88,6 +96,22 @@ async def _plan_del_negocio(tenant_id: uuid.UUID, session: Any = None) -> tuple[
 async def marca_propia_del_negocio(tenant_id: uuid.UUID, *, session: Any = None) -> bool:
     plan_id, _ = await _plan_del_negocio(tenant_id, session)
     return marca_propia(plan_id)
+
+
+async def tienda_del_negocio(tenant_id: uuid.UUID, *, session: Any = None) -> bool:
+    plan_id, _ = await _plan_del_negocio(tenant_id, session)
+    return plan_con_tienda(plan_id)
+
+
+async def exigir_tienda(tenant_id: uuid.UUID, *, session: Any = None) -> None:
+    """Levanta `FeatureNoIncluida` si el plan del negocio no incluye la tienda virtual."""
+    plan_id, _ = await _plan_del_negocio(tenant_id, session)
+    if plan_con_tienda(plan_id):
+        return
+    log.info("plan_feature_not_included", tenant_id=str(tenant_id), feature=FEATURE_TIENDA, plan=plan_id)
+    raise FeatureNoIncluida(
+        FEATURE_TIENDA, plan_id, "La tienda virtual está disponible desde el plan Basic. Mejora tu plan para publicarla."
+    )
 
 
 async def desde_del_historial(
@@ -136,14 +160,18 @@ def conversacion_fuera_del_historial(plan_id: str | None, dias: int | None) -> F
 __all__ = [
     "FEATURE_EXPORTAR",
     "FEATURE_HISTORIAL",
+    "FEATURE_TIENDA",
     "FeatureNoIncluida",
     "conversacion_fuera_del_historial",
     "desde_del_historial",
     "desde_para",
     "exigir_exportar",
+    "exigir_tienda",
     "historial_del_negocio",
     "historial_dias",
     "marca_propia",
     "marca_propia_del_negocio",
+    "plan_con_tienda",
     "plan_exporta",
+    "tienda_del_negocio",
 ]
