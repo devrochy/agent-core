@@ -47845,7 +47845,14 @@
             "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. De la dirección: `subdominio_no_disponible` (`error.details.alternativas`) · `direcciones_al_tope` · `ya_tiene_direccion`."
           },
           "422": {
-            "description": "`subdominio_invalido`: `error.details.alternativas` propone otros."
+            "description": "`subdominio_invalido`: `error.details.alternativas` propone otros.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           },
           "429": {
             "description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."
@@ -47923,7 +47930,14 @@
             "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. De la dirección: `subdominio_no_disponible` (`error.details.alternativas`) · `direcciones_al_tope` · `ya_tiene_direccion`."
           },
           "422": {
-            "description": "`subdominio_invalido`: `error.details.alternativas` propone otros."
+            "description": "`subdominio_invalido`: `error.details.alternativas` propone otros.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           },
           "429": {
             "description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."

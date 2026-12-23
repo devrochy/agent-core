@@ -50,7 +50,11 @@ _409_DIRECCION: dict[str, Any] = {
     "`ya_tiene_direccion`."
 }
 _429: dict[str, Any] = {"description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."}
-_422_DIRECCION: dict[str, Any] = {"description": "`subdominio_invalido`: `error.details.alternativas` propone otros."}
+_422_DIRECCION: dict[str, Any] = {
+    "description": "`subdominio_invalido`: `error.details.alternativas` propone otros.",
+    # Declarar el 422 quita el esquema que FastAPI documenta solo, y para un cliente generado eso es un retiro.
+    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}},
+}
 _422: dict[str, Any] = {
     "description": (
         "`validation_error`: `error.fields` dice qué campo falla · `contraste_insuficiente`: además "
