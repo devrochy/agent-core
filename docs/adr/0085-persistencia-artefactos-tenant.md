@@ -152,3 +152,98 @@ negocio (URL firmada y borrado). Reglas desde ahora:
   marca (HU-TDA-16) tendrá otro perfil y otra carpeta.
 - El nombre físico es el SHA-256 de la imagen sin metadatos, recortado. Un logo no se borra al reemplazarlo, porque una
   versión publicada de la tienda puede volver a usarlo; hay un tope de 50 por negocio y se van con la purga.
+
+## Adenda 2026-12-23 — versiones livianas de las fotos de producto (HU-CRM-30)
+
+- **Estado:** aceptada por el dueño el 2026-12-23.
+- **Decisiones de producto:** D-SPEC-33-10 (Pillow al subir) y D-SPEC-33-11 (dirección que cambia una vez al día), del
+  2026-12-23.
+- **Enmienda** el punto 4 de la enmienda del 2026-10-21 (vigencias de 15 y 60 minutos), solo para estas versiones.
+
+### Contexto
+
+El panel y la APK descargan la foto original para dibujarla a unos 40 px. Medido en el panel de test el 2026-12-23, con
+10 productos: 9 fotos y 2,4 MB en cada visita a Productos, el 99 % de lo transferido, y ninguna sale de la caché. La
+causa es doble: la URL firmada lleva la hora de vencimiento, así que cambia en cada consulta, y `GET /api/v1/files`
+responde `max-age=300`.
+
+### Decisión
+
+1. **Dos versiones por foto**, en WebP: 320 px de lado mayor (listas) y 1080 px (vitrina y ficha). No se amplía una foto
+   más pequeña. De un GIF o un WebP animado, la única versión WebP es la de 320 px, con su primer cuadro. Que un perfil
+   genere versiones es un dato de `Perfil`; hoy solo lo activa `producto`.
+2. **Copia JPEG para los canales**, de hasta 1080 px y con fondo blanco si había transparencia, solo si la original no es
+   JPEG ni PNG. Meta documenta solo esos dos formatos para imágenes. Antes de programarla se confirma con un envío real.
+3. **Las crea Pillow al subir la foto**, en el proceso de la API: en un hilo, de a una, y con espera máxima por el turno
+   (el patrón de `core/gateway/chat_web_audio.py`). Esperar no ocupa un hilo. Sin turno a tiempo, la foto se guarda sin
+   versiones y se registra. Pillow ya llega a la imagen por `neonize`; pasa a ser dependencia directa, con versión
+   mínima.
+4. **El nombre sale de la key de la original**, en su misma carpeta: `<original>.v320.webp`, `<original>.v1080.webp` y
+   `<original>.canal.jpg`. No hay tabla ni migración. El sufijo es reservado: `key_foto_valida` lo rechaza como
+   `image_key`.
+5. **Borrado.** Al reemplazar o quitar una foto, el pack borra la original solo si ningún otro producto del negocio, vivo
+   o archivado, usa esa `image_key`. Al borrar la original, el controlador borra después sus
+   versiones. El core no consulta productos.
+6. **URL que cambia una vez al día**, solo para las versiones de 320 y 1080 px: se firma con un vencimiento absoluto, el
+   final del día siguiente en UTC. Es la misma durante el día UTC (cambia a las 7 p. m. en Colombia) y vale entre 24 y 48
+   horas. Se sirve con `private, max-age=86400`. La vigencia se decide al firmar y la caché al servir, ambas por el
+   sufijo y la carpeta de la key firmada, nunca por un dato de la petición.
+7. **Lo demás no cambia:** las originales, la copia para canales, las facturas y los otros perfiles conservan su vigencia
+   y su caché.
+
+### Seguridad
+
+- **Firmar es la frontera:** quien tiene un token válido obtiene el archivo. Por eso una foto o una versión solo se firma
+  si `key_foto_valida(key, slug)` acepta la original para el negocio actual y `abrir(…, dentro_de=carpeta_de("producto",
+  slug))` la encuentra. `url_foto` exige el slug.
+- Se abren solo JPEG, PNG, WebP y GIF. Una imagen que no se puede leer o que pasa de 50 megapíxeles se rechaza al subir,
+  aunque no haya turno para crear versiones. El tamaño se revisa antes de descomprimirla.
+- Las versiones salen sin metadatos (ubicación, cámara, autor) y con la orientación ya aplicada.
+- `files.py` declara el tipo con una tabla propia, como la tienda.
+
+### Fallos, concurrencia y fotos anteriores
+
+- Si falta una versión, el servidor entrega en ese campo la misma URL que `image_url`. Que falle una versión no rechaza
+  la subida: se registra.
+- Cada versión se escribe con un temporal propio y `replace`. Quien la crea comprueba después que la original siga ahí
+  y, si no, borra lo que escribió.
+- Un comando de relleno recorre `<slug>/productos/` con el controlador, sin consultar tablas del pack, y crea lo que
+  falta. Tiene modo de prueba, se puede repetir, no corre al arrancar y nunca crea la carpeta de un negocio. Una foto que
+  no se puede procesar se registra y se sigue mostrando como hoy.
+
+### Alternativas consideradas
+
+| Opción | Por qué no |
+|---|---|
+| `ffmpeg`, que ya está en la imagen | Un proceso por foto, y más código para la orientación y los límites |
+| Reducir en cada petición | Gasta CPU en cada visita y no aguanta bien una ráfaga |
+| Crearlas en Celery | Depende de que el worker comparta el volumen, y la foto se vería pesada hasta que termine |
+| Ruta que exige la sesión del panel | Obliga a resolver aparte el acceso de la APK |
+| Dirección pública y fija | Deja ver fotos de productos sin publicar |
+| Guardar las versiones en una tabla | El nombre ya las identifica; la tabla solo agregaría una migración |
+
+### Consecuencias
+
+**Positivas:** las 10 fotos medidas pasan de 2,9 MB a cerca de 0,1 MB en la lista, y no se descargan otra vez durante el
+día. La galería y la tienda pueden usar las mismas versiones.
+
+**Negativas / lo que aceptamos pagar:**
+
+- Quien copie la URL de una versión puede verla hasta 48 horas y no se puede anular, aunque el producto se despublique.
+  Borrar el archivo sí la corta, pero el navegador que ya la descargó puede conservarla un día.
+- La carpeta de fotos y su respaldo crecen cerca de un 20 % (560 KB por cada 2,9 MB en la muestra), sin contar la copia
+  JPEG.
+- Una foto de 50 megapíxeles ocupa entre 150 y 200 MB de memoria mientras se procesa; por eso van de a una.
+- Pillow procesa archivos ajenos: hay que mantenerlo al día.
+
+**Qué haría que revisáramos esto:** publicar fotos sensibles con este perfil, o mover los archivos a S3/R2, que tiene su
+propia firma y su propia caché.
+
+### Impacto en el código
+
+- `pyproject.toml` y el CI (Pillow); `core/almacenamiento/` (`perfiles.py`, versiones, firma con vencimiento absoluto y
+  borrado); `core/api/routers/files.py` (tipo y caché); `core/qa/importar_fotos.py` (misma puerta de subida).
+- `pack_commerce`: `fotos.py`, `admin_api.py` (campos nuevos y opcionales; `image_url` e `image_key` conservan su
+  significado), `skills.py` (copia para el canal) y `sync.py` (conserva `imagenUrl`).
+- Un comando de relleno en `cli/`, que no importa el pack.
+- Fuera de esta adenda: fotos de inmuebles, la tienda y la galería de varias fotos.
