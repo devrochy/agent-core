@@ -79,7 +79,8 @@ o `/admin/tenants/nuevo`), nunca código por cliente.
 - Toda tool nueva se crea con `/new-tool`.
 - Toda ruta de la API `/api/v1` se refleja en `docs/openapi.json` con
   `python scripts/export_openapi.py` (commiteado: el panel y la app generan tipos TS
-  desde ahí, ADR-0077).
+  desde ahí, ADR-0077). El mismo comando escribe `docs/openapi-tienda.json`, con las rutas públicas de la
+  tienda, para `solvershub-tienda` (ADR-0235).
 - Antes de cerrar cualquier tanda de cambios: correr el subagente `auditor-multitenant`.
 - El changelog de cada PR va en **un archivo nuevo** `changelog.d/AAAA-MM-DD-<tema>.md`, no
   en `CHANGELOG.md`: así los PRs en paralelo no chocan. La release los consolida

@@ -268,3 +268,18 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - «Pocas unidades» es de 1 a 5, igual para todos los negocios.
 
 **Consecuencias.** La tienda no se enciende en producción antes de HU-TDA-04. Las promociones no cambian el precio publicado: hoy solo se aplican sobre una cotización. Al pausar, el catálogo deja de verse en un minuto; una foto ya descargada puede quedar una hora en la caché del navegador. El tiempo de respuesta puede sugerir que un negocio existe aunque no tenga tienda: se acepta, porque el slug ya es público en el formulario de leads y hay un cupo de 30 fallos por minuto e IP.
+
+## Adenda 2026-12-22 — logo, lectura tolerante y contrato de la aplicación (HU-TDA-03)
+
+- **Estado de la adenda:** propuesta, por revisar por el dueño.
+
+**Decisión.**
+
+- **El perfil `marca` guarda solo logos** (PNG, JPEG y WebP, 2 MB). Cambia §12: el manual de marca tendrá su propio perfil y carpeta con HU-TDA-16. Juntos, el identificador de un manual en imagen serviría como logo público y su limpieza a los 30 días podría borrar logos.
+- **La configuración guarda el identificador del logo** (`marca.logo`), nunca la clave ni una URL. Se comprueba que exista al guardar, no al publicar: un archivo perdido no puede impedir volver atrás. No se borra al reemplazarlo; hay un tope de 50 por negocio.
+- `GET /{subdominio}/logo` sirve el de la versión publicada, con el 404 único y el cupo de las fotos. `GET /resolver` agrega `logo_url`.
+- **Dos campos opcionales más:** `catalogo.mensaje_vacio`, porque la voz de marca no se publica, y `contacto.whatsapp`, siempre con indicativo, para llevar al comprador al chat mientras no haya carrito.
+- **Leer es tolerante; recibir, no.** `leer` omite los campos que no conoce, además de los bloques. Los campos vacíos no se guardan. Así se puede volver a una imagen anterior del backend aunque ya haya tiendas con campos nuevos. Esa garantía empieza en esta versión: la anterior (`d79fa0f5`) no lee una tienda que ya use alguno de estos tres campos. Solo afecta a test; esta versión debe estar en producción antes de encender la tienda.
+- **La aplicación no guarda datos entre peticiones.** Pide todo a la API en cada visita y el HTML sale `no-store`: las claves de caché de §4.9 aplicarán cuando exista una caché. El navegador puede conservar fotos y logo hasta una hora. Cuesta más trabajo por visita: se mide antes de crecer.
+- **La aplicación pasa el host completo a `/resolver`** y usa el `subdominio` que responde. No interpreta dominios: HU-TDA-04 y 10 no la cambian.
+- **Segundo contrato publicado:** `docs/openapi-tienda.json`, solo con las rutas públicas de la tienda. Es una excepción al documento único de ADR-0077, porque su consumidor es otro repositorio y no usa `/api/v1`.

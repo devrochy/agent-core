@@ -12,18 +12,21 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
+from core import almacenamiento
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
 from core.api.plan_limits import plan_limit_error
 from core.billing.enforcement import PlanNoIncluye
 from core.billing.features_del_plan import tienda_del_negocio
 from core.config import get_settings
+from core.shared.tenant import tenant_slug
 from pack_commerce.models import StorefrontVersion
 
-from . import servicio
+from . import logo, servicio
 from .configuracion import ConfigTienda, leer
 
 router = APIRouter(prefix="/api/v1/pack/commerce/tienda", tags=["pack · comercio"])
@@ -79,6 +82,11 @@ class TiendaOut(BaseModel):
 class TiendaVersionesOut(BaseModel):
     items: list[TiendaVersionOut]
     next_before: int | None = Field(default=None, description="Valor de `before` para la página siguiente.")
+
+
+class TiendaLogoOut(BaseModel):
+    logo: str = Field(description="Va en `config.marca.logo`.")
+    url: str = Field(description="Enlace firmado de vida corta, para verlo en el editor.")
 
 
 class _Entrada(BaseModel):
@@ -209,6 +217,29 @@ async def guardar_borrador(payload: TiendaBorradorIn, principal: _Editor) -> Tie
             _tenant(principal), payload.config, lock_version=payload.lock_version, autor=principal.admin.id
         )
     return await _tienda_out(_tenant(principal), estado)
+
+
+@router.post(
+    "/logo",
+    status_code=201,
+    response_model=TiendaLogoOut,
+    responses={400: {"description": "La imagen no sirve: tipo, tamaño (2 MB) o archivo dañado."}, 404: _404, 409: _409},
+)
+async def subir_logo(archivo: Annotated[UploadFile, File()], principal: _Editor) -> TiendaLogoOut:
+    """Sube un logo (PNG, JPEG o WebP). No cambia la tienda: hay que guardarlo en el borrador y publicar."""
+    tenant_id = _tenant(principal)
+    await _exigir_disponible(tenant_id)
+    slug = await tenant_slug(tenant_id)
+    if slug is None:
+        raise ApiError.bad_request("No hay negocio activo.", "no_tenant")
+    contenido = await archivo.read(almacenamiento.PERFILES[logo.PERFIL].max_bytes + 1)
+    try:
+        ref = await run_in_threadpool(logo.guardar, slug, contenido, archivo.content_type)
+    except almacenamiento.StorageInvalido as exc:
+        raise ApiError.bad_request(str(exc), exc.codigo) from exc
+    except logo.DemasiadosLogos as exc:
+        raise ApiError(409, "logos_al_tope", f"Ya subiste {logo.MAX_LOGOS} logos. Usa uno de los anteriores.") from exc
+    return TiendaLogoOut(logo=ref.key.rsplit("/", 1)[-1].split(".")[0], url=ref.url)
 
 
 @router.get("/versiones", response_model=TiendaVersionesOut)

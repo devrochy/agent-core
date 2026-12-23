@@ -23,6 +23,7 @@ workspace "SolversHub" "Plataforma multi-tenant de agentes de IA para negocios."
         negocio = person "Dueño o colaborador del negocio" "Configura sus agentes y atiende sus conversaciones."
         gestor = person "Gestor de cobranza" "Trabaja en campo con la app móvil."
         clienteFinal = person "Cliente final" "Conversa con el agente del negocio. No tiene usuario en el sistema."
+        comprador = person "Comprador" "Cliente final que recorre la tienda virtual de un negocio."
         visitante = person "Visitante de la landing" "Público que deja sus datos o usa el chat web."
 
         // --- Sistemas externos ---
@@ -62,6 +63,8 @@ workspace "SolversHub" "Plataforma multi-tenant de agentes de IA para negocios."
             group "Clientes" {
                 // solvershub-landing/Dockerfile
                 landing = container "landing" "Sitio público, formularios de leads y chat web." "Next.js 16" "Web"
+                // solvershub-tienda (ADR-0235, HU-TDA-03). Sin desplegar: se agrega a cada entorno cuando exista ahí.
+                tienda = container "tienda" "Tienda virtual de cada negocio, con su marca. Una sola aplicación para todos." "Next.js 16" "Web"
                 // solvershub-panel/apps/panel-web/Dockerfile, lib/api/server.ts
                 panelWeb = container "panel-web" "Panel de administración. Su BFF /api/* guarda el token y llama al backend." "Next.js 16, React 19" "Web"
                 // solvershub-apk/eas.json, src/data/db/conexion.ts
@@ -106,7 +109,7 @@ workspace "SolversHub" "Plataforma multi-tenant de agentes de IA para negocios."
                         // packages/pack-*: entry points agent_core.plugins. .importlinter prohíbe imports entre packs.
                         // Estos packs también corren en celery-worker; ver el componente Jobs de packs.
                         packCobranza = component "pack-cobranza" "Cartera, préstamos y rutas. API de la app en /api/pack/pack_cobranza." "Python, 18 migraciones" "Pack"
-                        packCommerce = component "pack-commerce" "Catálogo, pedidos y cotizaciones." "Python, 20 migraciones" "Pack"
+                        packCommerce = component "pack-commerce" "Catálogo, tienda virtual, pedidos y cotizaciones." "Python, 25 migraciones" "Pack"
                         packSubscriptions = component "pack-subscriptions" "Planes e inscripción de clientes finales." "Python, 13 migraciones" "Pack"
                         packCalendar = component "pack-calendar" "Citas con agenda interna o Google." "Python, 6 migraciones" "Pack"
                         packPayments = component "pack-payments" "Links de pago. Se registra en core.payments.payment_registry." "Python, 3 migraciones" "Pack"
@@ -161,6 +164,7 @@ workspace "SolversHub" "Plataforma multi-tenant de agentes de IA para negocios."
         tester -> solvershub "Ejecuta pruebas con permisos de master" "Navegador"
         negocio -> solvershub "Configura agentes y atiende conversaciones" "Navegador, app móvil"
         gestor -> solvershub "Registra cobros y gestiones en campo" "App móvil"
+        comprador -> solvershub "Recorre la tienda de un negocio" "Navegador"
         visitante -> solvershub "Deja sus datos o chatea" "Navegador"
         clienteFinal -> meta "Escribe por WhatsApp, Instagram o Messenger" "App de mensajería"
         clienteFinal -> twilio "Escribe por WhatsApp" "App de mensajería"
@@ -184,6 +188,7 @@ workspace "SolversHub" "Plataforma multi-tenant de agentes de IA para negocios."
         solvershub -> observabilidadExt "Envía métricas, trazas, logs, errores y alertas" "OTLP, HTTPS"
 
         // --- Nivel 2 ---
+        comprador -> tienda "Recorre el catálogo del negocio" "HTTPS"
         visitante -> landing "Llena formularios y usa el chat web" "HTTPS"
         equipo -> panelWeb "Administra la plataforma" "HTTPS"
         tester -> panelWeb "Ejecuta el catálogo de pruebas" "HTTPS"
@@ -196,6 +201,7 @@ workspace "SolversHub" "Plataforma multi-tenant de agentes de IA para negocios."
         equipo -> observabilidadExt "Ve tableros y alertas" "HTTPS"
 
         landing -> coreApi "Envía leads y reenvía el chat web" "HTTP; X-Intake-Secret solo en leads"
+        tienda -> coreApi "Lee la configuración, el catálogo y las fotos de la tienda" "HTTP, red interna"
         landing -> correo "Notifica leads si no hay webhook configurado" "Resend, HTTPS"
         landing -> cloudflare "Muestra el widget Turnstile en el navegador" "HTTPS"
         landing -> posthog "Envía eventos desde el navegador" "HTTPS"
@@ -273,6 +279,7 @@ workspace "SolversHub" "Plataforma multi-tenant de agentes de IA para negocios."
         apk -> apiV1 "Llama a /api/v1" "HTTPS"
         landing -> apiV1 "Reenvía el chat web" "HTTP"
         apk -> packCobranza "Usa la API de campo" "HTTPS"
+        tienda -> packCommerce "Lee la tienda publicada" "HTTP"
         landing -> leadsCore "Envía leads" "HTTP"
         equipo -> adminSsr "Usa las secciones que quedan" "HTTPS"
 
@@ -478,7 +485,7 @@ workspace "SolversHub" "Plataforma multi-tenant de agentes de IA para negocios."
 
         container solvershub "contenedores" "Nivel 2: procesos, almacenes y quién los usa." {
             include landing panelWeb apk coreApi celeryWorker celeryBeat wawebConnector postgres redis tenantsVolume cloudflared
-            include equipo tester negocio gestor visitante
+            include equipo tester negocio gestor comprador visitante
             autoLayout lr
         }
 
