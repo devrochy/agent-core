@@ -1,0 +1,175 @@
+"""La confirmación se dice una sola vez (F23 y F43). Los textos son los de las pruebas reales."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from core.orchestrator.safe_renderer import SafeExtras, apply_safe_extras
+
+VISITA = (
+    "¡Listo! Tu visita a Apartamento con balcón en Palermo quedó para el miércoles 23 de diciembre a las 1:00 p. m. "
+    "Te enviaremos la dirección antes de la visita."
+)
+MOVIDA = "Listo, moví tu visita a Apartamento con balcón en Palermo para el jueves 24 de diciembre a las 11:00 a. m."
+CANCELADA = "Listo, cancelé tu visita a Apartamento con balcón en Palermo del jueves 24 de diciembre a las 11:00 a. m."
+PEDIDO = "✅ Tu pedido OC-0003 quedó confirmado por $85.000."
+TRANSFERENCIA = "Tu pedido OC-7 quedó confirmado por transferencia.\n\n💳 Datos para tu transferencia: cuenta 123"
+CITA = "📅 Tu cita «Corte» quedó agendada para el 24/12/2026 a las 10:00 (America/Bogota)."
+
+
+def _une(texto: str, *appends: str) -> str:
+    return apply_safe_extras(texto, SafeExtras(safe_appends=list(appends)))
+
+
+@pytest.mark.parametrize(
+    ("texto", "append", "queda"),
+    [
+        ("Listo, tu visita quedó agendada. ¡Te esperamos!", VISITA, f"{VISITA}\n\n¡Te esperamos!"),
+        (
+            "Listo, tu visita quedó movida al jueves 24 de diciembre a las 11:00 a. m. ¡Nos vemos allá!",
+            MOVIDA,
+            f"{MOVIDA}\n\n¡Nos vemos allá!",
+        ),
+        ("¡Perfecto! Tu visita quedó confirmada.", VISITA, VISITA),
+        ("Sí, tu visita quedó agendada.", VISITA, VISITA),
+        ("Tu visita ha sido cancelada. ¿Quieres ver otros inmuebles?", CANCELADA,
+         f"{CANCELADA}\n\n¿Quieres ver otros inmuebles?"),
+        ("¡Listo! Tu pedido OC-0003 quedó confirmado. 🎉", PEDIDO, PEDIDO),
+        ("Sí, aceptan mascotas. Tu cita quedó agendada.", CITA, f"Sí, aceptan mascotas.\n\n{CITA}"),
+    ],
+)  # fmt: skip
+def test_la_frase_que_repite_se_cambia_por_la_del_sistema(texto: str, append: str, queda: str) -> None:
+    assert _une(texto, append) == queda
+
+
+@pytest.mark.parametrize(
+    ("texto", "append"),
+    [
+        ("Tu pedido quedó confirmado y llega mañana en la tarde.", PEDIDO),  # un dato que la confirmación no trae
+        ("Tu visita quedó agendada para el viernes.", VISITA),  # otro día: no se esconde la contradicción
+        ("Tu visita quedó cancelada.", VISITA),
+        ("Tu visita quedó confirmada.", CANCELADA),
+        ("Tu pedido quedó confirmado.", VISITA),
+        ("Tu visita no quedó agendada.", VISITA),
+        ("¿Tu visita quedó agendada?", VISITA),
+        ("¡Listo!", VISITA),
+        ("Tu cita quedó agendada para las 12:00.", CITA),
+        ("Tu visita quedó agendada para el miércoles 23 de diciembre a la 1:00 a. m.", VISITA),
+        ("Tu dirección quedó registrada.", VISITA),
+        ("Ya registré tus datos.", TRANSFERENCIA),
+        ("Tu transferencia quedó registrada.", TRANSFERENCIA),
+        ("Tu cita quedó cancelada.", f"{CITA} Puede ser cancelada hasta 24 horas antes."),
+        ("Listo, tu visita a Apto. Balcones de Palermo quedó agendada.", VISITA),
+        ("1. Tu pedido quedó confirmado.", PEDIDO),
+        ("Te aviso si tu visita quedó agendada.", VISITA),
+        ("Tu pedido quedó confirmado.", "💳 Podés pagar tu pedido OC-0003 aquí: https://pago.test/abc"),
+    ],
+)
+def test_si_dice_otra_cosa_no_se_toca(texto: str, append: str) -> None:
+    assert _une(texto, append) == f"{texto}\n\n{append}"
+
+
+def test_los_demas_avisos_van_al_final() -> None:
+    pago = "💳 Paga aquí: https://pago.test/abc"
+    assert _une("Tu pedido quedó confirmado. Gracias por tu compra.", pago, PEDIDO) == (
+        f"{PEDIDO}\n\nGracias por tu compra.\n\n{pago}"
+    )
+
+
+@pytest.mark.parametrize("respuesta", ["Sí.", "¡Claro!"])
+def test_la_respuesta_a_otra_pregunta_se_conserva(respuesta: str) -> None:
+    assert _une(f"{respuesta} Tu visita quedó agendada.", VISITA) == f"{respuesta}\n\n{VISITA}"
+
+
+def test_una_confirmacion_ya_escrita_literal_no_se_pierde() -> None:
+    otra = CITA.replace("10:00", "12:00")
+    assert _une(otra, CITA, otra) == f"{otra}\n\n{CITA}"
+
+
+def test_con_dos_acciones_cada_confirmacion_sale_una_vez() -> None:
+    assert _une("Tu visita quedó cancelada. Tu pedido quedó confirmado.", CANCELADA, PEDIDO) == f"{CANCELADA}\n\n{PEDIDO}"
+
+
+def test_con_imagen_la_confirmacion_queda_al_final() -> None:
+    extras = SafeExtras(safe_appends=[TRANSFERENCIA], image_url="https://qr.test/1.png")
+    texto = apply_safe_extras("Tu pedido quedó confirmado. Gracias por tu compra.", extras)
+    assert texto == f"Gracias por tu compra.\n\n{TRANSFERENCIA}"
+
+
+@pytest.mark.parametrize("texto", ["a" + "." * 50_000, "a." + " " * 50_000, "a. " * 20_000, "\n" * 50_000 + "a"], ids=["puntos", "espacios", "frases", "saltos"])
+def test_un_texto_raro_no_congela_el_proceso(texto: str) -> None:
+    antes = time.perf_counter()
+    _une(texto, VISITA)
+    assert time.perf_counter() - antes < 1
+
+
+# Mensajes reales de test (22 y 23 de diciembre): lo que escribió el modelo y lo que agregó el sistema.
+_BALCON = "Apartamento con balcón y vista a la ciudad en Palermo"
+_CITA_REAL = (
+    "📅 Tu cita «Baño y peluquería con Diego Prueba» quedó agendada para el miércoles 23 de diciembre de 2026 a las 10:00 "
+    "(America/Bogota).\n🗓️ Agregala a tu calendario: https://calendar.test/x"
+)
+
+
+@pytest.mark.parametrize(
+    ("texto", "append", "queda"),
+    [
+        (
+            "Gracias, Camila. Tu pedido quedó confirmado.\n\nPedido: OC-0001\nTotal: $75,000",
+            "✅ Tu pedido OC-0001 quedó confirmado. Total a pagar: $75,000.",
+            "Gracias, Camila.\n\n✅ Tu pedido OC-0001 quedó confirmado. Total a pagar: $75,000.\n\n"
+            "Pedido: OC-0001\nTotal: $75,000",
+        ),
+        (
+            "Listo, Diego. Tu cita de baño y peluquería quedó agendada para mañana miércoles 23 de diciembre a las "
+            "10:00 a. m.\n\nTe llega la confirmación al correo en un momento. ¡Te esperamos! 🐾",
+            _CITA_REAL,
+            f"Listo, Diego.\n\n{_CITA_REAL}\n\nTe llega la confirmación al correo en un momento. ¡Te esperamos! 🐾",
+        ),
+        (
+            "Listo, quedó agendada tu visita al apartamento 1 para el martes 22 de diciembre a las 6:00 p. m. "
+            "Cualquier cosa, aquí estoy.",
+            f"¡Listo! Tu visita a {_BALCON} quedó para el martes 22 de diciembre a las 6:00 p. m. Te enviaremos la dirección.",
+            f"¡Listo! Tu visita a {_BALCON} quedó para el martes 22 de diciembre a las 6:00 p. m. Te enviaremos la dirección."
+            "\n\nCualquier cosa, aquí estoy.",
+        ),
+        (
+            "Listo, Marta. Tu pedido quedó confirmado: OC-0003, Arnés negro talla S, para recoger en tienda.",
+            "✅ Tu pedido OC-0003 quedó confirmado. Total a pagar: $65,000.",
+            "Listo, Marta.\n\n✅ Tu pedido OC-0003 quedó confirmado. Total a pagar: $65,000.\n\n"
+            "OC-0003, Arnés negro talla S, para recoger en tienda.",
+        ),
+        ("Listo, Camila, tu visita quedó agendada.", VISITA, VISITA),
+    ],
+)
+def test_mensajes_reales(texto: str, append: str, queda: str) -> None:
+    assert _une(texto, append) == queda
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Tu visita quedó agendada para mañana.",
+        "Tu visita quedó para el martes 2.",
+        "Visita: quedó agendada.",
+    ],
+)
+def test_un_dia_sin_comprobar_se_conserva(texto: str) -> None:
+    assert _une(texto, VISITA) == f"{texto}\n\n{VISITA}"
+
+
+def test_los_datos_de_la_transferencia_van_despues_de_anunciarlos() -> None:
+    texto = "¡Listo, Ana! Tu pedido quedó confirmado: OC-7, dos hamburguesas, por $50.000.\n\nEn un momento te comparto los datos."
+    assert _une(texto, TRANSFERENCIA) == (
+        f"¡Listo, Ana! OC-7, dos hamburguesas, por $50.000.\n\nEn un momento te comparto los datos.\n\n{TRANSFERENCIA}"
+    )
+
+
+@pytest.mark.parametrize("cierre", ["Tu pedido quedó confirmado.", "Tu pedido quedó confirmado", "Tu pedido quedó confirmado. 🎉"])
+def test_al_quitar_la_frase_no_se_pegan_los_renglones(cierre: str) -> None:
+    # Visto al regrabar el journey 08: «¡Listo, Ana!Número de pedido: OC-7».
+    assert _une(f"¡Listo, Ana! {cierre}\n\nNúmero de pedido: OC-7\nTotal: $50.000", TRANSFERENCIA) == (
+        f"¡Listo, Ana!\n\nNúmero de pedido: OC-7\nTotal: $50.000\n\n{TRANSFERENCIA}"
+    )
