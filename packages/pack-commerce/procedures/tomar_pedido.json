@@ -1,7 +1,7 @@
 {
   "contract": "procedure/1",
   "id": "pack_commerce.tomar_pedido",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "title": "Tomar un pedido",
   "triggers": {
     "description": "El cliente quiere pedir o comprar productos del catálogo, para recoger o a domicilio.",
@@ -42,6 +42,28 @@
       ],
       "required": true,
       "resolver": "pack_commerce.metodo_de_pago"
+    },
+    "full_name": {
+      "type": "string",
+      "dataClass": "pii"
+    },
+    "id_document": {
+      "type": "string",
+      "dataClass": "pii"
+    },
+    "phone": {
+      "type": "string",
+      "format": "phone",
+      "dataClass": "pii"
+    },
+    "email": {
+      "type": "string",
+      "format": "email",
+      "dataClass": "pii"
+    },
+    "municipality": {
+      "type": "string",
+      "dataClass": "pii"
     },
     "order_id": {
       "type": "string",

@@ -523,13 +523,26 @@ async def disponibilidad(
     }
 
 
-async def disponibilidad_simulada(arguments: dict[str, Any], config: InmobiliarioConfig) -> dict[str, Any]:
+_OFRECIDOS_EN_PRUEBA = "visita_horarios"
+
+
+async def ofrecidos_en_prueba(context: ToolContext) -> list[datetime]:
+    """Los últimos horarios de ejemplo que ofreció la prueba del panel."""
+    guardado = await context.sandbox.leer(_OFRECIDOS_EN_PRUEBA, "ultimos") if context.sandbox is not None else None
+    return [datetime.fromisoformat(h) for h in (guardado or {}).get("horarios", [])]
+
+
+async def disponibilidad_simulada(
+    arguments: dict[str, Any], context: ToolContext, config: InmobiliarioConfig
+) -> dict[str, Any]:
     """Prueba del panel: horarios de ejemplo en horas de oficina del día pedido (o de mañana), sin leer la agenda de nadie."""
     zona = await zona_del_negocio()
     ahora = datetime.now(zona)
     desde, _ = _rango(config, zona, arguments.get("desde"), arguments.get("hasta"))
     dia = max(desde.date(), ahora.date() + timedelta(days=1))
     horarios = [datetime.combine(dia, time(hora), tzinfo=zona) for hora in (9, 10, 15)]
+    if context.sandbox is not None:
+        await context.sandbox.guardar(_OFRECIDOS_EN_PRUEBA, "ultimos", {"horarios": [h.isoformat() for h in horarios]})
     return {
         "estado": "ok",
         "simulado": True,

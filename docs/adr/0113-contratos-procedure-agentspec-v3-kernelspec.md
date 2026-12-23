@@ -1223,3 +1223,16 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
   - el orden usa la hora en que se guarda el mensaje, no la del proveedor: con el cupo de turnos lleno, un «sí» enviado antes del resumen puede guardarse después;
   - el «sí» no revisa a qué mensaje cita, ni si el resumen de una acción sin resumen propio (una cita) salió recortado.
 - No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-22): los datos que exige la acción se piden antes del resumen
+
+**Estado:** propuesta; el dueño pidió que el documento se pida antes del resumen (2026-12-22). La aprueba al aceptar el PR.
+
+**Caso.** En `tomar_pedido`, `crear_pedido` exigía el documento después de que el cliente ya había confirmado el resumen.
+
+- **Regla.** Un pack puede registrar `host.register_requisitos(accion, fn)`. Antes de pedir la confirmación de esa acción, el motor pregunta qué falta; si falta algo, se lo responde al modelo y no registra la petición ni muestra el resumen. Aplica en los dos caminos: cuando el modelo llama la acción y cuando el kernel saca el resumen por su cuenta.
+- **Releases congeladas.** La función recibe los datos que el procedimiento en foco puede guardar y solo reclama esos: con `tomar_pedido` 1.2.0 todo sigue como antes. El cambio llega a cada agente al publicar una release con 1.3.0.
+- **Fallo abierto a propósito:** si la función falla o tarda, el recorrido sigue; `crear_pedido` vuelve a validar.
+- **Lo que ya se sabe no se pide:** lo que el cliente dejó en su perfil y su teléfono, y `crear_pedido` completa con lo mismo. La dirección y la ciudad de entrega nunca salen del perfil, y el nombre que manda el canal (puede ser un apodo) no cuenta.
+- **Alternativa descartada:** la etapa `datos` con `pide_*`, como `contratar_plan`, que prefería el agente `arquitecto`. Exige una acción nueva visible para el modelo y otra etapa en cada pedido.
+- **Queda abierto:** los datos que salen del perfil no aparecen en el resumen (los que da el cliente en la charla, sí), y los datos personales de la tarea quedan en `task_events`, que es append-only, igual que en `contratar_plan`.
