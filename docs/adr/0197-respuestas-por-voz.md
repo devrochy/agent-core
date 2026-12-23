@@ -36,6 +36,10 @@ final todavía no existe cuando la tool corre.
    controlador único, deja una URL firmada en `messages.media_url` y el adaptador de
    `waweb` la manda como `PTT=True` por Neonize. El texto de la nota vive en
    `media_transcription` para el panel.
+   **Enmienda 2026-12-22:** una sola elección, `respuesta`, reemplaza a `enabled`, `modo = "nunca"` e
+   `incluir_texto`: `voz`, `texto_y_voz` (por defecto) o `solo_texto`. `modo` queda para la frecuencia
+   (`siempre`/`mixto`). Con `voz`, lo que hay que copiar (enlaces, correos, cuentas, teléfonos, códigos)
+   sale también por escrito. La configuración guardada se traduce al leerla, sin migración.
 6. **Solo `waweb` en esta tanda.** El adaptador de canal declara `send_audio`; Meta y
    Twilio lo dejan sin implementar y la política no los elige.
 

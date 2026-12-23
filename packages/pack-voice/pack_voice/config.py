@@ -2,21 +2,30 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import Field, SecretStr
+from pydantic import ConfigDict, Field, SecretStr, model_validator
 
 from core.mcp.types import BasePluginConfig
 
 
 class VoiceConfig(BasePluginConfig):
-    enabled: bool = Field(
-        default=True,
-        description="Responder con notas de voz cuando la política lo decida.",
+    # Con valor obligatorio, el formulario no ofrece dejarlos en blanco.
+    model_config = ConfigDict(json_schema_extra={"required": ["respuesta", "modo"]})
+
+    respuesta: Literal["voz", "texto_y_voz", "solo_texto"] = Field(
+        default="texto_y_voz",
+        title="Cómo responde",
+        description="Con «Solo voz», una respuesta larga o con enlaces, correos o números de cuenta también va escrita.",
+        json_schema_extra={
+            "x-enumLabels": {"voz": "Solo voz", "texto_y_voz": "Texto y voz", "solo_texto": "Solo texto"}
+        },
     )
-    modo: Literal["mixto", "siempre", "nunca"] = Field(
+    modo: Literal["siempre", "mixto"] = Field(
         default="mixto",
-        description="'mixto' sortea con probabilidad_voz; 'siempre' responde con voz; 'nunca' solo texto.",
+        title="Cuándo usa la voz",
+        description="«A veces» alterna con respuestas escritas según el porcentaje de abajo. No aplica en «Solo texto».",
+        json_schema_extra={"x-enumLabels": {"siempre": "Siempre", "mixto": "A veces"}},
     )
     solo_si_cliente_manda_audio: bool = Field(
         default=True,
@@ -26,15 +35,11 @@ class VoiceConfig(BasePluginConfig):
         default=50,
         ge=0,
         le=100,
-        description="Porcentaje de turnos que responden con voz en modo mixto.",
+        description="Porcentaje de respuestas con voz cuando se usa «A veces».",
     )
     evitar_voz_seguida: bool = Field(
         default=True,
         description="Si la respuesta anterior fue una nota de voz, esta sale solo en texto.",
-    )
-    incluir_texto: bool = Field(
-        default=True,
-        description="Cuando se elige voz, enviar primero el texto y después la nota de voz.",
     )
     max_caracteres: int = Field(
         default=600,
@@ -64,3 +69,18 @@ class VoiceConfig(BasePluginConfig):
         default=SecretStr(""),
         description="Llave propia de OpenAI (BYOK). Vacío = llave de plataforma.",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _config_anterior(cls, datos: Any) -> Any:
+        """Lo guardado antes de `respuesta` lo decían tres campos: `enabled`, `modo = "nunca"` e `incluir_texto`."""
+        if not isinstance(datos, dict):
+            return datos
+        datos = dict(datos)
+        encendida = datos.pop("enabled", True) and datos.get("modo") != "nunca"
+        con_texto = datos.pop("incluir_texto", True)
+        if datos.get("modo") == "nunca":
+            datos["modo"] = "mixto"
+        if "respuesta" not in datos:
+            datos["respuesta"] = "solo_texto" if not encendida else "texto_y_voz" if con_texto else "voz"
+        return datos
