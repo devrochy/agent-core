@@ -286,7 +286,7 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 
 ## Adenda 2026-12-23 — dirección propia, nombres que no se liberan y redirección (HU-TDA-04)
 
-- **Estado de la adenda:** propuesta; falta la aceptación del dueño. Ajusta §2, §3 y la adenda de HU-TDA-03 (la aplicación sí cambia: redirige).
+- **Estado de la adenda:** aceptada por el dueño (2026-12-23). Ajusta §2, §3 y la adenda de HU-TDA-03 (la aplicación sí cambia: redirige).
 
 **Problema.** §2 pone el subdominio en una columna de la tienda y pasa el nombre a `storefront_reserved_names` al purgar. Así no se puede redirigir una dirección anterior, y la protección depende de no olvidar ese paso en la purga.
 
