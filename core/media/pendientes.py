@@ -29,6 +29,7 @@ MAX_AUDIOS = 5
 VENTANA = timedelta(days=7)
 # Ya se intentó y no hay texto: no se vuelve a pagar por el mismo audio.
 SIN_TEXTO = ""
+_RECLAMO_TTL_S = 300
 
 
 @dataclass(slots=True)
@@ -75,6 +76,41 @@ async def _buscar(conversation_id: uuid.UUID) -> list[_Pendiente]:
     return [_Pendiente(f.id, f.content or "", f.media_type, f.media_url) for f in reversed(filas)]
 
 
+async def _reclamar(clave: str) -> bool:
+    """Dos turnos a la vez no pagan el mismo audio. Sin Redis se sigue: es peor no entender al cliente."""
+    try:
+        return bool(await working_memory.get_redis().set(clave, "1", nx=True, ex=_RECLAMO_TTL_S))
+    except Exception:
+        log.warning("audio_pendiente_reclamo_fallo", exc_info=True)
+        return True
+
+
+async def _guardar_texto(message_id: uuid.UUID, texto: str) -> None:
+    async with get_session() as session:
+        await session.execute(
+            update(Message)
+            .where(
+                Message.id == message_id,
+                Message.tenant_id == get_current_tenant_id(),
+                Message.media_transcription.is_(None),
+            )
+            .values(media_transcription=texto)
+        )
+
+
+async def _completar_uno(
+    pendiente: _Pendiente, conversation_id: uuid.UUID, app_settings: Any, carpeta: str
+) -> str | None:
+    """Transcribe y guarda enseguida: lo ya pagado no se pierde si otro audio falla o vence el turno."""
+    clave = f"media:pausa:{get_current_tenant_id()}:{pendiente.id}"
+    if not await _reclamar(clave):
+        return None
+    texto = await _transcribir(pendiente, conversation_id, app_settings, carpeta)
+    if texto is not None:
+        await _guardar_texto(pendiente.id, texto)
+    return texto
+
+
 async def _transcribir(
     pendiente: _Pendiente, conversation_id: uuid.UUID, app_settings: Any, carpeta: str
 ) -> str | None:
@@ -113,22 +149,14 @@ async def completar_audios(conversation_id: uuid.UUID, app_settings: Any, latest
             return latest_message
         carpeta = carpeta_de("media", slug)
         textos = await asyncio.gather(
-            *(_transcribir(p, conversation_id, app_settings, carpeta) for p in pendientes)
+            *(_completar_uno(p, conversation_id, app_settings, carpeta) for p in pendientes),
+            return_exceptions=True,
         )
         listos: list[tuple[_Pendiente, str]] = []
         for pendiente, texto in zip(pendientes, textos, strict=True):
-            if texto is None:
+            if isinstance(texto, BaseException):
+                log.warning("audio_pendiente_fallo", message_id=str(pendiente.id), error=type(texto).__name__)
                 continue
-            async with get_session() as session:
-                await session.execute(
-                    update(Message)
-                    .where(
-                        Message.id == pendiente.id,
-                        Message.tenant_id == get_current_tenant_id(),
-                        Message.media_transcription.is_(None),
-                    )
-                    .values(media_transcription=texto)
-                )
             if texto:
                 completo = ingesta.texto_para_agente(pendiente.content, pendiente.media_type, texto)
                 listos.append((pendiente, completo))

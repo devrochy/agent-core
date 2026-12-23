@@ -206,3 +206,49 @@ async def test_otro_negocio_no_toca_el_audio(negocios, stt, monkeypatch) -> None
     assert await _completar(ajeno, conv, "hola") == "hola"
     assert stt["llamadas"] == 0
     assert (await _fila(tid, conv)).media_transcription is None
+
+
+async def test_un_archivo_de_otro_negocio_no_se_lee(negocios, stt, monkeypatch) -> None:
+    tid, ajeno = negocios
+    conv = await _audio_en_pausa(tid, uniq("cli"), monkeypatch)
+    conv_ajena = await _audio_en_pausa(ajeno, uniq("cli"), monkeypatch)
+    de_a = (await _fila(tid, conv)).media_url
+    await _sql(
+        ajeno, "update messages set media_url = :u where tenant_id = :t and conversation_id = :c",
+        u=de_a, t=ajeno, c=conv_ajena,
+    )
+    await _completar(ajeno, conv_ajena, "hola")
+    assert stt["llamadas"] == 0
+    assert (await _fila(ajeno, conv_ajena)).media_transcription is None
+
+
+async def test_dos_turnos_a_la_vez_pagan_una_vez(negocios, stt, monkeypatch) -> None:
+    import asyncio
+
+    tid, _ = negocios
+    conv = await _audio_en_pausa(tid, uniq("cli"), monkeypatch)
+    await asyncio.gather(_completar(tid, conv, "hola"), _completar(tid, conv, "hola"))
+    assert stt["llamadas"] == 1
+
+
+async def test_un_audio_que_falla_no_pierde_los_demas(negocios, stt, monkeypatch) -> None:
+    from core.media import pendientes
+
+    tid, _ = negocios
+    cliente = uniq("cli")
+    conv = await _audio_en_pausa(tid, cliente, monkeypatch)
+    assert await _audio_en_pausa(tid, cliente, monkeypatch) == conv
+    original, vistos = pendientes._transcribir, []
+
+    async def _uno_falla(*args: Any) -> str | None:
+        vistos.append(1)
+        if len(vistos) == 1:
+            raise OSError("disco")
+        return await original(*args)
+
+    monkeypatch.setattr(pendientes, "_transcribir", _uno_falla)
+    await _completar(tid, conv, "hola")
+    filas = await _sql(
+        tid, "select media_transcription from messages where tenant_id = :t and conversation_id = :c", t=tid, c=conv
+    )
+    assert sorted(str(f[0]) for f in filas) == ["None", "quiero un corte"]
