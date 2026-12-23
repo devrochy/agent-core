@@ -71,6 +71,15 @@ CandidatosFn = Callable[["ToolContext", dict[str, Any]], Awaitable[list[str]]]
 # resumen de confirmación de una acción de un pack (HU-AOS-07, adenda HU-AOS-09 de ADR-0113):
 # (args firmados, contexto) -> datos que el cliente confirma, o None si no hay un resumen fiel
 ResumenFn = Callable[[dict[str, Any], "ToolContext"], Awaitable["list[DatoDeResumen] | None"]]
+# lo que falta antes de pedir esa confirmación (adenda 2026-12-22 de ADR-0113): (args, contexto, datos de la tarea,
+# nombres de los datos que el procedimiento puede guardar) -> respuesta para el modelo con lo que falta, o None
+RequisitosFn = Callable[
+    [dict[str, Any], "ToolContext", Mapping[str, Any], frozenset[str]], Awaitable["dict[str, Any] | None"]
+]
+
+# (args, contexto, lo último que le escribió el agente al cliente) -> ¿ese mensaje le preguntó por ESTA acción?
+# (adenda 2026-12-22 de ADR-0050). Compara con el estado del servidor y, ante la duda, responde False.
+YaPreguntadaFn = Callable[[dict[str, Any], "ToolContext", str], Awaitable[bool]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -447,6 +456,10 @@ class MCPTool:
     # aunque la definición de la opción o el binding no lo pidan. En el bucle solo aplica a las
     # tools registradas: las declarativas POST nacen `sensible` (para opciones) y quedan fuera.
     sensible: bool = False
+    # Adenda 2026-12-22 de ADR-0050: el modelo a veces pregunta «¿confirmas…?» antes de llamar la acción. Si se define
+    # y el cliente contestó «sí» a ese mensaje, la primera llamada ejecuta solo si esta función reconoce en él la misma
+    # acción con los mismos datos (`core/kernel/confirmacion_pendiente.py`). Sin ella, siempre se pide confirmar.
+    ya_preguntada: YaPreguntadaFn | None = None
     # ADR-0207 §2 (HU-AOS-92): efecto de la acción para procedimientos, cambio de release y catálogo: `read` (solo
     # lee), `write` (escribe algo reversible en la base del negocio) o `irreversible` (mueve dinero, envía algo fuera
     # o cancela). Se declara a mano: NO se deduce de `side_effects`, que es otra cosa (el canal `test`). `None` se

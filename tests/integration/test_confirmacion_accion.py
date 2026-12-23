@@ -86,7 +86,9 @@ class Charla:
         self.tid, self.conv, self.cliente = tid, conv, cliente
         self.reloj = datetime.now(UTC)
 
-    async def mensaje(self, direccion: str, status: str = "sent") -> uuid.UUID:
+    async def mensaje(
+        self, direccion: str, status: str = "sent", contenido: str = "hola", autor: str = "agent"
+    ) -> uuid.UUID:
         from core.db.session import get_session
         from core.shared.tenant import tenant_scope
 
@@ -97,10 +99,10 @@ class Charla:
                 await s.execute(
                     text(
                         "insert into messages (id, tenant_id, conversation_id, direction, sender_type, content, status, created_at) "
-                        "values (:id, :t, :c, :d, :s, 'hola', :st, :w)"
+                        "values (:id, :t, :c, :d, :s, :txt, :st, :w)"
                     ),
                     {"id": mid, "t": self.tid, "c": self.conv.id, "d": direccion, "st": status, "w": self.reloj,
-                     "s": "customer" if direccion == "inbound" else "agent"},
+                     "s": "customer" if direccion == "inbound" else autor, "txt": contenido},
                 )
         return mid
 
@@ -363,6 +365,187 @@ async def test_el_pendiente_vigente_se_muestra_y_el_viejo_no(negocio: uuid.UUID,
         async with get_session() as s:
             conv = await s.get(Conversation, c.conv.id)
         assert await _accion_por_confirmar(conv, [tool]) == ""
+
+
+# ---------------------------------------------------------------- el agente ya había preguntado (adenda 2026-12-22)
+PREGUNTA = "¿Confirmas el pedido A-1?"
+
+
+@pytest.fixture
+def ya_preguntada(herramienta: Herramienta) -> list[str]:
+    """La tool reconoce su pregunta si el mensaje nombra el pedido de los argumentos."""
+    from core.mcp.host import mcp_host
+
+    vistos: list[str] = []
+
+    async def reconoce(args: dict[str, Any], _ctx: Any, texto: str) -> bool:
+        vistos.append(texto)
+        return str(args.get("pedido")) in texto
+
+    mcp_host._tools[TOOL].ya_preguntada = reconoce
+    mcp_host._tools[TOOL].side_effect = "write"
+    return vistos
+
+
+async def _pregunta_del_agente(c: Charla, respuesta: str = "Sí", texto: str = PREGUNTA, **salida: Any) -> None:
+    """La secuencia de la prueba del chat web: el agente pregunta SIN llamar la acción y el cliente contesta."""
+    await c.mensaje("inbound")
+    await c.mensaje("outbound", contenido=texto, **salida)
+    await c.mensaje("inbound", contenido=respuesta)
+
+
+async def test_el_si_a_la_pregunta_del_agente_ejecuta_a_la_primera(negocio, herramienta, ya_preguntada) -> None:  # type: ignore[no-untyped-def]
+    c = await _charla(negocio)
+    await _pregunta_del_agente(c)
+
+    assert (await c.llamar()).get("estado") == "hecho"
+
+    assert herramienta.llamadas == [ARGS] and ya_preguntada == [PREGUNTA]
+    assert "pending_confirmation" not in await c.estado()
+
+
+async def test_sin_la_comprobacion_de_la_tool_se_pregunta_como_siempre(negocio: uuid.UUID, herramienta: Herramienta) -> None:
+    c = await _charla(negocio)
+    await _pregunta_del_agente(c)
+
+    assert _espera(await c.llamar()) and herramienta.llamadas == []
+
+
+@pytest.mark.parametrize("respuesta", ["No", "Sí, pero mañana", "¿Sí?", "ok", "¿Cuánto cuesta?", "Sí quiero cambiar la hora", "Confirmo el pedido", "Acepto los términos"])
+async def test_solo_un_si_directo_cuenta(negocio, herramienta, ya_preguntada, respuesta: str) -> None:  # type: ignore[no-untyped-def]
+    c = await _charla(negocio)
+    await _pregunta_del_agente(c, respuesta)
+
+    assert _espera(await c.llamar()) and herramienta.llamadas == []
+
+
+async def test_si_la_pregunta_era_por_otra_cosa_no_ejecuta(negocio, herramienta, ya_preguntada) -> None:  # type: ignore[no-untyped-def]
+    c = await _charla(negocio)
+    await _pregunta_del_agente(c)
+
+    assert _espera(await c.llamar(args={"pedido": "B-2"})) and herramienta.llamadas == []
+
+
+@pytest.mark.parametrize("salida", [{"status": "failed"}, {"status": "queued"}, {"autor": "human"}])
+async def test_la_pregunta_tiene_que_haber_llegado_y_ser_del_agente(negocio, herramienta, ya_preguntada, salida) -> None:  # type: ignore[no-untyped-def]
+    c = await _charla(negocio)
+    await _pregunta_del_agente(c, **salida)
+
+    assert _espera(await c.llamar()) and herramienta.llamadas == []
+
+
+async def test_un_mensaje_mas_del_cliente_deja_el_si_sin_efecto(negocio, herramienta, ya_preguntada) -> None:  # type: ignore[no-untyped-def]
+    c = await _charla(negocio)
+    await _pregunta_del_agente(c)
+    await c.mensaje("inbound", contenido="espera, mejor no")
+
+    assert _espera(await c.llamar()) and herramienta.llamadas == []
+
+
+async def test_un_si_confirma_una_sola_accion(negocio, herramienta, ya_preguntada) -> None:  # type: ignore[no-untyped-def]
+    c = await _charla(negocio)
+    await _pregunta_del_agente(c, texto="¿Confirmas los pedidos A-1 y B-2?")
+
+    assert (await c.llamar()).get("estado") == "hecho"
+    assert _espera(await c.llamar()) and _espera(await c.llamar(args={"pedido": "B-2"}))
+
+    assert herramienta.llamadas == [ARGS]
+
+
+async def test_el_si_que_uso_un_pendiente_no_sirve_para_otra(negocio, herramienta, ya_preguntada) -> None:  # type: ignore[no-untyped-def]
+    c = await _charla(negocio)
+    await c.mensaje("inbound")
+    assert _espera(await c.llamar())
+    await c.mensaje("outbound", contenido="¿Confirmas los pedidos A-1 y B-2?")
+    await c.mensaje("inbound", contenido="Sí")
+
+    assert (await c.llamar()).get("estado") == "hecho"
+    assert _espera(await c.llamar(args={"pedido": "B-2"})) and herramienta.llamadas == [ARGS]
+
+
+async def test_con_otra_accion_esperando_el_si_no_vale(negocio, herramienta, ya_preguntada) -> None:  # type: ignore[no-untyped-def]
+    c = await _charla(negocio)
+    await c.mensaje("inbound")
+    assert _espera(await c.llamar(args={"pedido": "B-2"}))
+    await c.mensaje("outbound", contenido=PREGUNTA)
+    await c.mensaje("inbound", contenido="Sí")
+
+    assert _espera(await c.llamar()) and herramienta.llamadas == []
+
+
+async def test_el_si_que_uso_el_motor_no_confirma_otra_accion(negocio, herramienta, ya_preguntada) -> None:  # type: ignore[no-untyped-def]
+    from sqlalchemy import text
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    c = await _charla(negocio)
+    await c.mensaje("inbound")
+    await c.mensaje("outbound", contenido=PREGUNTA)
+    await c.mensaje("inbound", contenido="Sí")
+    async with tenant_scope(c.tid), get_session() as s:
+        tarea = await s.scalar(
+            text("insert into conversation_tasks (tenant_id, conversation_id, procedure_id, procedure_version, stage) "
+                 "values (:t, :c, 'x.y', '1.0.0', 'z') returning id"),
+            {"t": c.tid, "c": c.conv.id},
+        )
+        await s.execute(
+            text("insert into task_events (tenant_id, task_id, seq, type, data, actor, created_at) "
+                 "values (:t, :k, 1, 'confirmed', '{}', 'kernel', :a)"),
+            {"t": c.tid, "k": tarea, "a": c.reloj + timedelta(milliseconds=1)},
+        )
+
+    assert _espera(await c.llamar()) and herramienta.llamadas == []
+
+
+async def test_una_accion_irreversible_siempre_la_pregunta_el_sistema(negocio, herramienta, ya_preguntada) -> None:  # type: ignore[no-untyped-def]
+    from core.mcp.host import mcp_host
+
+    mcp_host._tools[TOOL].side_effect = "irreversible"
+    c = await _charla(negocio)
+    await _pregunta_del_agente(c)
+
+    assert _espera(await c.llamar()) and herramienta.llamadas == [] and ya_preguntada == []
+
+
+async def test_un_aviso_en_medio_deja_la_pregunta_atras(negocio, herramienta) -> None:  # type: ignore[no-untyped-def]
+    """Un aviso automático también sale como `agent`: el pack recibe TODO lo que salió, no solo la pregunta."""
+    from core.mcp.host import mcp_host
+
+    async def termina_en_pregunta(_a: Any, _c: Any, texto: str) -> bool:
+        return texto.endswith("?")
+
+    mcp_host._tools[TOOL].ya_preguntada = termina_en_pregunta
+    mcp_host._tools[TOOL].side_effect = "write"
+    c = await _charla(negocio)
+    await c.mensaje("inbound")
+    await c.mensaje("outbound", contenido=PREGUNTA)
+    await c.mensaje("outbound", contenido="Recordatorio: mañana tienes una cita.")
+    await c.mensaje("inbound", contenido="Sí")
+
+    assert _espera(await c.llamar()) and herramienta.llamadas == []
+
+
+async def test_si_la_comprobacion_falla_se_pregunta(negocio, herramienta, ya_preguntada) -> None:  # type: ignore[no-untyped-def]
+    from core.mcp.host import mcp_host
+
+    async def rota(*_a: Any) -> bool:
+        raise RuntimeError("sin base")
+
+    mcp_host._tools[TOOL].ya_preguntada = rota
+    c = await _charla(negocio)
+    await _pregunta_del_agente(c)
+
+    assert _espera(await c.llamar()) and herramienta.llamadas == []
+
+
+async def test_dos_turnos_a_la_vez_con_la_pregunta_del_agente(negocio, herramienta, ya_preguntada) -> None:  # type: ignore[no-untyped-def]
+    c = await _charla(negocio)
+    await _pregunta_del_agente(c)
+
+    resultados = await asyncio.gather(c.llamar(), c.llamar())
+
+    assert sorted(_espera(r) for r in resultados) == [False, True] and herramienta.llamadas == [ARGS]
 
 
 # ---------------------------------------------------------------- el bucle, con LLM falso
