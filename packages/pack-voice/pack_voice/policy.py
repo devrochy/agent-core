@@ -8,6 +8,7 @@ regla se puede probar sin base de datos ni Redis.
 from __future__ import annotations
 
 import random
+import re
 import uuid
 
 from sqlalchemy import select
@@ -24,6 +25,9 @@ log = get_logger(__name__)
 
 PLUGIN_ID = "pack_voice"
 
+# De un audio no se copia un enlace, un correo ni una cuenta, teléfono o código: esos van también por escrito.
+_NECESITA_TEXTO = re.compile(r"https?://|www\.|\S@\S|\d(?:[ -]?\d){5,}")
+
 
 def decidir_por_reglas(
     config: VoiceConfig,
@@ -34,7 +38,7 @@ def decidir_por_reglas(
     azar: int,
 ) -> bool:
     """Veredicto puro: ¿este turno va con nota de voz?"""
-    if not config.enabled or config.modo == "nunca":
+    if config.respuesta == "solo_texto":
         return False
     if not texto.strip() or len(texto) > config.max_caracteres:
         return False
@@ -128,7 +132,7 @@ async def _estado_de_la_conversacion(
 
 async def decidir(conversation_id: uuid.UUID, texto: str) -> VoicePlan | None:
     config = await cargar_config()
-    if config is None or not config.enabled or config.modo == "nunca":
+    if config is None or config.respuesta == "solo_texto":
         return None
     try:
         estado = await _estado_de_la_conversacion(conversation_id)
@@ -146,7 +150,7 @@ async def decidir(conversation_id: uuid.UUID, texto: str) -> VoicePlan | None:
         azar=random.randint(1, 100),
     ):
         return None
-    return VoicePlan(include_text=config.incluir_texto)
+    return VoicePlan(include_text=config.respuesta == "texto_y_voz" or bool(_NECESITA_TEXTO.search(texto)))
 
 
 __all__ = ["PLUGIN_ID", "cargar_config", "decidir", "decidir_por_reglas"]

@@ -17,25 +17,70 @@ from core.shared.tenant import tenant_scope
 
 def _config(**overrides) -> VoiceConfig:  # type: ignore[no-untyped-def]
     base = {
-        "enabled": True,
+        "respuesta": "texto_y_voz",
         "modo": "mixto",
         "solo_si_cliente_manda_audio": True,
         "probabilidad_voz": 100,
         "evitar_voz_seguida": True,
-        "incluir_texto": True,
         "max_caracteres": 600,
     }
     base.update(overrides)
     return VoiceConfig(**base)
 
 
-def test_modo_nunca_o_apagado_no_usa_voz() -> None:
+def test_solo_texto_no_usa_voz() -> None:
     assert not policy.decidir_por_reglas(
-        _config(modo="nunca"), texto="hola", es_audio_entrante=True, voz_anterior=False, azar=1
+        _config(respuesta="solo_texto", modo="siempre"), texto="hola", es_audio_entrante=True, voz_anterior=False, azar=1
     )
-    assert not policy.decidir_por_reglas(
-        _config(enabled=False), texto="hola", es_audio_entrante=True, voz_anterior=False, azar=1
-    )
+
+
+@pytest.mark.parametrize(
+    ("guardado", "respuesta", "modo"),
+    [
+        ({}, "texto_y_voz", "mixto"),
+        ({"enabled": True, "modo": "siempre", "incluir_texto": True}, "texto_y_voz", "siempre"),
+        ({"enabled": True, "modo": "siempre", "incluir_texto": False}, "voz", "siempre"),
+        ({"enabled": True, "modo": "nunca", "incluir_texto": False}, "solo_texto", "mixto"),
+        ({"enabled": False, "modo": "siempre", "incluir_texto": True}, "solo_texto", "siempre"),
+    ],
+)
+def test_lee_lo_guardado_antes_de_las_tres_opciones(guardado: dict[str, object], respuesta: str, modo: str) -> None:
+    config = VoiceConfig.model_validate(guardado)
+    assert (config.respuesta, config.modo) == (respuesta, modo)
+
+
+def test_el_formulario_ofrece_las_tres_opciones_en_espanol() -> None:
+    schema = VoiceConfig.model_json_schema()
+    campo = schema["properties"]["respuesta"]
+    assert [campo["x-enumLabels"][v] for v in campo["enum"]] == ["Solo voz", "Texto y voz", "Solo texto"]
+    assert not {"enabled", "incluir_texto"} & set(schema["properties"])
+
+
+@pytest.mark.parametrize(
+    ("respuesta", "texto", "con_texto"),
+    [
+        ("texto_y_voz", "Hola", True),
+        ("voz", "El baño vale $38.000 y el corte $52.000, de 8 a 18.", False),
+        ("voz", "Paga aquí: https://pagos.test/abc", True),
+        ("voz", "Escribe a ventas@negocio.test", True),
+        ("voz", "Consigna a la cuenta 123-456789-00", True),
+        ("voz", "Llama al 300 123 4567", True),
+    ],
+)
+async def test_solo_voz_escribe_lo_que_hay_que_copiar(
+    monkeypatch: pytest.MonkeyPatch, respuesta: str, texto: str, con_texto: bool
+) -> None:
+    async def _cargar(**_: object) -> VoiceConfig:
+        return _config(respuesta=respuesta)
+
+    async def _estado(_conversation_id: uuid.UUID):
+        return True, True, False
+
+    monkeypatch.setattr(policy, "cargar_config", _cargar)
+    monkeypatch.setattr(policy, "_estado_de_la_conversacion", _estado)
+    plan = await policy.decidir(uuid.uuid4(), texto)
+    assert plan is not None
+    assert plan.include_text is con_texto
 
 
 def test_solo_responde_con_voz_si_el_cliente_mando_audio() -> None:

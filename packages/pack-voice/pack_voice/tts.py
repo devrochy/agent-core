@@ -68,7 +68,7 @@ def _llave(config: VoiceConfig) -> str:
 async def sintetizar(conversation_id, texto: str) -> VoiceSynthesis | None:  # type: ignore[no-untyped-def]
     """Sintetiza `texto` y lo deja guardado. `None` = el worker responde en texto."""
     config = await cargar_config()
-    if config is None or not config.enabled or config.modo == "nunca" or not texto.strip():
+    if config is None or config.respuesta == "solo_texto" or not texto.strip():
         return None
     api_key = _llave(config)
     if not api_key:
