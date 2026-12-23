@@ -271,7 +271,7 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 
 ## Adenda 2026-12-22 — logo, lectura tolerante y contrato de la aplicación (HU-TDA-03)
 
-- **Estado de la adenda:** propuesta, por revisar por el dueño.
+- **Estado de la adenda:** aceptada por el dueño (2026-12-23).
 
 **Decisión.**
 
