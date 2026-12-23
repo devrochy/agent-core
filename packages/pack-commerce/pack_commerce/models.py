@@ -351,6 +351,22 @@ class Storefront(TenantMixin, Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class StorefrontSubdomain(TenantMixin, Base):
+    """Una dirección de la tienda (HU-TDA-04, `crm_0026`). La vigente abre la tienda; las demás llevan a ella.
+
+    El nombre también está en `storefront_reserved_names`, que no se libera nunca: `tienda/direccion.py`."""
+
+    __tablename__ = "pack_commerce_storefront_subdomains"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    storefront_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class StorefrontVersion(TenantMixin, Base):
     """Una configuración guardada de la tienda (`crm_0025`). Inmutable: `app_runtime` no puede actualizar `config`."""
 
