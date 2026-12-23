@@ -122,7 +122,9 @@ hostname sin path.
 **Rutas públicas de la API: solo `/webhooks/*`, `/healthz` y `/api/v1/files/*`** (este último solo
 sirve archivos con token firmado y de vida corta, `core/api/routers/files.py`). El resto de `/api/v1`
 no tiene ruta en el túnel: el panel lo consume por la red interna (`AGENT_CORE_API_URL`), y la landing también llama a
-la API por esa red (intake de leads y chat web). Rutas de la API que existen pero no se publican:
+la API por esa red (intake de leads y chat web). La tienda virtual (`solvershub-tienda`, ADR-0235) lee
+`/api/pack/pack_commerce/tienda/*` también por esa red: si pasara por Cloudflare, todas las visitas contarían como una sola IP.
+Depende de `TIENDA_ENABLED` (apagada por defecto) y `TIENDA_DOMINIO` (`solvershub.site`) en la API. Rutas de la API que existen pero no se publican:
 `/api/v1/*` (`core/api/__init__.py:42`), `/api/pack/*` (`packages/pack-commerce/pack_commerce/api.py:54`,
 `packages/pack-cobranza/pack_cobranza/api.py:51`) y el panel clásico `/admin` (ADR-0076). Lo que
 sí entra por `/webhooks/` (`core/gateway/webhooks.py:45`): `/webhooks/whatsapp`,

@@ -37,9 +37,24 @@ def build_schema() -> dict:
     return app.openapi()
 
 
+def build_schema_tienda() -> dict:
+    """Las rutas públicas de la tienda, para los tipos de `solvershub-tienda` (ADR-0235, adenda del logo)."""
+    from fastapi import FastAPI
+    from pack_commerce.tienda.publica import router
+
+    app = FastAPI(title="SolversHub · Tienda", version="1.0.0", openapi_url=None)
+    app.include_router(router)
+    return app.openapi()
+
+
 def main() -> None:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs" / "openapi.json"
-    schema = build_schema()
+    escribir(out, build_schema())
+    if len(sys.argv) <= 1:
+        escribir(ROOT / "docs" / "openapi-tienda.json", build_schema_tienda())
+
+
+def escribir(out: Path, schema: dict) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(schema, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     paths = len(schema.get("paths", {}))

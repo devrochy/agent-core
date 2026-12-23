@@ -20,9 +20,11 @@ from sqlalchemy.exc import IntegrityError
 from core.billing.features_del_plan import exigir_tienda, tienda_del_negocio
 from core.db.session import get_session
 from core.shared.logger import get_logger
+from core.shared.tenant import tenant_slug
 from pack_commerce.models import Storefront, StorefrontVersion
 
-from .configuracion import ColorPropuesto, ConfigTienda, revisar_contraste
+from . import logo
+from .configuracion import ColorPropuesto, ConfigTienda, leer, para_guardar, revisar_contraste
 
 log = get_logger(__name__)
 
@@ -133,7 +135,10 @@ async def guardar_borrador(
 
     `lock_version` 0 = todavía no hay tienda. Guardar lo mismo que ya está no crea otra versión."""
     validar(config)
-    datos = config.model_dump(mode="json")
+    if config.marca.logo and logo.abrir(await tenant_slug(tenant_id) or "", config.marca.logo) is None:
+        # Solo al guardar: si el archivo se perdiera después, publicar una versión anterior debe seguir sirviendo.
+        raise TiendaError(422, "logo_inexistente", "Ese logo no existe en tu negocio. Súbelo otra vez.")
+    datos = para_guardar(config)
     try:
         async with get_session() as session:
             tienda = await _tienda(session, tenant_id, bloquear=True)
@@ -145,7 +150,7 @@ async def guardar_borrador(
                 await session.flush()
             vigente_id = tienda.draft_version_id or tienda.published_version_id
             vigente = await _version(session, tenant_id, tienda.id, vigente_id)
-            if vigente is None or vigente.config != datos:
+            if vigente is None or leer(vigente.config, vigente.schema_version) != config:
                 ultimo = (
                     await session.execute(
                         select(func.max(StorefrontVersion.number)).where(

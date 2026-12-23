@@ -1,4 +1,4 @@
-"""Rutas públicas de la tienda: configuración publicada, catálogo, producto y foto (HU-TDA-02, ADR-0235 §3-4).
+"""Rutas públicas de la tienda: configuración publicada, catálogo, producto, foto y logo (HU-TDA-02 y 03, ADR-0235 §3-4).
 
 Solo lectura y sin sesión. Reglas de esta superficie:
 
@@ -37,7 +37,7 @@ from core.tenants import resolve_tenant_by_slug
 from pack_commerce.foto_pedido import moneda_del_negocio
 from pack_commerce.fotos import key_foto_valida
 
-from . import catalogo, servicio
+from . import catalogo, logo, servicio
 from .configuracion import ConfigTienda, leer
 
 log = get_logger(__name__)
@@ -77,6 +77,7 @@ class TiendaPublica(BaseModel):
     subdominio: str
     tienda_id: uuid.UUID
     version_id: uuid.UUID
+    logo_url: str | None
     config: ConfigTienda
 
 
@@ -175,6 +176,7 @@ async def resolver(
         subdominio=t.subdominio,
         tienda_id=t.tienda_id,
         version_id=t.version_id,
+        logo_url=f"{catalogo.PREFIJO}/{t.subdominio}/logo?v={t.config.marca.logo[:12]}" if t.config.marca.logo else None,
         config=t.config.model_copy(update={"bloques": visibles}),
     )
 
@@ -259,3 +261,31 @@ async def ver_foto(
         raise _no_existe()
     contenido, tipo = foto
     return Response(contenido, media_type=tipo, headers=cabeceras)
+
+
+def _leer_logo(slug: str, logo_id: str) -> tuple[bytes, str] | None:
+    encontrado = logo.abrir(slug, logo_id)
+    if encontrado is None:
+        return None
+    ruta, tipo = encontrado
+    try:
+        return ruta.read_bytes(), tipo  # se guardó ya sin metadatos
+    except OSError:
+        return None
+
+
+@router.get("/{subdominio}/logo", response_class=Response, responses=_404)
+async def ver_logo(request: Request, t: Annotated[TiendaAbierta, Depends(_por_ruta_foto)]) -> Response:
+    """El logo de la versión publicada. `v` solo renueva la caché y aquí se ignora."""
+    logo_id = t.config.marca.logo
+    if logo_id is None:
+        raise _no_existe()
+    cabeceras = {"Cache-Control": CACHE_FOTO, "ETag": f'"{logo_id}"', "X-Content-Type-Options": "nosniff"}
+    if request.headers.get("if-none-match") == cabeceras["ETag"]:
+        return Response(status_code=304, headers=cabeceras)
+    async with tenant_scope(t.tenant_id):
+        slug = await tenant_slug(t.tenant_id)
+    leido = await run_in_threadpool(_leer_logo, slug, logo_id) if slug else None
+    if leido is None:
+        raise _no_existe()
+    return Response(leido[0], media_type=leido[1], headers=cabeceras)

@@ -12,6 +12,7 @@ from pack_commerce.tienda.configuracion import (
     TIPOS_DE_BLOQUE,
     ConfigTienda,
     leer,
+    para_guardar,
     revisar_contraste,
 )
 from pack_commerce.tienda.contraste import AA_TEXTO, color_cercano, contraste
@@ -70,12 +71,77 @@ def test_la_minima_es_valida_y_se_lee() -> None:
 
 
 def test_una_publicada_con_la_v1_se_sigue_leyendo_igual() -> None:
-    assert leer(PUBLICADA_V1, 1).model_dump(mode="json") == PUBLICADA_V1
+    leida = leer(PUBLICADA_V1, 1)
+    assert leida == ConfigTienda.model_validate(PUBLICADA_V1)
+    assert para_guardar(leida) == _sin_vacios(PUBLICADA_V1)
     assert {b["tipo"] for b in PUBLICADA_V1["bloques"]} == TIPOS_DE_BLOQUE
 
 
 def test_hay_una_migracion_por_cada_version_anterior() -> None:
     assert sorted(MIGRACIONES) == list(range(1, ESQUEMA_VIGENTE))
+
+
+def _sin_vacios(dato):
+    if isinstance(dato, dict):
+        return {k: _sin_vacios(v) for k, v in dato.items() if v is not None}
+    return [_sin_vacios(v) for v in dato] if isinstance(dato, list) else dato
+
+
+def test_leer_omite_los_campos_de_una_version_mas_nueva_y_la_entrada_no() -> None:
+    nueva = copy.deepcopy(PUBLICADA_V1)
+    nueva["futuro"] = 1
+    nueva["marca"]["futuro"] = {"x": 1}
+    nueva["tema"]["colores"]["futuro"] = "#000000"
+    nueva["bloques"][1]["boton"]["futuro"] = 1
+    nueva["bloques"][6]["preguntas"][0]["futuro"] = 1
+    for bloque in nueva["bloques"]:
+        bloque["futuro"] = None
+    assert leer(nueva, 1) == leer(PUBLICADA_V1, 1)
+    assert "futuro" in nueva["marca"]  # no toca lo que recibió
+    with pytest.raises(ValidationError):
+        ConfigTienda.model_validate(nueva)
+
+
+def test_leer_no_perdona_un_dato_malo() -> None:
+    with pytest.raises(ValidationError):
+        leer({**PUBLICADA_V1, "futuro": 1, "marca": {"nombre": "<b>x</b>"}}, 1)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        PUBLICADA_V1,
+        BASE,
+        {
+            "marca": {"nombre": "x", "logo": "a" * 32},
+            "bloques": [{"tipo": "contacto", "whatsapp": "+573001234567", "visible": False}],
+            "catalogo": {"mensaje_vacio": "Pronto", "mostrar_agotados": False},
+        },
+    ],
+)
+def test_lo_guardado_se_lee_igual(config: dict) -> None:
+    original = ConfigTienda.model_validate(config)
+    assert leer(para_guardar(original), 1) == original
+
+
+def test_un_campo_sin_usar_no_se_guarda() -> None:
+    guardada = para_guardar(ConfigTienda.model_validate(BASE))
+    assert "logo" not in guardada["marca"] and "mensaje_vacio" not in guardada["catalogo"]
+
+
+@pytest.mark.parametrize(("dado", "queda"), [("+57 300 123-4567", "+573001234567"), ("+1 (305) 5550100", "+13055550100")])
+def test_whatsapp_exige_indicativo(dado: str, queda: str) -> None:
+    def con(numero: str) -> dict:
+        return _con(bloques=[{"tipo": "contacto", "whatsapp": numero}])
+
+    assert ConfigTienda.model_validate(con(dado)).bloques[0].whatsapp == queda
+    for malo in ("300 123 4567", "573001234567", "+0123456789", "+57"):
+        assert [c.rsplit(".", 1)[-1] for c in _campos(con(malo))] == ["whatsapp"]
+
+
+@pytest.mark.parametrize("malo", ["../x", "A" * 32, "a" * 31, "https://x.co/l.png"])
+def test_el_logo_es_solo_un_identificador(malo: str) -> None:
+    assert _campos(_con(marca={"nombre": "x", "logo": malo}))
 
 
 def test_leer_omite_un_bloque_que_ya_no_existe() -> None:
