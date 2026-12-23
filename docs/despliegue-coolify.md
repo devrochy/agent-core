@@ -397,6 +397,7 @@ Entorno `test` (`vs22dwtxgnmlfelvkeft3flt`) del proyecto **SolversHub** en el Co
 | Beat | clone-of-agent-core-test-beat | `set9kgdxianzvsmprklzyym7` | Celery beat |
 | Worker | clone-of-agent-core-test-work | `uqfcdd4a3cf5d4iqa0uosrp0` | Celery worker |
 | Conector waweb | agent-core-test-connector | `yqd5gq5j1r1wrgqtjedom16m` | ver [Conector de WhatsApp Web](#conector-de-whatsapp-web-qr-solo-test) |
+| Tienda virtual | solvershub-tienda-test | `qkzqr2j9lexb4zpx7d2wrq7z` | `devrochy/solvershub-tienda` (privado) · `main` · `3016:3000` · salud: `HEALTHCHECK` de la imagen (`/api/health`) · `TIENDA_API_URL=http://172.18.0.1:3013` y `TIENDA_HOSTS_POR_RUTA=tienda-test.solvershub.site` (un negocio por ruta, solo en test) |
 
 Variables que cambian respecto de producción: `PUBLIC_BASE_URL=https://test.solvershub.site`;
 `DATABASE_URL` apunta a `48h2r2laml64eyrggfg6eqld:5432` como `app_runtime`;
@@ -422,6 +423,8 @@ test.solvershub.site  ^/api/v1(/|$)                 → localhost:3013   (API JS
 test.solvershub.site  ^/webhooks(/|$)               → localhost:3013
 test.solvershub.site  ^/healthz$                    → localhost:3013
 test.solvershub.site  (resto, incl. /api/* del BFF) → localhost:3014   (panel)
+landing-test.solvershub.site                        → localhost:3015   (landing)
+tienda-test.solvershub.site                         → localhost:3016   (tienda virtual, sin Access)
 ```
 
 > La regla `^/api/v1` se agregó el 2026-10-06 para la app oficial (login admin, search, sync,
