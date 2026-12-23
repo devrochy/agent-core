@@ -187,6 +187,14 @@ vacía y la tienda responde por la red interna con `Host: <negocio>.solvershub.s
 **Reversa:** borrar el registro `*` y después las dos reglas. Nada más depende de ellas. Las tiendas dejan de abrir; el
 panel, la landing, los webhooks y test no cambian.
 
+Volver a un backend anterior a `crm_0026` exige bajarla antes. Primero, pausar las tiendas que salgan aquí, porque sin
+ella abrirían en la dirección de otro negocio (correr con el dueño de la base):
+
+```sql
+select t.slug from pack_commerce_storefronts s join tenants t on t.id = s.tenant_id
+join pack_commerce_storefront_subdomains d on d.name = t.slug and d.tenant_id <> t.id where s.deleted_at is null;
+```
+
 El certificado gratuito cubre un solo nivel (`negocio.solvershub.site`). En test no hay comodín, porque solo puede ir a un
 túnel: el negocio va en la ruta.
 

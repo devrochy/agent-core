@@ -47760,7 +47760,7 @@
             }
           },
           "429": {
-            "description": "`rate_limited`: demasiadas consultas seguidas."
+            "description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."
           },
           "422": {
             "description": "Validation Error",
@@ -47846,6 +47846,9 @@
           },
           "422": {
             "description": "`subdominio_invalido`: `error.details.alternativas` propone otros."
+          },
+          "429": {
+            "description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."
           }
         }
       }
@@ -47921,6 +47924,9 @@
           },
           "422": {
             "description": "`subdominio_invalido`: `error.details.alternativas` propone otros."
+          },
+          "429": {
+            "description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."
           }
         }
       }

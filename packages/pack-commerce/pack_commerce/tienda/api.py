@@ -49,6 +49,7 @@ _409_DIRECCION: dict[str, Any] = {
     + " De la dirección: `subdominio_no_disponible` (`error.details.alternativas`) · `direcciones_al_tope` · "
     "`ya_tiene_direccion`."
 }
+_429: dict[str, Any] = {"description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."}
 _422_DIRECCION: dict[str, Any] = {"description": "`subdominio_invalido`: `error.details.alternativas` propone otros."}
 _422: dict[str, Any] = {
     "description": (
@@ -186,6 +187,12 @@ async def _exigir_disponible(tenant_id: uuid.UUID) -> None:
         raise ApiError(409, "comercio_inactivo", "Activa Comercio en un agente para usar la tienda.")
 
 
+async def _contar_nombre(tenant_id: uuid.UUID) -> None:
+    """Un solo cupo para todo lo que responde si un nombre está tomado: consultar, cambiar y publicar eligiendo uno."""
+    if await rate_limit.hit(rate_limit.Bucket(f"rl:tienda:disponible:{tenant_id}", 60, 60), name="tienda_disponible"):
+        raise ApiError(429, "rate_limited", "Espera un momento y vuelve a intentarlo.")
+
+
 @asynccontextmanager
 async def _errores() -> AsyncIterator[None]:
     try:
@@ -293,15 +300,14 @@ async def ver_version(version_id: uuid.UUID, principal: _Lector) -> TiendaVersio
 @router.get(
     "/subdominio/disponible",
     response_model=TiendaSubdominioDisponibleOut,
-    responses={429: {"description": "`rate_limited`: demasiadas consultas seguidas."}},
+    responses={429: _429},
 )
 async def ver_disponibilidad(
     principal: _Editor, nombre: Annotated[str, Query(min_length=1, max_length=120)]
 ) -> TiendaSubdominioDisponibleOut:
     """La dirección que saldría de `nombre` y si se puede usar. No la aparta: se toma al publicar o al cambiarla."""
     tenant_id = _tenant(principal)
-    if await rate_limit.hit(rate_limit.Bucket(f"rl:tienda:disponible:{tenant_id}", 60, 60), name="tienda_disponible"):
-        raise ApiError(429, "rate_limited", "Espera un momento y vuelve a intentarlo.")
+    await _contar_nombre(tenant_id)
     subdominio, disponible, alternativas = await servicio.disponibilidad(tenant_id, nombre)
     return TiendaSubdominioDisponibleOut(
         subdominio=subdominio,
@@ -311,10 +317,15 @@ async def ver_disponibilidad(
     )
 
 
-@router.put("/subdominio", response_model=TiendaOut, responses={404: _404, 409: _409_DIRECCION, 422: _422_DIRECCION})
+@router.put(
+    "/subdominio",
+    response_model=TiendaOut,
+    responses={404: _404, 409: _409_DIRECCION, 422: _422_DIRECCION, 429: _429},
+)
 async def cambiar_subdominio(payload: TiendaSubdominioIn, principal: _Editor) -> TiendaOut:
     """Cambia la dirección de la tienda. La anterior sigue siendo suya y lleva a la nueva."""
     await _exigir_disponible(_tenant(principal))
+    await _contar_nombre(_tenant(principal))
     async with _errores():
         estado = await servicio.cambiar_subdominio(
             _tenant(principal), payload.subdominio, lock_version=payload.lock_version
@@ -324,11 +335,15 @@ async def cambiar_subdominio(payload: TiendaSubdominioIn, principal: _Editor) ->
 
 
 @router.post(
-    "/publicar", response_model=TiendaOut, responses={404: _404, 409: _409_DIRECCION, 422: _422_DIRECCION}
+    "/publicar",
+    response_model=TiendaOut,
+    responses={404: _404, 409: _409_DIRECCION, 422: _422_DIRECCION, 429: _429},
 )
 async def publicar(payload: TiendaPublicarIn, principal: _Editor) -> TiendaOut:
     """Publica una versión. La primera vez, la tienda toma su dirección. Con una anterior, la tienda vuelve a como estaba. Ninguna versión se borra."""
     await _exigir_disponible(_tenant(principal))
+    if payload.subdominio:
+        await _contar_nombre(_tenant(principal))
     async with _errores():
         estado = await servicio.publicar(
             _tenant(principal),

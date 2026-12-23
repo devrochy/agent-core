@@ -191,12 +191,14 @@ async def test_cambiar_de_nombre_redirige_y_nadie_mas_lo_toma(app_client) -> Non
 
 
 async def test_tope_de_direcciones_y_volver_no_gasta(app_client) -> None:
-    primero = _nombre()
+    primero, ajeno = _nombre(), _nombre()
+    await _abierta(app_client, ajeno)
     _, h, d = await _abierta(app_client, primero)
     for _ in range(4):
         d = (await _cambiar(app_client, h, _nombre(), d["lock_version"])).json()
-    r = await _cambiar(app_client, h, _nombre(), d["lock_version"])
-    assert r.status_code == 409 and r.json()["error"]["code"] == "direcciones_al_tope"
+    for nombre in (_nombre(), ajeno):  # sin cupo, la respuesta no dice cuál está libre
+        r = await _cambiar(app_client, h, nombre, d["lock_version"])
+        assert r.status_code == 409 and r.json()["error"]["code"] == "direcciones_al_tope"
     assert (await _cambiar(app_client, h, primero, d["lock_version"])).json()["subdominio"] == primero
 
 
@@ -268,6 +270,18 @@ async def test_disponible_exige_editar_y_solo_consulta(app_client) -> None:
     vacio = (await app_client.get(f"{ADMIN}/subdominio/disponible", params={"nombre": "¡!"}, headers=h)).json()
     assert vacio["disponible"] is False and vacio["url"] is None and vacio["alternativas"]
     assert (await app_client.get(f"{ADMIN}/subdominio/disponible", params={"nombre": n})).status_code == 401
+
+
+async def test_probar_nombres_tiene_un_solo_cupo(app_client) -> None:
+    _, h, d = await _abierta(app_client, _nombre())
+    tid, _ = await _negocio()
+    h2 = await api_headers(app_client, tid)
+    d2 = await _borrador(app_client, h2, "Mi tienda")
+    for cab in (h, h2):
+        for _ in range(60):
+            await app_client.get(f"{ADMIN}/subdominio/disponible", params={"nombre": "x"}, headers=cab)
+    assert (await _cambiar(app_client, h, _nombre(), d["lock_version"])).status_code == 429
+    assert (await _publicar(app_client, h2, d2, subdominio=_nombre())).status_code == 429
 
 
 async def test_en_test_la_direccion_va_en_la_ruta(app_client, monkeypatch) -> None:

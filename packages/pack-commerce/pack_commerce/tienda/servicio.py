@@ -207,15 +207,16 @@ async def _tienda_para_escribir(session: Any, tenant_id: uuid.UUID, lock_version
 async def _tomar(session: Any, tienda: Storefront, nombre: str) -> None:
     """Deja `nombre` como dirección de la tienda, o levanta el motivo con otras opciones libres."""
     if await direccion.propio(session, tienda.tenant_id, tienda.id, nombre) is None:
+        # El tope va primero: si no, una tienda que ya no puede cambiar sabría qué nombres están libres.
+        if await direccion.usadas(session, tienda.tenant_id, tienda.id) >= direccion.MAX_DIRECCIONES:
+            mensaje = f"Ya usaste {direccion.MAX_DIRECCIONES} direcciones. Puedes volver a una de las anteriores."
+            raise TiendaError(409, "direcciones_al_tope", mensaje)
         otras = {"alternativas": await direccion.alternativas(session, tienda.tenant_id, nombre)}
         if not direccion.bien_formado(nombre):
             mensaje = "Usa solo letras sin tilde, números y guiones, hasta 63, sin guion al comienzo ni al final."
             raise TiendaError(422, "subdominio_invalido", mensaje, otras)
         if nombre not in await direccion.libres(session, tienda.tenant_id, [nombre]):
             raise _no_disponible(otras)
-        if await direccion.usadas(session, tienda.tenant_id, tienda.id) >= direccion.MAX_DIRECCIONES:
-            mensaje = f"Ya usaste {direccion.MAX_DIRECCIONES} direcciones. Puedes volver a una de las anteriores."
-            raise TiendaError(409, "direcciones_al_tope", mensaje)
     if not await direccion.poner(session, tienda, nombre):
         raise _no_disponible({"alternativas": await direccion.alternativas(session, tienda.tenant_id, nombre)})
 

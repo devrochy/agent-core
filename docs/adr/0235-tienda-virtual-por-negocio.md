@@ -302,6 +302,6 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - **La redirección es temporal (307) y sin caché.** Una permanente quedaría en el navegador y haría un ciclo si el dueño vuelve al nombre anterior.
 - **`TIENDA_URL`** reemplaza a `TIENDA_DOMINIO`: plantilla de la dirección pública, `https://{subdominio}.solvershub.site` por defecto y `https://tienda-test.solvershub.site/{subdominio}` en test.
 - **Tiendas ya publicadas:** la migración les asigna su slug, que era su dirección. Uno que no sirva se omite, y esa tienda toma dirección al volver a publicar.
-- **Volver atrás:** hay que bajar `crm_0026` antes de poner la imagen anterior. Bajarla quita solo la función: las tablas quedan, para no soltar nombres, y subirla otra vez es idempotente. Mientras tanto cada tienda abre por el slug de su negocio.
+- **Volver atrás:** hay que bajar `crm_0026` antes de poner la imagen anterior. Bajarla quita solo la función: las tablas quedan, para no soltar nombres, y subirla otra vez es idempotente. Mientras tanto cada tienda abre por el slug de su negocio. Antes de bajarla, pausar las tiendas cuyo slug sea la dirección de otro negocio: por slug, abrirían en los enlaces del otro.
 
 **Consecuencias.** Un nombre tomado por error solo lo libera la plataforma a mano. El comodín de Cloudflare se agrega una vez en producción, con OK del dueño, cuando la aplicación y esta versión del backend ya estén allí (`docs/despliegue-coolify.md`).
