@@ -61,19 +61,22 @@ async def _negocio() -> uuid.UUID:
 async def _inmueble(tid: uuid.UUID, *, estado: str = "publicado", con_foto: bool = True, **campos: Any) -> uuid.UUID:
     from pack_inmobiliario.models import Inmueble, Medio
 
+    from core.shared.tenant import tenant_slug
+
     datos: dict[str, Any] = {
         "codigo": f"F-{uuid.uuid4().hex[:6]}", "titulo": "Apartamento Palermo", "operacion": "arriendo", "tipo": "apartamento",
         "canon_mensual": Decimal("1850000"), "valor_administracion": Decimal("320000"), "habitaciones": 3, "banos": Decimal("2"),
         "area_privada_m2": Decimal("78.5"), "estrato": 4, "barrio_texto": "Palermo", "ciudad": "Manizales", "lat": LAT, "lng": LNG,
         "direccion": DIRECCION, "descripcion": f"Cómodo, queda en la {DIRECCION}", "estado_comercial": estado,
     }
+    slug = await tenant_slug(tid)
     async with _scope(tid) as s:
         i = Inmueble(**{**datos, **campos})
         s.add(i)
         await s.flush()
         if con_foto:
-            s.add(Medio(inmueble_id=i.id, tipo="foto", storage_key=f"{tid}/x/{i.id}/2.jpg", orden=2))
-            s.add(Medio(inmueble_id=i.id, tipo="foto", storage_key=f"{tid}/x/{i.id}/portada.jpg", orden=1, es_portada=True))
+            s.add(Medio(inmueble_id=i.id, tipo="foto", storage_key=f"{slug}/inmuebles/{i.id}/2.jpg", orden=2))
+            s.add(Medio(inmueble_id=i.id, tipo="foto", storage_key=f"{slug}/inmuebles/{i.id}/portada.jpg", orden=1, es_portada=True))
         return i.id
 
 
