@@ -129,6 +129,11 @@ def carpetas_globales() -> frozenset[str]:
     return frozenset(p.carpeta.split("/", 1)[0] for p in PERFILES.values() if not p.tenant_scoped)
 
 
+def carpetas_del_negocio() -> list[str]:
+    """Carpetas que los perfiles por negocio crean dentro de `TENANTS_ROOT/<slug>/`, en orden."""
+    return sorted({p.carpeta.split("/", 1)[0] for p in PERFILES.values() if p.tenant_scoped})
+
+
 def perfil(kind: str) -> Perfil:
     encontrado = PERFILES.get(kind)
     if encontrado is None:

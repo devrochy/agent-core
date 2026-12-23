@@ -132,6 +132,13 @@ class CarpetaDePlataformaError(ValueError):
         super().__init__(f"La carpeta {nombre!r} de TENANTS_ROOT es de la plataforma: no se borra.")
 
 
+class CarpetaEnlazadaError(ValueError):
+    """La carpeta del negocio es un enlace a otra: la purga no la sigue."""
+
+    def __init__(self) -> None:
+        super().__init__("La carpeta del negocio en TENANTS_ROOT es un enlace a otra carpeta: no se borra.")
+
+
 # Carpeta de lo que quedó en disco de un negocio purgado cuyo slug se vuelve a dar de alta.
 CUARENTENA = ".purgados"
 
@@ -155,13 +162,16 @@ def borrar_carpeta_del_tenant(slug: str) -> bool:
     Un error del renombre se propaga (el slug sigue con archivos: alerta). Si falla el borrado,
     lo que queda está en `.purgados/` y no lo hereda nadie.
 
-    Una carpeta de la plataforma no se toca: `CarpetaDePlataformaError`."""
+    Una carpeta de la plataforma no se toca (`CarpetaDePlataformaError`) ni se sigue un enlace a otra
+    carpeta (`CarpetaEnlazadaError`): solo se borra la que se llama como el slug."""
     import shutil
     from datetime import UTC, datetime
 
     carpeta = carpeta_del_tenant(slug)
-    if slug_reservado(slug) or slug_reservado(carpeta.name):  # el segundo, por si es un enlace simbólico
-        raise CarpetaDePlataformaError(carpeta.name)
+    if slug_reservado(slug):
+        raise CarpetaDePlataformaError(slug)
+    if carpeta.name != slug:  # `carpeta` ya está resuelta: es un enlace simbólico
+        raise CarpetaEnlazadaError
     if not carpeta.exists():
         return False
     destino_dir = tenants_root() / CUARENTENA
