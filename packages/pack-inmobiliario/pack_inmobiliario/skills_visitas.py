@@ -20,7 +20,7 @@ from core.scheduling import (
     RESPALDA_DISPONIBILIDAD,
     RESPALDA_REAGENDADA,
 )
-from pack_inmobiliario import pregunta_visita, seguimiento, visitas
+from pack_inmobiliario import eleccion_visita, pregunta_visita, seguimiento, visitas
 from pack_inmobiliario.config import config_del_negocio
 
 TOOL_DISPONIBILIDAD = "inmo_disponibilidad_visita"
@@ -162,6 +162,7 @@ class VisitasSkill(BaseSkill):
                 resumen_de_auditoria=_sin_direccion,
                 sensible=True,  # el cliente confirma inmueble, día y hora antes de que corra
                 ya_preguntada=pregunta_visita.por_agendar,
+                pregunta=eleccion_visita.AGENDAR,
                 side_effect="write",
                 always_available=False,
             ),
@@ -182,6 +183,7 @@ class VisitasSkill(BaseSkill):
                 simular=_simular_y_respaldar(RESPALDA_REAGENDADA, RESPALDA_DISPONIBILIDAD),
                 sensible=True,
                 ya_preguntada=pregunta_visita.por_reprogramar,
+                pregunta=eleccion_visita.REPROGRAMAR,
                 side_effect="write",
                 always_available=False,
             ),

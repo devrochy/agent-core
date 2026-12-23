@@ -205,7 +205,7 @@ AVISOS: list[AvisoDeclarado] = [
 
 # Versión del pack: única fuente (el `pyproject.toml` la lee de aquí). Cambiar el contenido del pack exige subirla
 # (ADR-0118 §1); si choca con develop, `python scripts/resolver_versiones.py` la resuelve.
-VERSION = "0.24.0"
+VERSION = "0.25.0"
 
 
 class InmobiliarioModule(BaseModule):

@@ -82,6 +82,18 @@ RequisitosFn = Callable[
 YaPreguntadaFn = Callable[[dict[str, Any], "ToolContext", str], Awaitable[bool]]
 
 
+@dataclass(frozen=True)
+class PreguntaDelSistema:
+    """Cómo pregunta el sistema por una acción antes de ejecutarla (segunda adenda 2026-12-22 de ADR-0050).
+
+    `elegir(contexto, respuesta, ofrecido)`: los argumentos de la acción si `respuesta` (lo que escribió el cliente) elige,
+    sin ambigüedad, algo que el servidor ofreció y que está en `ofrecido` (lo último que leyó); si no, None.
+    `redactar(argumentos, contexto)`: el texto para el cliente con los datos del servidor, o None si ya no se puede hacer."""
+
+    elegir: Callable[[ToolContext, str, str], Awaitable[dict[str, Any] | None]]
+    redactar: Callable[[dict[str, Any], ToolContext], Awaitable[str | None]]
+
+
 @dataclass(frozen=True, slots=True)
 class ResumenSupresion:
     """Qué tocó un pack al suprimir los datos de un titular (ADR-0164): tablas y conteos, NUNCA datos."""
@@ -460,6 +472,8 @@ class MCPTool:
     # y el cliente contestó «sí» a ese mensaje, la primera llamada ejecuta solo si esta función reconoce en él la misma
     # acción con los mismos datos (`core/kernel/confirmacion_pendiente.py`). Sin ella, siempre se pide confirmar.
     ya_preguntada: YaPreguntadaFn | None = None
+    # Segunda adenda 2026-12-22 de ADR-0050: la pregunta la escribe el servidor (`core/kernel/pregunta_del_sistema.py`).
+    pregunta: PreguntaDelSistema | None = None
     # ADR-0207 §2 (HU-AOS-92): efecto de la acción para procedimientos, cambio de release y catálogo: `read` (solo
     # lee), `write` (escribe algo reversible en la base del negocio) o `irreversible` (mueve dinero, envía algo fuera
     # o cancela). Se declara a mano: NO se deduce de `side_effects`, que es otra cosa (el canal `test`). `None` se
