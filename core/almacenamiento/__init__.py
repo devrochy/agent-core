@@ -141,7 +141,7 @@ def guardar(
     nombre_fisico = f"{_nombre_base(nombre_base)}{extension}"
     carpeta.mkdir(parents=True, exist_ok=True)
     destino = carpeta / nombre_fisico
-    temporal = carpeta / f".{nombre_fisico}.tmp"
+    temporal = carpeta / f".{nombre_fisico}.{uuid.uuid4().hex}.tmp"  # propio: dos subidas iguales a la vez
     temporal.write_bytes(contenido)
     temporal.replace(destino)
 

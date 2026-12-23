@@ -288,11 +288,16 @@ MIGRACIONES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {}
 
 
 def _sin(datos: Any, camino: tuple[int | str, ...]) -> None:
-    """Quita de `datos` el campo de `camino`. Pydantic intercala el tipo del bloque en el camino: se salta."""
+    """Quita de `datos` el campo de `camino`. Tras el índice de un bloque, Pydantic intercala su tipo: se salta."""
+    en_bloque = False
     for paso in camino[:-1]:
         if isinstance(datos, list) and isinstance(paso, int):
-            datos = datos[paso]
-        elif isinstance(datos, dict) and paso in datos:
+            datos, en_bloque = datos[paso], True
+            continue
+        es_tipo, en_bloque = en_bloque and isinstance(datos, dict) and datos.get("tipo") == paso, False
+        if es_tipo:  # `preguntas` es a la vez un tipo de bloque y un campo suyo
+            continue
+        if isinstance(datos, dict) and paso in datos:
             datos = datos[paso]
     if isinstance(datos, dict):
         datos.pop(camino[-1], None)

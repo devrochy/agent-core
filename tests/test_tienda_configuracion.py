@@ -94,7 +94,8 @@ def test_leer_omite_los_campos_de_una_version_mas_nueva_y_la_entrada_no() -> Non
     nueva["tema"]["colores"]["futuro"] = "#000000"
     nueva["bloques"][1]["boton"]["futuro"] = 1
     nueva["bloques"][6]["preguntas"][0]["futuro"] = 1
-    nueva["bloques"][7]["futuro"] = None
+    for bloque in nueva["bloques"]:
+        bloque["futuro"] = None
     assert leer(nueva, 1) == leer(PUBLICADA_V1, 1)
     assert "futuro" in nueva["marca"]  # no toca lo que recibió
     with pytest.raises(ValidationError):
