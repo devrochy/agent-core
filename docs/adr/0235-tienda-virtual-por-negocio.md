@@ -253,7 +253,7 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 
 ## Adenda 2026-12-22 — la dirección sale del slug hasta HU-TDA-04
 
-- **Estado de la adenda:** propuesta, por revisar por el dueño. Cambia la secuencia de §3 y §4, no el diseño.
+- **Estado de la adenda:** aceptada por el dueño (2026-12-22). Cambia la secuencia de §3 y §4, no el diseño.
 
 **Problema.** La vitrina (HU-TDA-02 y 03) necesita traducir una dirección a un negocio, pero el subdominio propio, los nombres reservados y su purga (§2) llegan con HU-TDA-04, que depende de ellas.
 
