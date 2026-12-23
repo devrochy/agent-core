@@ -308,7 +308,7 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 
 ## Adenda 2026-12-23 — asistente web en la tienda (HU-TDA-05)
 
-- **Estado de la adenda:** propuesta. El dueño aprobó el diseño (2026-12-23); falta su aceptación de este texto.
+- **Estado de la adenda:** aceptada por el dueño (2026-12-23).
 
 **Problema.** El chat web vive en la landing (`/w/<clave>`) y solo acepta los sitios de una lista. La tienda es otro origen, con una CSP cerrada, y en ella se va a pagar.
 
