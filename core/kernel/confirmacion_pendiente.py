@@ -104,18 +104,31 @@ def vigente(pendiente: Mapping[str, Any] | None, entrantes: Entrantes) -> bool:
     return str(entrantes.ultimo) != abierto_en and str(entrantes.respondido) == abierto_en
 
 
-async def _si_a_la_pregunta(
-    session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID
-) -> tuple[uuid.UUID, str] | None:
-    """(id del último mensaje del cliente, lo que le había escrito el agente) si TODO lo que el cliente escribió después
-    es un «sí» directo a ese mensaje; si no, None. Un mensaje de una persona del equipo, uno que falló o uno en cola en el
-    medio lo descartan: no se sabe qué está contestando."""
-    from core.kernel.procedures.clasificador import es_si_directo
+@dataclass(frozen=True)
+class Intercambio:
+    """Lo último que escribió el agente y todo lo que el cliente contestó después."""
 
+    mensaje_id: uuid.UUID  # el último mensaje del cliente
+    pregunta: str
+    respuesta: str
+
+
+def _texto_visible(contenido: Any, interactivo: Any) -> str:
+    """El mensaje con las filas de su lista, numeradas: `content` solo guarda el cuerpo."""
+    filas = interactivo.get("rows") if isinstance(interactivo, Mapping) else None
+    lineas = [f"{n}. {f.get('title') or ''}" for n, f in enumerate(filas or [], start=1) if isinstance(f, Mapping)]
+    return "\n".join([str(contenido or ""), *lineas])
+
+
+async def ultimo_intercambio(
+    session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID
+) -> Intercambio | None:
+    """Un mensaje de una persona del equipo, uno que falló o uno en cola en el medio lo descartan (None): no se sabe qué
+    está contestando el cliente."""
     filas = (
         await session.execute(
             text(
-                "SELECT id, direction, sender_type, status, content FROM messages WHERE tenant_id = :t"
+                "SELECT id, direction, sender_type, status, content, interactive FROM messages WHERE tenant_id = :t"
                 " AND conversation_id = :c AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT :n"
             ),
             {"t": tenant_id, "c": conversation_id, "n": _MAX_MENSAJES},
@@ -132,12 +145,25 @@ async def _si_a_la_pregunta(
         return None
     if any(f.sender_type != "agent" or f.status not in _ENTREGADO for f in salientes):
         return None
-    pregunta = "\n".join(str(f.content or "") for f in reversed(salientes))
-    respuesta = " ".join(str(f.content or "") for f in reversed(filas[:entrantes]))
+    return Intercambio(
+        mensaje_id=filas[0].id,
+        pregunta="\n".join(_texto_visible(f.content, f.interactive) for f in reversed(salientes)),
+        respuesta=" ".join(str(f.content or "") for f in reversed(filas[:entrantes])),
+    )
+
+
+async def _si_a_la_pregunta(
+    session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID
+) -> tuple[uuid.UUID, str] | None:
+    """(id del último mensaje del cliente, lo que le había escrito el agente) si TODO lo que el cliente escribió después
+    es un «sí» directo a ese mensaje; si no, None."""
+    from core.kernel.procedures.clasificador import es_si_directo
+
+    intercambio = await ultimo_intercambio(session, tenant_id, conversation_id)
     # Solo el «sí» a secas: «confirmo el pedido» o «acepto los términos» confirman otra cosa.
-    if not es_si_directo(respuesta):
+    if intercambio is None or not es_si_directo(intercambio.respuesta):
         return None
-    return filas[0].id, pregunta
+    return intercambio.mensaje_id, intercambio.pregunta
 
 
 async def _lo_uso_una_tarea(session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID, mensaje: uuid.UUID) -> bool:
@@ -179,8 +205,12 @@ async def resolver_llamada(
     tool: str,
     argumentos: Mapping[str, Any],
     ya_preguntada: Callable[[str], Awaitable[bool]] | None = None,
+    si_de: uuid.UUID | None = None,
 ) -> bool:
     """True si esta llamada ya está confirmada (consume el pendiente). Si no, deja el pendiente al día.
+
+    `si_de`: el «sí» con el que el sistema (no el modelo) hace la llamada; solo vale si sigue siendo lo último que
+    escribió el cliente («sí» y enseguida «no, espera» no ejecuta).
 
     Con la fila bloqueada y tocando solo sus claves: dos turnos a la vez no ejecutan la acción dos
     veces ni pisan el resto del estado de la conversación."""
@@ -205,6 +235,7 @@ async def resolver_llamada(
             and pendiente.get("tool") == tool
             and pendiente.get("arguments") == argumentos
             and vigente(pendiente, entrantes)
+            and (si_de is None or str(si_de) == ultimo)
         )
         # Se relee bajo el bloqueo: si entró otro mensaje mientras tanto, ese «sí» ya no es lo último que dijo.
         # Y si hay otra acción esperando respuesta, el «sí» puede ser para ella.

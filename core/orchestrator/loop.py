@@ -36,8 +36,8 @@ from core.config_limites import leer_entero
 from core.datos_cliente.ajustes import herramientas_activas as datos_del_cliente_activos
 from core.datos_cliente.aviso_chat import texto_a_anexar as aviso_en_el_chat
 from core.db.models import AppSettings, AuditLog, Conversation, Customer, Message, UsageLedger
-from core.db.session import get_session
-from core.kernel import confirmacion_pendiente, horario_de_servicio
+from core.db.session import get_owned, get_session
+from core.kernel import confirmacion_pendiente, horario_de_servicio, pregunta_del_sistema
 from core.kernel.decisions import (
     anotar_foco,
     anotar_uso,
@@ -70,7 +70,7 @@ from core.llm.prompt_builder import (
     bloque_dinamico,
     build_system_blocks,
 )
-from core.llm.types import BloqueDelTurno, LLMMessage, LLMToolCall
+from core.llm.types import BloqueDelTurno, LLMMessage, LLMResponse, LLMToolCall
 from core.mcp.host import ejecutar_tool, mcp_host, new_tool_context
 from core.mcp.translator import skills_summary, to_llm_schemas
 from core.mcp.types import GuardrailResult, ScopedHttp, ToolContext
@@ -523,6 +523,15 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     anotar_foco(motor.foco_task_id if motor is not None else None)
     state_card = motor.tarjeta if motor is not None else ""
 
+    # Segunda adenda 2026-12-22 de ADR-0050: sin tarea en foco, el servidor pregunta por la acción cuando el cliente elige
+    # y la llama cuando contesta «sí», sin depender de cómo lo redacte el modelo. Va antes del prompt: con la acción ya
+    # aceptada (o el pendiente descartado) el prompt no puede pedirle al modelo que la repita.
+    libre = motor is None or not motor.en_foco
+    contexto_pregunta = _contexto_de_la_pregunta(conversation, customer)
+    confirmada = (
+        await pregunta_del_sistema.aceptada(conversation.tenant_id, active_tools, contexto_pregunta) if libre else None
+    )
+
     prompt_ctx = PromptContext(
         assistant_name=app_settings.assistant_name if app_settings else settings.app_name,
         business_description=app_settings.business_description if app_settings else "",
@@ -538,7 +547,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
         entity_profile=entity_memory.profile_to_prompt(profile),
         relacion=relacion,
         referencias=referencias,
-        accion_por_confirmar=await _accion_por_confirmar(conversation, active_tools),
+        accion_por_confirmar="" if confirmada is not None else await _accion_por_confirmar(conversation, active_tools),
         state_card=state_card,
         team_notes=team_notes,
         # HU-AOS-82: el horario propio del agente en foco, si tiene; si no, el del negocio.
@@ -659,6 +668,8 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     hubo_comando_ok = False
     # La acción espera el sí del cliente (HU-ARCH-36): ni resuelve el turno ni suma como estancado.
     hubo_confirmacion_pedida = False
+    # (acción, argumentos, resultado) de la llamada que hizo el sistema en este turno.
+    ya_hecha: tuple[str, dict[str, Any], dict[str, Any]] | None = None
     guardrail_retries = 0
     # Borrador que ya pasó todo salvo el largo (`persona.maxLength`, adenda de ADR-0050):
     # si el texto de su único reintento falla una verificación dura, se entrega este.
@@ -694,6 +705,16 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
         agent_spec_version=spec.version,
     )
 
+    # El cliente eligió algo de lo ofrecido: el servidor pregunta por la acción, sin el modelo.
+    if libre and confirmada is None:
+        pregunta = await pregunta_del_sistema.elegida(conversation.tenant_id, active_tools, contexto_pregunta)
+        if pregunta is not None:
+            await enrutar(conversation)
+            return await _close_turn(
+                conversation_id, spec, app_settings, usage, turn_span, latest_message, pregunta,
+                resolved=True, image_url=None,
+            )
+
     max_iterations = max(1, min(50, spec.policies.maxToolCallsPerTurn))
     # Con el motor activo, una vuelta que solo llevó comandos del hilo no gasta el tope, hasta
     # `VUELTAS_LIBRES_DE_COMANDOS` (adenda 2026-10-13 de ADR-0113).
@@ -712,21 +733,29 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                 return TurnResult(text=closure) if closure else None
         await enrutar(conversation)  # la decisión del turno, una vez, antes del primer LLM
         try:
-            with tracer.start_as_current_span("llm_call") as llm_span:
-                response = await provider.generate(
-                    system_blocks=system_blocks,
-                    messages=messages,
-                    tools=tool_schemas,
-                    max_tokens=settings.llm_max_tokens,
-                    temperature=temperature,
-                )
-                span_attributes(
-                    llm_span,
-                    model=response.model,
-                    tokens_in=response.usage.input_tokens,
-                    tokens_out=response.usage.output_tokens,
-                    cost_usd=_response_cost(provider, response),
-                )
+            si_de = confirmada.mensaje_id if confirmada is not None else None
+            if confirmada is not None:
+                # El cliente ya aceptó: la primera vuelta es esa llamada, con lo que se le preguntó. Pasa por la misma
+                # compuerta que las del modelo, que después escribe el cierre con el resultado.
+                response = _llamada_aceptada(confirmada)
+                confirmada = None
+                tope += 1  # esta vuelta no gasta el tope del modelo
+            else:
+                with tracer.start_as_current_span("llm_call") as llm_span:
+                    response = await provider.generate(
+                        system_blocks=system_blocks,
+                        messages=messages,
+                        tools=tool_schemas,
+                        max_tokens=settings.llm_max_tokens,
+                        temperature=temperature,
+                    )
+                    span_attributes(
+                        llm_span,
+                        model=response.model,
+                        tokens_in=response.usage.input_tokens,
+                        tokens_out=response.usage.output_tokens,
+                        cost_usd=_response_cost(provider, response),
+                    )
         except LLMProviderError:
             # v2.0.0 (ADR-0050): fallback real. Si el proveedor/modelo primario
             # falla y el tenant definió `spec.model.fallback` (distinto), se
@@ -762,8 +791,9 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                 return TurnResult(text=fallback_text, escalated=True, simulado=consumir_simulado())
             response = recovered
 
-        turn_cost += _response_cost(provider, response)
-        usage.add(provider, response)
+        if response.model != MODELO_DEL_SISTEMA:
+            turn_cost += _response_cost(provider, response)
+            usage.add(provider, response)
 
         # ---- tool_use
         if response.stop_reason == "tool_use":
@@ -776,7 +806,15 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             )
             for tool_call in response.tool_calls:
                 with tracer.start_as_current_span("tool_execute") as tool_span:
-                    result = await _execute_tool_safely(conversation, customer, tool_call, spec, motor=motor)
+                    if ya_hecha is not None and (tool_call.name, tool_call.arguments) == ya_hecha[:2]:
+                        # El modelo repite lo que el sistema acaba de ejecutar con ese «sí»: recibe el mismo resultado.
+                        result = dict(ya_hecha[2])
+                    else:
+                        result = await _execute_tool_safely(
+                            conversation, customer, tool_call, spec, motor=motor, si_de=si_de
+                        )
+                    if si_de is not None and result.get("status") != STATUS_CONFIRMACION_REQUERIDA:
+                        ya_hecha = (tool_call.name, dict(tool_call.arguments), result)
                     span_attributes(tool_span, tool=tool_call.name)
                 # _tool_name (reservada, safe_renderer.py): guardrails como
                 # crm_completion_check necesitan saber QUÉ tool produjo cada
@@ -1014,8 +1052,15 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
         # HU-AOS-09: si el turno pidió una confirmación, el cliente confirma lo que armó el
         # servidor (args firmados y datos de la tarea), no el texto del modelo.
         confirmacion = await motor.confirmacion_del_turno() if motor is not None else None
+        pregunta = (
+            await pregunta_del_sistema.redactada(conversation.tenant_id, active_tools, contexto_pregunta)
+            if confirmacion is None and hubo_confirmacion_pedida and libre
+            else None
+        )
         if confirmacion is not None:
             final_text = confirmacion.confirmacion.texto
+        elif pregunta is not None:
+            final_text = apply_safe_extras(pregunta, extras, por_enlace=motor is not None)
         elif final_text.strip():
             # Aviso de tratamiento de datos (HU-CRM-16): la primera respuesta útil lo lleva, una vez por
             # versión. Lo anexa el sistema después de los guardrails; apagado por defecto.
@@ -1199,6 +1244,28 @@ def _ejecutor_de_consulta(conversation: Conversation, customer: Customer):  # ty
 STATUS_CONFIRMACION_REQUERIDA = "confirmation_required"
 
 
+# `model` de la vuelta que pone el sistema: no la generó ningún LLM, así que no se cobra ni se cuenta.
+MODELO_DEL_SISTEMA = "sistema"
+
+
+def _llamada_aceptada(aceptada: pregunta_del_sistema.Aceptada) -> LLMResponse:
+    # Id estable: un reintento del mismo turno no repite la acción (`idempotency_key`).
+    llamada = LLMToolCall(id=f"si-{aceptada.mensaje_id}", name=aceptada.tool, arguments=aceptada.argumentos)
+    return LLMResponse(content="", stop_reason="tool_use", tool_calls=[llamada], model=MODELO_DEL_SISTEMA)
+
+
+def _contexto_de_la_pregunta(conversation: Conversation, customer: Customer) -> ToolContext:
+    from core.mcp.sandbox import SandboxPrueba
+
+    return new_tool_context(
+        conversation_id=conversation.id,
+        customer_id=customer.id,
+        idempotency_key=f"{conversation.id}:pregunta",
+        channel=conversation.channel,
+        sandbox=SandboxPrueba.de_contexto(conversation.id) if is_panel_test(conversation) else None,
+    )
+
+
 def _ya_preguntada(
     nombre: str, argumentos: dict[str, Any], context: ToolContext
 ) -> Callable[[str], Awaitable[bool]] | None:
@@ -1296,13 +1363,15 @@ async def _execute_tool_safely(
     solo_lectura: bool = False,
     *,
     ya_confirmada: bool = False,
+    si_de: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """Ejecuta una tool aislando el error: un plugin roto se desactiva, el turno sigue.
 
     `identidad`/`solo_lectura` (HU-AOS-19): una consulta entre agentes corre con la identidad del
     agente que la responde y sin escribir memoria. `ya_confirmada` (SPEC-40, ADR-0172 §4): el
     cliente ya confirmó esta acción con el botón firmado `optc:` de una opción directa, así que
-    se salta el `requiresConfirmation` del binding (no hay LLM que pida la confirmación)."""
+    se salta el `requiresConfirmation` del binding (no hay LLM que pida la confirmación). `si_de`: el «sí» con el que
+    llama el sistema; solo vale si es lo último que escribió el cliente (`confirmacion_pendiente.resolver_llamada`)."""
     # Una consulta entre agentes se audita como `query:` y no como `tool:`: no es evidencia de
     # que el agente del turno llamó la tool (`_historical_tool_results`).
     actor_de_auditoria = "query" if solo_lectura else "tool"
@@ -1393,6 +1462,7 @@ async def _execute_tool_safely(
             tool_call.name,
             tool_call.arguments,
             _ya_preguntada(tool_call.name, tool_call.arguments, context),
+            si_de,
         )
     ):
         result = {
@@ -1783,7 +1853,12 @@ def _pregunta_de_avance(texto: str) -> bool:
 
 async def _accion_por_confirmar(conversation: Conversation, ofrecidas: list[Any]) -> str:
     """El pendiente que el cliente acaba de contestar, si su acción se ofrece en este turno."""
-    pendiente = conversation.state.get(confirmacion_pendiente.CLAVE)
+    if not isinstance(conversation.state.get(confirmacion_pendiente.CLAVE), dict):
+        return ""
+    # Se relee: el pendiente se descarta en este mismo turno si lo que se preguntó ya no vale.
+    async with get_session() as session:
+        actual = await get_owned(session, Conversation, conversation.id, conversation.tenant_id)
+        pendiente = actual.state.get(confirmacion_pendiente.CLAVE) if actual is not None else None
     if not isinstance(pendiente, dict):
         return ""
     herramienta = next((t for t in ofrecidas if t.name == pendiente.get("tool")), None)

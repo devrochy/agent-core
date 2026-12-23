@@ -206,3 +206,24 @@ y aun activado el modelo podía pedir la confirmación y concedérsela sin que e
 **Riesgo aceptado.** La evidencia es un texto que escribió el modelo. Lo acota que la fecha, la hora y el inmueble se comparan con lo que el servidor tiene ofrecido.
 
 **Caducidad.** Es un puente: el campo se retira cuando exista el procedimiento `agendar_visita` (ADR-0156), que pregunta con el resumen del servidor. El agente `arquitecto` recomienda ese camino y no extender este a otras tools.
+
+## Segunda adenda (2026-12-22): la pregunta la hace el sistema
+
+**Estado:** propuesta; el dueño eligió este comportamiento («Pregunta el sistema»). La aprueba al aceptar el PR.
+
+**Caso.** En la prueba real siguiente el agente escribió «…para visitar el apartamento de Palermo. ¿Confirmas?» sin llamar la acción. La adenda anterior no reconoció el inmueble (no estaba el título completo) y el cliente tuvo que decir «Sí» dos veces. Mientras la pregunta la escriba el modelo, siempre habrá una redacción que no se reconozca.
+
+**Decisión.** Una tool `sensible` y `write` puede definir `MCPTool.pregunta` (`core/kernel/pregunta_del_sistema.py`). Sin tarea del motor en foco:
+- si el cliente elige con claridad algo que el servidor le acaba de ofrecer, el turno sale con la pregunta del servidor, sin llamar al modelo, y deja el pendiente abierto;
+- si el modelo llama la acción y queda esperando, sale esa misma pregunta en vez de la suya;
+- si el cliente contesta «sí» a secas y lo último que leyó es esa pregunta, el sistema llama la acción con los argumentos preguntados; el modelo solo escribe el cierre: su prompt ya no trae la acción por confirmar y, si la repite, recibe el mismo resultado. Antes se redacta otra vez: si el texto cambió (otra hora, inmueble retirado) o no se puede comprobar, el pendiente se descarta y se vuelve a preguntar, también si es el modelo quien repite la llamada. Y si entró otro mensaje después del «sí», no se ejecuta.
+
+La compuerta no cambia: todo pasa por `confirmacion_pendiente.resolver_llamada`, con sus permisos y su auditoría. Ante una duda o un error, sigue el modelo como antes.
+
+**Alcance.** `inmo_agendar_visita` e `inmo_reprogramar_visita`. Los textos son configuración del pack. Funciona con los agentes ya publicados.
+
+**Por qué no el procedimiento `agendar_visita` todavía.** Habría que agregarlo a cada agente y publicarlo, y seguiría dependiendo de que el modelo lo inicie y anote el horario, que es el paso que falló. Sigue siendo el destino de ADR-0156; cuando exista, `pregunta` y `ya_preguntada` se retiran de estas tools.
+
+**Cierra** el riesgo que quedaba abierto arriba (el pendiente guarda la posición y no la hora) para las dos acciones.
+
+**Sigue abierto** el riesgo de la adenda anterior: lo que el equipo escribe desde su celular no se guarda, y un «sí» dirigido a esa persona puede contestar la última pregunta del agente. Ahora pesa más, porque el modelo no lee la conversación antes de ejecutar.
