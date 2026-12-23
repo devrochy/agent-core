@@ -8,6 +8,10 @@ al cliente. La repetición con los mismos argumentos solo ejecuta si el cliente 
 - La pregunta salió, y es la del turno inmediatamente anterior: el mensaje que abrió el pendiente es
   el último del cliente que ya tuvo respuesta. Un pendiente de hace varios turnos se vuelve a pedir.
 
+Excepción (adenda 2026-12-22 de ADR-0050): si el modelo ya preguntó por su cuenta y el cliente contestó «sí», la primera
+llamada ejecuta cuando la tool define `ya_preguntada` y reconoce en ese mensaje la misma acción con los mismos datos. Un
+mensaje del cliente confirma UNA acción: su id queda en `CLAVE_USADO`.
+
 El historial que relee el modelo es solo texto (ADR-0130): el pendiente vigente entra al bloque
 dinámico para que pueda repetir los argumentos. Los rótulos viven en el playbook del kernel
 `confirmacion-pendiente` (invariante 3) y cada valor se escapa como dato (invariante 7).
@@ -15,10 +19,11 @@ dinámico para que pueda repetir los argumentos. Los rótulos viven en el playbo
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
 from functools import cache
 from typing import Any
@@ -30,8 +35,15 @@ from core.db.models import Conversation
 from core.db.session import get_session
 from core.kernel.procedures.textos import secciones
 from core.kernel.tarjeta import MAX_VALOR_CHARS, RotulosInvalidos, escapar
+from core.shared.logger import get_logger
+
+log = get_logger(__name__)
 
 CLAVE = "pending_confirmation"
+CLAVE_USADO = "confirmation_used_by"  # id del mensaje del cliente que ya confirmó una acción
+_ENTREGADO = frozenset({"sent", "delivered", "read"})
+_MAX_MENSAJES = 12
+_TIMEOUT_YA_PREGUNTADA_S = 5
 PLAYBOOK = "confirmacion-pendiente"
 CLAVES = ("confirmacion_accion", "encabezado", "aviso", "linea", "sin_argumentos")
 _NOMBRE = re.compile(r"^[a-zA-Z0-9_]{1,80}$")
@@ -92,13 +104,87 @@ def vigente(pendiente: Mapping[str, Any] | None, entrantes: Entrantes) -> bool:
     return str(entrantes.ultimo) != abierto_en and str(entrantes.respondido) == abierto_en
 
 
+async def _si_a_la_pregunta(
+    session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID
+) -> tuple[uuid.UUID, str] | None:
+    """(id del último mensaje del cliente, lo que le había escrito el agente) si TODO lo que el cliente escribió después
+    es un «sí» directo a ese mensaje; si no, None. Un mensaje de una persona del equipo, uno que falló o uno en cola en el
+    medio lo descartan: no se sabe qué está contestando."""
+    from core.kernel.procedures.clasificador import es_si_directo
+
+    filas = (
+        await session.execute(
+            text(
+                "SELECT id, direction, sender_type, status, content FROM messages WHERE tenant_id = :t"
+                " AND conversation_id = :c AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT :n"
+            ),
+            {"t": tenant_id, "c": conversation_id, "n": _MAX_MENSAJES},
+        )
+    ).all()
+    entrantes = 0
+    while entrantes < len(filas) and filas[entrantes].direction == "inbound":
+        entrantes += 1
+    fin = entrantes
+    while fin < len(filas) and filas[fin].direction == "outbound":
+        fin += 1
+    salientes = filas[entrantes:fin]
+    if not entrantes or not salientes or fin == _MAX_MENSAJES:
+        return None
+    if any(f.sender_type != "agent" or f.status not in _ENTREGADO for f in salientes):
+        return None
+    pregunta = "\n".join(str(f.content or "") for f in reversed(salientes))
+    respuesta = " ".join(str(f.content or "") for f in reversed(filas[:entrantes]))
+    # Solo el «sí» a secas: «confirmo el pedido» o «acepto los términos» confirman otra cosa.
+    if not es_si_directo(respuesta):
+        return None
+    return filas[0].id, pregunta
+
+
+async def _lo_uso_una_tarea(session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID, mensaje: uuid.UUID) -> bool:
+    """¿El motor de procedimientos ya confirmó algo desde que llegó ese mensaje? Entonces ese «sí» era para la tarea."""
+    return bool(
+        await session.scalar(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM task_events e JOIN conversation_tasks k ON k.id = e.task_id"
+                " AND k.tenant_id = :t WHERE e.tenant_id = :t AND k.conversation_id = :c AND e.type = 'confirmed'"
+                " AND e.created_at >= (SELECT m.created_at FROM messages m WHERE m.tenant_id = :t"
+                "  AND m.conversation_id = :c AND m.id = :m))"
+            ),
+            {"t": tenant_id, "c": conversation_id, "m": mensaje},
+        )
+    )
+
+
+async def _contestado(
+    tenant_id: uuid.UUID, conversation_id: uuid.UUID, tool: str, ya_preguntada: Callable[[str], Awaitable[bool]] | None
+) -> uuid.UUID | None:
+    """El mensaje del cliente que ya aceptó esta acción, o None. Fail-closed: si algo falla, se pregunta como siempre."""
+    if ya_preguntada is None:
+        return None
+    try:
+        async with get_session() as session:
+            si = await _si_a_la_pregunta(session, tenant_id, conversation_id)
+        if si is None:
+            return None
+        async with asyncio.timeout(_TIMEOUT_YA_PREGUNTADA_S):
+            return si[0] if await ya_preguntada(si[1]) is True else None
+    except Exception as exc:
+        log.warning("confirmacion_ya_preguntada_fallo", tool=tool, error=type(exc).__name__)
+        return None
+
+
 async def resolver_llamada(
-    tenant_id: uuid.UUID, conversation_id: uuid.UUID, tool: str, argumentos: Mapping[str, Any]
+    tenant_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    tool: str,
+    argumentos: Mapping[str, Any],
+    ya_preguntada: Callable[[str], Awaitable[bool]] | None = None,
 ) -> bool:
     """True si esta llamada ya está confirmada (consume el pendiente). Si no, deja el pendiente al día.
 
-    Con la fila bloqueada y tocando solo su clave: dos turnos a la vez no ejecutan la acción dos
+    Con la fila bloqueada y tocando solo sus claves: dos turnos a la vez no ejecutan la acción dos
     veces ni pisan el resto del estado de la conversación."""
+    contestado = await _contestado(tenant_id, conversation_id, tool, ya_preguntada)
     async with get_session() as session:
         conversacion = (
             await session.execute(
@@ -112,19 +198,34 @@ async def resolver_llamada(
         entrantes = await leer_entrantes(session, tenant_id, conversation_id)
         estado = dict(conversacion.state)
         pendiente = estado.get(CLAVE)
-        if (
+        ultimo = str(entrantes.ultimo) if entrantes.ultimo is not None else None
+        sin_usar = ultimo is not None and estado.get(CLAVE_USADO) != ultimo
+        por_pendiente = (
             isinstance(pendiente, Mapping)
             and pendiente.get("tool") == tool
             and pendiente.get("arguments") == argumentos
             and vigente(pendiente, entrantes)
-        ):
-            estado.pop(CLAVE)
+        )
+        # Se relee bajo el bloqueo: si entró otro mensaje mientras tanto, ese «sí» ya no es lo último que dijo.
+        # Y si hay otra acción esperando respuesta, el «sí» puede ser para ella.
+        otra_espera = isinstance(pendiente, Mapping) and vigente(pendiente, entrantes)
+        por_pregunta = (
+            contestado is not None
+            and str(contestado) == ultimo
+            and not otra_espera
+            and not await _lo_uso_una_tarea(session, tenant_id, conversation_id, contestado)
+        )
+        if sin_usar and (por_pendiente or por_pregunta):
+            estado.pop(CLAVE, None)
+            estado[CLAVE_USADO] = ultimo
             conversacion.state = estado
+            if not por_pendiente:
+                log.info("confirmacion_por_pregunta_del_agente", tool=tool)
             return True
         estado[CLAVE] = {
             "tool": tool,
             "arguments": dict(argumentos),
-            "inbound_id": str(entrantes.ultimo) if entrantes.ultimo is not None else None,
+            "inbound_id": ultimo,
         }
         conversacion.state = estado
         return False

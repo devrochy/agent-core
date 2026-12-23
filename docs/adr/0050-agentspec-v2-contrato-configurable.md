@@ -183,3 +183,26 @@ y aun activado el modelo podía pedir la confirmación y concedérsela sin que e
   motor: la acción no ocurrió.
 - Aplica a todo lo que el motor no gobierna: legacy, v3 en sombra y v3 sin tarea en foco o en acciones del core que
   no son puerta de un procedimiento. La acción gobernada sigue con la confirmación del motor.
+
+## Adenda (2026-12-22): el «sí» a la pregunta que hizo el agente
+
+**Estado:** propuesta; el dueño pidió evitar la segunda pregunta en las visitas (2026-12-22). La aprueba al aceptar el PR.
+
+**Caso.** En el chat web de test el agente de Inmobiliaria preguntó «¿Confirmas la visita…?» sin llamar la acción. El cliente dijo «Sí», y esa primera llamada abrió el pendiente: se le preguntó otra vez lo mismo.
+
+**Decisión.** La primera llamada de una acción que pide confirmación ejecuta solo si se cumple todo; ante cualquier duda o error se pregunta como siempre:
+- la tool define `MCPTool.ya_preguntada` y reconoce en lo último que escribió el agente la misma acción con los mismos datos;
+- todo lo que el cliente escribió después es un «sí» directo (`es_si_directo`); «confirmo el pedido» o «acepto los términos» no valen;
+- cada salida desde el mensaje anterior del cliente es del agente y está enviada (un aviso automático también entra en el texto que revisa la tool);
+- no hay otra acción esperando respuesta y ese «sí» no confirmó ya otra acción (`confirmation_used_by`) ni algo del motor (`task_events`);
+- bajo el bloqueo de la conversación, ese «sí» sigue siendo lo último que dijo el cliente.
+
+**Alcance.** Solo `inmo_agendar_visita` e `inmo_reprogramar_visita`. Cancelar es irreversible y siempre lo pregunta el sistema: el core ignora `ya_preguntada` si la acción no es `write`.
+
+**Qué pregunta vale** (revisión de seguridad). La pregunta completa tiene que ser una de las formas cerradas («¿confirmas la visita…?», «¿la agendo así?», «¿confirmas el cambio?») y el mensaje tiene que decir cuál inmueble; no basta con que mencione «agendar».
+
+**Queda abierto.** El pendiente normal guarda la posición del horario, no la hora: si la lista cambia entre la pregunta y el «sí», puede agendarse otra (ya pasaba antes). Y lo que alguien del equipo escribe desde su celular no se guarda: un «sí» dirigido a esa persona puede validar la pregunta anterior del agente.
+
+**Riesgo aceptado.** La evidencia es un texto que escribió el modelo. Lo acota que la fecha, la hora y el inmueble se comparan con lo que el servidor tiene ofrecido.
+
+**Caducidad.** Es un puente: el campo se retira cuando exista el procedimiento `agendar_visita` (ADR-0156), que pregunta con el resumen del servidor. El agente `arquitecto` recomienda ese camino y no extender este a otras tools.

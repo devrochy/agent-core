@@ -10,6 +10,8 @@ motor de procedimientos del core.
 - **Resumen de `confirmar_cotizacion`**: lo que el cliente confirma sale de la cotización
   vigente en la base (productos, descuento y total), no de los argumentos ni del modelo; el kernel
   le suma los datos del cliente de la tarea (resumen único).
+- **Requisitos de `confirmar_cotizacion`**: los datos del cliente que `crear_pedido` va a exigir se piden
+  antes del resumen, no después del sí.
 - **Rótulos** de los datos (`rotulos_de_datos.json`): los nombres que ve el cliente en los
   mensajes que arma el kernel ("Correo" en vez de `email`).
 """
@@ -48,6 +50,7 @@ def registrar(host: MCPHost) -> None:
     host.register_resolver(f"{PLUGIN_ID}.metodo_de_pago", validar=metodo_de_pago)
     host.register_resolver(f"{PLUGIN_ID}.metodo_de_entrega", validar=metodo_de_entrega)
     host.register_resumen("confirmar_cotizacion", resumen_de_cotizacion)
+    host.register_requisitos("confirmar_cotizacion", datos_que_faltan)
     host.register_rotulos(rotulos_de_datos())
 
 
@@ -98,6 +101,47 @@ async def metodo_de_entrega(valor: Any, ctx: ToolContext, datos: dict[str, Any])
         ok=False,
         error=f"Ese método de entrega no está habilitado. Ofrece: {disponibles}.",
     )
+
+
+# ------------------------------------------------------------------ antes de la confirmación
+async def datos_que_faltan(
+    args: dict[str, Any], ctx: ToolContext, datos: Mapping[str, Any], guardables: frozenset[str]
+) -> dict[str, Any] | None:
+    """Los datos del cliente que exige este pedido y no están ni en la tarea ni en su perfil. Solo cuentan los que el
+    procedimiento puede guardar: `crear_pedido` sigue siendo quien valida."""
+    from core.memory.perfil import normalizar_clave
+    from pack_commerce.skills import _plugin_config, datos_conocidos, requeridos_del_pedido
+
+    entrega = str(datos.get("delivery_method") or "")
+    if not entrega:
+        return None
+    exigidos = await requeridos_del_pedido(await _plugin_config(ctx.agent_id), entrega, ctx.agent_id)
+    perfil = await datos_conocidos(ctx)
+    conocidos = {
+        normalizar_clave(k)
+        for origen in (perfil, datos)
+        for k, v in origen.items()
+        if str(v if v is not None else "").strip()
+    }
+    nombre_en_la_tarea = {normalizar_clave(n): n for n in guardables}
+    faltan = list(
+        dict.fromkeys(
+            nombre_en_la_tarea[c]
+            for c in map(normalizar_clave, exigidos)
+            if c in nombre_en_la_tarea and c not in conocidos
+        )
+    )
+    if not faltan:
+        return None
+    rotulos = rotulos_de_datos()
+    return {
+        "status": "faltan_datos_cliente",
+        "error": "Faltan datos del cliente para el pedido: todavía no se le mostró el resumen.",
+        "missing_fields": faltan,
+        "hint": "Pídele en un solo mensaje: "
+        + ", ".join(rotulos.get(f, f).lower() for f in faltan)
+        + ". Cuando responda, guárdalos con actualizar_tarea y llama otra vez confirmar_cotizacion.",
+    }
 
 
 # ------------------------------------------------------------------ resumen de la confirmación

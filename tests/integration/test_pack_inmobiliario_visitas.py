@@ -468,6 +468,36 @@ async def test_reprogramar_y_cancelar_solo_las_visitas_del_cliente() -> None:
     assert (await cliente.llamar("agendar", {"indice": 1, "horario": 1}))["estado"] == "agendada"
 
 
+async def test_la_pregunta_del_agente_se_compara_con_el_estado_del_servidor() -> None:
+    """Adenda 2026-12-22 de ADR-0050: agendar y mover se reconocen solo con el horario y la visita reales."""
+    from pack_inmobiliario import pregunta_visita as p
+
+    from core.shared.tenant import tenant_scope
+
+    tid, _, inmueble, cliente = await _escenario()
+    ajeno = _Cliente(tid, await _cliente(tid))
+    await ajeno.mostrar(inmueble)
+
+    async def reconoce(fn: Any, args: dict[str, Any], texto: str, quien: _Cliente = cliente) -> bool:
+        async with tenant_scope(tid):
+            return await fn(args, quien.contexto(), texto)
+
+    r = await cliente.llamar("disponibilidad", {"indice": 1})
+    uno = r["horarios"][0]["etiqueta"]
+    agendo = f"Sería el {uno}. ¿Confirmas la visita al apartamento 1?"
+    assert await reconoce(p.por_agendar, {"indice": 1, "horario": 1}, agendo)
+    assert not await reconoce(p.por_agendar, {"indice": 1, "horario": 2}, agendo)
+    assert not await reconoce(p.por_agendar, {"indice": 2, "horario": 1}, agendo)
+    assert not await reconoce(p.por_agendar, {"indice": 1, "horario": 1}, agendo, ajeno)  # a él no se le ofreció
+
+    assert (await cliente.llamar("agendar", {"indice": 1, "horario": 1}))["estado"] == "agendada"
+    libres = (await cliente.llamar("disponibilidad", {"visita": 1}))["horarios"]
+    nuevo = libres[2]["etiqueta"]
+    muevo = f"Paso tu visita del {uno} al {nuevo}. ¿Confirmas el cambio?"
+    assert await reconoce(p.por_reprogramar, {"horario": 3}, muevo)
+    assert not await reconoce(p.por_reprogramar, {"horario": 1}, muevo)
+
+
 async def test_con_varias_visitas_pide_cual() -> None:
     tid, asesor, inmueble, cliente = await _escenario()
     otro = await _inmueble(tid, asesor, titulo="Casa Chipre")

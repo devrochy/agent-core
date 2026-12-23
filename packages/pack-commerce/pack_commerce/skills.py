@@ -17,15 +17,18 @@ from typing import Any
 
 from sqlalchemy import or_, select
 
+from core.datos_cliente.evaluar import conocidos_canonicos
 from core.datos_cliente.guardar import guardar as guardar_datos
 from core.datos_cliente.legado import base_desde_lista, requeridos_efectivos
 from core.datos_cliente.servicio import evaluar_accion
-from core.db.models import Conversation
+from core.db.models import Conversation, Customer
 from core.db.session import get_owned, get_session
 from core.kernel.oferta import solo_con_motor_activo
 from core.leads import servicio as leads_core
+from core.mcp.declarative import identidad_del_cliente
 from core.mcp.types import BaseSkill, MCPTool, Referencia, RegistroCreado, ToolContext
 from core.memory.facts import HechoInvalido, NamespaceNoConcedido
+from core.memory.perfil import normalizar_clave
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 from core.shared.test_mode import is_panel_test
@@ -644,6 +647,47 @@ def _campos_requeridos(config, delivery_method: str) -> list[str]:
     if delivery_method in campos:
         return list(campos[delivery_method])
     return list(campos.get("domicilio", ["full_name", "id_document", "address", "municipality", "city"]))
+
+
+async def requeridos_del_pedido(config: Any, delivery_method: str, agent_id: uuid.UUID | None) -> list[str]:
+    """Lo que exige `crear_pedido` para esta entrega, con la política de datos del agente (HU-CRM-13): el ajuste del
+    dueño sube o baja campos de la lista de fábrica; sin ajustes la lista sale igual que entró."""
+    campos = _campos_requeridos(config, delivery_method)
+    try:
+        return await requeridos_efectivos(_accion_de_datos(delivery_method), campos, A_LEGADO, agent_id=agent_id)
+    except Exception:
+        log.warning("ventas_politica_datos_no_aplicada", exc_info=True)
+        return campos
+
+
+# A dónde se entrega ESTE pedido lo dice el cliente cada vez: la ciudad guardada puede ser de otra dirección.
+_DEL_PEDIDO = frozenset({"address", "municipio"})
+
+
+async def datos_conocidos(context: ToolContext) -> dict[str, Any]:
+    """Lo que ya se sabe de quien pide, con claves canónicas: su perfil y el teléfono que verificó el canal."""
+    async with get_session() as session:
+        cliente = await get_owned(session, Customer, context.customer_id)
+    if cliente is None:
+        return {}
+    verificado = identidad_del_cliente(cliente, context.conversation_id).get("customer_phone")
+    # `contact_phone` de un id `@lid` viejo no es un teléfono (HU-CONN-34), y `cliente.name` puede ser el apodo del canal:
+    # el nombre solo vale si el cliente lo dio.
+    guardado = None if str(cliente.external_id or "").endswith("@lid") else cliente.contact_phone
+    crudos = {**(cliente.attributes or {}), "phone": verificado or guardado}
+    return {k: v for k, v in conocidos_canonicos(crudos).items() if k not in _DEL_PEDIDO}
+
+
+async def _completar_checkout(
+    requeridos: list[str], customer_data: dict[str, Any], context: ToolContext
+) -> dict[str, Any]:
+    """`customer_data` con lo obligatorio que el modelo no mandó y el servidor ya sabe: el mismo dato con otro nombre
+    (`city` y `municipality`) o el perfil. Así no se le vuelve a pedir al cliente después de confirmar."""
+    if _validar_checkout(requeridos, customer_data)[0]:
+        return customer_data
+    conocidos = {**await datos_conocidos(context), **conocidos_canonicos(customer_data)}
+    faltan = _validar_checkout(requeridos, customer_data)[1]
+    return {**customer_data, **{f: conocidos[c] for f in faltan if (c := normalizar_clave(f)) in conocidos}}
 
 
 def _accion_de_datos(delivery_method: str) -> str:
@@ -1630,17 +1674,11 @@ class OrderSkill(BaseSkill):
                     "hint": "Ofrecele transferencia o contraentrega en su lugar.",
                 }
 
-        requeridos = _campos_requeridos(config, delivery_method)
-        # Política de datos del cliente (HU-CRM-13): el ajuste del dueño sube o baja campos de la
-        # lista de fábrica; sin ajustes la lista sale igual que entró.
         accion_datos = _accion_de_datos(delivery_method)
-        requeridos_del_modulo = list(requeridos)
-        try:
-            requeridos = await requeridos_efectivos(
-                accion_datos, requeridos, A_LEGADO, agent_id=context.agent_id
-            )
-        except Exception:
-            log.warning("ventas_politica_datos_no_aplicada", exc_info=True)
+        requeridos_del_modulo = _campos_requeridos(config, delivery_method)
+        requeridos = await requeridos_del_pedido(config, delivery_method, context.agent_id)
+        dado = customer_data
+        customer_data = await _completar_checkout(requeridos, customer_data, context)
         complete, missing = _validar_checkout(requeridos, customer_data)
         if not complete:
             faltan: dict[str, Any] = {
@@ -1649,7 +1687,7 @@ class OrderSkill(BaseSkill):
                 "missing_fields": missing,
                 # Ordenado: según el camino, los datos llegan con el orden del modelo o el de
                 # JSONB, y la salida de la tool es parte del prompt (replay de journeys).
-                "existing_data": {k: customer_data[k] for k in sorted(customer_data) if str(customer_data[k] or "").strip()},
+                "existing_data": {k: dado[k] for k in sorted(dado) if str(dado[k] or "").strip()},
                 "hint": "Pide los datos que faltan uno a uno, sin repetir los que ya tenés.",
             }
             sobre = await _sobre_faltan_datos(

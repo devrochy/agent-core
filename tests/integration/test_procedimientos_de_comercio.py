@@ -109,8 +109,19 @@ async def negocio() -> AsyncIterator[tuple[uuid.UUID, Any]]:
     await purge_tenant(str(tid), f"ELIMINAR {slug}")
 
 
-async def _cliente(tid: uuid.UUID, pagos: Any) -> Any:
+async def _cliente(tid: uuid.UUID, pagos: Any, *, con_datos: bool = True) -> Any:
+    """`con_datos`: ya compró antes, así que su perfil tiene lo que exige el pedido y no se le pide otra vez."""
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
     customer_id, conversation_id = await journeys.nuevo_cliente(tid, "Ana")
+    if con_datos:
+        async with tenant_scope(tid), get_session() as s:
+            await s.execute(
+                text("update customers set contact_phone = '3001234567', attributes = coalesce(attributes, '{}') || "
+                     "cast(:a as jsonb) where tenant_id = :t and id = :c"),
+                {"t": tid, "c": customer_id, "a": '{"full_name": "Ana", "id_document": "1", "municipio": "Bogotá"}'},
+            )
     return journeys.Contexto(tid, customer_id, conversation_id, pagos)
 
 
@@ -206,8 +217,8 @@ async def test_pedido_a_domicilio_no_pasa_a_confirmar_sin_la_direccion_confirmad
     assert "no corresponde a la etapa" in guion.resultados[-1]
     assert (await _tarea(ctx)).stage == "entrega"
 
-    resultado, guion = await _turno(ctx, monkeypatch, "Calle 1 # 2-3", [
-        ("actualizar_tarea", {"slots": {"address": "Calle 1 # 2-3"}}),
+    resultado, guion = await _turno(ctx, monkeypatch, "Calle 1 # 2-3, en Bogotá", [
+        ("actualizar_tarea", {"slots": {"address": "Calle 1 # 2-3", "municipality": "Bogotá"}}),
         ("confirmar_cotizacion", {}),
         "¿Confirmas la dirección?",
     ])
@@ -227,7 +238,7 @@ async def test_pedido_a_domicilio_no_pasa_a_confirmar_sin_la_direccion_confirmad
         ("confirmar_tarea", {}),
         ("confirmar_cotizacion", {}),
         ("crear_pedido", {"payment_method": "transferencia", "delivery_method": "domicilio",
-                          "customer_data": {"full_name": "Ana", "id_document": "1", "city": "Bogotá", "phone": "3001"}}),
+                          "customer_data": {"full_name": "Ana"}}),
         "Listo.",
     ])
     tarea = await _tarea(ctx)
@@ -235,6 +246,68 @@ async def test_pedido_a_domicilio_no_pasa_a_confirmar_sin_la_direccion_confirmad
     pedido = await _filas(ctx, "select delivery_address, total from pack_commerce_orders where tenant_id = :t "
                                "and customer_id = :c", c=ctx.customer_id)
     assert [(f.delivery_address, float(f.total)) for f in pedido] == [("Calle 1 # 2-3", 50000)]
+
+
+async def test_los_datos_del_pedido_se_piden_antes_del_resumen(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Prueba del chat web (2026-12-22): el documento se pedía después del «sí». Ahora el resumen espera, sale con el
+    documento y un solo «sí» cierra el pedido."""
+    from core.plugin_manager import plugin_manager
+    from core.shared.tenant import tenant_scope
+
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos, con_datos=False)
+    con_documento = {**CHECKOUT, "recoger_en_tienda": ["full_name", "id_document", "phone"]}
+    async with tenant_scope(tid):
+        await plugin_manager.save_config("pack_commerce", {"checkout_fields": con_documento})
+    try:
+        # El modelo no llama `confirmar_cotizacion`: el kernel tampoco saca el resumen por su cuenta.
+        resultado, _ = await _turno(ctx, monkeypatch, "Dos hamburguesas para recoger, transferencia. Mi cel es 3001234567", [
+            ("iniciar_procedimiento", {"procedure_id": PEDIDO}),
+            ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
+            ("actualizar_tarea", {"slots": {"delivery_method": "recoger_en_tienda", "payment_method": "transferencia",
+                                            "phone": "3001234567"}}),
+            "Te muestro el total.",
+        ])
+        assert resultado.confirmacion is None and (await _tarea(ctx)).stage == "confirmar"
+
+        resultado, guion = await _turno(ctx, monkeypatch, "Dale", [("confirmar_cotizacion", {}), "¿Me das tu nombre y tu documento?"])
+        assert '"missing_fields": ["full_name", "id_document"]' in guion.resultados[-1] and "documento" in guion.resultados[-1]
+        assert resultado.confirmacion is None and (await _tarea(ctx)).pending_confirmation is None
+
+        # Al dar el dato, el resumen sale aunque el modelo olvide llamar la acción.
+        resultado, _ = await _turno(ctx, monkeypatch, "Ana Ruiz, 1000000002", [
+            ("actualizar_tarea", {"slots": {"full_name": "Ana Ruiz", "id_document": "1000000002"}}), "Gracias.",
+        ])
+        assert resultado.confirmacion is not None
+        assert "Documento: 1000000002" in resultado.text and "Total: $50.000" in resultado.text
+
+        await _turno(ctx, monkeypatch, "Sí", [
+            ("confirmar_cotizacion", {}),
+            ("crear_pedido", {"payment_method": "transferencia", "delivery_method": "recoger_en_tienda",
+                              "customer_data": {}}),
+            "Listo.",
+        ])
+        assert (await _tarea(ctx)).status == "completed"
+        pedido = await _filas(ctx, "select delivery_id_document from pack_commerce_orders where tenant_id = :t "
+                                   "and customer_id = :c", c=ctx.customer_id)
+        assert [f.delivery_id_document for f in pedido] == ["1000000002"]
+    finally:
+        async with tenant_scope(tid):
+            await plugin_manager.save_config("pack_commerce", {"checkout_fields": CHECKOUT})
+
+
+async def test_un_procedimiento_congelado_sin_esos_datos_sigue_como_antes() -> None:
+    """Una release con `tomar_pedido` 1.2.0 no puede guardar el documento: pedirlo antes sería un bucle."""
+    from pack_commerce.procedimientos import datos_que_faltan
+
+    ctx = types.SimpleNamespace(agent_id=None, customer_id=uuid.uuid4(), conversation_id=uuid.uuid4())
+    viejos = frozenset({"delivery_method", "payment_method"})
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(uuid.uuid4()):
+        assert await datos_que_faltan({}, ctx, {"delivery_method": "recoger_en_tienda"}, viejos) is None  # type: ignore[arg-type]
+        nuevos = viejos | {"id_document"}
+        assert await datos_que_faltan({}, ctx, {"delivery_method": "recoger_en_tienda"}, nuevos) is not None  # type: ignore[arg-type]
 
 
 async def _hasta_el_resumen(ctx: Any, monkeypatch: Any) -> Any:
