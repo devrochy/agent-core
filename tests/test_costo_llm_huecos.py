@@ -37,7 +37,9 @@ class _Sesion:
 
 
 def _msg(n: int) -> Any:
-    return SimpleNamespace(direction="inbound" if n % 2 else "outbound", content=f"m{n}")
+    return SimpleNamespace(
+        direction="inbound" if n % 2 else "outbound", content=f"m{n}", media_type=None, media_transcription=None
+    )
 
 
 async def _historial(monkeypatch: pytest.MonkeyPatch, short_term_turns: int | None) -> tuple[list[str], _Sesion]:

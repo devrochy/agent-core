@@ -276,3 +276,62 @@ async def test_media_waweb_expirada_responde_fijo(monkeypatch: pytest.MonkeyPatc
     assert outcome.handled is True
     assert outcome.reply_key == "media_download_failed"
     assert outcome.decision == "media_descarga_fallida"
+
+
+# ---------------------------------------------------------------- en pausa (enmienda de ADR-0151)
+@pytest.mark.parametrize(("tipo", "marca"), [("audio/ogg", "[Nota de voz]"), ("image/jpeg", "[Imagen]")])
+async def test_en_pausa_guarda_el_archivo_sin_gastar(monkeypatch: pytest.MonkeyPatch, tipo: str, marca: str) -> None:
+    ctx = await _preparar(monkeypatch, tipo)
+
+    async def _no_gastar(*_a, **_k):  # type: ignore[no-untyped-def]
+        raise AssertionError("en pausa no se llama a la IA")
+
+    monkeypatch.setattr(ingesta, "transcribir_audio", _no_gastar)
+    monkeypatch.setattr(ingesta, "describir_imagen", _no_gastar)
+    async with tenant_scope(ctx.tid):
+        outcome = await ingesta.guardar_media_en_pausa(ctx.fields, ctx.conversation, _app_settings())
+    assert (outcome.handled, outcome.content, outcome.media_type) == (True, marca, tipo)
+    assert outcome.media_key == "tenant-1/media/entrantes/archivo"
+    assert outcome.media_transcription is None and outcome.reply is None
+
+
+async def test_en_pausa_una_descarga_fallida_no_pierde_el_mensaje(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = await _preparar(monkeypatch, "audio/ogg")
+    intentos: list[int] = []
+
+    async def _falla(*_a, **_k):  # type: ignore[no-untyped-def]
+        intentos.append(1)
+        raise MediaProviderError("red", transient=True, code="media_red")
+
+    monkeypatch.setattr(ingesta, "descargar_media", _falla)
+    async with tenant_scope(ctx.tid):
+        outcome = await ingesta.guardar_media_en_pausa(ctx.fields, ctx.conversation, _app_settings())
+    assert outcome.handled is False and len(intentos) == 2
+
+
+async def test_en_pausa_no_contesta_aunque_el_archivo_haya_vencido(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = await _preparar(monkeypatch, "audio/ogg")
+
+    async def _vencido(*_a, **_k):  # type: ignore[no-untyped-def]
+        raise MediaProviderError("venció", code="media_expirada")
+
+    monkeypatch.setattr(ingesta, "descargar_media", _vencido)
+    async with tenant_scope(ctx.tid):
+        outcome = await ingesta.guardar_media_en_pausa(ctx.fields, ctx.conversation, _app_settings())
+    assert outcome.handled and outcome.reply is None and outcome.media_key is None
+
+
+@pytest.mark.parametrize(
+    ("content", "tipo", "transcripcion", "esperado"),
+    [
+        ("hola", None, None, "hola"),
+        ("[Nota de voz]", "audio/ogg", None, "[Nota de voz]"),
+        ("[Nota de voz]", "audio/ogg", "", "[Nota de voz]"),
+        ("[Nota de voz]", "audio/ogg", "quiero un corte", "[Nota de voz] quiero un corte"),
+        ("mira esto", "audio/ogg", "quiero un corte", "mira esto\n[Nota de voz] quiero un corte"),
+        ("ya trae: quiero un corte", "audio/ogg", "quiero un corte", "ya trae: quiero un corte"),
+        ("[Imagen]", "image/jpeg", "un casco", "[Foto] El cliente mandó una foto. Descripción automática: un casco"),
+    ],
+)
+def test_texto_para_agente(content: str, tipo: str | None, transcripcion: str | None, esperado: str) -> None:
+    assert ingesta.texto_para_agente(content, tipo, transcripcion) == esperado
