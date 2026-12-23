@@ -19,7 +19,7 @@ async def crear_link_pago(self, arguments, context) -> dict:
     return {
         "status": "created",
         "amount": 35000,
-        # ↓ el core adjunta esto VERBATIM al final de la respuesta:
+        # ↓ el core adjunta esto VERBATIM (al final, o donde el modelo decía lo mismo):
         "_safe_append": f"💳 Paga aquí de forma segura: {link.url}",
         # ↓ y esta imagen va en la última burbuja:
         "_image_url": link.qr_image,

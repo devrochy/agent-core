@@ -21,6 +21,7 @@ cancela la cita en la Agenda se refleja aquí con `al_cambiar_cita` (`appointmen
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -784,7 +785,9 @@ def _confirmacion(
 ) -> str:
     local = inicio.astimezone(zona)
     return (
-        plantilla.replace("{inmueble}", titulo)
+        # La hora ya termina en punto («1:00 p. m.»): el de la plantilla lo duplicaría.
+        re.sub(r"\{hora\}\.(?!\.)", "{hora}", plantilla)
+        .replace("{inmueble}", titulo)
         .replace("{fecha}", fecha_texto(local))
         .replace("{hora}", hora_texto(local))
         .replace("{direccion}", extra.get("direccion", ""))
