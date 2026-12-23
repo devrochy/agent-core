@@ -124,6 +124,9 @@ def create(
     except PresetError as exc:
         console.print(f"[red]Preset: {exc}[/red]")
         raise typer.Exit(1) from exc
+    except ValueError as exc:
+        console.print(f"[red]✗ {exc}[/red]")
+        raise typer.Exit(1) from exc
 
     from core.tenants import tenant_webhook_url
 
