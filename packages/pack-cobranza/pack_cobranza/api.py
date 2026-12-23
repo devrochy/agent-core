@@ -52,6 +52,7 @@ from pack_cobranza.models import (
     SyncEvento,
     Visita,
 )
+from pack_cobranza.movimientos import marcar_pago_de_cuota
 
 log = get_logger(__name__)
 
@@ -252,9 +253,10 @@ async def _aplicar_evento(session, tenant_id: uuid.UUID, payload: dict[str, Any]
         cuota = await session.get(Cuota, cuota_id) if cuota_id else None
         if cuota is None or cuota.tenant_id != tenant_id or cuota.prestamo_id != prestamo_id:
             cuota_id = None  # una cuota que no es de este préstamo no se enlaza ni se marca pagada
-        session.add(Pago(tenant_id=tenant_id, cliente_id=cliente.id, prestamo_id=prestamo_id, cuota_id=cuota_id, valor=Decimal(str(data.get("valor") or 0)), metodo_pago=str(data.get("metodo_pago") or "efectivo"), registrado_por="gestor"))
+        valor = Decimal(str(data.get("valor") or 0))
         if cuota is not None and cuota_id:
-            cuota.estatus = "pagada"
+            await marcar_pago_de_cuota(session, cuota, valor)  # antes del Pago: no lo cuenta dos veces
+        session.add(Pago(tenant_id=tenant_id, cliente_id=cliente.id, prestamo_id=prestamo_id, cuota_id=cuota_id, valor=valor, metodo_pago=str(data.get("metodo_pago") or "efectivo"), registrado_por="gestor"))
     else:  # abono
         prestamo_id = await _prestamo_del_cliente(session, cliente, uuid.UUID(str(data.get("prestamo_id"))))
         session.add(Abono(tenant_id=tenant_id, prestamo_id=prestamo_id, cliente_id=cliente.id, valor=Decimal(str(data.get("valor") or 0)), metodo_pago=str(data.get("metodo_pago") or "efectivo"), registrado_por="gestor"))

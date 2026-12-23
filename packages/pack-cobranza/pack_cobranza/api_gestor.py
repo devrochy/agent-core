@@ -1805,9 +1805,9 @@ async def _aplicar_visita(session, tenant_id: uuid.UUID, cid: uuid.UUID, data: d
         if tipo_pago == "abono":
             session.add(Abono(tenant_id=tenant_id, prestamo_id=pid, cliente_id=clid, valor=valor, metodo_pago=metodo, registrado_por="gestor"))
         else:
-            session.add(Pago(tenant_id=tenant_id, cliente_id=clid, prestamo_id=pid, cuota_id=cuota_id, valor=valor, metodo_pago=metodo, registrado_por="gestor", **ci.columnas()))
             if cuota is not None and cuota_id:
-                cuota.estatus = "pagada"
+                await movimientos.marcar_pago_de_cuota(session, cuota, valor)  # antes del Pago: no lo cuenta dos veces
+            session.add(Pago(tenant_id=tenant_id, cliente_id=clid, prestamo_id=pid, cuota_id=cuota_id, valor=valor, metodo_pago=metodo, registrado_por="gestor", **ci.columnas()))
         p.saldo = p.saldo - valor
         await movimientos.sincronizar_estatus(session, p)
         caja = await _caja(session, tenant_id, p.cartera_id)

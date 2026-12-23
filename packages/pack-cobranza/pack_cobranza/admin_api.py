@@ -2310,6 +2310,8 @@ async def register_loan_payment(
         valor = Decimal(str(payload.valor))
         if movimientos.excede_saldo(prestamo, valor):
             raise ApiError.bad_request("El pago es mayor al saldo del préstamo.", "exceeds_balance")
+        if cuota is not None:
+            await movimientos.marcar_pago_de_cuota(session, cuota, valor)  # antes del Pago: no lo cuenta dos veces
         session.add(
             Pago(
                 tenant_id=tid,
@@ -2321,8 +2323,6 @@ async def register_loan_payment(
                 registrado_por=principal.admin.email,
             )
         )
-        if cuota is not None:
-            cuota.estatus = "pagada"
         prestamo.saldo = (prestamo.saldo or Decimal(0)) - valor
         await movimientos.sincronizar_estatus(session, prestamo)
         caja = await _caja_de(session, tid, prestamo.cartera_id)

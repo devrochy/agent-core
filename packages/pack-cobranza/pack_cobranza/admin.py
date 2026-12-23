@@ -64,6 +64,7 @@ from pack_cobranza.models import (
     SyncEvento,
     Visita,
 )
+from pack_cobranza.movimientos import marcar_pago_de_cuota
 from pack_cobranza.permisos import GESTOR_PERMISOS
 
 log = get_logger(__name__)
@@ -1382,9 +1383,11 @@ async def prestamo_pago(request: Request, record_id: str) -> RedirectResponse:
         if prestamo is None:
             return RedirectResponse("/cobranza/clientes?flash=Préstamo no encontrado&flash_type=danger", status_code=303)
         cuota = await get_owned(session, Cuota, cuota_id) if cuota_id else None
+        if cuota is not None and cuota.prestamo_id != prestamo.id:
+            cuota = None  # una cuota de otro préstamo no se enlaza: contaría como pagado de esa cuota
+        if cuota is not None:
+            await marcar_pago_de_cuota(session, cuota, valor)  # antes del Pago: no lo cuenta dos veces
         session.add(Pago(tenant_id=tid, cliente_id=prestamo.cliente_id, prestamo_id=prestamo.id, cuota_id=cuota.id if cuota else None, valor=valor, metodo_pago=metodo, registrado_por="propietario"))
-        if cuota is not None and cuota.prestamo_id == prestamo.id:
-            cuota.estatus = "pagada"
         prestamo.saldo = prestamo.saldo - valor
         caja = await _caja_de(session, prestamo.cartera_id)
         caja.saldo_actual = caja.saldo_actual + valor
