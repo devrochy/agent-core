@@ -58,7 +58,7 @@ async def descripcion_de_variante(session, variant_id: uuid.UUID, tenant_id: uui
     return texto_descripcion(fila[0], fila[1])
 
 
-async def _moneda() -> str:
+async def moneda_del_negocio() -> str:
     """Código de moneda de commerce. Nunca lanza: el evento se emite dentro de la transacción que marca el
     pago (también en el webhook de Wompi) y una excepción aquí tumbaría el registro del pago."""
     try:
@@ -128,7 +128,7 @@ async def construir_foto(session, order: Order) -> dict[str, Any]:  # type: igno
         "conversation_id": str(order.conversation_id) if order.conversation_id is not None else "",
         "channel": canal or "",
         "payment_method": order.payment_method,
-        "currency": await _moneda(),
+        "currency": await moneda_del_negocio(),
         "subtotal": str(subtotal),
         "discount": str(descuento),
         "total": str(_dec(order.total)),
