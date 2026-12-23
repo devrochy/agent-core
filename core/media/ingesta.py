@@ -39,6 +39,10 @@ log = get_logger(__name__)
 
 _CACHE_TTL_S = 3600
 
+# Lo que se ve en la bandeja cuando el mensaje es solo un archivo.
+MARCA_AUDIO = "[Nota de voz]"
+MARCA_IMAGEN = "[Imagen]"
+
 # Fallbacks determinísticos si el playbook `respuestas` no está disponible. El
 # texto real vive en core/playbooks/respuestas.md (invariante 3).
 RESPUESTAS_FALLBACK: dict[str, str] = {
@@ -78,6 +82,20 @@ class MediaOutcome:
 def _combinar(caption: str, bloque: str) -> str:
     caption = (caption or "").strip()
     return f"{caption}\n{bloque}".strip() if caption else bloque
+
+
+def texto_para_agente(content: str, media_type: str | None, transcripcion: str | None) -> str:
+    """Lo que el agente lee de un mensaje entrante guardado: `content` solo trae la marca visible («[Nota de voz]»)
+    y el texto vive en `media_transcription`. Sin media, o si ya lo trae, `content` sale idéntico."""
+    if not transcripcion or transcripcion in content:
+        return content
+    tipo = media_type or ""
+    if tipo.startswith("audio/"):
+        return _combinar("" if content == MARCA_AUDIO else content, f"{MARCA_AUDIO} {transcripcion}")
+    if tipo.startswith("image/"):
+        bloque = f"[Foto] El cliente mandó una foto. Descripción automática: {transcripcion}"
+        return _combinar("" if content == MARCA_IMAGEN else content, bloque)
+    return content
 
 
 def _nombre_archivo(tenant_id: uuid.UUID, external_message_id: str) -> str:
@@ -457,8 +475,12 @@ async def procesar_media_entrante(
     fields: dict[str, str],
     conversation: Any,
     app_settings: Any,
+    *,
+    solo_guardar: bool = False,
 ) -> MediaOutcome:
-    """Procesa el primer media del mensaje. `handled=False` = sigue el camino actual."""
+    """Procesa el primer media del mensaje. `handled=False` = sigue el camino actual.
+
+    `solo_guardar`: descarga y guarda, sin transcribir ni describir (`guardar_media_en_pausa`)."""
     if fields.get("media_context"):
         return MediaOutcome.skipped()
     try:
@@ -622,6 +644,17 @@ async def procesar_media_entrante(
 
     media_key = await _guardar(media.contenido, media.mime_type, external_id)
     caption = fields.get("content", "")
+    if solo_guardar:
+        # Sin caché: si el reintento llega ya reanudado, debe procesarse completo.
+        marca = caption or (MARCA_AUDIO if mime_type.startswith("audio/") else MARCA_IMAGEN)
+        return MediaOutcome(
+            handled=True,
+            content=marca,
+            effective_message=marca,
+            media_type=media.mime_type,
+            media_key=media_key,
+            decision="guardado_en_pausa",
+        )
     if mime_type.startswith("audio/"):
         outcome = await _procesar_audio(
             contenido=media.contenido,
@@ -645,4 +678,48 @@ async def procesar_media_entrante(
     return outcome
 
 
-__all__ = ["MediaOutcome", "procesar_media_entrante"]
+async def guardar_media_en_pausa(
+    fields: dict[str, str], conversation: Any, app_settings: Any
+) -> MediaOutcome:
+    """El archivo que llega con el asistente en pausa: se guarda y no se gasta en IA. Sin esto se perdía (el de
+    WhatsApp Web vive 6 horas en Redis) y al reanudar no había qué transcribir. Una descarga que falla no
+    impide guardar el mensaje: la persona que atiende debe verlo igual."""
+    for intento in (1, 2):
+        try:
+            outcome = await procesar_media_entrante(fields, conversation, app_settings, solo_guardar=True)
+        except MediaProviderError as exc:
+            log.warning(
+                "media_en_pausa_error", conversation_id=str(conversation.id), code=exc.code, intento=intento
+            )
+            continue
+        outcome.reply = outcome.reply_key = None  # en pausa no se contesta
+        return outcome
+    return MediaOutcome.skipped()
+
+
+async def transcribir_guardado(
+    *,
+    contenido: bytes,
+    mime_type: str,
+    media_key: str,
+    conversation_id: uuid.UUID,
+    app_settings: Any,
+) -> MediaOutcome:
+    """Transcribe una nota de voz que ya estaba guardada, con el mismo costo y registro que al llegar."""
+    return await _procesar_audio(
+        contenido=contenido,
+        mime_type=mime_type,
+        caption="",
+        media_key=media_key,
+        conversation_id=conversation_id,
+        app_settings=app_settings,
+    )
+
+
+__all__ = [
+    "MediaOutcome",
+    "guardar_media_en_pausa",
+    "procesar_media_entrante",
+    "texto_para_agente",
+    "transcribir_guardado",
+]

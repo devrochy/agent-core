@@ -570,21 +570,26 @@ async def _handle_inbound_scoped(
     # de persistir. Un fallo transitorio se propaga para que el consumer reintente.
     from core.media.ingesta import procesar_media_entrante
 
-    # Si el bot está pausado o la conversación escalada, no se gasta en descargar ni
-    # transcribir: se persiste el marcador y `politicas_de_entrada` cierra el turno.
+    # Si el bot está pausado o la conversación escalada, el archivo se guarda sin gastar en STT/visión y
+    # `politicas_de_entrada` cierra el turno; al reanudar se transcribe lo que nadie contestó
+    # (`core.media.pendientes`). Con el interruptor global activo ni se descarga (HU-ARCH-38).
     from core.shared import kill_switch
 
+    apagado = await kill_switch.global_activo()
     pausado = bool(
         (app_settings.bot_paused if app_settings else False)
         or customer.bot_paused
         or conversation.bot_paused
         or conversation.status == "escalated"
-        or await kill_switch.global_activo()  # interruptor global (HU-ARCH-38): no se gasta en STT/OCR
     )
-    if pausado:
+    if apagado:
         from core.media.ingesta import MediaOutcome
 
         media_outcome = MediaOutcome.skipped()
+    elif pausado:
+        from core.media.ingesta import guardar_media_en_pausa
+
+        media_outcome = await guardar_media_en_pausa(fields, conversation, app_settings)
     else:
         media_outcome = await procesar_media_entrante(fields, conversation, app_settings)
     if media_outcome.handled:

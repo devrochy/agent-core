@@ -479,6 +479,7 @@ async def recover_orphaned_conversations(*, periodico: bool = False) -> None:
     from core.admin.kill_switch_service import ultima_reactivacion
     from core.billing.enforcement import is_tenant_operational
     from core.db.session import get_session
+    from core.media.ingesta import texto_para_agente
     from core.shared import kill_switch
 
     # Interruptor global (HU-ARCH-38, ADR-0200): activo (o ilegible) no se recupera nada; reactivado, no se
@@ -510,7 +511,8 @@ async def recover_orphaned_conversations(*, periodico: bool = False) -> None:
                             text(
                                 """
                                 SELECT DISTINCT ON (m.conversation_id)
-                                       m.conversation_id, m.id, m.direction, m.content, m.created_at
+                                       m.conversation_id, m.id, m.direction, m.content, m.created_at,
+                                       m.media_type, m.media_transcription
                                 FROM messages m
                                 JOIN conversations c ON c.id = m.conversation_id
                                 WHERE c.status = 'open' AND c.bot_paused = false
@@ -542,7 +544,7 @@ async def recover_orphaned_conversations(*, periodico: bool = False) -> None:
                 # el ContextVar ya volvió a None y la recuperación quedaba
                 # silenciosamente inoperante para TODOS los tenants (el payload
                 # sin tenant_id hace que `_fire_conversation` descarte el turno).
-                for conversation_id, message_id, _direction, content, created_at in huerfanas:
+                for conversation_id, message_id, _direction, content, created_at, tipo, transcripcion in huerfanas:
                     if hasta_ventana is not None and created_at > hasta_ventana:
                         continue  # puede seguir en su ventana de debounce o en turno
                     has_timer = await r.zscore(PENDING_KEY, str(conversation_id))
@@ -555,7 +557,10 @@ async def recover_orphaned_conversations(*, periodico: bool = False) -> None:
                     await schedule_debounce(
                         uuid.UUID(str(conversation_id)),
                         0,
-                        {"latest_message": content or "", "inbound_message_ids": [message_id]},
+                        {
+                            "latest_message": texto_para_agente(content or "", tipo, transcripcion),
+                            "inbound_message_ids": [message_id],
+                        },
                     )
                     recovered += 1
         if recovered:

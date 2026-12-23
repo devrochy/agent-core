@@ -72,6 +72,8 @@ from core.llm.types import BloqueDelTurno, LLMMessage, LLMToolCall
 from core.mcp.host import ejecutar_tool, mcp_host, new_tool_context
 from core.mcp.translator import skills_summary, to_llm_schemas
 from core.mcp.types import GuardrailResult, ScopedHttp
+from core.media.ingesta import texto_para_agente
+from core.media.pendientes import completar_audios
 from core.memory import entity as entity_memory
 from core.memory import notas as notas_del_equipo
 from core.memory import relacion as relacion_con_modulos
@@ -389,6 +391,9 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
         if bloqueo.texto is None:
             return None
         return TurnResult(text=bloqueo.texto, escalated=bloqueo.escalado)
+
+    # Notas de voz que llegaron en pausa y nadie contestó: se transcriben aquí, ya con saldo confirmado.
+    latest_message = await completar_audios(conversation_id, app_settings, latest_message)
 
     # ---------------- 1. Memoria y contexto
     history = await _load_history(conversation_id, short_term_turns=spec.memory.shortTermTurns)
@@ -1729,7 +1734,13 @@ async def _load_history(conversation_id: uuid.UUID, short_term_turns: int | None
     for row in rows:
         role = "user" if row.direction == "inbound" else "assistant"
         if row.content:
-            history.append(LLMMessage(role=role, content=row.content))
+            # La nota de voz guarda solo su marca en `content`: el texto está en la transcripción.
+            contenido = (
+                texto_para_agente(row.content, row.media_type, row.media_transcription)
+                if role == "user"
+                else row.content
+            )
+            history.append(LLMMessage(role=role, content=contenido))
     return history
 
 
