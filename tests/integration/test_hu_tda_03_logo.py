@@ -94,6 +94,28 @@ async def test_subir_publicar_cambiar_y_volver_atras(app_client) -> None:
     assert (await app_client.get(f"{URL}/{slug}/logo")).content == PNG
 
 
+@pytest.mark.parametrize("formato", ["JPEG", "WEBP"])
+async def test_jpeg_y_webp_se_suben_se_guardan_y_se_ven(app_client, formato: str) -> None:
+    import io
+
+    from PIL import Image
+
+    salida = io.BytesIO()
+    Image.new("RGB", (40, 20), "#174534").save(salida, formato)
+    tipo = f"image/{formato.lower()}"
+    tid = await _negocio()
+    h, slug = await api_headers(app_client, tid), await _slug(tid)
+    r = await _subir(app_client, h, salida.getvalue(), tipo)
+    assert r.status_code == 201, r.text
+    logo = r.json()["logo"]
+    assert (await _subir(app_client, h, salida.getvalue(), tipo)).json()["logo"] == logo
+    r = await _guardar(app_client, h, 0, logo)
+    assert r.status_code == 200, r.text
+    await _publicar(app_client, h, r.json()["draft"]["id"], r.json()["lock_version"])
+    r = await app_client.get(f"{URL}/{slug}/logo")
+    assert r.status_code == 200 and r.headers["content-type"] == tipo
+
+
 async def test_sin_logo_o_sin_archivo_da_404_y_la_tienda_sigue(app_client, tmp_path) -> None:
     tid = await _negocio()
     h, slug = await api_headers(app_client, tid), await _slug(tid)

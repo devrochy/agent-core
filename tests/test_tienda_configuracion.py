@@ -107,6 +107,23 @@ def test_leer_no_perdona_un_dato_malo() -> None:
         leer({**PUBLICADA_V1, "futuro": 1, "marca": {"nombre": "<b>x</b>"}}, 1)
 
 
+@pytest.mark.parametrize(
+    "config",
+    [
+        PUBLICADA_V1,
+        BASE,
+        {
+            "marca": {"nombre": "x", "logo": "a" * 32},
+            "bloques": [{"tipo": "contacto", "whatsapp": "+573001234567", "visible": False}],
+            "catalogo": {"mensaje_vacio": "Pronto", "mostrar_agotados": False},
+        },
+    ],
+)
+def test_lo_guardado_se_lee_igual(config: dict) -> None:
+    original = ConfigTienda.model_validate(config)
+    assert leer(para_guardar(original), 1) == original
+
+
 def test_un_campo_sin_usar_no_se_guarda() -> None:
     guardada = para_guardar(ConfigTienda.model_validate(BASE))
     assert "logo" not in guardada["marca"] and "mensaje_vacio" not in guardada["catalogo"]
