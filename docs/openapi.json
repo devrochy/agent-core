@@ -47695,13 +47695,178 @@
         }
       }
     },
+    "/api/v1/pack/commerce/tienda/subdominio/disponible": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Disponibilidad",
+        "description": "La dirección que saldría de `nombre` y si se puede usar. No la aparta: se toma al publicar o al cambiarla.",
+        "operationId": "ver_disponibilidad_api_v1_pack_commerce_tienda_subdominio_disponible_get",
+        "parameters": [
+          {
+            "name": "nombre",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "title": "Nombre"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaSubdominioDisponibleOut"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/subdominio": {
+      "put": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Cambiar Subdominio",
+        "description": "Cambia la dirección de la tienda. La anterior sigue siendo suya y lleva a la nueva.",
+        "operationId": "cambiar_subdominio_api_v1_pack_commerce_tienda_subdominio_put",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TiendaSubdominioIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. De la dirección: `subdominio_no_disponible` (`error.details.alternativas`) · `direcciones_al_tope` · `ya_tiene_direccion`."
+          },
+          "422": {
+            "description": "`subdominio_invalido`: `error.details.alternativas` propone otros.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."
+          }
+        }
+      }
+    },
     "/api/v1/pack/commerce/tienda/publicar": {
       "post": {
         "tags": [
           "pack · comercio"
         ],
         "summary": "Publicar",
-        "description": "Publica una versión. Con una anterior, la tienda vuelve a como estaba. Ninguna versión se borra.",
+        "description": "Publica una versión. La primera vez, la tienda toma su dirección. Con una anterior, la tienda vuelve a como estaba. Ninguna versión se borra.",
         "operationId": "publicar_api_v1_pack_commerce_tienda_publicar_post",
         "parameters": [
           {
@@ -47762,10 +47927,10 @@
             "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
           },
           "409": {
-            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada."
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. De la dirección: `subdominio_no_disponible` (`error.details.alternativas`) · `direcciones_al_tope` · `ya_tiene_direccion`."
           },
           "422": {
-            "description": "Validation Error",
+            "description": "`subdominio_invalido`: `error.details.alternativas` propone otros.",
             "content": {
               "application/json": {
                 "schema": {
@@ -47773,6 +47938,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."
           }
         }
       }
@@ -100489,6 +100657,30 @@
             ],
             "title": "Published At"
           },
+          "subdominio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subdominio",
+            "description": "Se toma al publicar por primera vez."
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url",
+            "description": "Dirección pública de la tienda."
+          },
           "ineligible_since": {
             "anyOf": [
               {
@@ -100524,6 +100716,20 @@
             "type": "integer",
             "minimum": 1.0,
             "title": "Lock Version"
+          },
+          "subdominio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subdominio",
+            "description": "Dirección para la primera publicación. Sin él, sale del nombre de la marca."
           }
         },
         "additionalProperties": false,
@@ -109386,6 +109592,68 @@
           "url"
         ],
         "title": "TiendaLogoOut"
+      },
+      "TiendaSubdominioDisponibleOut": {
+        "properties": {
+          "subdominio": {
+            "type": "string",
+            "title": "Subdominio",
+            "description": "El nombre que sale del texto, sin tildes ni espacios. Puede quedar vacío."
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "disponible": {
+            "type": "boolean",
+            "title": "Disponible"
+          },
+          "alternativas": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Alternativas",
+            "description": "Hasta tres nombres libres, si ese no está disponible."
+          }
+        },
+        "type": "object",
+        "required": [
+          "subdominio",
+          "url",
+          "disponible",
+          "alternativas"
+        ],
+        "title": "TiendaSubdominioDisponibleOut"
+      },
+      "TiendaSubdominioIn": {
+        "properties": {
+          "subdominio": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Subdominio"
+          },
+          "lock_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Lock Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "subdominio",
+          "lock_version"
+        ],
+        "title": "TiendaSubdominioIn"
       }
     }
   }

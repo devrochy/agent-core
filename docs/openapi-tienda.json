@@ -1444,6 +1444,18 @@
             ],
             "title": "Logo Url"
           },
+          "redirige_a": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redirige A",
+            "description": "Se entró por una dirección anterior: URL vigente, sin barra final. Se le agrega la ruta pedida."
+          },
           "config": {
             "$ref": "#/components/schemas/ConfigTienda"
           }

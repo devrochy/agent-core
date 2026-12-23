@@ -28,9 +28,10 @@ from sqlalchemy import select
 
 from core import almacenamiento
 from core.db.session import get_session
-from core.shared.tenant import get_current_tenant_id
+from core.shared.tenant import get_current_tenant_id, tenant_slug
 from pack_inmobiliario.config import InmobiliarioConfig
 from pack_inmobiliario.entorno import ROTULOS, formatear_distancia
+from pack_inmobiliario.inventario import archivo_de
 from pack_inmobiliario.models import Inmueble, Medio
 from pack_inmobiliario.recomendacion import moneda
 
@@ -86,7 +87,7 @@ async def cargar(inmueble_id: uuid.UUID) -> Ficha | None:
         ).scalar_one_or_none()
         if i is None:
             return None
-        portada = (
+        claves = (
             await session.execute(
                 select(Medio.storage_key)
                 .where(
@@ -96,9 +97,10 @@ async def cargar(inmueble_id: uuid.UUID) -> Ficha | None:
                     Medio.deleted_at.is_(None),
                 )
                 .order_by(Medio.es_portada.desc(), Medio.orden, Medio.created_at)
-                .limit(1)
             )
-        ).scalar_one_or_none()
+        ).scalars().all()
+    slug = await tenant_slug(tenant_id)
+    portada = next((k for k in claves if archivo_de("inmueble", k, slug, inmueble_id)), None)
     return Ficha(
         id=i.id,
         codigo=i.codigo,
