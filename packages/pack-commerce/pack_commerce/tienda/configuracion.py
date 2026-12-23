@@ -21,7 +21,6 @@ from typing import Annotated, Any, Literal, get_args
 from pydantic import (
     AfterValidator,
     BaseModel,
-    BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
@@ -66,11 +65,12 @@ Parrafo = Annotated[str, _limpio(1, 1_000), AfterValidator(_texto_seguro)]
 TextoLargo = Annotated[str, _limpio(1, 5_000), AfterValidator(_texto_seguro)]
 Color = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, pattern=r"^#[0-9a-fA-F]{6}$")]
 Telefono = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\+?[0-9 ()-]{7,20}$")]
-# Con indicativo: el enlace de WhatsApp no abre sin él. Se guarda sin espacios.
+# Con indicativo: el enlace de WhatsApp no abre sin él. Se guarda sin espacios. Se limpia después de
+# validar: con un `BeforeValidator` el contrato tendría un esquema para enviar y otro para recibir.
 Whatsapp = Annotated[
     str,
-    BeforeValidator(lambda v: re.sub(r"[ ()-]", "", v) if isinstance(v, str) else v),
-    StringConstraints(pattern=r"^\+[1-9][0-9]{7,14}$"),
+    StringConstraints(pattern=r"^[ ()-]*\+[ ()-]*[1-9](?:[ ()-]*[0-9]){7,14}[ ()-]*$"),
+    AfterValidator(lambda v: re.sub(r"[ ()-]", "", v)),
 ]
 LogoId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 Correo = Annotated[str, StringConstraints(strip_whitespace=True, max_length=254, pattern=r"^[^@\s<>\"']+@[^@\s<>\"']+\.[a-zA-Z]{2,}$")]

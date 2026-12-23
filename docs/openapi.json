@@ -64396,6 +64396,142 @@
         ],
         "title": "BloqueCategorias"
       },
+      "BloqueContacto": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "contacto",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "direccion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direccion"
+          },
+          "horario": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Horario"
+          },
+          "telefono": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\+?[0-9 ()-]{7,20}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Telefono"
+          },
+          "whatsapp": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[ ()-]*\\+[ ()-]*[1-9](?:[ ()-]*[0-9]){7,14}[ ()-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Whatsapp",
+            "description": "Con indicativo, por ejemplo `+573001234567`."
+          },
+          "correo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 254,
+                "pattern": "^[^@\\s<>\\\"']+@[^@\\s<>\\\"']+\\.[a-zA-Z]{2,}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correo"
+          },
+          "instagram": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._]{1,50}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instagram",
+            "description": "Usuario, sin @ ni enlace."
+          },
+          "facebook": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._]{1,50}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facebook",
+            "description": "Usuario, sin @ ni enlace."
+          },
+          "tiktok": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._]{1,50}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tiktok",
+            "description": "Usuario, sin @ ni enlace."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo"
+        ],
+        "title": "BloqueContacto"
+      },
       "BloqueCuadricula": {
         "properties": {
           "visible": {
@@ -68793,6 +68929,90 @@
           "active"
         ],
         "title": "ConexionTwilioOut"
+      },
+      "ConfigTienda": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Schema Version",
+            "default": 1
+          },
+          "marca": {
+            "$ref": "#/components/schemas/MarcaTienda"
+          },
+          "tema": {
+            "$ref": "#/components/schemas/TemaTienda"
+          },
+          "bloques": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/BloqueAnuncio"
+                },
+                {
+                  "$ref": "#/components/schemas/BloquePortada"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueCategorias"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueDestacados"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueCuadricula"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueTextoImagen"
+                },
+                {
+                  "$ref": "#/components/schemas/BloquePreguntas"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueContacto"
+                },
+                {
+                  "$ref": "#/components/schemas/BloquePie"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "tipo",
+                "mapping": {
+                  "anuncio": "#/components/schemas/BloqueAnuncio",
+                  "categorias": "#/components/schemas/BloqueCategorias",
+                  "contacto": "#/components/schemas/BloqueContacto",
+                  "cuadricula": "#/components/schemas/BloqueCuadricula",
+                  "destacados": "#/components/schemas/BloqueDestacados",
+                  "pie": "#/components/schemas/BloquePie",
+                  "portada": "#/components/schemas/BloquePortada",
+                  "preguntas": "#/components/schemas/BloquePreguntas",
+                  "texto_imagen": "#/components/schemas/BloqueTextoImagen"
+                }
+              }
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Bloques"
+          },
+          "catalogo": {
+            "$ref": "#/components/schemas/CatalogoTienda"
+          },
+          "politicas": {
+            "$ref": "#/components/schemas/PoliticasTienda"
+          },
+          "buscadores": {
+            "$ref": "#/components/schemas/BuscadoresTienda"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "marca",
+          "bloques"
+        ],
+        "title": "ConfigTienda",
+        "description": "La configuración completa de una tienda."
       },
       "ConfiguredSecret": {
         "properties": {
@@ -100176,7 +100396,7 @@
       "TiendaBorradorIn": {
         "properties": {
           "config": {
-            "$ref": "#/components/schemas/ConfigTienda-Input"
+            "$ref": "#/components/schemas/ConfigTienda"
           },
           "lock_version": {
             "type": "integer",
@@ -100317,7 +100537,7 @@
       "TiendaValidarIn": {
         "properties": {
           "config": {
-            "$ref": "#/components/schemas/ConfigTienda-Input"
+            "$ref": "#/components/schemas/ConfigTienda"
           }
         },
         "additionalProperties": false,
@@ -100388,7 +100608,7 @@
             "title": "First Published At"
           },
           "config": {
-            "$ref": "#/components/schemas/ConfigTienda-Output"
+            "$ref": "#/components/schemas/ConfigTienda"
           }
         },
         "type": "object",
@@ -109133,277 +109353,6 @@
         ],
         "title": "Page[AjusteOut]"
       },
-      "BloqueContacto-Input": {
-        "properties": {
-          "visible": {
-            "type": "boolean",
-            "title": "Visible",
-            "default": true
-          },
-          "tipo": {
-            "type": "string",
-            "const": "contacto",
-            "title": "Tipo"
-          },
-          "titulo": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Titulo"
-          },
-          "direccion": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 160,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Direccion"
-          },
-          "horario": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 160,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Horario"
-          },
-          "telefono": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^\\+?[0-9 ()-]{7,20}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Telefono"
-          },
-          "whatsapp": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Whatsapp",
-            "description": "Con indicativo, por ejemplo `+573001234567`."
-          },
-          "correo": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 254,
-                "pattern": "^[^@\\s<>\\\"']+@[^@\\s<>\\\"']+\\.[a-zA-Z]{2,}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Correo"
-          },
-          "instagram": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9._]{1,50}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Instagram",
-            "description": "Usuario, sin @ ni enlace."
-          },
-          "facebook": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9._]{1,50}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Facebook",
-            "description": "Usuario, sin @ ni enlace."
-          },
-          "tiktok": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9._]{1,50}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tiktok",
-            "description": "Usuario, sin @ ni enlace."
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "tipo"
-        ],
-        "title": "BloqueContacto"
-      },
-      "BloqueContacto-Output": {
-        "properties": {
-          "visible": {
-            "type": "boolean",
-            "title": "Visible",
-            "default": true
-          },
-          "tipo": {
-            "type": "string",
-            "const": "contacto",
-            "title": "Tipo"
-          },
-          "titulo": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Titulo"
-          },
-          "direccion": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 160,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Direccion"
-          },
-          "horario": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 160,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Horario"
-          },
-          "telefono": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^\\+?[0-9 ()-]{7,20}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Telefono"
-          },
-          "whatsapp": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^\\+[1-9][0-9]{7,14}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Whatsapp",
-            "description": "Con indicativo, por ejemplo `+573001234567`."
-          },
-          "correo": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 254,
-                "pattern": "^[^@\\s<>\\\"']+@[^@\\s<>\\\"']+\\.[a-zA-Z]{2,}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Correo"
-          },
-          "instagram": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9._]{1,50}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Instagram",
-            "description": "Usuario, sin @ ni enlace."
-          },
-          "facebook": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9._]{1,50}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Facebook",
-            "description": "Usuario, sin @ ni enlace."
-          },
-          "tiktok": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9._]{1,50}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tiktok",
-            "description": "Usuario, sin @ ni enlace."
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "tipo"
-        ],
-        "title": "BloqueContacto"
-      },
       "Body_subir_logo_api_v1_pack_commerce_tienda_logo_post": {
         "properties": {
           "archivo": {
@@ -109417,174 +109366,6 @@
           "archivo"
         ],
         "title": "Body_subir_logo_api_v1_pack_commerce_tienda_logo_post"
-      },
-      "ConfigTienda-Input": {
-        "properties": {
-          "schema_version": {
-            "type": "integer",
-            "const": 1,
-            "title": "Schema Version",
-            "default": 1
-          },
-          "marca": {
-            "$ref": "#/components/schemas/MarcaTienda"
-          },
-          "tema": {
-            "$ref": "#/components/schemas/TemaTienda"
-          },
-          "bloques": {
-            "items": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/BloqueAnuncio"
-                },
-                {
-                  "$ref": "#/components/schemas/BloquePortada"
-                },
-                {
-                  "$ref": "#/components/schemas/BloqueCategorias"
-                },
-                {
-                  "$ref": "#/components/schemas/BloqueDestacados"
-                },
-                {
-                  "$ref": "#/components/schemas/BloqueCuadricula"
-                },
-                {
-                  "$ref": "#/components/schemas/BloqueTextoImagen"
-                },
-                {
-                  "$ref": "#/components/schemas/BloquePreguntas"
-                },
-                {
-                  "$ref": "#/components/schemas/BloqueContacto-Input"
-                },
-                {
-                  "$ref": "#/components/schemas/BloquePie"
-                }
-              ],
-              "discriminator": {
-                "propertyName": "tipo",
-                "mapping": {
-                  "anuncio": "#/components/schemas/BloqueAnuncio",
-                  "categorias": "#/components/schemas/BloqueCategorias",
-                  "contacto": "#/components/schemas/BloqueContacto-Input",
-                  "cuadricula": "#/components/schemas/BloqueCuadricula",
-                  "destacados": "#/components/schemas/BloqueDestacados",
-                  "pie": "#/components/schemas/BloquePie",
-                  "portada": "#/components/schemas/BloquePortada",
-                  "preguntas": "#/components/schemas/BloquePreguntas",
-                  "texto_imagen": "#/components/schemas/BloqueTextoImagen"
-                }
-              }
-            },
-            "type": "array",
-            "maxItems": 20,
-            "minItems": 1,
-            "title": "Bloques"
-          },
-          "catalogo": {
-            "$ref": "#/components/schemas/CatalogoTienda"
-          },
-          "politicas": {
-            "$ref": "#/components/schemas/PoliticasTienda"
-          },
-          "buscadores": {
-            "$ref": "#/components/schemas/BuscadoresTienda"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "marca",
-          "bloques"
-        ],
-        "title": "ConfigTienda",
-        "description": "La configuración completa de una tienda."
-      },
-      "ConfigTienda-Output": {
-        "properties": {
-          "schema_version": {
-            "type": "integer",
-            "const": 1,
-            "title": "Schema Version",
-            "default": 1
-          },
-          "marca": {
-            "$ref": "#/components/schemas/MarcaTienda"
-          },
-          "tema": {
-            "$ref": "#/components/schemas/TemaTienda"
-          },
-          "bloques": {
-            "items": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/BloqueAnuncio"
-                },
-                {
-                  "$ref": "#/components/schemas/BloquePortada"
-                },
-                {
-                  "$ref": "#/components/schemas/BloqueCategorias"
-                },
-                {
-                  "$ref": "#/components/schemas/BloqueDestacados"
-                },
-                {
-                  "$ref": "#/components/schemas/BloqueCuadricula"
-                },
-                {
-                  "$ref": "#/components/schemas/BloqueTextoImagen"
-                },
-                {
-                  "$ref": "#/components/schemas/BloquePreguntas"
-                },
-                {
-                  "$ref": "#/components/schemas/BloqueContacto-Output"
-                },
-                {
-                  "$ref": "#/components/schemas/BloquePie"
-                }
-              ],
-              "discriminator": {
-                "propertyName": "tipo",
-                "mapping": {
-                  "anuncio": "#/components/schemas/BloqueAnuncio",
-                  "categorias": "#/components/schemas/BloqueCategorias",
-                  "contacto": "#/components/schemas/BloqueContacto-Output",
-                  "cuadricula": "#/components/schemas/BloqueCuadricula",
-                  "destacados": "#/components/schemas/BloqueDestacados",
-                  "pie": "#/components/schemas/BloquePie",
-                  "portada": "#/components/schemas/BloquePortada",
-                  "preguntas": "#/components/schemas/BloquePreguntas",
-                  "texto_imagen": "#/components/schemas/BloqueTextoImagen"
-                }
-              }
-            },
-            "type": "array",
-            "maxItems": 20,
-            "minItems": 1,
-            "title": "Bloques"
-          },
-          "catalogo": {
-            "$ref": "#/components/schemas/CatalogoTienda"
-          },
-          "politicas": {
-            "$ref": "#/components/schemas/PoliticasTienda"
-          },
-          "buscadores": {
-            "$ref": "#/components/schemas/BuscadoresTienda"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "marca",
-          "bloques"
-        ],
-        "title": "ConfigTienda",
-        "description": "La configuración completa de una tienda."
       },
       "TiendaLogoOut": {
         "properties": {

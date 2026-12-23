@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import uuid
 
@@ -94,21 +95,34 @@ async def test_subir_publicar_cambiar_y_volver_atras(app_client) -> None:
     assert (await app_client.get(f"{URL}/{slug}/logo")).content == PNG
 
 
-@pytest.mark.parametrize("formato", ["JPEG", "WEBP"])
-async def test_jpeg_y_webp_se_suben_se_guardan_y_se_ven(app_client, formato: str) -> None:
-    import io
+# Imágenes de 8×4 ya hechas: el CI no instala Pillow.
+IMAGENES = {
+    "image/jpeg": base64.b64decode(
+        "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAFA3PEY8MlBGQUZaVVBfeMiCeG5uePWvuZHI////////////////////////////////"
+        "////////////////////2wBDAVVaWnhpeOuCguv/////////////////////////////////////////////////////////////"
+        "////////////wAARCAAEAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUF"
+        "BAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVW"
+        "V1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi"
+        "4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAEC"
+        "AxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVm"
+        "Z2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq"
+        "8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCvRRRQSf/Z"
+    ),
+    "image/webp": base64.b64decode(
+        "UklGRi4AAABXRUJQVlA4ICIAAABQAQCdASoIAAQAAUAmJYgABAAAAP74fIP/xv76vKopgAAA"
+    ),
+}
 
-    from PIL import Image
 
-    salida = io.BytesIO()
-    Image.new("RGB", (40, 20), "#174534").save(salida, formato)
-    tipo = f"image/{formato.lower()}"
+@pytest.mark.parametrize("tipo", IMAGENES)
+async def test_jpeg_y_webp_se_suben_se_guardan_y_se_ven(app_client, tipo: str) -> None:
+    imagen = IMAGENES[tipo]
     tid = await _negocio()
     h, slug = await api_headers(app_client, tid), await _slug(tid)
-    r = await _subir(app_client, h, salida.getvalue(), tipo)
+    r = await _subir(app_client, h, imagen, tipo)
     assert r.status_code == 201, r.text
     logo = r.json()["logo"]
-    assert (await _subir(app_client, h, salida.getvalue(), tipo)).json()["logo"] == logo
+    assert (await _subir(app_client, h, imagen, tipo)).json()["logo"] == logo
     r = await _guardar(app_client, h, 0, logo)
     assert r.status_code == 200, r.text
     await _publicar(app_client, h, r.json()["draft"]["id"], r.json()["lock_version"])
