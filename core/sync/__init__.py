@@ -10,7 +10,8 @@ core no importa de los packs, invariante 5). Cada adapter declara:
 - `marcador_sql`: columna (o expresión) monotónica para el cursor.
 - `marcador_row`: valor del marcador en una fila cargada.
 - `tiene_deleted_at`: si la tabla soft-deletea (para `deletedIds`).
-- `serialize(row) -> dict`: DTO móvil de la entidad.
+- `serialize(row) -> dict`: DTO móvil de la entidad. Con `usa_slug`, recibe además el slug del negocio
+  (`serialize(row, slug)`), para firmar archivos solo de su carpeta.
 
 Contrato de respuesta: `{entidad, items, nextCursor, deletedIds}`. El cursor es
 ISO-8601; `nextCursor` es el marcador máximo devuelto (o el cursor recibido si
@@ -30,6 +31,7 @@ from sqlalchemy import select
 
 from core.db.session import get_session
 from core.shared.logger import get_logger
+from core.shared.tenant import tenant_slug
 
 log = get_logger(__name__)
 
@@ -46,8 +48,9 @@ class SyncAdapter:
     # tipado estricto de ColumnElement no acomoda ambas (deuda menor).
     marcador_sql: Any
     marcador_row: Callable[[Any], datetime]
-    serialize: Callable[[Any], dict[str, Any]]
+    serialize: Callable[..., dict[str, Any]]
     tiene_deleted_at: bool
+    usa_slug: bool = False
 
 
 _REGISTRY: dict[str, SyncAdapter] = {}
@@ -80,6 +83,7 @@ async def ejecutar_sync(
 ) -> tuple[list[dict[str, Any]], datetime, list[str]]:
     model = adapter.model
     # Una fila borrada no viaja en `items`: llega solo su id en `deletedIds` (HU-AOS-71).
+    extra = (await tenant_slug(tenant_id),) if adapter.usa_slug else ()
     vivas = (model.deleted_at.is_(None),) if adapter.tiene_deleted_at else ()
     async with get_session() as session:
         rows = (
@@ -95,7 +99,7 @@ async def ejecutar_sync(
             )
         ).scalars().all()
 
-        items = [adapter.serialize(r) for r in rows]
+        items = [adapter.serialize(r, *extra) for r in rows]
         next_dt = cursor_dt
         for r in rows:
             valor = adapter.marcador_row(r)

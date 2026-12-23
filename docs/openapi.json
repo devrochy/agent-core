@@ -90189,6 +90189,28 @@
             ],
             "title": "Image Url"
           },
+          "image_url_mini": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url Mini"
+          },
+          "image_url_grande": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url Grande"
+          },
           "image_url_externa": {
             "anyOf": [
               {
