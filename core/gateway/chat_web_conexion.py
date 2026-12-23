@@ -331,17 +331,17 @@ async def guardar_widget(
     return config, resultado, conexion
 
 
-async def agregar_origenes(session: Any, tenant_id: uuid.UUID, origenes: list[str]) -> bool:
+async def agregar_origenes(session: Any, tenant_id: uuid.UUID, origenes: list[str]) -> list[str]:
     """Agrega sitios permitidos al widget que el negocio ya tiene, sin quitar ninguno ni tocar lo demás (la tienda
-    virtual, HU-TDA-05). `False` si no hay widget o si está desincronizado: no se crea ni se repara aquí."""
+    virtual, HU-TDA-05). Devuelve los que agregó. Sin widget, o desincronizado, no hace nada: no se crea ni se repara."""
     app_settings = await _app_settings_bloqueado(session, tenant_id)
     actual = await conexion_del_negocio(session, tenant_id)
     if app_settings is None or actual is None:
-        return False
+        return []
     config = dict(app_settings.web_chat_config or {})
     if config.get("key") != actual.external_id:
         log.warning("conexion_webchat_desincronizada", tenant_id=str(tenant_id), connection_id=str(actual.id))
-        return False
+        return []
     previos = _origenes(config.get("allowed_origins"))
     vistos = {o.rstrip("/").lower() for o in previos}
     nuevos = [o for o in dict.fromkeys(origenes) if o.rstrip("/").lower() not in vistos]
@@ -349,7 +349,7 @@ async def agregar_origenes(session: Any, tenant_id: uuid.UUID, origenes: list[st
         app_settings.web_chat_config = config | {"allowed_origins": previos + nuevos}
         await sincronizar(session, tenant_id, desde_app_settings(app_settings.web_chat_config))
         log.info("conexion_webchat_origenes_agregados", tenant_id=str(tenant_id), agregados=nuevos)
-    return True
+    return nuevos
 
 
 async def _app_settings_bloqueado(session: Any, tenant_id: uuid.UUID) -> Any:

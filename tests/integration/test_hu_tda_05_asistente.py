@@ -102,6 +102,17 @@ async def _chat(app, nombre: str) -> str | None:
     return r.json()["asistente_url"]
 
 
+async def _sitios_auditados(tid: uuid.UUID) -> list[list[str]]:
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tid), get_session() as s:
+        r = await s.execute(text(
+            "select input->'sitios_del_chat' from audit_log where tenant_id = :t and input ? 'sitios_del_chat' order by created_at"),
+            {"t": tid})
+        return list(r.scalars())
+
+
 def _nombre() -> str:
     return f"t{uuid.uuid4().hex[:12]}"
 
@@ -115,6 +126,7 @@ async def test_publicar_encendido_abre_el_chat_sin_borrar_sitios(app_client) -> 
     assert await _origenes(tid) == (esperados, esperados)
     assert d["asistente_visible"] is True
     assert await _chat(app_client, n) == f"{LANDING}/w/{clave}?embed=1"
+    assert await _sitios_auditados(tid) == [esperados[1:]]
     # La landing arma con esta lista quién puede incrustar la página.
     assert (await app_client.get(f"{CHAT}/{clave}/config")).json()["allowed_origins"] == esperados
     # Publicar otra vez no los repite.
@@ -227,3 +239,52 @@ async def test_en_test_el_sitio_no_lleva_la_ruta(app_client, monkeypatch) -> Non
     await _widget(tid, [])
     await _publicar(app_client, await api_headers(app_client, tid), n, {"activo": True})
     assert (await _origenes(tid))[0] == ["https://tienda-test.solvershub.site", LANDING]
+
+
+async def test_publicar_sobre_una_pausada_no_abre_el_chat_hasta_reanudar(app_client) -> None:
+    tid, n = await _negocio(), _nombre()
+    await _widget(tid, [])
+    h = await api_headers(app_client, tid)
+    d = await _publicar(app_client, h, n, None)
+    d = (await app_client.post(f"{ADMIN}/pausar", json={"lock_version": d["lock_version"]}, headers=h)).json()
+    d = await _publicar(app_client, h, n, {"activo": True}, lock=d["lock_version"])
+    assert d["status"] == "pausada" and await _origenes(tid) == ([], [])
+    r = await app_client.post(f"{ADMIN}/reanudar", json={"lock_version": d["lock_version"]}, headers=h)
+    assert r.status_code == 200 and r.json()["asistente_visible"] is True
+    assert (await _origenes(tid))[0] == [f"https://{n}.solvershub.site", LANDING]
+
+
+async def test_resolver_no_retiene_una_conexion_mientras_pide_otra(app_client, monkeypatch) -> None:
+    """Es una ruta pública: con sesiones anidadas, unas pocas visitas a la vez dejarían sin conexiones a todos."""
+    import contextlib
+
+    from pack_commerce.tienda import servicio
+
+    from core.billing import enforcement
+
+    abiertas = 0
+    real, operativo = servicio.get_session, enforcement.is_tenant_operational
+
+    @contextlib.asynccontextmanager
+    async def contada():
+        nonlocal abiertas
+        async with real() as s:
+            abiertas += 1
+            try:
+                yield s
+            finally:
+                abiertas -= 1
+
+    vistas: list[int] = []
+
+    async def revisa(tid):
+        vistas.append(abiertas)
+        return await operativo(tid)
+
+    tid, n = await _negocio(), _nombre()
+    await _widget(tid, [])
+    await _publicar(app_client, await api_headers(app_client, tid), n, {"activo": True})
+    monkeypatch.setattr(servicio, "get_session", contada)
+    monkeypatch.setattr(enforcement, "is_tenant_operational", revisa)
+    assert await _chat(app_client, n)
+    assert vistas == [0]

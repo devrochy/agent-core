@@ -246,7 +246,7 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - Qué devuelve Wompi mientras un pago por PSE está en proceso, y si un link admite otro intento después de un rechazo.
 - El número visible de una conexión de Twilio.
 - Si la tool se ofrece cuando la conversación tiene otra tarea abierta, y si la regla del tipo de agente llega a los agentes ya creados al republicar.
-- Qué origen recibe la API cuando el chat web se embebe en la tienda.
+- ~~Qué origen recibe la API cuando el chat web se embebe en la tienda.~~ El de la landing: ver la adenda de HU-TDA-05.
 - Qué conserva Cloudflare for SaaS al retirar un dominio, y si el túnel expone hoy `/api/pack`.
 - El costo real por generación: los créditos de SPEC-63 son estimados.
 - El texto de autorización de datos (revisión legal, P-37).
@@ -305,3 +305,21 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - **Volver atrás:** hay que bajar `crm_0026` antes de poner la imagen anterior. Bajarla quita solo la función: las tablas quedan, para no soltar nombres, y subirla otra vez es idempotente. Mientras tanto cada tienda abre por el slug de su negocio. Antes de bajarla, pausar las tiendas cuyo slug sea la dirección de otro negocio: por slug, abrirían en los enlaces del otro.
 
 **Consecuencias.** Un nombre tomado por error solo lo libera la plataforma a mano. El comodín de Cloudflare se agrega una vez en producción, con OK del dueño, cuando la aplicación y esta versión del backend ya estén allí (`docs/despliegue-coolify.md`).
+
+## Adenda 2026-12-23 — asistente web en la tienda (HU-TDA-05)
+
+- **Estado de la adenda:** propuesta. El dueño aprobó el diseño (2026-12-23); falta su aceptación de este texto.
+
+**Problema.** El chat web vive en la landing (`/w/<clave>`) y solo acepta los sitios de una lista. La tienda es otro origen, con una CSP cerrada, y en ella se va a pagar.
+
+**Decisión.**
+
+- **`config.asistente`**: `activo`, `etiqueta` y `color`, apagado por defecto. Es un campo opcional: no sube `schema_version` y las tiendas publicadas no cambian. Sin color propio usa el par primario del tema. Con uno, la aplicación elige texto negro o blanco, el que más contraste.
+- **Publicar con el asistente encendido abre el chat al público.** Agrega a los sitios permitidos el de la tienda, que incrusta la página, y el de la landing (`LANDING_BASE_URL`), que la sirve y es el `Origin` de cada mensaje. No quita ninguno, no crea un chat ni enciende uno apagado. Cambiar de dirección agrega la nueva. Guardar un borrador o publicar sobre una tienda pausada no abre nada: lo hace `reanudar`. Apagar el asistente, pausar o retirar la tienda no quita los sitios: el chat se apaga o se limita en Configuración.
+- **Lo puede hacer quien edita Comercio**, aunque no tenga permiso sobre Configuración: solo agrega esos dos sitios, calculados por el servidor. Es una excepción a la regla de que el chat web se cambia con permiso de Configuración, y la auditoría guarda los sitios agregados.
+- **`asistente_url`** en `/resolver`: la página para incrustar, solo si el chat respondería. Se revisa en cada visita que esté encendido, que admita los dos sitios, que Turnstile esté completo y que la suscripción esté al día. Si no, no hay botón. `TiendaOut.asistente_visible` se lo dice al dueño.
+- **Un `<iframe>` y un botón propio, no `widget.js`.** Así ningún script de otro sitio corre donde se paga, y el botón respeta el tema, el teclado y el lugar de los botones de compra. La página del chat es la misma.
+- **`TIENDA_CHAT_ORIGEN`** en la aplicación: el único sitio de `frame-src` y el único que recibe el micrófono, para las notas de voz. Debe ser igual a `LANDING_BASE_URL`. Sin la variable no hay asistente. `Permissions-Policy` pasa a ponerse por petición, junto a la CSP.
+- **La identidad del visitante es de cada chat.** La página del chat guarda un id por clave y no uno por navegador: quien escribe en dos tiendas es un visitante distinto en cada una.
+
+**Consecuencias.** Quien escribe desde la tienda es un visitante del chat web como cualquier otro: gasta créditos y cuenta en la cuota de clientes. Por dentro, el chat conserva el aspecto de la landing. Con el agente en pausa el botón se muestra y el chat no contesta, igual que en cualquier sitio que lo use. Se prueba que no tape la compra con los botones de hoy; HU-TDA-07 lo repite en el checkout.

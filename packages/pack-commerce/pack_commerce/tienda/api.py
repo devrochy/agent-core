@@ -234,6 +234,8 @@ async def _auditar(principal: Principal, accion: str, estado: servicio.EstadoTie
     from core.shared.audit import record_audit
 
     tienda = estado.tienda
+    if estado.sitios_del_chat:
+        datos["sitios_del_chat"] = list(estado.sitios_del_chat)
     await record_audit(
         f"admin:{principal.admin.email}",
         accion,

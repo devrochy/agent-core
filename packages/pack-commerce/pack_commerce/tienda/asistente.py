@@ -13,7 +13,6 @@ import uuid
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-from core.billing.enforcement import is_tenant_operational
 from core.config import get_settings
 from core.gateway import chat_web_conexion
 
@@ -30,13 +29,14 @@ def sitios(subdominio: str) -> list[str]:
     return [_origen(direccion.url_de(subdominio)), _origen(get_settings().landing_base_url)]
 
 
-async def permitir(session: Any, tenant_id: uuid.UUID, subdominio: str) -> None:
-    """Agrega los sitios de la tienda a los permitidos del chat. Sin chat web no hace nada: la tienda se publica igual."""
-    await chat_web_conexion.agregar_origenes(session, tenant_id, sitios(subdominio))
+async def permitir(session: Any, tenant_id: uuid.UUID, subdominio: str) -> list[str]:
+    """Agrega los sitios de la tienda a los permitidos del chat. Devuelve los que agregó. Sin chat web, ninguno:
+    la tienda se publica igual."""
+    return await chat_web_conexion.agregar_origenes(session, tenant_id, sitios(subdominio))
 
 
 async def url_del_chat(session: Any, tenant_id: uuid.UUID, subdominio: str) -> str | None:
-    """La página del chat para incrustar, o `None` si hoy no respondería."""
+    """La página del chat para incrustar, o `None` si no está abierto para esta tienda."""
     conexion = await chat_web_conexion.conexion_del_negocio(session, tenant_id)
     if conexion is None or not conexion.active:
         return None
@@ -46,6 +46,4 @@ async def url_del_chat(session: Any, tenant_id: uuid.UUID, subdominio: str) -> s
         return None
     if conexion.credentials_encrypted and not ajustes.get("turnstile_site_key"):
         return None  # exige un token que la página no puede pedir
-    if not await is_tenant_operational(tenant_id):
-        return None  # la vitrina sigue abierta (D-SPEC-63-5), pero los mensajes se descartarían
     return f"{get_settings().landing_base_url.rstrip('/')}/w/{quote(conexion.external_id, safe='')}?embed=1"

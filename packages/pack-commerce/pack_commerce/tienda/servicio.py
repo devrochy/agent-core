@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -54,6 +54,7 @@ class EstadoTienda:
     borrador: StorefrontVersion | None = None
     publicada: StorefrontVersion | None = None
     subdominio: str | None = None
+    sitios_del_chat: tuple[str, ...] = ()  # los que este cambio agregó a los permitidos del chat web
 
 
 def _cambio() -> TiendaError:
@@ -114,8 +115,24 @@ async def url_del_chat(tenant_id: uuid.UUID, estado: EstadoTienda) -> str | None
     """La página del chat de la tienda publicada, o `None` si no tiene asistente o el chat no respondería."""
     if not estado.subdominio or not con_asistente(estado):
         return None
+    from core.billing.enforcement import is_tenant_operational
+
     async with get_session() as session:
-        return await asistente.url_del_chat(session, tenant_id, estado.subdominio)
+        url = await asistente.url_del_chat(session, tenant_id, estado.subdominio)
+    # Con la sesión ya cerrada: esta consulta abre las suyas y la ruta es pública. En mora la vitrina sigue abierta
+    # (D-SPEC-63-5), pero los mensajes se descartarían.
+    return url if url and await is_tenant_operational(tenant_id) else None
+
+
+async def _abrir_chat(session: Any, estado: EstadoTienda) -> EstadoTienda:
+    """Con el asistente publicado, el chat web admite la tienda. Una pausada no lo abre: lo hace `reanudar`."""
+    tienda = estado.tienda
+    if tienda is None or not estado.subdominio or not con_asistente(estado):
+        return estado
+    if (tienda.retired_from or tienda.status) != "publicada":
+        return estado
+    nuevos = await asistente.permitir(session, tienda.tenant_id, estado.subdominio)
+    return replace(estado, sitios_del_chat=tuple(nuevos))
 
 
 async def versiones(tenant_id: uuid.UUID, *, limite: int, antes_de: int | None) -> list[StorefrontVersion]:
@@ -265,10 +282,7 @@ async def cambiar_subdominio(tenant_id: uuid.UUID, nombre: str, *, lock_version:
             await _tomar(session, tienda, nombre)
             tienda.lock_version += 1
             await session.flush()
-        estado = await _estado(session, tenant_id, tienda)
-        if con_asistente(estado):
-            await asistente.permitir(session, tenant_id, nombre)
-        return estado
+        return await _abrir_chat(session, await _estado(session, tenant_id, tienda))
 
 
 async def publicar(
@@ -308,10 +322,7 @@ async def publicar(
         _recuperar(tienda)
         tienda.lock_version += 1
         await session.flush()
-        estado = await _estado(session, tenant_id, tienda)
-        if estado.subdominio and con_asistente(estado):
-            await asistente.permitir(session, tenant_id, estado.subdominio)
-        return estado
+        return await _abrir_chat(session, await _estado(session, tenant_id, tienda))
 
 
 async def pausar(tenant_id: uuid.UUID, *, lock_version: int) -> EstadoTienda:
@@ -336,7 +347,7 @@ async def reanudar(tenant_id: uuid.UUID, *, lock_version: int) -> EstadoTienda:
         tienda.ineligible_since = None
         tienda.lock_version += 1
         await session.flush()
-        return await _estado(session, tenant_id, tienda)
+        return await _abrir_chat(session, await _estado(session, tenant_id, tienda))
 
 
 # ------------------------------------------------------------------ retiro y regreso (cron)
