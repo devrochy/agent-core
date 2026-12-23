@@ -28,6 +28,7 @@ from core.mcp.types import (
     MCPResource,
     MCPTool,
     ReferenciasFn,
+    RequisitosFn,
     Resolver,
     ResumenFn,
     ScopedHttp,
@@ -70,6 +71,8 @@ class MCPHost:
         self._resolvers: dict[str, Resolver] = {}
         # Resúmenes de confirmación por acción (HU-AOS-07): acción -> (fn, plugin_id).
         self._resumenes: dict[str, tuple[ResumenFn, str]] = {}
+        # Lo que falta antes de pedir la confirmación de una acción (adenda 2026-12-22 de ADR-0113).
+        self._requisitos: dict[str, tuple[RequisitosFn, str]] = {}
         # Respuestas por voz (ADR-0197): política y sintetizador por plugin.
         self._voice_policies: dict[str, VoicePolicyFn] = {}
         self._voice_synthesizers: dict[str, VoiceSynthesizerFn] = {}
@@ -242,6 +245,21 @@ class MCPHost:
         """(fn, plugin_id) del resumen de una acción, o None (el motor filtra por packs permitidos)."""
         return self._resumenes.get(accion)
 
+    def register_requisitos(self, accion: str, fn: RequisitosFn) -> None:
+        """Registra qué falta antes de pedirle al cliente que confirme una acción del plugin que se activa.
+
+        Si `fn` devuelve una respuesta, el motor no muestra el resumen: se la da al modelo para que pida esos
+        datos primero. Solo para una tool que el mismo plugin ya registró; una por acción."""
+        plugin_id = self._active_plugin
+        tool = self._tools.get(accion)
+        if tool is None or tool.plugin_id != plugin_id or accion in self._requisitos:
+            raise PluginError(plugin_id, f"Requisitos inválidos o duplicados: {accion}")
+        self._requisitos[accion] = (fn, plugin_id)
+
+    def get_requisitos(self, accion: str) -> tuple[RequisitosFn, str] | None:
+        """(fn, plugin_id) de los requisitos de una acción, o None (el motor filtra por packs permitidos)."""
+        return self._requisitos.get(accion)
+
     def register_voice_policy(self, fn: VoicePolicyFn) -> None:
         """Registra la política de respuestas por voz del plugin que se activa (ADR-0197).
 
@@ -367,6 +385,7 @@ class MCPHost:
         self._procedimientos.pop(plugin_id, None)
         self._resolvers = {k: v for k, v in self._resolvers.items() if v.plugin_id != plugin_id}
         self._resumenes = {k: v for k, v in self._resumenes.items() if v[1] != plugin_id}
+        self._requisitos = {k: v for k, v in self._requisitos.items() if v[1] != plugin_id}
         self._voice_policies.pop(plugin_id, None)
         self._voice_synthesizers.pop(plugin_id, None)
         self._rotulos.pop(plugin_id, None)

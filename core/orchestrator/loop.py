@@ -18,7 +18,9 @@ import copy
 import dataclasses
 import re
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 from sqlalchemy import func, select
@@ -71,7 +73,7 @@ from core.llm.prompt_builder import (
 from core.llm.types import BloqueDelTurno, LLMMessage, LLMToolCall
 from core.mcp.host import ejecutar_tool, mcp_host, new_tool_context
 from core.mcp.translator import skills_summary, to_llm_schemas
-from core.mcp.types import GuardrailResult, ScopedHttp
+from core.mcp.types import GuardrailResult, ScopedHttp, ToolContext
 from core.media.ingesta import texto_para_agente
 from core.media.pendientes import completar_audios
 from core.memory import entity as entity_memory
@@ -1196,6 +1198,17 @@ def _ejecutor_de_consulta(conversation: Conversation, customer: Customer):  # ty
 # Estado y acción de auditoría de una acción que espera el sí del cliente: no ocurrió todavía.
 STATUS_CONFIRMACION_REQUERIDA = "confirmation_required"
 
+
+def _ya_preguntada(
+    nombre: str, argumentos: dict[str, Any], context: ToolContext
+) -> Callable[[str], Awaitable[bool]] | None:
+    """La comprobación de la tool atada a esta llamada (adenda 2026-12-22 de ADR-0050), o None si no la define."""
+    herramienta = mcp_host.get_tool(nombre)
+    if herramienta is None or herramienta.ya_preguntada is None or herramienta.side_effect != "write":
+        return None  # lo irreversible siempre lo pregunta el sistema
+    return partial(herramienta.ya_preguntada, dict(argumentos), context)
+
+
 # "Afirmación de 'agendada' sin…" (guardrails de cierre de los packs): la etiqueta sale del código
 # o de la config del negocio, nunca del borrador.
 _ETIQUETA_DEL_GUARDRAIL = re.compile(r"(?:Afirmaci[oó]n|Negaci[oó]n) de '(\w{1,60})'")
@@ -1375,7 +1388,11 @@ async def _execute_tool_safely(
         and not ya_confirmada
         and _requiere_confirmacion(spec, tool_call.name)
         and not await confirmacion_pendiente.resolver_llamada(
-            conversation.tenant_id, conversation.id, tool_call.name, tool_call.arguments
+            conversation.tenant_id,
+            conversation.id,
+            tool_call.name,
+            tool_call.arguments,
+            _ya_preguntada(tool_call.name, tool_call.arguments, context),
         )
     ):
         result = {

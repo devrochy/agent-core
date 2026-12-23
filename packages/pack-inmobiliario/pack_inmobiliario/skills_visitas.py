@@ -20,7 +20,7 @@ from core.scheduling import (
     RESPALDA_DISPONIBILIDAD,
     RESPALDA_REAGENDADA,
 )
-from pack_inmobiliario import seguimiento, visitas
+from pack_inmobiliario import pregunta_visita, seguimiento, visitas
 from pack_inmobiliario.config import config_del_negocio
 
 TOOL_DISPONIBILIDAD = "inmo_disponibilidad_visita"
@@ -68,7 +68,7 @@ def _simular_y_respaldar(*respalda: str) -> Any:
 
 
 async def simular_disponibilidad(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
-    return await visitas.disponibilidad_simulada(arguments, await config_del_negocio())
+    return await visitas.disponibilidad_simulada(arguments, context, await config_del_negocio())
 
 
 def _sin_direccion(resultado: dict[str, Any]) -> dict[str, Any]:
@@ -161,6 +161,7 @@ class VisitasSkill(BaseSkill):
                 simular=_simular_y_respaldar(RESPALDA_AGENDADA, RESPALDA_DISPONIBILIDAD),
                 resumen_de_auditoria=_sin_direccion,
                 sensible=True,  # el cliente confirma inmueble, día y hora antes de que corra
+                ya_preguntada=pregunta_visita.por_agendar,
                 side_effect="write",
                 always_available=False,
             ),
@@ -180,6 +181,7 @@ class VisitasSkill(BaseSkill):
                 side_effects=True,
                 simular=_simular_y_respaldar(RESPALDA_REAGENDADA, RESPALDA_DISPONIBILIDAD),
                 sensible=True,
+                ya_preguntada=pregunta_visita.por_reprogramar,
                 side_effect="write",
                 always_available=False,
             ),

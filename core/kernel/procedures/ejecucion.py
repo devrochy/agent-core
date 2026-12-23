@@ -1101,6 +1101,12 @@ class ContextoMotor:
                             args, h = firmados
                             gobernada.args = args
                             gobernada.con_lo_confirmado = True
+                    if not motor.accion_confirmada(eventos, accion, h):
+                        # Adenda 2026-12-22: lo que el servidor va a exigir después del sí se pide antes del resumen.
+                        falta = await self._requisitos_que_faltan(foco, accion, args)
+                        if falta is not None:
+                            log.info("motor_requisitos_sin_cumplir", accion=accion, etapa=foco.stage.id)
+                            return Previo(Decision(falta, "denied", h))
                     # HU-AOS-07: con resumen del pack, la confirmación vale para ESE resumen (el
                     # total leído del estado): si cambió con los mismos args, se pide otra vez.
                     huella = await self._huella_del_pack(foco, accion, args)
@@ -2277,6 +2283,9 @@ class ContextoMotor:
             eventos = await _eventos(s, foco)
             del_turno = [e for e in eventos if e.seq > al_empezar]
             entro = any(e.type == "stage_entered" and e.data.get("to_stage") == stage.id for e in del_turno)
+            if not entro and mcp_host.get_requisitos(accion) is not None:
+                # El cliente acaba de dar un dato que se pidió antes del resumen (adenda 2026-12-22).
+                entro = any(e.type == "slot_set" for e in del_turno)
             if not entro or any(e.data.get("action") == accion for e in motor.eventos_de_la_etapa(eventos)):
                 return None
             propiedades = _propiedades(mcp_host.get_tool(accion))
@@ -2285,6 +2294,9 @@ class ContextoMotor:
                 return None
             args, distinto = await self._ligar(foco, accion, {p: valores[p] for p in propiedades})
             if distinto is not None:
+                return None
+            if await self._requisitos_que_faltan(foco, accion, args) is not None:
+                # Faltan datos que el servidor va a exigir después del sí: el resumen no sale todavía.
                 return None
             huella = await self._huella_del_pack(foco, accion, args)
             if not huella:  # sin resumen del pack (o no se pudo armar): el modelo sigue como siempre
@@ -2379,6 +2391,34 @@ class ContextoMotor:
 
         registrado = mcp_host.get_resumen(accion)
         return registrado[0] if registrado is not None and registrado[1] in self._permitidos else None
+
+    async def _requisitos_que_faltan(
+        self, foco: _Foco, accion: str, args: Mapping[str, Any]
+    ) -> dict[str, Any] | None:
+        """Lo que responde el pack si todavía no se puede pedir la confirmación (adenda 2026-12-22 de ADR-0113).
+        Si no se pudo leer, None: la acción que ejecuta vuelve a validar y el recorrido sigue como antes."""
+        from core.mcp.host import mcp_host
+
+        registrado = mcp_host.get_requisitos(accion)
+        if registrado is None or registrado[1] not in self._permitidos:
+            return None
+        ctx = _contexto_de_herramienta(
+            self.conversation_id,
+            self.customer_id,
+            self.channel,
+            f"{self.conversation_id}:requisitos",
+            en_prueba=self.en_prueba,
+        )
+        # Solo lo que el modelo puede guardar en ESTA versión del procedimiento: en una release congelada sin esos
+        # datos, pedirlos sería un bucle.
+        guardables = frozenset(n for n, slot in foco.proc.slots.items() if not str(slot.setBy or "").startswith("action:"))
+        try:
+            async with asyncio.timeout(_TIMEOUT_RESUMEN_S):
+                falta = await registrado[0](dict(args), ctx, motor.valores(foco.tarea), guardables)
+        except Exception as exc:
+            log.warning("motor_requisitos_fallo", accion=accion, error=type(exc).__name__)
+            return None
+        return dict(falta) if falta else None
 
     async def _lineas_del_pack(self, accion: str, args: Mapping[str, Any]) -> list[Any] | None:
         """Las líneas del resumen del pack para esos args; None si el pack respondió sin líneas.
