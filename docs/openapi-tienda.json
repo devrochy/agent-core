@@ -341,6 +341,47 @@
   },
   "components": {
     "schemas": {
+      "AsistenteTienda": {
+        "properties": {
+          "activo": {
+            "type": "boolean",
+            "title": "Activo",
+            "description": "Al publicar, el chat web queda abierto a los visitantes de la tienda.",
+            "default": false
+          },
+          "etiqueta": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etiqueta",
+            "description": "Texto del botón."
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color",
+            "description": "Fondo del botón. Vacío: el primario del tema."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AsistenteTienda",
+        "description": "El botón que abre el chat web del negocio. Solo se muestra si ese chat está encendido."
+      },
       "BloqueAnuncio": {
         "properties": {
           "visible": {
@@ -1137,6 +1178,16 @@
           },
           "buscadores": {
             "$ref": "#/components/schemas/BuscadoresTienda"
+          },
+          "asistente": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AsistenteTienda"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -1455,6 +1506,18 @@
             ],
             "title": "Redirige A",
             "description": "Se entró por una dirección anterior: URL vigente, sin barra final. Se le agrega la ruta pedida."
+          },
+          "asistente_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asistente Url",
+            "description": "Página del chat para incrustar. Sin ella no se muestra el botón, aunque `config` lo pida."
           },
           "config": {
             "$ref": "#/components/schemas/ConfigTienda"

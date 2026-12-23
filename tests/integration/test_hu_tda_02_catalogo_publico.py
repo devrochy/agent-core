@@ -300,7 +300,7 @@ async def test_resolver_da_lo_publicado_sin_secciones_ocultas(app_client) -> Non
         r = await app_client.get(f"{URL}/resolver", params={"host": host})
         assert r.status_code == 200, (host, r.text)
         d = r.json()
-        assert set(d) == {"subdominio", "tienda_id", "version_id", "logo_url", "redirige_a", "config"} and d["subdominio"] == slug
+        assert set(d) == {"subdominio", "tienda_id", "version_id", "logo_url", "redirige_a", "asistente_url", "config"} and d["subdominio"] == slug
         assert d["config"]["marca"]["nombre"] == slug
         assert [b["tipo"] for b in d["config"]["bloques"]] == ["portada"]
         assert "oculté" not in r.text and str(tid) not in r.text

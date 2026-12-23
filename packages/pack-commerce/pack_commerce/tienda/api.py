@@ -88,6 +88,13 @@ class TiendaOut(BaseModel):
     published_at: datetime | None = None
     subdominio: str | None = Field(default=None, description="Se toma al publicar por primera vez.")
     url: str | None = Field(default=None, description="Dirección pública de la tienda.")
+    asistente_visible: bool = Field(
+        default=False,
+        description=(
+            "La tienda publicada muestra el botón del chat. `false` con el asistente encendido: el chat web está apagado o "
+            "no admite la tienda, o la suscripción no está al día."
+        ),
+    )
     ineligible_since: datetime | None = Field(
         default=None, description="Desde cuándo el plan o la suscripción no dan derecho a la tienda. A los 30 días se retira."
     )
@@ -177,6 +184,7 @@ async def _tienda_out(tenant_id: uuid.UUID, estado: servicio.EstadoTienda) -> Ti
         published_at=tienda.published_at,
         subdominio=estado.subdominio,
         url=direccion.url_de(estado.subdominio) if estado.subdominio else None,
+        asistente_visible=tienda.status == "publicada" and await servicio.url_del_chat(tenant_id, estado) is not None,
         ineligible_since=tienda.ineligible_since,
     )
 

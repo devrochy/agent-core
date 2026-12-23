@@ -331,6 +331,27 @@ async def guardar_widget(
     return config, resultado, conexion
 
 
+async def agregar_origenes(session: Any, tenant_id: uuid.UUID, origenes: list[str]) -> bool:
+    """Agrega sitios permitidos al widget que el negocio ya tiene, sin quitar ninguno ni tocar lo demás (la tienda
+    virtual, HU-TDA-05). `False` si no hay widget o si está desincronizado: no se crea ni se repara aquí."""
+    app_settings = await _app_settings_bloqueado(session, tenant_id)
+    actual = await conexion_del_negocio(session, tenant_id)
+    if app_settings is None or actual is None:
+        return False
+    config = dict(app_settings.web_chat_config or {})
+    if config.get("key") != actual.external_id:
+        log.warning("conexion_webchat_desincronizada", tenant_id=str(tenant_id), connection_id=str(actual.id))
+        return False
+    previos = _origenes(config.get("allowed_origins"))
+    vistos = {o.rstrip("/").lower() for o in previos}
+    nuevos = [o for o in dict.fromkeys(origenes) if o.rstrip("/").lower() not in vistos]
+    if nuevos:
+        app_settings.web_chat_config = config | {"allowed_origins": previos + nuevos}
+        await sincronizar(session, tenant_id, desde_app_settings(app_settings.web_chat_config))
+        log.info("conexion_webchat_origenes_agregados", tenant_id=str(tenant_id), agregados=nuevos)
+    return True
+
+
 async def _app_settings_bloqueado(session: Any, tenant_id: uuid.UUID) -> Any:
     """`app_settings` vivo del negocio con `FOR UPDATE` (read-modify-write de `web_chat_config`)."""
     from core.db.models import AppSettings
@@ -396,6 +417,7 @@ __all__ = [
     "ConfigWidget",
     "TurnstileIncompleto",
     "WidgetDesincronizado",
+    "agregar_origenes",
     "conexion_del_negocio",
     "config_de_conexion",
     "desde_app_settings",

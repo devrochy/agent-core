@@ -23,7 +23,7 @@ from core.shared.logger import get_logger
 from core.shared.tenant import tenant_slug
 from pack_commerce.models import Storefront, StorefrontVersion
 
-from . import direccion, logo
+from . import asistente, direccion, logo
 from .configuracion import ColorPropuesto, ConfigTienda, leer, para_guardar, revisar_contraste
 
 log = get_logger(__name__)
@@ -100,6 +100,22 @@ async def _estado(session: Any, tenant_id: uuid.UUID, tienda: Storefront | None)
 async def estado(tenant_id: uuid.UUID) -> EstadoTienda:
     async with get_session() as session:
         return await _estado(session, tenant_id, await _tienda(session, tenant_id))
+
+
+def con_asistente(estado: EstadoTienda) -> bool:
+    """La versión publicada tiene encendido el botón del chat."""
+    if estado.publicada is None:
+        return False
+    a = leer(estado.publicada.config, estado.publicada.schema_version).asistente
+    return a is not None and a.activo
+
+
+async def url_del_chat(tenant_id: uuid.UUID, estado: EstadoTienda) -> str | None:
+    """La página del chat de la tienda publicada, o `None` si no tiene asistente o el chat no respondería."""
+    if not estado.subdominio or not con_asistente(estado):
+        return None
+    async with get_session() as session:
+        return await asistente.url_del_chat(session, tenant_id, estado.subdominio)
 
 
 async def versiones(tenant_id: uuid.UUID, *, limite: int, antes_de: int | None) -> list[StorefrontVersion]:
@@ -249,7 +265,10 @@ async def cambiar_subdominio(tenant_id: uuid.UUID, nombre: str, *, lock_version:
             await _tomar(session, tienda, nombre)
             tienda.lock_version += 1
             await session.flush()
-        return await _estado(session, tenant_id, tienda)
+        estado = await _estado(session, tenant_id, tienda)
+        if con_asistente(estado):
+            await asistente.permitir(session, tenant_id, nombre)
+        return estado
 
 
 async def publicar(
@@ -289,7 +308,10 @@ async def publicar(
         _recuperar(tienda)
         tienda.lock_version += 1
         await session.flush()
-        return await _estado(session, tenant_id, tienda)
+        estado = await _estado(session, tenant_id, tienda)
+        if estado.subdominio and con_asistente(estado):
+            await asistente.permitir(session, tenant_id, estado.subdominio)
+        return estado
 
 
 async def pausar(tenant_id: uuid.UUID, *, lock_version: int) -> EstadoTienda:
