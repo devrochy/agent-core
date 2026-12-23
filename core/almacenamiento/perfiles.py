@@ -129,6 +129,18 @@ def tipo_de(nombre: str) -> str | None:
     return _POR_EXTENSION.get("." + nombre.rsplit(".", 1)[-1].lower())
 
 
+def carpetas_globales() -> frozenset[str]:
+    """Carpetas de primer nivel de `TENANTS_ROOT` que son de la plataforma, no de un negocio.
+
+    Salen de los perfiles con `tenant_scoped=False`: un perfil global nuevo queda reservado solo."""
+    return frozenset(p.carpeta.split("/", 1)[0] for p in PERFILES.values() if not p.tenant_scoped)
+
+
+def carpetas_del_negocio() -> list[str]:
+    """Carpetas que los perfiles por negocio crean dentro de `TENANTS_ROOT/<slug>/`, en orden."""
+    return sorted({p.carpeta.split("/", 1)[0] for p in PERFILES.values() if p.tenant_scoped})
+
+
 def perfil(kind: str) -> Perfil:
     encontrado = PERFILES.get(kind)
     if encontrado is None:

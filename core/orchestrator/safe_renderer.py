@@ -6,7 +6,8 @@ lo adjunta DETERMINÍSTICAMENTE a la respuesta final. El LLM puede anunciar
 "te envío los datos", pero el contenido exacto lo pone el core.
 
 Claves reservadas en el resultado de una tool:
-  _safe_append : str  -> texto que se agrega verbatim al final de la respuesta.
+  _safe_append : str  -> texto que se agrega verbatim: al final de la respuesta o en el lugar de la frase
+                          del modelo que decía lo mismo (`cierre_repetido`).
   _image_url   : str  -> imagen que se adjunta a la última burbuja.
   _tool_name   : str  -> nombre de la tool que produjo este resultado (inyectado
                           por el core, no por el pack) -- lo usan guardrails
@@ -23,6 +24,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.orchestrator import cierre_repetido
 from core.orchestrator.verificador.evidencia import URL_RE
 from core.scheduling import RESPALDA_AGENDA
 
@@ -55,7 +57,10 @@ def apply_safe_extras(response_text: str, extras: SafeExtras, *, por_enlace: boo
     `por_enlace` (solo con el motor de procedimientos activo, adenda 2026-10-13 de ADR-0113): si el
     texto del modelo ya trae el link de un append, se quitan del texto las líneas con ese link y el
     append del core queda (el cliente ve el link una sola vez, con el texto exacto de la tool). Un
-    append sin URL (los datos de una transferencia) se agrega como siempre."""
+    append sin URL (los datos de una transferencia) se agrega como siempre.
+
+    Si el modelo ya anunció el mismo cierre («tu visita quedó agendada»), su frase se quita y la confirmación de la tool
+    va en su lugar: el cliente la lee una vez (`cierre_repetido`)."""
     if not extras.safe_appends:
         return response_text
     if por_enlace:
@@ -73,8 +78,8 @@ def apply_safe_extras(response_text: str, extras: SafeExtras, *, por_enlace: boo
     if not pending:
         return response_text
     texto = _sin_lineas_huerfanas(response_text, pending).rstrip()
-    bloque = "\n\n".join(pending)
-    return f"{texto}\n\n{bloque}" if texto else bloque
+    intactas = [a for a in extras.safe_appends if a in response_text]
+    return cierre_repetido.unir(texto, pending, intactas=intactas, al_final=extras.image_url is not None)
 
 
 def _sin_lineas_con_enlaces(texto: str, appends: list[str]) -> str:
