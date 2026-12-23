@@ -35,9 +35,13 @@ async def _packs_registrados() -> None:
 
 @pytest.fixture(autouse=True)
 def _encendida(monkeypatch) -> None:
+    from pack_commerce.tienda import direccion
+
     from core.config import get_settings
 
     monkeypatch.setattr(get_settings(), "tienda_enabled", True)
+    # Aquí casi todas las marcas se llaman «Mi tienda»: cada publicación toma una dirección distinta (HU-TDA-04).
+    monkeypatch.setattr(direccion, "normalizar", lambda _texto: f"t{uuid.uuid4().hex[:12]}")
 
 
 async def _negocio(plan: str = "premium", packs: tuple[str, ...] = ("pack_commerce",)) -> uuid.UUID:
