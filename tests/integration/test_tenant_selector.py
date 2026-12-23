@@ -41,15 +41,19 @@ async def test_master_ve_todos_los_tenants() -> None:
             await session.execute(select(Admin).where(Admin.email == "admin@local"))
         ).scalar_one()
         assert admin.role == "master"
-        active_ids = set(
-            (await session.execute(select(Tenant.id).where(Tenant.status == "active")))
-            .scalars()
-            .all()
-        )
 
+    async def activos() -> set[uuid.UUID]:
+        async with get_session() as session:
+            return set((await session.execute(select(Tenant.id).where(Tenant.status == "active"))).scalars().all())
+
+    # Las pruebas corren en paralelo sobre la misma base: otra puede crear o suspender un tenant
+    # entre lecturas. Se lee antes y después, y solo se tolera lo que cambió en ese intervalo.
+    antes = await activos()
     visible_ids = {tid for (tid, _name, _role) in await admin_tenants(admin.id)}
-    assert active_ids, "debe haber al menos un tenant activo"
-    assert visible_ids == active_ids, "un master debe ver todos los tenants activos"
+    despues = await activos()
+    assert antes & despues, "debe haber al menos un tenant activo"
+    assert not (antes & despues) - visible_ids, "un master debe ver todos los tenants activos"
+    assert not visible_ids - (antes | despues), "un master solo ve tenants activos"
 
 
 async def test_switch_tenant_valida_acceso(app_client, moto_setup) -> None:
