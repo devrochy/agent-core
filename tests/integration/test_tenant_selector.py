@@ -29,10 +29,11 @@ async def test_master_ve_todos_los_tenants() -> None:
     """ADR-0047: un `master` ve todos los tenants activos, no solo los de
     `tenant_user` (migración 0037). El admin de tests es `master` y solo está
     vinculado a algunos tenants, pero `admin_tenants()` debe devolver igual todos
-    los activos."""
+    los activos. Los suyos (`tenant_user`) salen en cualquier estado: otra prueba pudo
+    dejar uno suspendido en esta base."""
     from sqlalchemy import select
 
-    from core.db.models import Admin, Tenant
+    from core.db.models import Admin, Tenant, TenantUser
     from core.db.session import get_session
     from core.shared.tenant import admin_tenants
 
@@ -46,10 +47,16 @@ async def test_master_ve_todos_los_tenants() -> None:
             .scalars()
             .all()
         )
+        vinculados = set(
+            (await session.execute(select(TenantUser.tenant_id).where(TenantUser.admin_id == admin.id)))
+            .scalars()
+            .all()
+        )
 
     visible_ids = {tid for (tid, _name, _role) in await admin_tenants(admin.id)}
     assert active_ids, "debe haber al menos un tenant activo"
-    assert visible_ids == active_ids, "un master debe ver todos los tenants activos"
+    assert active_ids <= visible_ids, "un master debe ver todos los tenants activos"
+    assert visible_ids == active_ids | vinculados, "de los no activos, solo ve los suyos"
 
 
 async def test_switch_tenant_valida_acceso(app_client, moto_setup) -> None:
