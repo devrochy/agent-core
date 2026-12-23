@@ -1045,6 +1045,12 @@ async def _baja_de_promociones(
         log.warning("baja_de_promociones_fallo", customer_id=str(customer.id), exc_info=True)
 
 
+def _url_externa(valor: Any) -> str | None:
+    """La URL de un adjunto que manda el canal. `media_url` también guarda rutas de nuestro almacenamiento, y esas
+    solo las escribe la ingesta (`media_key`): lo que llega de fuera entra solo si es un enlace https."""
+    return valor if isinstance(valor, str) and valor.startswith("https://") else None
+
+
 async def _persist_inbound(
     conversation_id: uuid.UUID,
     fields: dict[str, str],
@@ -1078,7 +1084,7 @@ async def _persist_inbound(
                     sender_type="customer",
                     content=effective_message if content is None else content,
                     media_type=tipo_media,
-                    media_url=media_key or (media[0].get("url") if media else None),
+                    media_url=media_key or (_url_externa(media[0].get("url")) if media else None),
                     media_transcription=(
                         media_transcription
                         if media_transcription is not None
