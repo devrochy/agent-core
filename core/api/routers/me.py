@@ -29,7 +29,7 @@ from sqlalchemy import select
 from core.admin.auth import hash_password, verify_password
 from core.admin.invitations_service import contar_pendientes
 from core.admin.roles import testers_habilitados
-from core.almacenamiento import StorageInvalido, abrir, borrar, guardar, resolver_avatar
+from core.almacenamiento import PERFILES, StorageInvalido, abrir, borrar, guardar, resolver_avatar
 from core.api.deps import Principal, get_principal
 from core.api.errors import ApiError
 from core.api.schemas import TenantOption
@@ -41,6 +41,7 @@ from core.llm.prompt_builder import DEFAULT_TIMEZONE
 router = APIRouter(prefix="/admin", tags=["admin · sesión"])
 
 MAX_BYTES_AVATAR = 2 * 1024 * 1024
+_CARPETA_AVATAR = PERFILES["avatar"].carpeta
 _USERNAME = re.compile(r"^[A-Za-z0-9._-]{3,40}$")
 
 
@@ -125,7 +126,7 @@ async def _me_response(principal: Principal, admin: Admin) -> MeResponse:
         username=admin.username,
         nombre=admin.nombre,
         telefono=admin.telefono,
-        avatar_url=resolver_avatar(admin.avatar_url),
+        avatar_url=resolver_avatar(admin.avatar_url, dentro_de=_CARPETA_AVATAR),
         role=admin.role,
         tenant=tenant,
         tenant_count=len(principal.tenants),
@@ -232,7 +233,7 @@ async def upload_avatar(
         await session.flush()
         anterior = previo if previo and not previo.startswith(("http://", "https://")) else None
     if anterior and anterior != ref.key:
-        borrar(anterior)
+        borrar(anterior, dentro_de=_CARPETA_AVATAR)
     return await _me_response(principal, actual)
 
 
@@ -247,7 +248,7 @@ async def delete_avatar(principal: Annotated[Principal, Depends(get_principal)])
         actual.avatar_url = None
         await session.flush()
     if previo and not previo.startswith(("http://", "https://")):
-        borrar(previo)
+        borrar(previo, dentro_de=_CARPETA_AVATAR)
     return Response(status_code=204)
 
 
@@ -257,7 +258,7 @@ async def get_avatar(principal: Annotated[Principal, Depends(get_principal)]) ->
     valor = principal.admin.avatar_url
     if not valor or valor.startswith(("http://", "https://")):
         raise ApiError.not_found("No tienes foto de perfil.")
-    ruta = abrir(valor)
+    ruta = abrir(valor, dentro_de=_CARPETA_AVATAR)
     if ruta is None:
         raise ApiError.not_found("La foto no está disponible.")
     media = mimetypes.guess_type(ruta.name)[0] or "application/octet-stream"

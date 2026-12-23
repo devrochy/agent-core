@@ -283,3 +283,25 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - **La aplicación no guarda datos entre peticiones.** Pide todo a la API en cada visita y el HTML sale `no-store`: las claves de caché de §4.9 aplicarán cuando exista una caché. El navegador puede conservar fotos y logo hasta una hora. Cuesta más trabajo por visita: se mide antes de crecer.
 - **La aplicación pasa el host completo a `/resolver`** y usa el `subdominio` que responde. No interpreta dominios: HU-TDA-04 y 10 no la cambian.
 - **Segundo contrato publicado:** `docs/openapi-tienda.json`, solo con las rutas públicas de la tienda. Es una excepción al documento único de ADR-0077, porque su consumidor es otro repositorio y no usa `/api/v1`.
+
+## Adenda 2026-12-23 — dirección propia, nombres que no se liberan y redirección (HU-TDA-04)
+
+- **Estado de la adenda:** aceptada por el dueño (2026-12-23). Ajusta §2, §3 y la adenda de HU-TDA-03 (la aplicación sí cambia: redirige).
+
+**Problema.** §2 pone el subdominio en una columna de la tienda y pasa el nombre a `storefront_reserved_names` al purgar. Así no se puede redirigir una dirección anterior, y la protección depende de no olvidar ese paso en la purga.
+
+**Decisión.**
+
+- **`storefront_reserved_names` recibe el nombre al tomarlo, no al purgar.** Tabla de sistema con `name` (clave primaria) y fecha. `app_runtime` solo lee e inserta. La purga no la toca: un nombre usado no vuelve a estar libre. El nombre puede venir del de una persona y sobrevive a la purga: se acepta como excepción, porque liberarlo entregaría sus enlaces a otro.
+- **`pack_commerce_storefront_subdomains`** guarda las direcciones de cada tienda, con una sola vigente. Tiene `tenant_id` y RLS forzada, y reemplaza la columna prevista. `name` también es único global aquí: ningún error de código puede llevar una dirección a dos tiendas.
+- **`storefront_resolve(p_subdominio)`** devuelve `tenant_id`, `storefront_id`, estado y el subdominio vigente, solo de negocios activos y tiendas vivas. Recibe el nombre ya normalizado, porque el dominio de la plataforma es configuración. HU-TDA-10 agrega los dominios propios.
+- **La dirección no es el slug.** Fotos y logo se abren con el slug del negocio ya resuelto. Un negocio que nazca con un slug igual a la dirección de otro no recibe sus visitas ni sus archivos.
+- **Se toma al publicar y nunca antes,** para que un borrador sin plan no acapare nombres. Sale del nombre de la marca, o del que elija el dueño. Si no sirve, no se publica nada y la respuesta propone alternativas: no se elige por él una dirección que va a compartir.
+- **Qué se rechaza:** lo que no es una etiqueta DNS, los nombres codificados (`xn--`), los de la plataforma y de medios de pago, los que contienen `solvershub`, los ya tomados y el slug de otro negocio. Los reservados viven en una constante (`tienda/direccion.py`), no en la tabla, y solo se miran al tomar un nombre: agregar uno no cierra una tienda que ya lo tenga.
+- **Cambiar de nombre:** hasta 5 direcciones por tienda. Volver a una anterior no gasta cupo. Las anteriores siguen abriendo catálogo, fotos y logo, para no romper lo ya compartido, y `/resolver` responde con `redirige_a`, la URL vigente sin barra final. La aplicación le pega la ruta pedida.
+- **La redirección es temporal (307) y sin caché.** Una permanente quedaría en el navegador y haría un ciclo si el dueño vuelve al nombre anterior.
+- **`TIENDA_URL`** reemplaza a `TIENDA_DOMINIO`: plantilla de la dirección pública, `https://{subdominio}.solvershub.site` por defecto y `https://tienda-test.solvershub.site/{subdominio}` en test.
+- **Tiendas ya publicadas:** la migración les asigna su slug, que era su dirección. Uno que no sirva se omite, y esa tienda toma dirección al volver a publicar.
+- **Volver atrás:** hay que bajar `crm_0026` antes de poner la imagen anterior. Bajarla quita solo la función: las tablas quedan, para no soltar nombres, y subirla otra vez es idempotente. Mientras tanto cada tienda abre por el slug de su negocio. Antes de bajarla, pausar las tiendas cuyo slug sea la dirección de otro negocio: por slug, abrirían en los enlaces del otro.
+
+**Consecuencias.** Un nombre tomado por error solo lo libera la plataforma a mano. El comodín de Cloudflare se agrega una vez en producción, con OK del dueño, cuando la aplicación y esta versión del backend ya estén allí (`docs/despliegue-coolify.md`).

@@ -58,8 +58,9 @@ async def _guardar(app, h: dict, lock: int, logo: str | None):
     return await app.put(f"{ADMIN}/borrador", json={"config": _config(marca=marca), "lock_version": lock}, headers=h)
 
 
-async def _publicar(app, h: dict, version: str, lock: int) -> dict:
-    r = await app.post(f"{ADMIN}/publicar", json={"version_id": version, "lock_version": lock}, headers=h)
+async def _publicar(app, h: dict, slug: str, version: str, lock: int) -> dict:
+    cuerpo = {"version_id": version, "lock_version": lock, "subdominio": slug}
+    r = await app.post(f"{ADMIN}/publicar", json=cuerpo, headers=h)
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -78,7 +79,7 @@ async def test_subir_publicar_cambiar_y_volver_atras(app_client) -> None:
     d = (await _guardar(app_client, h, 0, uno)).json()
     v1 = d["draft"]["id"]
     assert (await _guardar(app_client, h, d["lock_version"], uno)).json()["draft"]["id"] == v1  # igual: no crea versión
-    d = await _publicar(app_client, h, v1, d["lock_version"])
+    d = await _publicar(app_client, h, slug, v1, d["lock_version"])
     publica = (await app_client.get(f"{URL}/resolver", params={"host": slug})).json()
     assert publica["logo_url"] == f"{URL}/{slug}/logo?v={uno[:12]}"
     r = await app_client.get(publica["logo_url"])
@@ -89,9 +90,9 @@ async def test_subir_publicar_cambiar_y_volver_atras(app_client) -> None:
 
     d = (await _guardar(app_client, h, d["lock_version"], otro)).json()
     assert (await app_client.get(f"{URL}/{slug}/logo")).content == PNG  # un borrador no se ve
-    d = await _publicar(app_client, h, d["draft"]["id"], d["lock_version"])
+    d = await _publicar(app_client, h, slug, d["draft"]["id"], d["lock_version"])
     assert (await app_client.get(f"{URL}/{slug}/logo")).content != PNG
-    await _publicar(app_client, h, v1, d["lock_version"])
+    await _publicar(app_client, h, slug, v1, d["lock_version"])
     assert (await app_client.get(f"{URL}/{slug}/logo")).content == PNG
 
 
@@ -125,7 +126,7 @@ async def test_jpeg_y_webp_se_suben_se_guardan_y_se_ven(app_client, tipo: str) -
     assert (await _subir(app_client, h, imagen, tipo)).json()["logo"] == logo
     r = await _guardar(app_client, h, 0, logo)
     assert r.status_code == 200, r.text
-    await _publicar(app_client, h, r.json()["draft"]["id"], r.json()["lock_version"])
+    await _publicar(app_client, h, slug, r.json()["draft"]["id"], r.json()["lock_version"])
     r = await app_client.get(f"{URL}/{slug}/logo")
     assert r.status_code == 200 and r.headers["content-type"] == tipo
 
@@ -134,13 +135,13 @@ async def test_sin_logo_o_sin_archivo_da_404_y_la_tienda_sigue(app_client, tmp_p
     tid = await _negocio()
     h, slug = await api_headers(app_client, tid), await _slug(tid)
     d = (await _guardar(app_client, h, 0, None)).json()
-    d = await _publicar(app_client, h, d["draft"]["id"], d["lock_version"])
+    d = await _publicar(app_client, h, slug, d["draft"]["id"], d["lock_version"])
     assert (await app_client.get(f"{URL}/{slug}/logo")).status_code == 404
     assert (await app_client.get(f"{URL}/resolver", params={"host": slug})).json()["logo_url"] is None
     logo = (await _subir(app_client, h, PNG)).json()["logo"]
     d = (await _guardar(app_client, h, d["lock_version"], logo)).json()
     (tmp_path / slug / "marca" / f"{logo}.png").unlink()
-    await _publicar(app_client, h, d["draft"]["id"], d["lock_version"])
+    await _publicar(app_client, h, slug, d["draft"]["id"], d["lock_version"])
     assert (await app_client.get(f"{URL}/{slug}/logo")).status_code == 404
     assert (await app_client.get(f"{URL}/{slug}/catalogo")).status_code == 200
 
@@ -178,6 +179,6 @@ async def test_una_configuracion_de_una_version_mas_nueva_se_sigue_viendo(app_cl
     tid = await _negocio()
     h, slug = await api_headers(app_client, tid), await _slug(tid)
     d = (await _guardar(app_client, h, 0, None)).json()
-    await _publicar(app_client, h, d["draft"]["id"], d["lock_version"])
+    await _publicar(app_client, h, slug, d["draft"]["id"], d["lock_version"])
     assert (await app_client.get(f"{URL}/{slug}/catalogo")).status_code == 200
     assert (await app_client.get(ADMIN, headers=h)).status_code == 200

@@ -30,7 +30,8 @@ from core.api.errors import ApiError
 from core.config import get_settings
 from core.db.session import get_session
 from core.feedback import revision
-from core.shared.tenant import tenant_scope
+from core.feedback.reportes import clave_del_reporte
+from core.shared.tenant import tenant_scope, tenant_slug
 
 router = APIRouter(prefix="/platform/feedback", tags=["plataforma · reportes de clientes"])
 
@@ -182,7 +183,7 @@ def _autor(autores: dict[uuid.UUID, FeedbackPersona], admin_id: uuid.UUID) -> Fe
     return autores.get(admin_id) or FeedbackPersona(id=admin_id, nombre=None, email=None)
 
 
-async def _adjuntos(session, report_id: uuid.UUID) -> list[FeedbackAdjuntoMaster]:  # type: ignore[no-untyped-def]
+async def _adjuntos(session, report_id: uuid.UUID, slug: str | None) -> list[FeedbackAdjuntoMaster]:  # type: ignore[no-untyped-def]
     from core import almacenamiento
 
     filas = (
@@ -204,6 +205,7 @@ async def _adjuntos(session, report_id: uuid.UUID) -> list[FeedbackAdjuntoMaster
             url=almacenamiento.url(f["storage_key"], almacenamiento.URL_TTL_UI),
         )
         for f in filas
+        if clave_del_reporte(f["storage_key"], slug, report_id)
     ]
 
 
@@ -211,13 +213,14 @@ async def _detalle(report_id: uuid.UUID, reporte: dict[str, Any] | None = None) 
     tenant_id = await revision.negocio_del_reporte(report_id)
     if tenant_id is None:
         raise ApiError.not_found("No existe ese reporte.")
+    slug = await tenant_slug(tenant_id)
     async with tenant_scope(tenant_id):
         async with get_session() as session:
             if reporte is None:
                 reporte = await revision.leer_reporte(session, report_id)
                 if reporte is None:
                     raise ApiError.not_found("No existe ese reporte.")
-            adjuntos = await _adjuntos(session, report_id)
+            adjuntos = await _adjuntos(session, report_id, slug)
     nombres = await _nombres_de_negocio({tenant_id})
     autores = await _autores({reporte["autor_admin_id"], *([reporte["revisado_por"]] if reporte["revisado_por"] else [])})
     return FeedbackReporteMaster(

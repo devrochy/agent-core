@@ -354,16 +354,31 @@ async def _providers() -> tuple[set[str], list[LeadProvider]]:
     return enabled, lead_registry.providers_for(enabled)
 
 
-def _perfil_de(cliente: Customer) -> LeadPerfilOut:
+async def _carpeta_de_fotos(tenant_id: uuid.UUID) -> str | None:
+    slug = await tenant_slug(tenant_id)
+    return carpeta_de("avatar_cliente", slug) if slug else None
+
+
+def _borrar_foto(previo: object, slug: str) -> None:
+    """Borra el archivo de la foto anterior si es de la carpeta del negocio. Un valor viejo que no sirve se ignora."""
+    if not isinstance(previo, str) or previo.startswith(("http://", "https://")):
+        return
+    try:
+        borrar(previo, dentro_de=carpeta_de("avatar_cliente", slug))
+    except (OSError, ValueError) as exc:
+        log.warning("lead_avatar_no_borrado", error=type(exc).__name__)
+
+
+def _perfil_de(cliente: Customer, carpeta_fotos: str | None) -> LeadPerfilOut:
     datos = perfil_cliente.leer_perfil(
         cliente.attributes or {},
         telefono=cliente.contact_phone,
         nombre_cliente=cliente.name,
         external_id=cliente.external_id,
     )
-    # En la API el avatar siempre es una URL usable: externa tal cual o firmada para el
-    # almacenamiento del negocio (la APK/el panel lo pintan directo con <Image>/<img>).
-    datos["avatar_url"] = resolver_avatar(datos.get("avatar_url"))
+    # En la API el avatar siempre es una URL usable: externa tal cual o firmada si es una foto
+    # de la carpeta del negocio (la APK/el panel lo pintan directo con <Image>/<img>).
+    datos["avatar_url"] = resolver_avatar(datos.get("avatar_url"), dentro_de=carpeta_fotos)
     return LeadPerfilOut(**datos)
 
 
@@ -920,10 +935,11 @@ async def list_leads(
         if facetas
         else []
     )
+    carpeta_fotos = await _carpeta_de_fotos(tenant_id)
     items = []
     for cliente in customers:
         extras = pack_values.get(cliente.id, {})
-        perfil_cliente_ = _perfil_de(cliente)
+        perfil_cliente_ = _perfil_de(cliente, carpeta_fotos)
         items.append(
             LeadRow(
                 id=cliente.id,
@@ -1008,7 +1024,7 @@ async def export_leads_csv(
     )
     for c in customers:
         extras = pack_values.get(c.id, {})
-        p = _perfil_de(c)
+        p = _perfil_de(c, None)  # el CSV no lleva la foto
         agentes = _agentes_de_la_fila(providers, extras, meta, c.id, con_datos)
         writer.writerow(
             [
@@ -1202,7 +1218,7 @@ async def get_lead(
     extras = (await _valores_de_packs(providers, [cliente.id])).get(cliente.id, {})
     meta = _meta_de_agentes(providers, await _registros_de_agentes(tenant_id))
     editables = await _editables(providers, cliente.id)
-    perfil_out = _perfil_de(cliente)
+    perfil_out = _perfil_de(cliente, await _carpeta_de_fotos(tenant_id))
     return LeadDetail(
         id=cliente.id,
         cliente=perfil_out.nombre_visible,
@@ -1292,7 +1308,7 @@ async def geocodificar_lead(
 
     async with get_session() as session:
         cliente = await _cliente(session, tenant_id, lead_id)
-        perfil_actualizado = _perfil_de(cliente)
+    perfil_actualizado = _perfil_de(cliente, await _carpeta_de_fotos(tenant_id))
     log.info(
         "lead_geocodificado",
         customer_id=str(lead_id),
@@ -1365,8 +1381,8 @@ async def upload_lead_avatar(
         borrar(ref.key, dentro_de=carpeta_de("avatar_cliente", slug))
         raise ApiError.bad_request("No se pudo guardar la foto.", "avatar_invalido") from exc
 
-    if previo and not str(previo).startswith(("http://", "https://")) and previo != ref.key:
-        borrar(previo, dentro_de=carpeta_de("avatar_cliente", slug))
+    if previo != ref.key:
+        _borrar_foto(previo, slug)
     log.info(
         "lead_avatar_actualizado",
         customer_id=str(lead_id),
@@ -1404,8 +1420,7 @@ async def delete_lead_avatar(
             source="human",
         )
 
-    if previo and not str(previo).startswith(("http://", "https://")):
-        borrar(previo, dentro_de=carpeta_de("avatar_cliente", slug))
+    _borrar_foto(previo, slug)
     log.info(
         "lead_avatar_quitado",
         customer_id=str(lead_id),
@@ -1538,6 +1553,8 @@ async def update_lead(
             errores[clave] = "Este tipo de dato no se guarda en la ficha del cliente."
         elif isinstance(valor, str) and len(valor) > _MAX_VALOR:
             errores[clave] = f"Máximo {_MAX_VALOR} caracteres."
+    for clave in perfil_cliente.fotos_no_admitidas(datos):
+        errores[clave] = "La foto debe ser una URL https. Para subir un archivo, usa la foto de la ficha."
     if "name" in datos and not str(datos["name"]).strip():
         errores["name"] = "El nombre no puede quedar vacío."
     if errores:
