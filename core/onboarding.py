@@ -114,6 +114,24 @@ def _validate_slug(slug: str) -> None:
         raise ValueError(f"Slug inválido (solo minúsculas, números y guiones): {slug!r}")
 
 
+def slug_reservado(slug: str) -> bool:
+    """¿El slug es el nombre de una carpeta de la plataforma en `TENANTS_ROOT`?
+
+    Aparte de `_validate_slug` a propósito: esa la usan también los negocios que ya existen, y esta
+    regla solo aplica al crear uno nuevo (`alta_negocio.validar_slug_del_alta`) y al purgar."""
+    # Import local: `core.almacenamiento` importa este módulo.
+    from core.almacenamiento.perfiles import carpetas_globales
+
+    return slug in carpetas_globales()
+
+
+class CarpetaDePlataformaError(ValueError):
+    """La carpeta es de la plataforma: no se borra con la purga de un negocio."""
+
+    def __init__(self, nombre: str) -> None:
+        super().__init__(f"La carpeta {nombre!r} de TENANTS_ROOT es de la plataforma: no se borra.")
+
+
 # Carpeta de lo que quedó en disco de un negocio purgado cuyo slug se vuelve a dar de alta.
 CUARENTENA = ".purgados"
 
@@ -135,11 +153,15 @@ def borrar_carpeta_del_tenant(slug: str) -> bool:
     Primero la renombra a `TENANTS_ROOT/.purgados/<slug>-<sello>` (atómico en el mismo volumen):
     desde ahí el slug queda libre y limpio aunque el borrado falle a la mitad. Después la borra.
     Un error del renombre se propaga (el slug sigue con archivos: alerta). Si falla el borrado,
-    lo que queda está en `.purgados/` y no lo hereda nadie."""
+    lo que queda está en `.purgados/` y no lo hereda nadie.
+
+    Una carpeta de la plataforma no se toca: `CarpetaDePlataformaError`."""
     import shutil
     from datetime import UTC, datetime
 
     carpeta = carpeta_del_tenant(slug)
+    if slug_reservado(slug) or slug_reservado(carpeta.name):  # el segundo, por si es un enlace simbólico
+        raise CarpetaDePlataformaError(carpeta.name)
     if not carpeta.exists():
         return False
     destino_dir = tenants_root() / CUARENTENA

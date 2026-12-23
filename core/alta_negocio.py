@@ -65,6 +65,21 @@ async def _phone_claimed_by_other(phone_number_id: str, tenant_id: uuid.UUID | N
 
 
 
+async def validar_slug_del_alta(slug: str) -> None:
+    """Formato del slug y, si el negocio es nuevo, que no sea un nombre reservado por la plataforma.
+
+    `ValueError` con el mensaje para quien da el alta. Un negocio que ya existe con un nombre
+    reservado sigue funcionando (el alta es idempotente): solo queda el aviso en el log."""
+    _validate_slug(slug)
+    if not onboarding.slug_reservado(slug):
+        return
+    async with get_session() as session:
+        existe = (await session.execute(select(Tenant.id).where(Tenant.slug == slug))).scalar_one_or_none()
+    if existe is None:
+        raise ValueError(f"El slug {slug!r} está reservado por la plataforma. Elige otro.")
+    log.warning("alta_slug_reservado_existente", tenant_id=str(existe), slug=slug)
+
+
 async def motivo_para_rechazar_alta_de_tester(slug: str, admin_email: str | None) -> str | None:
     """Un tester (ADR-0134) da de alta negocios nuevos, pero no gestiona cuentas: no puede
     reusar el slug de un negocio que ya existe (el alta es idempotente y vincularía al owner
@@ -129,7 +144,7 @@ async def onboard_tenant(
     Coordinador: lo usan los journeys, que montan su propia release.
     Devuelve (tenant_id, pasos).
     """
-    _validate_slug(slug)
+    await validar_slug_del_alta(slug)  # antes de crear nada (la cuenta del admin incluida)
 
     if whatsapp and whatsapp.get("phone_number_id"):
         if await _phone_claimed_by_other(whatsapp.get("phone_number_id", ""), tenant_id):

@@ -122,6 +122,13 @@ PERFILES: dict[str, Perfil] = {
 }
 
 
+def carpetas_globales() -> frozenset[str]:
+    """Carpetas de primer nivel de `TENANTS_ROOT` que son de la plataforma, no de un negocio.
+
+    Salen de los perfiles con `tenant_scoped=False`: un perfil global nuevo queda reservado solo."""
+    return frozenset(p.carpeta.split("/", 1)[0] for p in PERFILES.values() if not p.tenant_scoped)
+
+
 def perfil(kind: str) -> Perfil:
     encontrado = PERFILES.get(kind)
     if encontrado is None:
