@@ -6,17 +6,26 @@ datos: quien los pinta los escapa.
 
 **Regla de versiones:** `schema_version` sube si cambia el significado de un campo, se quita uno o se aprieta una
 validación. Agregar un campo opcional o un bloque no la sube. Una configuración publicada debe seguir leyéndose:
-`leer` aplica las migraciones y omite los bloques que ya no existen.
+`leer` aplica las migraciones y omite los bloques y los campos que no conoce: así una versión anterior del backend
+también lee lo que guardó una más nueva. La entrada sí es estricta.
 """
 
 from __future__ import annotations
 
+import copy
 import re
 import uuid
 from collections.abc import Callable, Mapping
 from typing import Annotated, Any, Literal, get_args
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+)
 
 from .contraste import color_cercano, cumple
 
@@ -56,6 +65,14 @@ Parrafo = Annotated[str, _limpio(1, 1_000), AfterValidator(_texto_seguro)]
 TextoLargo = Annotated[str, _limpio(1, 5_000), AfterValidator(_texto_seguro)]
 Color = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, pattern=r"^#[0-9a-fA-F]{6}$")]
 Telefono = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\+?[0-9 ()-]{7,20}$")]
+# Con indicativo: el enlace de WhatsApp no abre sin él. Se guarda sin espacios. Se limpia después de
+# validar: con un `BeforeValidator` el contrato tendría un esquema para enviar y otro para recibir.
+Whatsapp = Annotated[
+    str,
+    StringConstraints(pattern=r"^[ ()-]*\+[ ()-]*[1-9](?:[ ()-]*[0-9]){7,14}[ ()-]*$"),
+    AfterValidator(lambda v: re.sub(r"[ ()-]", "", v)),
+]
+LogoId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 Correo = Annotated[str, StringConstraints(strip_whitespace=True, max_length=254, pattern=r"^[^@\s<>\"']+@[^@\s<>\"']+\.[a-zA-Z]{2,}$")]
 Usuario = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9._]{1,50}$")]
 
@@ -70,6 +87,7 @@ class MarcaTienda(_Cerrado):
 
     nombre: Annotated[str, _limpio(1, 60), AfterValidator(_texto_seguro), AfterValidator(_una_linea)]
     eslogan: Linea | None = None
+    logo: LogoId | None = Field(default=None, description="El `logo` que devuelve `POST …/tienda/logo`.")
 
 
 class ColoresTienda(_Cerrado):
@@ -160,6 +178,7 @@ class BloqueContacto(_Bloque):
     direccion: Linea | None = None
     horario: Linea | None = None
     telefono: Telefono | None = None
+    whatsapp: Whatsapp | None = Field(default=None, description="Con indicativo, por ejemplo `+573001234567`.")
     correo: Correo | None = None
     instagram: Usuario | None = Field(default=None, description="Usuario, sin @ ni enlace.")
     facebook: Usuario | None = Field(default=None, description="Usuario, sin @ ni enlace.")
@@ -196,6 +215,11 @@ def _tipos_de_bloque() -> frozenset[str]:
 TIPOS_DE_BLOQUE = _tipos_de_bloque()
 
 
+def para_guardar(config: ConfigTienda) -> dict[str, Any]:
+    """El JSON que va a la base, sin los campos vacíos: un campo nuevo solo aparece cuando alguien lo usa."""
+    return config.model_dump(mode="json", exclude_none=True)
+
+
 def _sin_repetir(bloques: list[Any]) -> list[Any]:
     tipos = [b.tipo for b in bloques]
     repetidos = sorted({t for t in UNICOS if tipos.count(t) > 1})
@@ -207,6 +231,7 @@ def _sin_repetir(bloques: list[Any]) -> list[Any]:
 # ------------------------------------------------------------------ reglas y textos generales
 class CatalogoTienda(_Cerrado):
     mostrar_agotados: bool = True
+    mensaje_vacio: Linea | None = Field(default=None, description="Lo que se lee cuando no hay productos.")
     orden: Literal["recientes", "nombre", "precio_asc", "precio_desc"] = "recientes"
 
 
@@ -262,11 +287,33 @@ def revisar_contraste(config: ConfigTienda) -> list[ColorPropuesto]:
 MIGRACIONES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {}
 
 
+def _sin(datos: Any, camino: tuple[int | str, ...]) -> None:
+    """Quita de `datos` el campo de `camino`. Tras el índice de un bloque, Pydantic intercala su tipo: se salta."""
+    en_bloque = False
+    for paso in camino[:-1]:
+        if isinstance(datos, list) and isinstance(paso, int):
+            datos, en_bloque = datos[paso], True
+            continue
+        es_tipo, en_bloque = en_bloque and isinstance(datos, dict) and datos.get("tipo") == paso, False
+        if es_tipo:  # `preguntas` es a la vez un tipo de bloque y un campo suyo
+            continue
+        if isinstance(datos, dict) and paso in datos:
+            datos = datos[paso]
+    if isinstance(datos, dict):
+        datos.pop(camino[-1], None)
+
+
 def leer(config: Mapping[str, Any], schema_version: int) -> ConfigTienda:
-    """Una configuración guardada, en el esquema vigente. Omite los bloques que ya no existen."""
-    datos = dict(config)
+    """Una configuración guardada, en el esquema vigente. Omite los bloques y los campos que no conoce."""
+    datos = copy.deepcopy(dict(config))
     for version in range(schema_version, ESQUEMA_VIGENTE):
         datos = MIGRACIONES[version](datos)
     datos["schema_version"] = ESQUEMA_VIGENTE
     datos["bloques"] = [b for b in datos.get("bloques") or [] if b.get("tipo") in TIPOS_DE_BLOQUE]
-    return ConfigTienda.model_validate(datos)
+    try:
+        return ConfigTienda.model_validate(datos)
+    except ValidationError as exc:
+        for error in exc.errors():
+            if error["type"] == "extra_forbidden":
+                _sin(datos, error["loc"])
+        return ConfigTienda.model_validate(datos)

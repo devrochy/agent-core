@@ -3534,7 +3534,7 @@
           "admin · primeros pasos"
         ],
         "summary": "Dejar Listo",
-        "description": "Deja el agente del asistente listo para probar, de una vez y sin abrirlo a clientes: prepara un\nchat web cerrado, publica el agente ahí y activa su versión. Es idempotente y se puede\nreintentar. Si el gate de pass^k del negocio está cerrado, la activación queda\n`pendiente_de_revision` (no es un error: el agente queda publicado). Dueño o master.",
+        "description": "Deja el agente del asistente listo para probar, de una vez y sin abrirlo a clientes: prepara el\nchat web (activo, sin dominios: nadie de fuera le escribe), publica el agente ahí y activa su versión. Es idempotente y se puede\nreintentar. Si el gate de pass^k del negocio está cerrado, la activación queda\n`pendiente_de_revision` (no es un error: el agente queda publicado). Dueño o master.",
         "operationId": "dejar_listo_api_v1_admin_onboarding_dejar_listo_post",
         "parameters": [
           {
@@ -59194,6 +59194,91 @@
           }
         }
       }
+    },
+    "/api/v1/pack/commerce/tienda/logo": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Subir Logo",
+        "description": "Sube un logo (PNG, JPEG o WebP). No cambia la tienda: hay que guardarlo en el borrador y publicar.",
+        "operationId": "subir_logo_api_v1_pack_commerce_tienda_logo_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_subir_logo_api_v1_pack_commerce_tienda_logo_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaLogoOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La imagen no sirve: tipo, tamaño (2 MB) o archivo dañado."
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -63348,6 +63433,17 @@
               }
             ],
             "title": "Calendar Id"
+          },
+          "referencia": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referencia"
           }
         },
         "type": "object",
@@ -64362,6 +64458,19 @@
               }
             ],
             "title": "Telefono"
+          },
+          "whatsapp": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[ ()-]*\\+[ ()-]*[1-9](?:[ ()-]*[0-9]){7,14}[ ()-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Whatsapp",
+            "description": "Con indicativo, por ejemplo `+573001234567`."
           },
           "correo": {
             "anyOf": [
@@ -66924,6 +67033,20 @@
             ],
             "title": "Orden",
             "default": "recientes"
+          },
+          "mensaje_vacio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mensaje Vacio",
+            "description": "Lo que se lee cuando no hay productos."
           }
         },
         "additionalProperties": false,
@@ -82198,6 +82321,19 @@
               }
             ],
             "title": "Eslogan"
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo",
+            "description": "El `logo` que devuelve `POST …/tienda/logo`."
           }
         },
         "additionalProperties": false,
@@ -102602,6 +102738,11 @@
             "type": "string",
             "title": "Codigo",
             "default": ""
+          },
+          "correo_obligatorio": {
+            "type": "boolean",
+            "title": "Correo Obligatorio",
+            "default": true
           }
         },
         "type": "object",
@@ -102677,6 +102818,17 @@
               }
             ],
             "title": "Codigo"
+          },
+          "correo_obligatorio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correo Obligatorio"
           }
         },
         "type": "object",
@@ -109200,6 +109352,40 @@
           "has_more"
         ],
         "title": "Page[AjusteOut]"
+      },
+      "Body_subir_logo_api_v1_pack_commerce_tienda_logo_post": {
+        "properties": {
+          "archivo": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "Archivo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "archivo"
+        ],
+        "title": "Body_subir_logo_api_v1_pack_commerce_tienda_logo_post"
+      },
+      "TiendaLogoOut": {
+        "properties": {
+          "logo": {
+            "type": "string",
+            "title": "Logo",
+            "description": "Va en `config.marca.logo`."
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Enlace firmado de vida corta, para verlo en el editor."
+          }
+        },
+        "type": "object",
+        "required": [
+          "logo",
+          "url"
+        ],
+        "title": "TiendaLogoOut"
       }
     }
   }

@@ -144,3 +144,11 @@ negocio (URL firmada y borrado). Reglas desde ahora:
 - Las URLs firmadas de este perfil pueden vivir **hasta 24 horas** (`firmas.firmar` ya acepta un TTL libre), frente a los
   15 o 60 minutos del resto: el cliente abre el enlace de su factura horas después del mensaje. Cada reenvío genera un
   enlace nuevo; el token no se puede revocar (queda documentado en ADR-0221 §15).
+
+## Adenda 2026-12-22 — perfil `marca` (ADR-0235, HU-TDA-03)
+
+- Perfil nuevo **`marca`**: el logo de la tienda. PNG, JPEG o WebP, hasta 2 MB, por negocio, carpeta `<slug>/marca/`.
+- Es la primera carpeta que se publica sin firma, por la ruta de la tienda. Por eso guarda **solo logos**: el manual de
+  marca (HU-TDA-16) tendrá otro perfil y otra carpeta.
+- El nombre físico es el SHA-256 de la imagen sin metadatos, recortado. Un logo no se borra al reemplazarlo, porque una
+  versión publicada de la tienda puede volver a usarlo; hay un tope de 50 por negocio y se van con la purga.

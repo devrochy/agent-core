@@ -117,6 +117,8 @@ PERFILES: dict[str, Perfil] = {
     # QR de una cuenta de transferencia (SPEC-59): `<slug>/qr-pago/<tipo_id>.<ext>`. Se envía al cliente con los datos de la
     # cuenta; el nombre físico es el id del tipo, así que subir otro lo pisa (misma extensión) o lo reemplaza el servicio.
     "qr_pago": Perfil("qr_pago", "qr-pago", frozenset({MIME_PNG, MIME_JPEG, MIME_WEBP}), 2 * MB),
+    # Logos de la tienda (HU-TDA-03, ADR-0235): público. El manual de marca va en otro perfil, que no lo es.
+    "marca": Perfil("marca", "marca", frozenset({MIME_PNG, MIME_JPEG, MIME_WEBP}), 2 * MB),
 }
 
 

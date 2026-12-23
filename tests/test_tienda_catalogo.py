@@ -90,3 +90,16 @@ def test_subcategorias_sin_colgarse_en_un_ciclo() -> None:
     assert c.con_subcategorias(lista, a) == {a, b}
     assert c.con_subcategorias(lista, d) == {d}
     assert c.con_subcategorias(lista, uuid.uuid4()) == set()
+
+
+def test_el_contrato_publicado_de_la_tienda_esta_al_dia() -> None:
+    """`solvershub-tienda` genera sus tipos de `docs/openapi-tienda.json`: `python scripts/export_openapi.py`."""
+    import importlib.util
+    from pathlib import Path
+
+    raiz = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("export_openapi", raiz / "scripts" / "export_openapi.py")
+    assert spec and spec.loader
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    assert json.loads((raiz / "docs/openapi-tienda.json").read_text("utf-8")) == modulo.build_schema_tienda()

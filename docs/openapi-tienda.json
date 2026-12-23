@@ -1,0 +1,1541 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SolversHub · Tienda",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/pack/pack_commerce/tienda/resolver": {
+      "get": {
+        "tags": [
+          "public · tienda"
+        ],
+        "summary": "Resolver",
+        "description": "La configuración publicada de la tienda de `host`. No incluye las secciones que el dueño ocultó.",
+        "operationId": "resolver_api_pack_pack_commerce_tienda_resolver_get",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 260,
+              "title": "Host"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaPublica"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no hay nada publicado en esa dirección."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pack/pack_commerce/tienda/{subdominio}/catalogo": {
+      "get": {
+        "tags": [
+          "public · tienda"
+        ],
+        "summary": "Ver Catalogo",
+        "description": "Una página de productos con precio y disponibilidad. El precio es informativo: manda el del checkout.",
+        "operationId": "ver_catalogo_api_pack_pack_commerce_tienda__subdominio__catalogo_get",
+        "parameters": [
+          {
+            "name": "subdominio",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subdominio"
+            }
+          },
+          {
+            "name": "categoria",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Incluye sus subcategorías.",
+              "title": "Categoria"
+            },
+            "description": "Incluye sus subcategorías."
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "maxItems": 24
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Solo estos productos, en este orden. Los que no existan se omiten.",
+              "title": "Ids"
+            },
+            "description": "Solo estos productos, en este orden. Los que no existan se omiten."
+          },
+          {
+            "name": "orden",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "recientes",
+                    "nombre",
+                    "precio_asc",
+                    "precio_desc"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Por defecto, el de la tienda.",
+              "title": "Orden"
+            },
+            "description": "Por defecto, el de la tienda."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 48,
+              "minimum": 1,
+              "default": 24,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogoPublico"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no hay nada publicado en esa dirección."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pack/pack_commerce/tienda/{subdominio}/productos/{producto_id}": {
+      "get": {
+        "tags": [
+          "public · tienda"
+        ],
+        "summary": "Ver Producto",
+        "description": "Un producto. Agotado también se muestra, para no romper un enlace compartido.",
+        "operationId": "ver_producto_api_pack_pack_commerce_tienda__subdominio__productos__producto_id__get",
+        "parameters": [
+          {
+            "name": "producto_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Producto Id"
+            }
+          },
+          {
+            "name": "subdominio",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subdominio"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductoDetallePublico"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no hay nada publicado en esa dirección."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pack/pack_commerce/tienda/{subdominio}/fotos/{producto_id}": {
+      "get": {
+        "tags": [
+          "public · tienda"
+        ],
+        "summary": "Ver Foto",
+        "description": "La foto vigente del producto. La dirección no vence; `v` solo renueva la caché y aquí se ignora.",
+        "operationId": "ver_foto_api_pack_pack_commerce_tienda__subdominio__fotos__producto_id__get",
+        "parameters": [
+          {
+            "name": "producto_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Producto Id"
+            }
+          },
+          {
+            "name": "subdominio",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subdominio"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "`not_found`: no hay nada publicado en esa dirección."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pack/pack_commerce/tienda/{subdominio}/logo": {
+      "get": {
+        "tags": [
+          "public · tienda"
+        ],
+        "summary": "Ver Logo",
+        "description": "El logo de la versión publicada. `v` solo renueva la caché y aquí se ignora.",
+        "operationId": "ver_logo_api_pack_pack_commerce_tienda__subdominio__logo_get",
+        "parameters": [
+          {
+            "name": "subdominio",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subdominio"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "`not_found`: no hay nada publicado en esa dirección."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BloqueAnuncio": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "anuncio",
+            "title": "Tipo"
+          },
+          "texto": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Texto"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo",
+          "texto"
+        ],
+        "title": "BloqueAnuncio"
+      },
+      "BloqueCategorias": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "categorias",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "categoria_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Categoria Ids",
+            "description": "Vacía: todas."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo"
+        ],
+        "title": "BloqueCategorias"
+      },
+      "BloqueContacto": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "contacto",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "direccion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direccion"
+          },
+          "horario": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Horario"
+          },
+          "telefono": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\+?[0-9 ()-]{7,20}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Telefono"
+          },
+          "whatsapp": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[ ()-]*\\+[ ()-]*[1-9](?:[ ()-]*[0-9]){7,14}[ ()-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Whatsapp",
+            "description": "Con indicativo, por ejemplo `+573001234567`."
+          },
+          "correo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 254,
+                "pattern": "^[^@\\s<>\\\"']+@[^@\\s<>\\\"']+\\.[a-zA-Z]{2,}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correo"
+          },
+          "instagram": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._]{1,50}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instagram",
+            "description": "Usuario, sin @ ni enlace."
+          },
+          "facebook": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._]{1,50}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facebook",
+            "description": "Usuario, sin @ ni enlace."
+          },
+          "tiktok": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._]{1,50}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tiktok",
+            "description": "Usuario, sin @ ni enlace."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo"
+        ],
+        "title": "BloqueContacto"
+      },
+      "BloqueCuadricula": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "cuadricula",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "categoria_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categoria Id",
+            "description": "Vacía: todo el catálogo."
+          },
+          "columnas": {
+            "type": "integer",
+            "enum": [
+              2,
+              3,
+              4
+            ],
+            "title": "Columnas",
+            "default": 3
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo"
+        ],
+        "title": "BloqueCuadricula"
+      },
+      "BloqueDestacados": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "destacados",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "producto_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Producto Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo",
+          "producto_ids"
+        ],
+        "title": "BloqueDestacados"
+      },
+      "BloquePie": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "pie",
+            "title": "Tipo"
+          },
+          "texto": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Texto"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo"
+        ],
+        "title": "BloquePie"
+      },
+      "BloquePortada": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "portada",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Titulo"
+          },
+          "texto": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Texto"
+          },
+          "boton": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BotonTienda"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "producto_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Producto Id",
+            "description": "Producto cuya foto se usa de imagen."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo",
+          "titulo"
+        ],
+        "title": "BloquePortada"
+      },
+      "BloquePreguntas": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "preguntas",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "preguntas": {
+            "items": {
+              "$ref": "#/components/schemas/PreguntaTienda"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Preguntas"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo",
+          "preguntas"
+        ],
+        "title": "BloquePreguntas"
+      },
+      "BloqueTextoImagen": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "texto_imagen",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "texto": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Texto"
+          },
+          "producto_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Producto Id",
+            "description": "Producto cuya foto se usa de imagen."
+          },
+          "imagen_a_la": {
+            "type": "string",
+            "enum": [
+              "izquierda",
+              "derecha"
+            ],
+            "title": "Imagen A La",
+            "default": "derecha"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo",
+          "texto"
+        ],
+        "title": "BloqueTextoImagen"
+      },
+      "BotonTienda": {
+        "properties": {
+          "texto": {
+            "type": "string",
+            "maxLength": 30,
+            "minLength": 1,
+            "title": "Texto"
+          },
+          "destino": {
+            "type": "string",
+            "enum": [
+              "catalogo",
+              "contacto"
+            ],
+            "title": "Destino",
+            "default": "catalogo"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "texto"
+        ],
+        "title": "BotonTienda",
+        "description": "Un botón lleva a una parte de la tienda, nunca a un enlace libre."
+      },
+      "BuscadoresTienda": {
+        "properties": {
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "descripcion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Descripcion"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "BuscadoresTienda"
+      },
+      "CatalogoPublico": {
+        "properties": {
+          "moneda": {
+            "type": "string",
+            "title": "Moneda"
+          },
+          "categorias": {
+            "items": {
+              "$ref": "#/components/schemas/CategoriaPublica"
+            },
+            "type": "array",
+            "title": "Categorias"
+          },
+          "productos": {
+            "items": {
+              "$ref": "#/components/schemas/ProductoPublico"
+            },
+            "type": "array",
+            "title": "Productos"
+          },
+          "siguiente": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Siguiente",
+            "description": "Valor de `cursor` para la página siguiente."
+          }
+        },
+        "type": "object",
+        "required": [
+          "moneda",
+          "categorias",
+          "productos"
+        ],
+        "title": "CatalogoPublico"
+      },
+      "CatalogoTienda": {
+        "properties": {
+          "mostrar_agotados": {
+            "type": "boolean",
+            "title": "Mostrar Agotados",
+            "default": true
+          },
+          "mensaje_vacio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mensaje Vacio",
+            "description": "Lo que se lee cuando no hay productos."
+          },
+          "orden": {
+            "type": "string",
+            "enum": [
+              "recientes",
+              "nombre",
+              "precio_asc",
+              "precio_desc"
+            ],
+            "title": "Orden",
+            "default": "recientes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CatalogoTienda"
+      },
+      "CategoriaPublica": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "padre_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Padre Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "nombre",
+          "padre_id"
+        ],
+        "title": "CategoriaPublica"
+      },
+      "ColoresTienda": {
+        "properties": {
+          "fondo": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Fondo",
+            "default": "#ffffff"
+          },
+          "superficie": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Superficie",
+            "description": "Fondo de tarjetas y secciones alternas.",
+            "default": "#f5f5f5"
+          },
+          "texto": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Texto",
+            "default": "#1a1a1a"
+          },
+          "primario": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Primario",
+            "description": "Fondo de los botones principales.",
+            "default": "#1f3a8a"
+          },
+          "texto_primario": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Texto Primario",
+            "description": "Texto sobre el color primario.",
+            "default": "#ffffff"
+          },
+          "acento": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Acento",
+            "description": "Enlaces y precios.",
+            "default": "#1f3a8a"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ColoresTienda"
+      },
+      "ConfigTienda": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Schema Version",
+            "default": 1
+          },
+          "marca": {
+            "$ref": "#/components/schemas/MarcaTienda"
+          },
+          "tema": {
+            "$ref": "#/components/schemas/TemaTienda"
+          },
+          "bloques": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/BloqueAnuncio"
+                },
+                {
+                  "$ref": "#/components/schemas/BloquePortada"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueCategorias"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueDestacados"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueCuadricula"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueTextoImagen"
+                },
+                {
+                  "$ref": "#/components/schemas/BloquePreguntas"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueContacto"
+                },
+                {
+                  "$ref": "#/components/schemas/BloquePie"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "tipo",
+                "mapping": {
+                  "anuncio": "#/components/schemas/BloqueAnuncio",
+                  "categorias": "#/components/schemas/BloqueCategorias",
+                  "contacto": "#/components/schemas/BloqueContacto",
+                  "cuadricula": "#/components/schemas/BloqueCuadricula",
+                  "destacados": "#/components/schemas/BloqueDestacados",
+                  "pie": "#/components/schemas/BloquePie",
+                  "portada": "#/components/schemas/BloquePortada",
+                  "preguntas": "#/components/schemas/BloquePreguntas",
+                  "texto_imagen": "#/components/schemas/BloqueTextoImagen"
+                }
+              }
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Bloques"
+          },
+          "catalogo": {
+            "$ref": "#/components/schemas/CatalogoTienda"
+          },
+          "politicas": {
+            "$ref": "#/components/schemas/PoliticasTienda"
+          },
+          "buscadores": {
+            "$ref": "#/components/schemas/BuscadoresTienda"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "marca",
+          "bloques"
+        ],
+        "title": "ConfigTienda",
+        "description": "La configuración completa de una tienda."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "MarcaTienda": {
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Nombre"
+          },
+          "eslogan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eslogan"
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo",
+            "description": "El `logo` que devuelve `POST …/tienda/logo`."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "nombre"
+        ],
+        "title": "MarcaTienda",
+        "description": "La identidad visible. La voz de marca no se repite aquí: vive en los ajustes del asistente."
+      },
+      "PoliticasTienda": {
+        "properties": {
+          "envios": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Envios"
+          },
+          "cambios": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cambios"
+          },
+          "datos_personales": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datos Personales"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PoliticasTienda"
+      },
+      "PreguntaTienda": {
+        "properties": {
+          "pregunta": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Pregunta"
+          },
+          "respuesta": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Respuesta"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pregunta",
+          "respuesta"
+        ],
+        "title": "PreguntaTienda"
+      },
+      "ProductoDetallePublico": {
+        "properties": {
+          "moneda": {
+            "type": "string",
+            "title": "Moneda"
+          },
+          "producto": {
+            "$ref": "#/components/schemas/ProductoPublico"
+          }
+        },
+        "type": "object",
+        "required": [
+          "moneda",
+          "producto"
+        ],
+        "title": "ProductoDetallePublico"
+      },
+      "ProductoPublico": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "descripcion": {
+            "type": "string",
+            "title": "Descripcion"
+          },
+          "categoria_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categoria Id"
+          },
+          "foto_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Foto Url"
+          },
+          "precio_desde": {
+            "type": "string",
+            "title": "Precio Desde"
+          },
+          "precio_hasta": {
+            "type": "string",
+            "title": "Precio Hasta"
+          },
+          "disponibilidad": {
+            "type": "string",
+            "enum": [
+              "disponible",
+              "pocas_unidades",
+              "agotado"
+            ],
+            "title": "Disponibilidad"
+          },
+          "variantes": {
+            "items": {
+              "$ref": "#/components/schemas/VariantePublica"
+            },
+            "type": "array",
+            "title": "Variantes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "nombre",
+          "descripcion",
+          "categoria_id",
+          "foto_url",
+          "precio_desde",
+          "precio_hasta",
+          "disponibilidad",
+          "variantes"
+        ],
+        "title": "ProductoPublico"
+      },
+      "TemaTienda": {
+        "properties": {
+          "colores": {
+            "$ref": "#/components/schemas/ColoresTienda"
+          },
+          "tipografia_titulos": {
+            "type": "string",
+            "enum": [
+              "sistema",
+              "inter",
+              "lora",
+              "montserrat",
+              "nunito",
+              "playfair",
+              "poppins",
+              "roboto"
+            ],
+            "title": "Tipografia Titulos",
+            "default": "sistema"
+          },
+          "tipografia_textos": {
+            "type": "string",
+            "enum": [
+              "sistema",
+              "inter",
+              "lora",
+              "montserrat",
+              "nunito",
+              "playfair",
+              "poppins",
+              "roboto"
+            ],
+            "title": "Tipografia Textos",
+            "default": "sistema"
+          },
+          "bordes": {
+            "type": "string",
+            "enum": [
+              "rectos",
+              "suaves",
+              "redondos"
+            ],
+            "title": "Bordes",
+            "default": "suaves"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TemaTienda"
+      },
+      "TiendaPublica": {
+        "properties": {
+          "subdominio": {
+            "type": "string",
+            "title": "Subdominio"
+          },
+          "tienda_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Tienda Id"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Version Id"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ConfigTienda"
+          }
+        },
+        "type": "object",
+        "required": [
+          "subdominio",
+          "tienda_id",
+          "version_id",
+          "logo_url",
+          "config"
+        ],
+        "title": "TiendaPublica"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VariantePublica": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "atributos": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Atributos",
+            "description": "Por ejemplo `{\"talla\": \"M\"}`. Vacío si no tiene."
+          },
+          "precio": {
+            "type": "string",
+            "title": "Precio"
+          },
+          "disponibilidad": {
+            "type": "string",
+            "enum": [
+              "disponible",
+              "pocas_unidades",
+              "agotado"
+            ],
+            "title": "Disponibilidad"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "atributos",
+          "precio",
+          "disponibilidad"
+        ],
+        "title": "VariantePublica"
+      }
+    }
+  }
+}

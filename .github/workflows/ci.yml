@@ -151,7 +151,7 @@ jobs:
         if: github.base_ref == 'main' || github.ref == 'refs/heads/main'
         run: |
           python scripts/export_openapi.py
-          git diff --exit-code docs/openapi.json
+          git diff --exit-code docs/openapi.json docs/openapi-tienda.json
 
       - name: Contrato OpenAPI compatible (PR a develop)
         # La APK instalada no se actualiza con el backend: un cambio incompatible en `/api/v1`
