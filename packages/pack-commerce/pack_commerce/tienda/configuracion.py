@@ -246,6 +246,17 @@ class BuscadoresTienda(_Cerrado):
     descripcion: Linea | None = None
 
 
+class AsistenteTienda(_Cerrado):
+    """El botón que abre el chat web del negocio. Solo se muestra si ese chat está encendido."""
+
+    activo: bool = Field(
+        default=False,
+        description="Al publicar, el chat web queda abierto a los visitantes de la tienda.",
+    )
+    etiqueta: Etiqueta | None = Field(default=None, description="Texto del botón.")
+    color: Color | None = Field(default=None, description="Fondo del botón. Vacío: el primario del tema.")
+
+
 class ConfigTienda(_Cerrado):
     """La configuración completa de una tienda."""
 
@@ -258,6 +269,7 @@ class ConfigTienda(_Cerrado):
     catalogo: CatalogoTienda = Field(default_factory=CatalogoTienda)
     politicas: PoliticasTienda = Field(default_factory=PoliticasTienda)
     buscadores: BuscadoresTienda = Field(default_factory=BuscadoresTienda)
+    asistente: AsistenteTienda | None = None
 
 
 # ------------------------------------------------------------------ contraste
