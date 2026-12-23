@@ -250,3 +250,21 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - Qué conserva Cloudflare for SaaS al retirar un dominio, y si el túnel expone hoy `/api/pack`.
 - El costo real por generación: los créditos de SPEC-63 son estimados.
 - El texto de autorización de datos (revisión legal, P-37).
+
+## Adenda 2026-12-22 — la dirección sale del slug hasta HU-TDA-04
+
+- **Estado de la adenda:** propuesta, por revisar por el dueño. Cambia la secuencia de §3 y §4, no el diseño.
+
+**Problema.** La vitrina (HU-TDA-02 y 03) necesita traducir una dirección a un negocio, pero el subdominio propio, los nombres reservados y su purga (§2) llegan con HU-TDA-04, que depende de ellas.
+
+**Decisión.**
+
+- Hasta HU-TDA-04, el subdominio es el slug del negocio. `resolver_tienda` (`pack_commerce/tienda/publica.py`) es el único punto que lo traduce: busca un negocio activo con `resolve_tenant_by_slug` y lee la tienda dentro de su `tenant_scope`. `storefront_resolve` y la columna nacen en HU-TDA-04 y cambian solo esa función.
+- Desde ya se rechaza lo que no sirve como etiqueta DNS (más de 63 caracteres o guion final) y una lista corta de nombres de la plataforma.
+- «Sin Comercio» se comprueba con `packs_del_negocio`, no en SQL.
+- `GET /resolver` entrega la configuración publicada sin los bloques ocultos. `GET /{subdominio}/catalogo` incluye las categorías activas: la configuración solo guarda sus ids.
+- `GET /{subdominio}/logo` sale de HU-TDA-02: todavía no existe el perfil de archivo `marca`.
+- Las fotos se sirven sin Exif, XMP, IPTC ni otros datos ocultos: una foto de celular puede llevar la ubicación. Un GIF se entrega como está.
+- «Pocas unidades» es de 1 a 5, igual para todos los negocios.
+
+**Consecuencias.** La tienda no se enciende en producción antes de HU-TDA-04. Las promociones no cambian el precio publicado: hoy solo se aplican sobre una cotización. Al pausar, el catálogo deja de verse en un minuto; una foto ya descargada puede quedar una hora en la caché del navegador. El tiempo de respuesta puede sugerir que un negocio existe aunque no tenga tienda: se acepta, porque el slug ya es público en el formulario de leads y hay un cupo de 30 fallos por minuto e IP.

@@ -87,8 +87,11 @@ class Settings(BaseSettings):
     # Reportes de clientes (SPEC-54, ADR-0213). Apagada hasta las pruebas del dueño: sin ella las rutas de
     # `/api/v1/feedback` responden 404.
     feedback_enabled: bool = Field(default=False, alias="FEEDBACK_ENABLED")
-    # Tienda virtual (SPEC-63, ADR-0235). Apagada: el panel no puede crear, publicar ni reanudar tiendas.
+    # Tienda virtual (SPEC-63, ADR-0235). Apagada: el panel no puede crear, publicar ni reanudar tiendas, y ninguna
+    # se muestra al público.
     tienda_enabled: bool = Field(default=False, alias="TIENDA_ENABLED")
+    # Dominio bajo el que vive cada tienda: `<negocio>.<TIENDA_DOMINIO>`.
+    tienda_dominio: str = Field(default="solvershub.site", alias="TIENDA_DOMINIO")
     # HU-CRM-06 (ADR-0150): números (con o sin `+`) que pueden recibir un envío a un segmento
     # cuando el entorno no es producción real (desarrollo o test con QA_TESTERS_ENABLED). Vacío =
     # en esos entornos no sale ningún envío a un segmento. En producción no se mira.
