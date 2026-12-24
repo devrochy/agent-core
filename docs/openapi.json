@@ -90541,6 +90541,19 @@
             "title": "Stock",
             "default": 0
           },
+          "stock_visto": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stock Visto",
+            "description": "El stock que mostraba la pantalla al abrir el producto. Si es igual a `stock`, el inventario no se toca; si cambió mientras tanto, 409 `stock_changed` con el valor vigente. Sin él, `stock` se escribe tal cual."
+          },
           "image_url": {
             "anyOf": [
               {
