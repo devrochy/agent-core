@@ -166,7 +166,7 @@ transferencia (HU-SUB-26, repo solvershub-docs).
 
 ## Adenda (2026-12-23): vencimiento propio del link y consulta por referencia
 
-- **Estado de la adenda:** propuesta. La pide ADR-0235 §9 (HU-TDA-06).
+- **Estado de la adenda:** aceptada por el dueño el 2026-12-23. La pide ADR-0235 §9 (HU-TDA-06).
 
 **Problema.** El link dura lo que diga la cuenta del negocio, 24 horas por defecto. Un pedido que aparta stock una hora necesita un link que venza antes que la reserva, y saber si alguien pagó antes de soltarla.
 

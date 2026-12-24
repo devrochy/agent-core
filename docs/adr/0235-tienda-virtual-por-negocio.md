@@ -326,7 +326,7 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 
 ## Adenda 2026-12-23 — pagos en una función, vencimiento y stock (HU-TDA-06)
 
-- **Estado de la adenda:** propuesta. Precisa §7 a §9 y cambia el orden de despliegue: el vencimiento ya no espera a HU-MOS-03 ni a HU-MOS-09.
+- **Estado de la adenda:** aceptada por el dueño el 2026-12-23. Precisa §7 a §9 y cambia el orden de despliegue: el vencimiento ya no espera a HU-MOS-03 ni a HU-MOS-09.
 
 **Problema.** §7 deja tres cosas sin resolver. Reponer deja `stock_descontado` en 0, así que después no se sabe cuánto volver a descontar, ni se distingue de un renglón vendido sin existencias. Ninguna ruta saca de `en_revision` un pago en línea. Y guardar un producto escribe el stock completo que el cliente tenía en pantalla: con un cron que devuelve unidades, cambiar un nombre borraría movimientos.
 
