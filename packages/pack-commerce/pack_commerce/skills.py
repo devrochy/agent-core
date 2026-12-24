@@ -536,6 +536,20 @@ _ESTADO_DE_PAGO_VISIBLE = {
     "pagado": "pagado",
     "en_revision": "en revisión",
     "rechazado": "pago rechazado",
+    "devuelto": "pago devuelto",
+}
+
+_PAGO_SIN_COBRO = {
+    "en_revision": {
+        "error": "pago_en_revision",
+        "detail": "El negocio está revisando un pago de este pedido.",
+        "hint": "Dile que una persona del negocio le confirma. No le mandes otro link ni le pidas que pague de nuevo.",
+    },
+    "devuelto": {
+        "error": "pago_devuelto",
+        "detail": "El pago de este pedido se devolvió y el pedido quedó cerrado.",
+        "hint": "Si todavía quiere comprar, ofrécele hacer un pedido nuevo.",
+    },
 }
 
 
@@ -1860,6 +1874,8 @@ class OrderSkill(BaseSkill):
                 return {"error": "El pedido ya no está abierto; no se pueden agregar productos."}
             if order.payment_status == "pagado" and order.payment_method != "efectivo_contraentrega":
                 return {"error": "El pedido ya está pagado; no se pueden agregar productos. Hay que hacer otro pedido."}
+            if order.payment_status in _PAGO_SIN_COBRO:
+                return dict(_PAGO_SIN_COBRO[order.payment_status])
             existing_batch = (
                 await session.execute(
                     select(OrderItemBatch).where(
@@ -1957,6 +1973,8 @@ class OrderSkill(BaseSkill):
                     "error": "Este pedido se paga al recibirlo: no lleva link de pago.",
                     "hint": "Dile al cliente que paga al recibir su pedido.",
                 }
+            if order.payment_status in _PAGO_SIN_COBRO:
+                return dict(_PAGO_SIN_COBRO[order.payment_status])
             if order.status != "abierto":
                 return {"error": "El pedido ya no está abierto; no se puede generar un link."}
             total = _float(order.total)
@@ -2035,6 +2053,8 @@ class OrderSkill(BaseSkill):
                 "hint": "Ofrécele reintentar con el link (confirmar_pago_pedido lo reenvía, o genera "
                 "uno nuevo si venció).",
             }
+        if estado in _PAGO_SIN_COBRO:
+            return dict(_PAGO_SIN_COBRO[estado])
         return {
             "error": "pago_pendiente",
             "detail": f"El pago del pedido {numero} todavía no se ha confirmado.",

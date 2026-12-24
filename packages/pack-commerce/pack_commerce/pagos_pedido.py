@@ -1,0 +1,230 @@
+"""Pago de un pedido: el único módulo que cambia `payment_status` (ADR-0235 §7 y su adenda de HU-TDA-06).
+
+Lo usan el webhook de la pasarela, el comprobante de transferencia, la revisión manual y la entrega de un contra
+entrega, para pedidos de cualquier origen. Quien llama entrega el pedido YA bloqueado (`FOR UPDATE`): así un aviso
+de pago y una cancelación al mismo tiempo se aplican uno detrás del otro.
+
+- `aplicar_pago`: lo que llega solo (pasarela o comprobante). Repetirlo no cambia nada ni avisa dos veces.
+- `resolver_pago`: lo que decide una persona. Lanza `PagoNoPermitido` cuando el pedido no lo admite.
+- `cobrar_al_entregar`: la contraentrega queda pagada al entregarse.
+
+Todo ocurre en la transacción de quien llama, con `order.paid` en el outbox.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from core.shared.logger import get_logger
+
+log = get_logger(__name__)
+
+# Estados del pedido en los que un pago ya no se da por bueno sin más.
+CERRADOS = ("cancelado", "expirado")
+# Con el pago así no se cobra otra vez ni crece el pedido: hay plata por aclarar o ya devuelta.
+SIN_COBRO = ("en_revision", "devuelto")
+
+Llega = Literal["aprobado", "rechazado", "en_revision", "monto_distinto"]
+Accion = Literal["confirmar", "rechazar", "marcar_pagado", "aceptar_pago", "registrar_devolucion", "no_llego"]
+# Acciones que exigen decir por qué: cambian plata que ya se movió o contradicen lo que dijo el cliente.
+CON_MOTIVO = ("rechazar", "aceptar_pago", "registrar_devolucion", "no_llego")
+
+
+class PagoNoPermitido(Exception):
+    """El pedido no admite esa acción. `code` es estable (contrato de la API); el mensaje es para la persona."""
+
+    def __init__(self, code: str, mensaje: str) -> None:
+        super().__init__(mensaje)
+        self.code = code
+        self.mensaje = mensaje
+
+
+async def aplicar_pago(
+    session: Any, order: Any, llega: Llega, *, motivo: str | None = None, monto: float | None = None, pago: str = ""
+) -> str:
+    """Aplica lo que informó la pasarela o la lectura del comprobante. Devuelve el `payment_status` que quedó.
+
+    `monto` se compara con el total del pedido bloqueado (ADR-0087 §3): si no cuadra, un aprobado no paga. `pago`
+    identifica el pago en quien lo cobró, para que una reentrega no repita el aviso.
+    """
+    previo = order.payment_status
+    if llega == "aprobado" and monto is not None and not monto_cuadra(monto, order.total):
+        log.warning("order_payment_amount_mismatch", order_id=str(order.id), expected=float(order.total), received=monto)
+        llega = "monto_distinto"
+    if previo == "pagado":
+        if llega == "rechazado":
+            log.info("order_payment_rejected_after_paid", order_id=str(order.id))
+        elif llega == "monto_distinto":  # no es el que ya lo pagó: es otra plata
+            await _avisar(session, order, "otro_pago", clave=f"{order.id}:{pago}")
+        return previo
+    if previo == "devuelto":
+        # Final. Otro pago sobre un pedido ya devuelto es plata nueva que alguien tiene que mirar.
+        if llega in ("aprobado", "monto_distinto"):
+            await _avisar(session, order, "pago_tras_devolucion", clave=str(order.id))
+        return previo
+    if llega == "rechazado":
+        if previo != "en_revision":  # un rechazo automático no tapa un pago que una persona está revisando
+            _poner(order, "rechazado", motivo or "La pasarela rechazó el pago")
+        return order.payment_status
+    if llega == "en_revision":
+        if previo != "en_revision":
+            _poner(order, "en_revision", motivo)
+        return order.payment_status
+    if llega == "monto_distinto":
+        if order.origin != "tienda":
+            # El pedido no cambia (ADR-0235 §7): el agente puede seguir cobrando el total correcto. Pero se avisa.
+            order.status_reason = "Llegó un pago por un monto distinto al total"
+            await _avisar(session, order, "monto_distinto", clave=f"{order.id}:{pago}")
+            return previo
+        await _a_revision(session, order, "Llegó un pago por un monto distinto al total", "monto_distinto")
+        return order.payment_status
+    if order.status == "expirado":
+        await reabrir(session, order)
+    if order.status in CERRADOS:
+        await _a_revision(session, order, f"Llegó un pago con el pedido {order.status}", f"pedido_{order.status}")
+        return order.payment_status
+    await _pagar(session, order, motivo)
+    return order.payment_status
+
+
+async def resolver_pago(
+    session: Any, order: Any, accion: Accion, *, nota: str = "", actor: uuid.UUID | None = None
+) -> str:
+    """Aplica la decisión de una persona del negocio. Devuelve el `payment_status` que quedó."""
+    previo = order.payment_status
+    if not nota and (accion in CON_MOTIVO or (accion == "marcar_pagado" and previo == "en_revision")):
+        raise PagoNoPermitido("missing_reason", "Escribe el motivo.")
+    if previo == "devuelto":
+        raise PagoNoPermitido("already_refunded", "La devolución de este pago ya quedó registrada: no cambia.")
+
+    if accion in ("confirmar", "marcar_pagado"):
+        if order.status in CERRADOS:
+            raise PagoNoPermitido(
+                "order_closed", f"El pedido está {order.status}. Primero reábrelo y después marca el pago."
+            )
+        await _pagar(session, order, nota or _MOTIVO[accion], actor)
+    elif accion == "rechazar":
+        if previo == "pagado":
+            raise PagoNoPermitido("already_paid", "El pedido ya está pagado: no se rechaza desde aquí.")
+        _poner(order, "rechazado", nota, actor)
+    elif accion == "registrar_devolucion":
+        if previo != "en_revision" and not (previo == "pagado" and order.status in CERRADOS):
+            raise PagoNoPermitido(
+                "not_refundable",
+                "Solo se registra la devolución de un pago en revisión, o de un pedido pagado que se canceló o venció.",
+            )
+        if order.status in ("abierto", "despachado"):
+            order.status = "cancelado"
+            order.status_reason = "Pago devuelto"
+        _poner(order, "devuelto", nota, actor)
+    else:
+        if previo != "en_revision":
+            raise PagoNoPermitido("not_in_review", "El pago de este pedido ya no está en revisión. Actualiza la página.")
+        if accion == "no_llego":
+            _poner(order, "rechazado", nota, actor)
+        else:
+            if order.status in CERRADOS:
+                await reabrir(session, order)
+            await _pagar(session, order, nota, actor)
+    log.info("order_payment_resuelto", order_id=str(order.id), accion=accion, antes=previo, queda=order.payment_status)
+    return order.payment_status
+
+
+def monto_cuadra(monto: Any, total: Any) -> bool:
+    return abs(round(float(total), 2) - round(float(monto), 2)) <= 0.01
+
+
+def reabre_devuelto(order: Any, nuevo: str) -> bool:
+    """Un pedido con el pago devuelto no vuelve a abrirse (ADR-0235 §7): para comprar otra vez se hace otro pedido."""
+    return order.payment_status == "devuelto" and order.status in CERRADOS and nuevo not in CERRADOS
+
+
+def cobrar_al_entregar(order: Any, actor: uuid.UUID | None = None) -> None:
+    """Contra entrega: se cobra al entregar. No emite `order.paid`: la factura sale de `order.delivered`."""
+    if order.payment_status == "pendiente":
+        _poner(order, "pagado", "Cobrado al entregar", actor)
+
+
+async def reabrir(session: Any, order: Any) -> None:
+    """Vuelve a dejar `abierto` un pedido cancelado o vencido. Hoy ningún cierre devuelve stock, así que reabrir
+    tampoco lo descuenta; la segunda entrega de HU-TDA-06 lo agrega aquí para los pedidos que sí lo devolvieron."""
+    order.status = "abierto"
+    order.status_changed_at = datetime.now(UTC)
+
+
+# ------------------------------------------------------------------ interno
+_MOTIVO = {"confirmar": "Comprobante confirmado", "marcar_pagado": "Marcado pagado"}
+
+
+def _poner(order: Any, estado: str, motivo: str | None, actor: uuid.UUID | None = None) -> None:
+    ahora = datetime.now(UTC)
+    order.payment_status = estado
+    order.payment_status_changed_by = actor
+    order.payment_status_changed_at = ahora
+    order.payment_status_reason = motivo
+    # La sincronización y la actividad del cliente toman `status_changed_at` como marca de cambio.
+    order.status_changed_at = ahora
+    log.info("order_payment_status_updated", order_id=str(order.id), payment_status=estado)
+
+
+async def _pagar(session: Any, order: Any, motivo: str | None, actor: uuid.UUID | None = None) -> None:
+    if order.payment_status == "pagado":
+        return
+    from pack_commerce.module import CRMModule
+
+    _poner(order, "pagado", motivo, actor)
+    await CRMModule._emitir_pedido_pagado(session, order.tenant_id, order)
+
+
+async def _a_revision(session: Any, order: Any, motivo: str, codigo: str) -> None:
+    if order.payment_status == "en_revision" and order.payment_status_reason == motivo:
+        return  # el mismo aviso, otra vez
+    _poner(order, "en_revision", motivo)
+    await _avisar(session, order, codigo, clave=f"{order.id}:{order.payment_status_changed_at.isoformat()}")
+
+
+_AVISOS = {
+    "pedido_cancelado": ("Llegó un pago de un pedido cancelado", "Revisa el pedido {n}: acepta el pago o devuelve el dinero."),
+    "pedido_expirado": (
+        "Llegó un pago de un pedido vencido",
+        "El pedido {n} ya no tiene unidades apartadas: acepta el pago o devuelve el dinero.",
+    ),
+    "monto_distinto": ("Llegó un pago por otro monto", "El pago del pedido {n} no coincide con el total. Revísalo."),
+    "otro_pago": (
+        "Otro pago de un pedido ya pagado",
+        "El pedido {n} ya estaba pagado y llegó otro pago por un monto distinto. Revísalo en la pasarela.",
+    ),
+    "pago_tras_devolucion": (
+        "Otro pago de un pedido ya devuelto",
+        "Llegó otro pago del pedido {n}, que ya tenía su devolución registrada. Revísalo en la pasarela.",
+    ),
+}
+
+
+async def _avisar(session: Any, order: Any, codigo: str, *, clave: str) -> None:
+    """Centro de notificaciones (ADR-0167), en la transacción que cambia el pago. Nunca la tumba."""
+    from core.notifications.service import notify
+    from core.notifications.spec import NotificationSpec
+
+    titulo, cuerpo = _AVISOS[codigo]
+    oculto = getattr(order, "deleted_at", None) is not None
+    if oculto:  # no se puede abrir en el panel (HU-AOS-71): el aviso no enlaza a una página que no existe
+        cuerpo = "Llegó un pago del pedido {n}, que está archivado. Revísalo en la pasarela."
+    log.warning("order_payment_requiere_revision", order_id=str(order.id), motivo=codigo)
+    await notify(
+        session,
+        order.tenant_id,
+        NotificationSpec(
+            event_key="commerce.pago_por_revisar",
+            category="ventas",
+            severity="warning",
+            title=titulo,
+            body=cuerpo.format(n=order.public_order_number),
+            dedupe_key=f"pago_por_revisar:{codigo}:{clave}",
+            section="pack_commerce",
+            data={"kind": "pago_por_revisar", "order_id": str(order.id)},
+            target=None if oculto else {"entity": "pedido", "id": str(order.id), "section": "pack_commerce"},
+        ),
+    )
