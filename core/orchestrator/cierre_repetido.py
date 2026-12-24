@@ -44,6 +44,7 @@ _DIAS = frozenset({"lunes", "martes", "miercoles", "jueves", "viernes", "sabado"
 _DE_LA_LISTA = re.compile(r"\b(?:al|el|la|del) (\w+) \d\b(?![:/.,]\d)")
 # «Listo, Camila, tu visita…»: el nombre del cliente no es un dato de la confirmación.
 _SALUDO = re.compile(r"^\W*(\w+),\s+[A-ZÁÉÍÓÚÑ]\w+,")
+_CODIGO = re.compile(r"\b[^\W\d_]+-\d+\b")  # «OC-0004»
 # Una fecha, una hora o un precio es una sola pieza: «12:00» no coincide con el 12 de «24/12/2026».
 _PIEZA = re.compile(r"\d+(?:[:/.,\-]\d+)*|\w+")
 
@@ -113,6 +114,13 @@ def _repite(frase: str, cierre: _Cierre) -> bool:
     return all(p in conocidas or any(patron.fullmatch(p) for patron in _CLASES.values()) for p in piezas)
 
 
+def _numero_suelto(frase: str, confirmacion: str) -> bool:
+    """«OC-0004.»: solo un número de pedido y es el que la confirmación ya trae. Una fecha, una hora o un «sí» no cuentan:
+    pueden encabezar una lista o contestar otra pregunta."""
+    m = re.fullmatch(r"[^\w?:]*(\w+)-(\d+)[^\w?:]*", frase)
+    return bool(m) and m[1].isalpha() and f"{m[1]}-{m[2]}" in _CODIGO.findall(confirmacion)
+
+
 def _solo_interjeccion(frase: str) -> bool:
     palabras = _piezas(_plano(frase))
     return bool(palabras) and palabras <= _INTERJECCIONES
@@ -155,8 +163,13 @@ def unir(texto: str, confirmaciones: Sequence[str], *, intactas: Sequence[str] =
         previa = next((j for j in range(i - 1, -1, -1) if frases[j].strip()), None)
         if previa is not None and previa not in protegidas and _solo_interjeccion(frases[previa]):
             repite[previa] = n
-        if i + 1 < len(frases) and i + 1 not in protegidas and frases[i + 1].strip() and not re.search(r"\w", frases[i + 1]):
-            repite[i + 1] = n
+        # «Tu pedido quedó confirmado: OC-0004.»: sin la frase que lo presenta, el número quedaría suelto.
+        sig = i + 1
+        dato = next((j for j in range(i + 1, min(i + 3, len(frases))) if frases[j].strip()), None)
+        if dato is not None and dato not in protegidas and _numero_suelto(frases[dato], confirmaciones[n]):
+            repite[dato], sig = n, dato + 1
+        if sig < len(frases) and sig not in protegidas and frases[sig].strip() and not re.search(r"\w", frases[sig]):
+            repite[sig] = n
 
     bloques, puestas = [""], set[int]()
     for i, frase in enumerate(frases):

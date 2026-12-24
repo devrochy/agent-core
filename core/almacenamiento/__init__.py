@@ -14,18 +14,31 @@ HU: aquí no hay blobs ni metadatos en la base, solo archivos y firmas.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from core.almacenamiento import firmas
-from core.almacenamiento.perfiles import PERFILES, Perfil, StorageInvalido, perfil, validar
+from core.almacenamiento import firmas, versiones
+from core.almacenamiento.perfiles import PERFILES, Perfil, StorageInvalido, perfil, tipo_de, validar
+from core.almacenamiento.versiones import (
+    LADO_GRANDE,
+    LADO_MINI,
+    es_version,
+    tiene_sufijo_de_version,
+)
 from core.config import get_settings
 from core.onboarding import carpeta_del_tenant, tenants_root
+from core.shared.logger import get_logger
+
+log = get_logger(__name__)
 
 __all__ = [
+    "LADO_GRANDE",
+    "LADO_MINI",
     "PERFILES",
     "URL_TTL_CANAL",
     "URL_TTL_UI",
@@ -34,16 +47,23 @@ __all__ = [
     "abrir",
     "borrar",
     "carpeta_de",
+    "es_version",
     "guardar",
+    "guardar_foto",
     "key_limpia",
+    "rellenar_versiones",
     "resolver_avatar",
+    "tiene_sufijo_de_version",
+    "tipo_de",
     "url",
+    "url_version",
 ]
 
 # Vida de la URL firmada: corta para el panel/APK, más larga para que Meta descargue la imagen
 # al enviar una plantilla o un mensaje.
 URL_TTL_UI = 15 * 60
 URL_TTL_CANAL = 60 * 60
+_DIA_S = 24 * 60 * 60
 
 _SEGMENTO = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -120,6 +140,18 @@ def url(key: str, ttl_s: int = URL_TTL_UI) -> str:
     return f"{base}/api/v1/files/{firmas.firmar(key, ttl_s)}"
 
 
+def url_version(key: str, lado: int, *, dentro_de: str, ahora: float | None = None) -> str | None:
+    """URL de la versión liviana de una foto; `None` si no existe dentro de `dentro_de`.
+
+    Vence al final del día siguiente (UTC): es la misma durante todo el día, y así el navegador la reutiliza."""
+    version = versiones.key_de_version(key, lado)
+    if abrir(version, dentro_de=dentro_de) is None:
+        return None
+    dia = int(ahora if ahora is not None else time.time()) // _DIA_S
+    base = (get_settings().public_base_url or "").rstrip("/")
+    return f"{base}/api/v1/files/{firmas.firmar_hasta(version, (dia + 2) * _DIA_S)}"
+
+
 def guardar(
     kind: str,
     contenido: bytes,
@@ -155,11 +187,89 @@ def guardar(
     )
 
 
+async def guardar_foto(
+    kind: str,
+    contenido: bytes,
+    *,
+    mimetype: str | None,
+    tenant_slug: str | None = None,
+    nombre: str | None = None,
+    nombre_base: str | None = None,
+) -> StoredRef:
+    """`guardar` para un perfil con versiones livianas: revisa la imagen, la guarda y deja sus versiones al lado.
+
+    Lanza `StorageInvalido` si no se puede leer o es demasiado grande; en ese caso no guarda nada. Que falle una versión
+    no impide guardar la foto."""
+    perfil_ = perfil(kind)
+    if not perfil_.versiones:
+        raise ValueError(f"El perfil {kind} no genera versiones.")
+    validar(perfil_, mimetype, nombre, contenido)
+    versiones.revisar(contenido)
+    livianas = await versiones.crear_con_turno(contenido)
+
+    def _guardar() -> StoredRef:
+        ref = guardar(
+            kind, contenido, mimetype=mimetype, tenant_slug=tenant_slug, nombre=nombre, nombre_base=nombre_base
+        )
+        original = abrir(ref.key)
+        if original is not None:
+            versiones.escribir(original, livianas)
+        return ref
+
+    return await asyncio.to_thread(_guardar)
+
+
+@dataclass(frozen=True, slots=True)
+class Relleno:
+    fotos: int  # originales en la carpeta
+    completas: int  # ya tenían lo que les toca
+    creadas: int  # fotos a las que se les creó (o, simulando, se les crearía) alguna versión
+    fallidas: int
+
+
+def rellenar_versiones(kind: str, tenant_slug: str, *, simular: bool = False) -> Relleno:
+    """Crea las versiones que faltan de las fotos ya guardadas de un negocio. Se puede repetir; no crea carpetas."""
+    perfil_ = perfil(kind)
+    if not perfil_.versiones:
+        raise ValueError(f"El perfil {kind} no genera versiones.")
+    carpeta = _base(perfil_, tenant_slug) / perfil_.carpeta
+    fotos = completas = creadas = fallidas = 0
+    if not carpeta.is_dir():
+        return Relleno(0, 0, 0, 0)
+    for original in sorted(carpeta.iterdir()):
+        # Ni temporales, ni enlaces simbólicos (podrían salir de la carpeta), ni las propias versiones.
+        if original.name.startswith(".") or original.is_symlink() or not original.is_file():
+            continue
+        if tiene_sufijo_de_version(original.name) or tipo_de(original.name) not in perfil_.mimes:
+            continue
+        fotos += 1
+        faltan = versiones.faltantes(original)
+        if not faltan:
+            completas += 1
+            continue
+        try:
+            nuevas = {lado: v for lado, v in versiones.crear(original.read_bytes()).items() if lado in faltan}
+        except (OSError, MemoryError, StorageInvalido) as exc:
+            log.warning("foto_relleno_fallido", tenant=tenant_slug, foto=original.name, motivo=type(exc).__name__)
+            fallidas += 1
+            continue
+        if not nuevas:  # animación: no lleva la versión grande
+            completas += 1
+        elif simular or versiones.escribir(original, nuevas) == len(nuevas):
+            creadas += 1
+        else:
+            fallidas += 1
+    return Relleno(fotos, completas, creadas, fallidas)
+
+
 def abrir(key: str, *, dentro_de: str | None = None) -> Path | None:
     """Ruta física de un archivo; `None` si la key no es limpia, escapa de `TENANTS_ROOT` (o de
     `dentro_de`, si se pasa) o no existe."""
-    destino = _ruta(key, dentro_de)
-    return destino if destino is not None and destino.is_file() else None
+    try:
+        destino = _ruta(key, dentro_de)
+        return destino if destino is not None and destino.is_file() else None
+    except OSError:  # p. ej. un nombre más largo de lo que admite el disco
+        return None
 
 
 def borrar(key: str, *, dentro_de: str | None = None) -> None:
@@ -168,6 +278,7 @@ def borrar(key: str, *, dentro_de: str | None = None) -> None:
     destino = _ruta(key, dentro_de)
     if destino is not None and destino.is_file():
         destino.unlink(missing_ok=True)
+        versiones.borrar_de(destino)  # después de la original: así quien esté creando una versión la retira
 
 
 def resolver_avatar(valor: object, *, dentro_de: str | None) -> str | None:
