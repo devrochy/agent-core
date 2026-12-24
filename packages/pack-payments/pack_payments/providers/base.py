@@ -53,6 +53,14 @@ class TransaccionDeLink:
     amount_in_cents: int | None
 
 
+class ConsultaIncompleta(PaymentRequestRejected):
+    """Hay más transacciones de las que se alcanzan a leer. Lo encontrado vale; lo que falta no prueba nada."""
+
+    def __init__(self, encontradas: dict[str, list[TransaccionDeLink]]) -> None:
+        super().__init__("Demasiadas transacciones en el rango: la consulta quedó incompleta")
+        self.encontradas = encontradas
+
+
 @dataclass
 class WebhookEvent:
     """Resultado de interpretar un webhook ya verificado como legítimo."""
@@ -72,9 +80,9 @@ class BasePaymentProvider(ABC):
 
     @abstractmethod
     async def create_payment_link(
-        self, *, reference: str, amount: float, currency: str, expires_in_hours: int
+        self, *, reference: str, amount: float, currency: str, expires_in_hours: int, expires_at: datetime | None = None
     ) -> PaymentLinkResult:
-        """Crea un link de pago de un solo uso, correlacionado con `reference`."""
+        """Crea un link de pago de un solo uso, correlacionado con `reference`. `expires_at` manda sobre las horas."""
 
     @abstractmethod
     def verify_webhook_signature(self, payload: dict[str, Any]) -> bool:

@@ -28,11 +28,12 @@ from core.db.session import get_owned, get_session
 from core.shared.tenant import tenant_slug
 from core.shared.test_mode import TEST_CHANNEL
 
-from . import aliados
+from . import aliados, stock
 
 # Registra los providers de búsqueda global del pack (ADR-0096).
 from . import search as _search  # noqa: F401
 from . import sync as _sync  # noqa: F401
+from .estados_pedido import EstadoNoPermitido, cambiar_estado
 from .fotos import key_foto_valida, url_foto
 from .models import (
     Ally,
@@ -44,7 +45,8 @@ from .models import (
     ProductVariant,
     Promotion,
 )
-from .pagos_pedido import CON_MOTIVO, Accion, PagoNoPermitido, reabre_devuelto, resolver_pago
+from .pagos_pedido import CON_MOTIVO, Accion, PagoNoPermitido, resolver_pago
+from .vencimiento import pago_en_la_pasarela
 from .vivos import pedido_vivo
 
 router = APIRouter(prefix="/api/v1/pack/commerce", tags=["pack · comercio"])
@@ -178,6 +180,12 @@ class ProductSave(BaseModel):
     # cabe en la columna (`Numeric(12, 2)`, `Integer`) para no terminar en un 500 de la base.
     price: float = Field(default=0, ge=0, le=9_999_999_999, allow_inf_nan=False)
     stock: int = Field(default=0, ge=0, le=1_000_000_000)
+    stock_visto: int | None = Field(
+        default=None,
+        ge=0,
+        description="El stock que mostraba la pantalla al abrir el producto. Si es igual a `stock`, el inventario no "
+        "se toca; si cambió mientras tanto, 409 `stock_changed` con el valor vigente. Sin él, `stock` se escribe tal cual.",
+    )
     # HU-CRM-01: None = no cambia; "" = quita la foto.
     image_url: str | None = Field(default=None, max_length=IMAGE_URL_MAX)
     # HU-CRM-05: clave de la foto subida (controlador único). None = no cambia; "" = quita.
@@ -224,7 +232,9 @@ async def list_products(
         variants = (
             (
                 await session.execute(
-                    select(ProductVariant).where(ProductVariant.tenant_id == tenant_id)
+                    select(ProductVariant)
+                    .where(ProductVariant.tenant_id == tenant_id)
+                    .order_by(ProductVariant.created_at, ProductVariant.id)
                 )
             )
             .scalars()
@@ -331,7 +341,7 @@ async def save_product(
                         select(ProductVariant).where(
                             ProductVariant.product_id == product.id,
                             ProductVariant.tenant_id == tenant_id,
-                        )
+                        ).order_by(ProductVariant.created_at, ProductVariant.id)  # la primera que muestra la lista
                     )
                 )
                 .scalars()
@@ -342,18 +352,15 @@ async def save_product(
                     variant.sku = payload.sku
                 if payload.price:
                     variant.price = payload.price
-                inventory = (
-                    await session.execute(
-                        select(Inventory).where(
-                            Inventory.variant_id == variant.id,
-                            Inventory.tenant_id == tenant_id,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if inventory is None:
-                    session.add(Inventory(variant_id=variant.id, stock_quantity=payload.stock))
-                else:
-                    inventory.stock_quantity = payload.stock
+                try:
+                    await stock.fijar(session, variant.id, payload.stock, visto=payload.stock_visto)
+                except stock.StockCambio as exc:
+                    raise ApiError(
+                        409,
+                        "stock_changed",
+                        f"El stock cambió mientras editabas: ahora hay {exc.actual}. Revísalo y guarda de nuevo.",
+                        details={"stock": exc.actual},
+                    ) from exc
         else:
             nueva_key = payload.image_key or None
             if nueva_key is not None and not _key_producto_valida(nueva_key, slug):
@@ -1408,7 +1415,6 @@ async def create_counter_order(
 
     from core.plugin_manager import plugin_manager
 
-    from . import stock
     from .models import Order as OrderModel
 
     tenant_id = principal.tenant_id
@@ -1543,24 +1549,14 @@ async def update_order_status(
             f"Estado inválido: {payload.status}. Válidos: {', '.join(ORDER_STATUSES)}",
             "invalid_status",
         )
-    from datetime import UTC
-
     async with get_session() as session:
         order = await pedido_vivo(session, order_id, principal.tenant_id, bloquear=True)
         if order is None:
             raise ApiError.not_found("Pedido no encontrado.")
-        if reabre_devuelto(order, payload.status):
-            raise ApiError(409, "already_refunded", "El pago de este pedido ya se devolvió. Haz un pedido nuevo.")
-        antes = order.status
-        order.status = payload.status
-        order.status_changed_at = datetime.now(UTC)
-        if payload.status == "entregado" and antes != "entregado":
-            # ADR-0221 (HU-FAC-06): mismo helper que el SSR; solo en la transición hacia `entregado`.
-            from .module import CRMModule
-
-            await CRMModule._emitir_pedido_entregado(
-                session, principal.tenant_id, order, getattr(principal.admin, "id", None)
-            )
+        try:
+            await cambiar_estado(session, order, payload.status, actor=getattr(principal.admin, "id", None))
+        except EstadoNoPermitido as exc:
+            raise ApiError(409, exc.code, exc.mensaje) from exc
     return Response(status_code=204)
 
 
@@ -1804,6 +1800,10 @@ async def cambiar_estado_de_pago(
     nota = payload.nota.strip()
     if payload.accion in CON_MOTIVO and not nota:
         raise ApiError.bad_request("Escribe el motivo.", "missing_reason")
+    if payload.accion == "no_llego" and await pago_en_la_pasarela(order_id, principal.tenant_id):
+        raise ApiError(
+            409, "payment_found", "La pasarela sí tiene un pago de este pedido. Acéptalo o registra la devolución."
+        )
     async with get_session() as session:
         order = await pedido_vivo(session, order_id, principal.tenant_id, bloquear=True)
         if order is None:

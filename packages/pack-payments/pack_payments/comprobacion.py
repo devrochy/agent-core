@@ -18,11 +18,12 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 
 from core.db.session import get_session
+from core.payments import ResultadoDePago
 from core.shared.exceptions import PluginError
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 from pack_payments.models import PaymentTransaction
-from pack_payments.providers.base import PaymentRequestRejected, WebhookEvent
+from pack_payments.providers.base import ConsultaIncompleta, PaymentRequestRejected, WebhookEvent
 
 log = get_logger(__name__)
 
@@ -114,3 +115,93 @@ async def _comprobar_cuenta(cuenta_id, grupo, ahora, aplicar, construir) -> int:
             aplicados += 1
             log.info("payments_pago_recuperado", referencia=link)
     return aplicados
+
+
+async def comprobar_referencias(referencias: list[str]) -> dict[str, ResultadoDePago]:
+    """Qué pasó con cada cobro del negocio actual (adenda 2026-12-23 de ADR-0067), con una consulta por cuenta.
+
+    A diferencia de `comprobar_pendientes` mira también las transacciones rechazadas (el link permite reintentar) y las
+    reemplazadas (el cliente pudo pagar el link viejo). Lo que ya se sabe se responde sin preguntar. Lo aprobado se
+    aplica por la puerta del webhook. `sin_pago` exige haber leído la lista completa.
+    """
+    tenant_id = get_current_tenant_id()
+    async with get_session() as session:
+        filas = (
+            await session.execute(
+                select(PaymentTransaction).where(
+                    PaymentTransaction.tenant_id == tenant_id, PaymentTransaction.reference.in_(referencias)
+                )
+            )
+        ).scalars().all()
+    por_cobro: dict[str, list[ResultadoDePago]] = {r: [] for r in referencias}
+    por_cuenta: dict[uuid.UUID | None, list[PaymentTransaction]] = {}
+    for t in filas:
+        if t.status in ("aprobado", "monto_distinto"):
+            por_cobro[t.reference].append(_guardado(t))
+        elif t.provider_reference:
+            por_cuenta.setdefault(t.cuenta_id, []).append(t)
+    for cuenta_id, grupo in por_cuenta.items():
+        for reference, resultado in (await _preguntar(cuenta_id, grupo)).items():
+            por_cobro[reference].extend(resultado)
+    orden = ("aprobado", "monto_distinto", "desconocido", "en_proceso", "sin_pago")
+    # Sin transacción nunca hubo link que pagar.
+    return {
+        r: min(vistos, key=lambda v: orden.index(v.estado)) if vistos else ResultadoDePago("sin_pago")
+        for r, vistos in por_cobro.items()
+    }
+
+
+def _guardado(t: PaymentTransaction) -> ResultadoDePago:
+    if t.status == "aprobado":  # solo se aprueba si el monto firmado coincide con el del link
+        return ResultadoDePago("aprobado", float(t.amount), str(t.provider_reference or ""))
+    return ResultadoDePago("monto_distinto", None, str(t.provider_reference or ""))
+
+
+async def _preguntar(cuenta_id: uuid.UUID | None, grupo: list[PaymentTransaction]) -> dict[str, list[ResultadoDePago]]:
+    from pack_payments.module import _apply_webhook_event
+    from pack_payments.proveedor import build_provider, tenant_config
+
+    salida: dict[str, list[ResultadoDePago]] = {t.reference: [] for t in grupo}
+    completa = True
+    try:
+        if cuenta_id is not None:
+            from pack_payments.cuentas import config_de_cuenta
+
+            config = await config_de_cuenta(cuenta_id)
+        else:
+            config = await tenant_config()
+        provider = build_provider(config)
+        try:
+            consulta = await provider.transacciones_de_links(
+                {str(t.provider_reference) for t in grupo},
+                # Un día de margen a cada lado: la API filtra por fecha y no por instante.
+                desde=min(t.created_at for t in grupo) - timedelta(days=1),
+                hasta=datetime.now(UTC) + timedelta(days=1),
+            )
+        except ConsultaIncompleta as exc:
+            consulta, completa = exc.encontradas, False
+    except (PluginError, LookupError, PaymentRequestRejected) as exc:
+        log.warning("payments_comprobacion_sin_respuesta", error=str(exc)[:120])
+        consulta = None
+    if consulta is None:
+        return {r: [ResultadoDePago("desconocido")] for r in salida}
+    for t in grupo:
+        link = str(t.provider_reference)
+        hechas = consulta.get(link, [])
+        aprobada = next((h for h in hechas if h.status == "aprobado"), None)
+        if aprobada is not None:
+            cents = aprobada.amount_in_cents
+            raw = {"origen": "comprobacion_activa", "transaction_id": aprobada.id, "amount_in_cents": cents}
+            aplicada = await _apply_webhook_event(
+                WebhookEvent(
+                    reference=t.reference, provider_reference=link, status="aprobado", raw=raw,
+                    amount=cents / 100 if cents is not None else None,
+                ),
+                raw, provider.provider_name, cuenta_id=cuenta_id,
+            )
+            salida[t.reference].append(_guardado(aplicada) if aplicada is not None else ResultadoDePago("desconocido"))
+        elif any(h.status == "pendiente" for h in hechas):
+            salida[t.reference].append(ResultadoDePago("en_proceso"))
+        else:
+            salida[t.reference].append(ResultadoDePago("sin_pago" if completa else "desconocido"))
+    return salida

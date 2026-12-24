@@ -12,10 +12,12 @@ muestre **sin dependencia de QR en el cliente**.
 from __future__ import annotations
 
 import base64
+import inspect
 import io
 import uuid
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from datetime import datetime
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from core.shared.exceptions import BusinessError
 
@@ -39,6 +41,7 @@ SIN_PASARELA = "sin_pasarela"  # el negocio no configuró la pasarela
 YA_PAGADO = "ya_pagado"  # la referencia ya tiene un pago aprobado
 EN_REVISION = "en_revision"  # llegó un pago por otro monto: lo revisa el negocio
 MONTO_NO_COINCIDE = "monto_no_coincide"  # la referencia tiene un link vigente por otro monto
+SIN_TIEMPO = "sin_tiempo"  # el cobro vence tan pronto que un link nuevo no serviría
 NO_DISPONIBLE = "no_disponible"  # la pasarela rechazó o falló al crear el link; reintentar
 
 
@@ -61,6 +64,17 @@ class PaymentLink:
     method: str | None = None
 
 
+@dataclass(frozen=True)
+class ResultadoDePago:
+    """Qué dice la pasarela de una referencia (`comprobar`). `desconocido`: no se concluye nada.
+
+    `monto` y `pago` (identidad del pago en la pasarela) vienen cuando hay un pago hecho."""
+
+    estado: Literal["aprobado", "monto_distinto", "en_proceso", "sin_pago", "desconocido"]
+    monto: float | None = None
+    pago: str = ""
+
+
 @runtime_checkable
 class PaymentCapability(Protocol):
     plugin_id: str
@@ -79,7 +93,8 @@ class PaymentCapability(Protocol):
         agent_id: uuid.UUID | None = None,
     ) -> PaymentLink:
         """Crea un link de pago correlacionado con `reference` (del caller). Con `agent_id` (ADR-0190 §7) cobra con
-        la cuenta del agente que lo pide; sin él, con la del negocio."""
+        la cuenta del agente que lo pide; sin él, con la del negocio. Una capacidad puede aceptar además
+        `expires_at` (absoluto y con zona, adenda 2026-12-23 de ADR-0067): se usa por `crear_link_con_vencimiento`."""
         ...
 
 
@@ -138,6 +153,35 @@ async def procesar_evento(capability: PaymentCapability, payload: dict) -> str |
     if metodo is None:
         return None
     return str(await metodo(payload))
+
+
+async def crear_link_con_vencimiento(
+    capability: PaymentCapability, *, expires_at: datetime, **datos: Any
+) -> PaymentLink:
+    """Link que deja de cobrar en `expires_at` (operación opcional, adenda 2026-12-23 de ADR-0067). Una capacidad que no
+    sepa hacerlo se rechaza: un link que viva más que la reserva cobraría un producto ya vendido a otro."""
+    parametros = inspect.signature(capability.create_link).parameters
+    if "expires_at" not in parametros:
+        raise PaymentCapabilityError("La pasarela no admite links con vencimiento propio.", code=NO_DISPONIBLE)
+    return await capability.create_link(**datos, expires_at=expires_at)  # type: ignore[call-arg]
+
+
+async def comprobar(referencias: list[str]) -> dict[str, ResultadoDePago]:
+    """Qué pasó con cada cobro, preguntándole a la pasarela (operación opcional, adenda 2026-12-23 de ADR-0067).
+
+    No mira si el pago en línea sigue activo en el negocio: apagarlo no borra los pagos ya hechos. Lo aprobado queda
+    aplicado por la puerta del webhook. Sin capacidad que lo implemente, todo es `desconocido`."""
+    from core.payments import tipos_servicio
+
+    if not referencias:
+        return {}
+    await tipos_servicio.asegurar_capacidad()
+    for capability in payment_registry.all():
+        operacion = getattr(capability, "comprobar", None)
+        if operacion is not None:
+            respuestas = await operacion(referencias)
+            return {r: respuestas.get(r, ResultadoDePago("desconocido")) for r in referencias}
+    return {r: ResultadoDePago("desconocido") for r in referencias}
 
 
 async def monto_minimo(capability: PaymentCapability | None) -> float | None:

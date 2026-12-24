@@ -17,6 +17,9 @@ que corre en el hilo del lector, nunca toca la base ni Redis, y Grafana no se co
 | `referrals_inconsistent_rows` | — | referidos cuyo estado no coincide con el abono (`referral_salud()`) |
 | `referrals_program_active` | — | 1 si el programa está encendido (configuración del vendedor, medida aparte de `referral_salud()`): apagado congela las filas, y sus alertas no deben saltar |
 
+Un pack agrega la suya con `registrar` (el core no conoce las tablas de los packs): se mide en la misma pasada y con el
+mismo tope.
+
 Solo con `AGENT_CORE_ROLE=api` y `OTEL_METRICS_ENABLED=true`: un solo proceso mide (worker, beat y
 conector no repiten las series) y, apagadas las métricas, no hay consultas extra. Si una medición
 falla, ese valor queda sin dato (el gauge no emite) salvo `dependency_up`, que pasa a 0.
@@ -25,7 +28,7 @@ falla, ese valor queda sin dato (el gauge no emite) salvo `dependency_up`, que p
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 from opentelemetry import metrics
@@ -54,6 +57,7 @@ _valores: dict[str, Any] = {
     "referidos_activo": None,
 }
 _ESTADOS_PENDIENTES = ("recibido", "en_revision")
+_de_packs: dict[str, Callable[[], Awaitable[float]]] = {}
 
 
 # ---------------------------------------------------------------------------- mediciones
@@ -148,6 +152,9 @@ async def medir() -> None:
     # None si la medición falló: el gauge no emite (no inventa un 0 ni uno «sano»).
     _valores["referidos"] = referidos
     _valores["referidos_activo"] = ref_activo
+    propias = dict(_de_packs)
+    for nombre, valor in zip(propias, await asyncio.gather(*(_con_tope(n, m) for n, m in propias.items())), strict=True):
+        _valores[nombre] = valor
     _valores["deps"] = {"db": 1 if db == salud.OK else 0, "redis": 1 if redis == salud.OK else 0}
 
 
@@ -208,6 +215,16 @@ def _observar_ref_activo(_opciones: CallbackOptions) -> Iterable[Observation]:
 
 
 _meter = metrics.get_meter("agent-core")
+
+
+def registrar(metrica: str, medicion: Callable[[], Awaitable[float]], *, unidad: str, descripcion: str) -> None:
+    """Suma el gauge de un pack. Repetirlo (recarga del pack) solo cambia la medición."""
+    nuevo = metrica not in _de_packs
+    _de_packs[metrica] = medicion
+    if nuevo:
+        _meter.create_observable_gauge(metrica, [lambda _o: _uno(metrica)], unit=unidad, description=descripcion)
+
+
 _meter.create_observable_gauge("agentcore_dlq_length", [_observar_dlq], description="Entradas en la DLQ del inbound")
 _meter.create_observable_gauge(
     "agentcore_inbound_pending", [_observar_inbound], description="Mensajes entrantes sin procesar (pendientes + sin entregar)"

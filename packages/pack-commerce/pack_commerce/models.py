@@ -219,11 +219,11 @@ class Order(TenantMixin, Base):
     # Nulo en pedidos de mostrador (ADR-0230, `crm_0023`): no nacen de una conversación.
     conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     customer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
-    origin: Mapped[str] = mapped_column(Text, nullable=False, default="agente")  # agente|mostrador
+    origin: Mapped[str] = mapped_column(Text, nullable=False, default="agente")  # agente|mostrador|tienda
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     discount: Mapped[float | None] = mapped_column(Numeric(12, 2), default=None)
     status: Mapped[str] = mapped_column(Text, default="abierto")  # abierto|despachado|entregado|cancelado|expirado
-    payment_status: Mapped[str] = mapped_column(Text, default="pendiente")  # pendiente|en_revision|pagado|rechazado
+    payment_status: Mapped[str] = mapped_column(Text, default="pendiente")  # pendiente|en_revision|pagado|rechazado|devuelto
     payment_method: Mapped[str] = mapped_column(Text, default="efectivo_contraentrega")  # efectivo_contraentrega|transferencia
     delivery_method: Mapped[str] = mapped_column(Text, default="domicilio")  # domicilio|recoger_en_tienda
     total: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
@@ -250,6 +250,12 @@ class Order(TenantMixin, Base):
     payment_status_changed_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     payment_status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     payment_status_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    # Identidad del pago aplicado en quien lo cobró (`crm_0027`): otra identidad sobre un pagado es un segundo pago.
+    pago_aplicado: Mapped[str | None] = mapped_column(Text, default=None)
+    # Pedido de la tienda (HU-TDA-06, `crm_0027`): hasta cuándo aparta stock. Confirmado por el negocio, no vence.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    confirmed_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # Oculto (HU-AOS-71, `crm_0021`): no se lee en el panel, la APK, el agente ni los crons. Los índices
     # únicos siguen completos: un pedido oculto conserva su número y su clave de idempotencia.
@@ -270,6 +276,8 @@ class OrderItem(TenantMixin, Base):
     description: Mapped[str | None] = mapped_column(Text, default=None)
     # Cantidad realmente descontada del inventario (`crm_0023`); nulo en renglones anteriores.
     stock_descontado: Mapped[int | None] = mapped_column(Integer, default=None)
+    # Lo que devolvió al cerrarse el pedido (`crm_0027`); se vuelve a descontar si se reabre.
+    stock_repuesto: Mapped[int | None] = mapped_column(Integer, default=None)
 
 
 class OrderItemBatch(TenantMixin, Base):

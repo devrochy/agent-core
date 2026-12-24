@@ -16,6 +16,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar
+from urllib.parse import quote_plus
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -42,6 +43,7 @@ from core.shared.test_mode import TEST_CHANNEL
 from pack_commerce import providers as _lead_provider  # noqa: F401
 from pack_commerce.admin_api import router as admin_api_router
 from pack_commerce.config import CRMConfig
+from pack_commerce.estados_pedido import EstadoNoPermitido, cambiar_estado
 from pack_commerce.models import (
     Category,
     CategoryComplement,
@@ -53,13 +55,15 @@ from pack_commerce.models import (
     Promotion,
     Quote,
 )
-from pack_commerce.pagos_pedido import aplicar_pago, cobrar_al_entregar, reabre_devuelto
+from pack_commerce.pagos_pedido import aplicar_pago, cobrar_al_entregar
 from pack_commerce.skills import (
     CatalogSkill,
     OrderSkill,
     classify_customer,
     referencias_vigentes,
 )
+from pack_commerce.stock import StockCambio
+from pack_commerce.stock import fijar as fijar_stock
 from pack_commerce.tienda.api import router as tienda_api_router
 from pack_commerce.tienda.publica import router as tienda_publica_router
 from pack_commerce.vivos import pedido_vivo
@@ -520,7 +524,7 @@ async def crm_products(request: Request):
             )
         ).scalars().all()
         variants = (
-            await session.execute(select(ProductVariant).where(ProductVariant.tenant_id == tenant_id))
+            await session.execute(select(ProductVariant).where(ProductVariant.tenant_id == tenant_id).order_by(ProductVariant.created_at, ProductVariant.id))
         ).scalars().all()
         inventory = (
             await session.execute(select(Inventory).where(Inventory.tenant_id == tenant_id))
@@ -575,6 +579,7 @@ async def product_save(
     sku: str = Form(default=""),
     price: float = Form(default=0),
     stock: int = Form(default=0),
+    stock_visto: int | None = Form(default=None),
 ):
     if await _require_admin(request) is None:
         return _login_redirect()
@@ -600,24 +605,20 @@ async def product_save(
                         select(ProductVariant).where(
                             ProductVariant.product_id == product.id,
                             ProductVariant.tenant_id == tenant_id,
-                        )
+                        ).order_by(ProductVariant.created_at, ProductVariant.id)
                     )
                 ).scalars().first()
                 if variant is not None:
                     variant.sku = sku or variant.sku
                     variant.price = price or variant.price
-                    inv = (
-                        await session.execute(
-                            select(Inventory).where(
-                                Inventory.variant_id == variant.id,
-                                Inventory.tenant_id == tenant_id,
-                            )
+                    try:
+                        await fijar_stock(session, variant.id, stock, visto=stock_visto)
+                    except StockCambio as exc:
+                        await session.rollback()  # ni el nombre ni el precio: se guarda todo o nada
+                        aviso = f"El stock cambió mientras editabas: ahora hay {exc.actual}. Revísalo y guarda de nuevo."
+                        return RedirectResponse(
+                            f"/crm/productos?flash={quote_plus(aviso)}&flash_type=danger", status_code=303
                         )
-                    ).scalar_one_or_none()
-                    if inv is None:
-                        session.add(Inventory(variant_id=variant.id, stock_quantity=stock))
-                    else:
-                        inv.stock_quantity = stock
         else:
             product = Product(name=name, description=description, category_id=resolved_category_id)
             session.add(product)
@@ -1063,16 +1064,11 @@ async def order_update_status(request: Request, order_id: uuid.UUID, status: str
         return _login_redirect()
     async with get_session() as session:
         order = await pedido_vivo(session, order_id, get_current_tenant_id(), bloquear=True)
-        if order is not None and reabre_devuelto(order, status):
-            return RedirectResponse("/crm/pedidos?flash=El pago ya se devolvió: haz un pedido nuevo", status_code=303)
         if order is not None and status in ("abierto", "despachado", "entregado", "cancelado", "expirado"):
-            antes = order.status
-            order.status = status
-            order.status_changed_at = datetime.now(UTC)
-            if status == "entregado" and antes != "entregado":
-                await CRMModule._emitir_pedido_entregado(
-                    session, get_current_tenant_id(), order, getattr(admin, "id", None)
-                )
+            try:
+                await cambiar_estado(session, order, status, actor=getattr(admin, "id", None))
+            except EstadoNoPermitido as exc:
+                return RedirectResponse(f"/crm/pedidos?flash={quote_plus(exc.mensaje)}&flash_type=danger", status_code=303)
     return RedirectResponse("/crm/pedidos?flash=Estado actualizado", status_code=303)
 
 

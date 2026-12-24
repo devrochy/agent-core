@@ -4,6 +4,7 @@
   la ventana de 3-20h (ag-sale: ventana de mensajería proactiva).
 - revisar_tiendas: retira la tienda de un negocio con 30 días sin derecho a ella y la devuelve cuando lo recupera
   (HU-TDA-01, ADR-0235).
+- vencer_pedidos_de_tienda: vence los pedidos de la tienda sin pagar ni confirmar y devuelve su stock (HU-TDA-06).
 Los crons de leads (reenganche y recordatorios de seguimiento) son del core desde ADR-0193 (`core.leads.jobs`).
 
 El reenganche de cotizaciones es de campañas completas (Premium y Empresarial, HU-BILL-26, decisión del dueño del
@@ -25,6 +26,7 @@ from sqlalchemy import select, text
 
 from core.db.session import get_owned, get_session
 from core.gateway import pausa_automatica
+from core.observability.sondas import registrar as registrar_sonda
 from core.shared.exceptions import PluginConfigError
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
@@ -40,6 +42,7 @@ PACK_ID = "pack_commerce"
 
 CRON_QUOTES = f"{PACK_ID}.follow_up_quotes"
 CRON_TIENDAS = f"{PACK_ID}.revisar_tiendas"
+CRON_VENCER = f"{PACK_ID}.vencer_pedidos_de_tienda"
 
 
 async def _tenant_ids() -> list[uuid.UUID]:
@@ -171,6 +174,28 @@ async def _follow_up_quotes_del_negocio(tenant_id: uuid.UUID, config) -> tuple[i
 @register_cron(PACK_ID, "40 * * * *")
 async def revisar_tiendas() -> None:
     await _revisar_tiendas(datetime.now(UTC))
+
+
+async def _atraso_de_reservas() -> float:
+    from pack_commerce.vencimiento import atraso_s
+
+    return await atraso_s()
+
+
+# La alerta mira la edad y no los fallos: un cron en pausa o sin programar no deja ningún fallo.
+registrar_sonda(
+    "commerce_store_overdue_reservation_age_seconds",
+    _atraso_de_reservas,
+    unidad="s",
+    descripcion="Edad de la reserva vencida más vieja de las tiendas (0 si no hay)",
+)
+
+
+@register_cron(PACK_ID, "*/5 * * * *")
+async def vencer_pedidos_de_tienda() -> None:
+    from pack_commerce.vencimiento import vencer_pedidos
+
+    await vencer_pedidos()
 
 
 async def _revisar_tiendas(ahora: datetime) -> dict[str, int]:

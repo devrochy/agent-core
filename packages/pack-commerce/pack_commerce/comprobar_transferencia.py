@@ -271,7 +271,7 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
                 )
             ).scalar_one()
             return _salida(order, previo.status, repetido=True)
-        quedo = await aplicar_pago(session, order, "aprobado" if status == "pagado" else status)
+        quedo = await aplicar_pago(session, order, "aprobado" if status == "pagado" else status, pago=f"comprobante:{sha}")
         if status == "pagado" and quedo != "pagado":
             # El comprobante coincide, pero el pedido ya no está abierto: lo decide una persona (ADR-0235 §7).
             status = "en_revision"
