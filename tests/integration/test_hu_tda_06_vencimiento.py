@@ -181,7 +181,7 @@ async def test_la_lista_de_negocios_y_la_edad_salen_sin_negocio_activo(pasarela)
     assert await vencimiento.atraso_s() >= 3 * 3600 - 5
     async with get_session() as session:
         fila = (await session.execute(text("select * from pack_commerce_reservas_vencidas() limit 1"))).one()
-        assert set(fila._fields) == {"tenant_id", "vencida_desde"}
+        assert set(fila._fields) == {"tenant_id", "vencida_desde", "retenida_desde"}
         assert (await session.execute(text("select count(*) from pack_commerce_orders"))).scalar() == 0
     await _sql(con, "update pack_commerce_orders set expires_at = null, created_at = now() - interval '2 days' where id = :i", i=p["order_id"])
     assert con in await vencimiento._negocios()  # sin plazo no se esconde
@@ -251,6 +251,22 @@ async def test_sin_respuesta_clara_espera_un_dia_y_despues_pide_revision(estado:
     assert await _stock(tid, viejo["variante"]) == 12
 
 
+async def test_lo_que_esta_en_revision_se_pregunta_aparte_y_se_sigue_midiendo(pasarela, monkeypatch) -> None:
+    from pack_commerce import vencimiento
+
+    from core.payments import ResultadoDePago
+
+    tid = await _negocio()
+    pasarela.dice = ResultadoDePago("desconocido")
+    en_revision = {"payment_status": "en_revision", "pago_consulta": "sin_respuesta"}
+    nuevo, viejo = await _de_tienda(tid), await _de_tienda(tid, hace=timedelta(days=5), **en_revision)
+    abandonado = await _de_tienda(tid, hace=timedelta(days=9), **en_revision)
+    assert await _vencer(monkeypatch, tid) == {"esperando": 2}
+    assert pasarela.preguntas == [[nuevo["numero"]], [viejo["numero"]]]  # tras una semana ya no se insiste
+    assert await vencimiento.retenida_s() >= 9 * 86400 - 5  # pero su stock sigue apartado, y se ve
+    assert (await _fila(tid, abandonado["order_id"])).status == "abierto"
+
+
 async def test_una_cuenta_caida_avisa_una_vez_por_negocio(pasarela, monkeypatch) -> None:
     from core.payments import ResultadoDePago
 
@@ -291,7 +307,40 @@ async def test_lo_que_cambia_mientras_se_pregunta_manda(pasarela, monkeypatch) -
     assert await _stock(tid, p["variante"]) == 10
 
 
+async def test_vencer_cancelar_y_pagar_a_la_vez_mueven_el_stock_una_sola_vez(app_client, pasarela, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    tid = await _negocio()
+    h = await api_headers(app_client, tid)
+    for _ in range(4):
+        p = await _de_tienda(tid)
+        await asyncio.gather(
+            _vencer(monkeypatch, tid), _estado(app_client, h, p["order_id"], "cancelado"), _llega(tid, p["numero"])
+        )
+        f = await _fila(tid, p["order_id"])
+        cerrado = f.status in ("cancelado", "expirado")
+        assert await _stock(tid, p["variante"]) == (12 if cerrado else 10), (f.status, f.payment_status)
+        assert await _renglon(tid, p["order_id"]) == ((0, 2) if cerrado else (2, None))
+        assert f.payment_status in ("pagado", "en_revision")  # el pago nunca se pierde
+
+
 # ------------------------------------------------------------------ lo que decide una persona
+async def test_no_llego_decidido_mientras_se_consulta_no_se_deshace(pasarela, monkeypatch) -> None:
+    from core.payments import ResultadoDePago
+
+    tid = await _negocio()
+    p = await _de_tienda(tid, hace=timedelta(hours=30), payment_status="en_revision", pago_consulta="sin_respuesta")
+    pasarela.dice = ResultadoDePago("desconocido")
+
+    async def _decide() -> None:
+        await _sql(
+            tid, "update pack_commerce_orders set payment_status = 'rechazado', pago_consulta = 'no_llego' where id = :i",
+            i=p["order_id"],
+        )
+
+    pasarela.antes = _decide
+    assert await _vencer(monkeypatch, tid) == {"vencido": 1}
+    assert await _stock(tid, p["variante"]) == 12
+
+
 async def test_no_llego_vence_sin_volver_a_preguntar(app_client, pasarela, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     tid = await _negocio()
     h = await api_headers(app_client, tid)

@@ -11,7 +11,9 @@
 - Un segundo pago de un pedido ya pagado avisa al negocio, también si es por el mismo monto.
 - **Pagos:** un link puede llevar su propio vencimiento, y el núcleo puede preguntar qué pasó con un cobro
   (`core.payments.comprobar`; adenda de ADR-0067). Un pago confirmado ya no retrocede por un evento posterior.
-- Métricas `commerce_store_overdue_reservation_age_seconds` y `commerce_store_reservations_resolved_total`.
+- Métricas `commerce_store_overdue_reservation_age_seconds`, `commerce_store_unanswered_reservation_age_seconds` y
+  `commerce_store_reservations_resolved_total`.
 
 Migraciones `crm_0027` y `pack_payments_0005`. El cron nace apagado: se enciende con `TIENDA_VENCIMIENTO_ENABLED=true`
 cuando API, worker y beat corran esta versión. No hay datos que limpiar.
+Para volver a la imagen anterior, antes hay que bajar las dos revisiones (`docs/despliegue-coolify.md`).

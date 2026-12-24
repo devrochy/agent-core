@@ -7,8 +7,8 @@
   porque la pasarela no contestó, y se sigue preguntando. `no_llego`: una persona ya decidió, y no se pregunta más.
 - `order_items.stock_repuesto`: lo que devolvió cada renglón, para volver a descontar exactamente eso.
 - `pack_commerce_reservas_vencidas()`: `SECURITY DEFINER` de solo lectura. La RLS forzada daría 0 filas a quien
-  pregunta por todos los negocios. Devuelve el negocio y desde cuándo está vencida su reserva más vieja, nunca pedidos
-  ni datos de clientes. La usan el cron, para visitar solo a quien lo necesita, y la métrica de atraso.
+  pregunta por todos los negocios. Devuelve el negocio, desde cuándo está vencida su reserva más vieja y desde cuándo
+  espera la que está en revisión porque la pasarela no contestó; nunca pedidos ni datos de clientes. La usan el cron, para visitar solo a quien lo necesita, y la métrica de atraso.
 
 **Reversa:** quita solo la función. Las columnas quedan: borrar `stock_repuesto` perdería cuánto hay que volver a
 descontar. Por eso subir de nuevo es idempotente.
@@ -68,21 +68,22 @@ def upgrade() -> None:
     op.execute(
         f"""
         CREATE OR REPLACE FUNCTION {_FUNCION}
-        RETURNS TABLE(tenant_id uuid, vencida_desde timestamptz)
+        RETURNS TABLE(tenant_id uuid, vencida_desde timestamptz, retenida_desde timestamptz)
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
             -- Sin plazo cuenta desde un día después de crearse: un pedido sin `expires_at` no puede esconderse.
             SELECT o.tenant_id,
                    min(coalesce(o.expires_at, o.created_at + interval '1 day'))
-                       FILTER (WHERE o.payment_status IN ('pendiente', 'rechazado'))
+                       FILTER (WHERE o.payment_status IN ('pendiente', 'rechazado')),
+                   min(coalesce(o.expires_at, o.created_at + interval '1 day'))
+                       FILTER (WHERE o.payment_status = 'en_revision')
               FROM public.pack_commerce_orders o
               JOIN public.tenants t ON t.id = o.tenant_id AND t.deleted_at IS NULL
              WHERE o.origin = 'tienda' AND o.status = 'abierto' AND o.deleted_at IS NULL AND o.confirmed_at IS NULL
                AND coalesce(o.expires_at, o.created_at + interval '1 day') <= now()
                AND (
                     o.payment_status IN ('pendiente', 'rechazado')
-                    -- La pasarela no contestó en un día. Se insiste una semana; después queda para una persona.
-                    OR (o.payment_status = 'en_revision' AND o.pago_consulta = 'sin_respuesta'
-                        AND coalesce(o.expires_at, o.created_at + interval '1 day') > now() - interval '7 days')
+                    -- La pasarela no contestó en un día: retiene stock hasta que conteste o decida una persona.
+                    OR (o.payment_status = 'en_revision' AND o.pago_consulta = 'sin_respuesta')
                )
              GROUP BY o.tenant_id
              ORDER BY 2 NULLS LAST;

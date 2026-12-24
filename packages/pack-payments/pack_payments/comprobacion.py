@@ -180,6 +180,7 @@ async def _preguntar(cuenta_id: uuid.UUID | None, grupo: list[PaymentTransaction
             )
         except ConsultaIncompleta as exc:
             consulta, completa = exc.encontradas, False
+            log.warning("payments_comprobacion_incompleta", cuenta_id=str(cuenta_id or ""), cobros=len(salida))
     except (PluginError, LookupError, PaymentRequestRejected) as exc:
         log.warning("payments_comprobacion_sin_respuesta", error=str(exc)[:120])
         consulta = None

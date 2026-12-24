@@ -13,6 +13,7 @@ No se confía en el candado del cron: dos corridas a la vez dan el mismo resulta
 from __future__ import annotations
 
 import asyncio
+import random
 import time
 import uuid
 from collections import Counter
@@ -92,7 +93,7 @@ async def _candidatos(tenant_id: uuid.UUID, ahora: datetime) -> list[Any]:
                 .limit(LOTE)
             )
         ).scalars().all()
-        return [(o.id, _referencias(o), _pregunta_a_la_pasarela(o)) for o in filas]
+        return [(o.id, _referencias(o), _pregunta_a_la_pasarela(o), o.payment_status == "en_revision") for o in filas]
 
 
 def _referencias(order: Any) -> list[str]:
@@ -139,6 +140,8 @@ async def _resolver(tenant_id: uuid.UUID, order_id: uuid.UUID, resultado: Any | 
         if estado in ("aprobado", "monto_distinto"):
             await aplicar_pago(session, order, estado, monto=resultado.monto, pago=resultado.pago)
             return "pagado" if order.payment_status == "pagado" else "a_revision"
+        if order.pago_consulta == "no_llego":
+            estado = "sin_pago"  # una persona lo decidió mientras se consultaba: solo un pago hecho la contradice
         if estado != "sin_pago":
             vence = order.expires_at or order.created_at + timedelta(days=1)
             if order.payment_status != "en_revision" and ahora - vence >= ESPERA_SIN_RESPUESTA:
@@ -169,15 +172,22 @@ async def vencer_pedidos(ahora: datetime | None = None) -> dict[str, int]:
         try:
             async with tenant_scope(tenant_id):
                 candidatos = await _candidatos(tenant_id, ahora)
-                for order_id, _refs, preguntar in candidatos:
+                for order_id, _refs, preguntar, _ in candidatos:
                     if not preguntar and time.monotonic() < fin:
                         await atender(tenant_id, order_id, None)
         except Exception:
             total["negocios_fallidos"] += 1
             log.exception("tienda_vencer_negocio_fallo", tenant_id=str(tenant_id))
             continue
-        if con_red := [c for c in candidatos if c[2]]:
-            en_linea.append((tenant_id, con_red))
+        # Lo que lleva días en revisión se pregunta aparte: ensancharía el rango y podría dejar incompleta la lista de
+        # la que depende lo reciente.
+        for en_revision in (False, True):
+            if con_red := [c for c in candidatos if c[2] and c[3] is en_revision]:
+                en_linea.append((tenant_id, con_red))
+
+    # Al azar, y lo reciente antes: unas pasarelas lentas no dejan sin turno siempre a los mismos negocios.
+    random.shuffle(en_linea)
+    en_linea.sort(key=lambda grupo: grupo[1][0][3])
 
     for posicion, (tenant_id, candidatos) in enumerate(en_linea):
         resta = fin - time.monotonic()
@@ -187,7 +197,7 @@ async def vencer_pedidos(ahora: datetime | None = None) -> dict[str, int]:
         try:
             async with tenant_scope(tenant_id):
                 respuestas = await _consultar([r for c in candidatos for r in c[1]], min(TOPE_CONSULTA_S, resta))
-                for order_id, refs, _ in candidatos:
+                for order_id, refs, _, _ in candidatos:
                     await atender(
                         tenant_id, order_id, _peor([respuestas.get(r, ResultadoDePago("desconocido")) for r in refs])
                     )
@@ -203,10 +213,19 @@ async def vencer_pedidos(ahora: datetime | None = None) -> dict[str, int]:
 
 async def atraso_s() -> float:
     """Segundos que lleva vencida la reserva más vieja sin resolver. 0 si no hay ninguna: la alerta mira este valor."""
+    return await _edad("vencida_desde")
+
+
+async def retenida_s() -> float:
+    """Lo mismo para las que están en revisión porque la pasarela no contesta: siguen apartando stock."""
+    return await _edad("retenida_desde")
+
+
+async def _edad(columna: str) -> float:
     async with get_session() as session:
         edad = (
             await session.execute(
-                text("select extract(epoch from now() - min(vencida_desde)) from pack_commerce_reservas_vencidas()")
+                text(f"select extract(epoch from now() - min({columna})) from pack_commerce_reservas_vencidas()")
             )
         ).scalar()
     return float(edad or 0)

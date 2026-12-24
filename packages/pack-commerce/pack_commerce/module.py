@@ -1249,13 +1249,19 @@ class CRMModule(BaseModule):
         registrar_procedimientos(host)
         # La alerta mira la edad y no los fallos: un cron en pausa o sin programar no deja ningún fallo.
         from core.observability.sondas import registrar as registrar_sonda
-        from pack_commerce.vencimiento import atraso_s
+        from pack_commerce.vencimiento import atraso_s, retenida_s
 
         registrar_sonda(
             "commerce_store_overdue_reservation_age_seconds",
             atraso_s,
             unidad="s",
             descripcion="Edad de la reserva vencida más vieja de las tiendas (0 si no hay)",
+        )
+        registrar_sonda(
+            "commerce_store_unanswered_reservation_age_seconds",
+            retenida_s,
+            unidad="s",
+            descripcion="Edad de la reserva más vieja en revisión porque la pasarela no contesta (0 si no hay)",
         )
         # La cotización en curso y el último pedido de la conversación, para el prompt
         # (ADR-0130): sin esto el modelo no ve el `quote_id` en el turno siguiente.
