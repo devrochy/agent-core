@@ -60,6 +60,7 @@ from core.marketing import (
     lista_permitida,
 )
 from core.marketing import digitos as _digitos
+from core.shared.identificador_cliente import identificador_visible
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 from core.shared.test_mode import TEST_CHANNEL
@@ -586,7 +587,7 @@ async def vista_previa(
         assert conv is not None
         destinatarios.append((c.id, conv))
         if len(muestra) < 5:
-            muestra.append(c.name or c.external_id)
+            muestra.append(c.name or identificador_visible(c.external_id))
 
     bloqueo = None
     if not destinatarios:
@@ -954,5 +955,5 @@ async def detalle(tenant_id: uuid.UUID, envio_id: uuid.UUID) -> tuple[SegmentSen
         if (estado == "omitido" or status == "failed") and len(fallas) < 50:
             # Los encolados que frenó el worker traen el motivo en el mensaje (p. ej. `negocio_pausado`, HU-ARCH-37).
             codigo = motivo or error or ""
-            fallas.append((nombre or ext, MOTIVOS.get(codigo, codigo or "Falló")))
+            fallas.append((nombre or identificador_visible(ext), MOTIVOS.get(codigo, codigo or "Falló")))
     return envio, conteo, fallas

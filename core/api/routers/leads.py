@@ -59,6 +59,7 @@ from core.memory import facts
 from core.memory import perfil as perfil_cliente
 from core.shared.cliente_mostrador import CLIENTE_MOSTRADOR_EXTERNAL_ID
 from core.shared.csv_seguro import celda as _celda
+from core.shared.identificador_cliente import coincide_identificador, identificador_visible
 from core.shared.logger import get_logger
 from core.shared.telefono import normalizar_telefono
 from core.shared.tenant import tenant_slug
@@ -561,7 +562,7 @@ async def _consulta(
     if q:
         like = f"%{q}%"
         query = query.where(
-            or_(Customer.name.ilike(like), Customer.external_id.ilike(like), Customer.contact_phone.ilike(like))
+            or_(Customer.name.ilike(like), coincide_identificador(Customer.external_id, like), Customer.contact_phone.ilike(like))
         )
     if channel:
         query = query.where(Customer.channel == _canal_del_filtro(channel))
@@ -1224,7 +1225,7 @@ async def get_lead(
         cliente=perfil_out.nombre_visible,
         nombre=perfil_out.name,
         canal=cliente.channel,
-        identificador=cliente.external_id,
+        identificador=identificador_visible(cliente.external_id),
         telefono=perfil_out.phone,
         bot_paused=bool(cliente.bot_paused),
         alta=cliente.created_at,
