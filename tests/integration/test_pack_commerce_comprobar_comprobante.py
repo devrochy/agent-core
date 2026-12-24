@@ -340,3 +340,46 @@ async def test_un_comprobante_que_coincide_en_un_pedido_cancelado_espera_a_una_p
             )
         ).one()
     assert fila.status == "en_revision" and "pedido_no_abierto" in fila.match["motivos"]
+
+
+async def test_la_misma_foto_no_confirma_un_pago_que_ya_se_devolvio(vision) -> None:  # type: ignore[no-untyped-def]
+    """HU-TDA-06: manda el pedido, no lo que dijo la foto en su momento."""
+    from sqlalchemy import text
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid, aid = await _negocio_con_agente()
+    p = await _pedido(tid)
+    vision["leido"] = FUERTE
+    assert (await _comprobar(tid, aid, p))["resultado"] == "pagado"
+    for pago, espera in (("devuelto", ("error", "pago_devuelto")), ("rechazado", ("resultado", "rechazado"))):
+        async with tenant_scope(tid), get_session() as session:
+            await session.execute(
+                text("update pack_commerce_orders set payment_status = :e where id = :i"), {"e": pago, "i": p["order_id"]}
+            )
+        r = await _comprobar(tid, aid, p)
+        assert r[espera[0]] == espera[1] and "pago_confirmado" not in r
+
+
+async def test_si_el_total_cambia_mientras_se_lee_la_foto_no_se_da_por_pagado(vision, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from pack_commerce import comprobantes
+    from sqlalchemy import text
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid, aid = await _negocio_con_agente()
+    p = await _pedido(tid)
+    vision["leido"] = FUERTE
+    original = comprobantes.leer_comprobante
+
+    async def leer(*a, **k):  # type: ignore[no-untyped-def]
+        async with tenant_scope(tid), get_session() as session:
+            await session.execute(text("update pack_commerce_orders set total = total + 1000 where id = :i"), {"i": p["order_id"]})
+        return await original(*a, **k)
+
+    monkeypatch.setattr(comprobantes, "leer_comprobante", leer)
+    r = await _comprobar(tid, aid, p)
+    assert r["resultado"] == "en_revision" and "pago_confirmado" not in r
+    assert (await _estado(tid, p["order_id"]))[0] == "en_revision"

@@ -53,7 +53,7 @@ from pack_commerce.models import (
     Promotion,
     Quote,
 )
-from pack_commerce.pagos_pedido import aplicar_pago, cobrar_al_entregar
+from pack_commerce.pagos_pedido import aplicar_pago, cobrar_al_entregar, reabre_devuelto
 from pack_commerce.skills import (
     CatalogSkill,
     OrderSkill,
@@ -1058,16 +1058,21 @@ async def crm_orders(request: Request):
 
 @admin_router.post("/pedidos/{order_id}/estado")
 async def order_update_status(request: Request, order_id: uuid.UUID, status: str = Form(...)):
-    if await _require_admin(request) is None:
+    admin = await _require_admin(request)
+    if admin is None:
         return _login_redirect()
     async with get_session() as session:
         order = await pedido_vivo(session, order_id, get_current_tenant_id(), bloquear=True)
+        if order is not None and reabre_devuelto(order, status):
+            return RedirectResponse("/crm/pedidos?flash=El pago ya se devolvió: haz un pedido nuevo", status_code=303)
         if order is not None and status in ("abierto", "despachado", "entregado", "cancelado", "expirado"):
             antes = order.status
             order.status = status
             order.status_changed_at = datetime.now(UTC)
             if status == "entregado" and antes != "entregado":
-                await CRMModule._emitir_pedido_entregado(session, get_current_tenant_id(), order)
+                await CRMModule._emitir_pedido_entregado(
+                    session, get_current_tenant_id(), order, getattr(admin, "id", None)
+                )
     return RedirectResponse("/crm/pedidos?flash=Estado actualizado", status_code=303)
 
 
@@ -1372,15 +1377,15 @@ class CRMModule(BaseModule):
     async def _on_payment_confirmed(
         self, reference: str, provider: str, provider_reference: str, amount: float
     ) -> None:
-        await self._update_order_payment_status(reference, "pagado", amount)
+        await self._update_order_payment_status(reference, "pagado", amount, provider_reference)
 
     async def _on_payment_rejected(
         self, reference: str, provider: str, provider_reference: str, amount: float
     ) -> None:
-        await self._update_order_payment_status(reference, "rechazado", amount)
+        await self._update_order_payment_status(reference, "rechazado", amount, provider_reference)
 
     async def _update_order_payment_status(
-        self, reference: str, payment_status: str, amount: float | None = None
+        self, reference: str, payment_status: str, amount: float | None = None, pago: str = ""
     ) -> None:
         """Reacciona a eventos de `pack-payments` (ADR-0023) sin importarlo: por
         convención, `reference` es el `public_order_number` (o su versión `-rN`)
@@ -1421,24 +1426,10 @@ class CRMModule(BaseModule):
             if order is None:
                 log.info("payment_event_no_matching_order", reference=reference, payment_status=payment_status)
                 return
-            # Monto: solo se marca pagado si coincide con el total del servidor.
-            if payment_status == "pagado" and amount is not None:
-                expected = round(float(order.total), 2)
-                received = round(float(amount), 2)
-                if abs(expected - received) > 0.01:
-                    log.warning(
-                        "order_payment_amount_mismatch",
-                        order_id=str(order.id),
-                        expected=expected,
-                        received=received,
-                    )
-                    order.status_reason = (
-                        f"pago con monto distinto al total ({received} != {expected})"
-                    )
-                    if order.origin == "tienda":
-                        await aplicar_pago(session, order, "monto_distinto")
-                    return
-            await aplicar_pago(session, order, "aprobado" if payment_status == "pagado" else "rechazado")
+            aprobado = payment_status == "pagado"
+            await aplicar_pago(
+                session, order, "aprobado" if aprobado else "rechazado", monto=amount if aprobado else None, pago=pago
+            )
 
     @staticmethod
     async def _emitir_pedido_pagado(session, tenant_id, order: Order) -> None:  # type: ignore[no-untyped-def]
@@ -1459,7 +1450,7 @@ class CRMModule(BaseModule):
         )
 
     @staticmethod
-    async def _emitir_pedido_entregado(session, tenant_id, order: Order) -> None:  # type: ignore[no-untyped-def]
+    async def _emitir_pedido_entregado(session, tenant_id, order: Order, actor=None) -> None:  # type: ignore[no-untyped-def]
         """`order.delivered` al outbox en la MISMA transacción que pasa el pedido a `entregado`, solo en esa
         transición (la comprueba quien llama: el SSR `order_update_status` y la API `update_order_status`).
         Mismo payload `order/1` que `order.paid`. Idempotente por pedido: entregado → abierto → entregado no
@@ -1470,7 +1461,7 @@ class CRMModule(BaseModule):
         from pack_commerce.skills import CONTRA_ENTREGA
 
         if order.payment_method == CONTRA_ENTREGA:
-            cobrar_al_entregar(order)
+            cobrar_al_entregar(order, actor)
         await emit_domain(
             session,
             tenant_id=tenant_id,

@@ -44,7 +44,7 @@ from .models import (
     ProductVariant,
     Promotion,
 )
-from .pagos_pedido import CON_MOTIVO, Accion, PagoNoPermitido, resolver_pago
+from .pagos_pedido import CON_MOTIVO, Accion, PagoNoPermitido, reabre_devuelto, resolver_pago
 from .vivos import pedido_vivo
 
 router = APIRouter(prefix="/api/v1/pack/commerce", tags=["pack · comercio"])
@@ -1549,6 +1549,8 @@ async def update_order_status(
         order = await pedido_vivo(session, order_id, principal.tenant_id, bloquear=True)
         if order is None:
             raise ApiError.not_found("Pedido no encontrado.")
+        if reabre_devuelto(order, payload.status):
+            raise ApiError(409, "already_refunded", "El pago de este pedido ya se devolvió. Haz un pedido nuevo.")
         antes = order.status
         order.status = payload.status
         order.status_changed_at = datetime.now(UTC)
@@ -1556,7 +1558,9 @@ async def update_order_status(
             # ADR-0221 (HU-FAC-06): mismo helper que el SSR; solo en la transición hacia `entregado`.
             from .module import CRMModule
 
-            await CRMModule._emitir_pedido_entregado(session, principal.tenant_id, order)
+            await CRMModule._emitir_pedido_entregado(
+                session, principal.tenant_id, order, getattr(principal.admin, "id", None)
+            )
     return Response(status_code=204)
 
 
@@ -1769,6 +1773,18 @@ async def comprobantes_del_pedido(
         return await _comprobantes_out(session, order)
 
 
+async def _comprobantes_en_revision(session: Any, order: Any) -> list[Any]:
+    from .models import PaymentProof
+
+    consulta = select(PaymentProof).where(
+        PaymentProof.tenant_id == order.tenant_id,
+        PaymentProof.order_id == order.id,
+        PaymentProof.status == "en_revision",
+        PaymentProof.deleted_at.is_(None),
+    )
+    return list((await session.execute(consulta.order_by(PaymentProof.created_at.desc()))).scalars())
+
+
 @router.post("/orders/{order_id}/payment-status", response_model=ComprobantesOut)
 async def cambiar_estado_de_pago(
     order_id: uuid.UUID,
@@ -1813,9 +1829,12 @@ async def cambiar_estado_de_pago(
         try:
             await resolver_pago(session, order, payload.accion, nota=nota, actor=actor)
         except PagoNoPermitido as exc:
-            raise ApiError(409, exc.code, exc.mensaje) from exc
-        if proof is not None:
-            proof.status = "pagado" if payload.accion in ("confirmar", "marcar_pagado", "aceptar_pago") else "rechazado"
+            raise ApiError(400 if exc.code == "missing_reason" else 409, exc.code, exc.mensaje) from exc
+        acepta = payload.accion in ("confirmar", "marcar_pagado", "aceptar_pago")
+        # Sin elegir comprobante, la decisión también cierra los que esperaban: si no, seguirían «en revisión».
+        proofs = [proof] if proof is not None else await _comprobantes_en_revision(session, order)
+        for proof in proofs[:1] if acepta else proofs:
+            proof.status = "pagado" if acepta else "rechazado"
             proof.reviewed_by = actor
             proof.reviewed_at = datetime.now(UTC)
             proof.review_note = nota or None
@@ -1825,7 +1844,12 @@ async def cambiar_estado_de_pago(
     await record_audit(
         f"admin:{getattr(principal.admin, 'email', '')}",
         f"pedido.pago.{payload.accion}",
-        input_data={"order_id": str(order_id), "antes": antes},
+        input_data={
+            "order_id": str(order_id),
+            "antes": antes,
+            "proof_id": str(payload.proof_id) if payload.proof_id else None,
+            "con_motivo": bool(nota),
+        },
         output_data={"payment_status": salida.payment_status},
     )
     return salida

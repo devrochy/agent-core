@@ -66,7 +66,7 @@ async def _avisos(tid: uuid.UUID, order_id: uuid.UUID) -> int:
     return f[0]
 
 
-async def _llega(tid: uuid.UUID, numero: str, *, aprobado: bool = True, monto: float = 70_000) -> None:
+async def _llega(tid: uuid.UUID, numero: str, *, aprobado: bool = True, monto: float = 70_000, pago: str = "lnk") -> None:
     """El evento de la pasarela, como lo entrega el despachador (dentro del negocio)."""
     from pack_commerce.module import CRMModule
 
@@ -74,7 +74,7 @@ async def _llega(tid: uuid.UUID, numero: str, *, aprobado: bool = True, monto: f
 
     m = CRMModule()
     async with tenant_scope(tid):
-        await (m._on_payment_confirmed if aprobado else m._on_payment_rejected)(numero, "wompi", "lnk", monto)
+        await (m._on_payment_confirmed if aprobado else m._on_payment_rejected)(numero, "wompi", pago, monto)
 
 
 async def _resolver(client: Any, h: dict[str, str], order_id: uuid.UUID, accion: str, **k: Any) -> Any:
@@ -122,22 +122,50 @@ async def test_un_rechazo_no_tapa_un_pago_en_revision_ni_uno_pagado() -> None:
         assert (await _fila(tid, p["order_id"])).payment_status == queda
 
 
-async def test_otro_monto_no_marca_pagado_y_en_revision_avisa() -> None:
+async def test_otro_monto_no_paga_y_avisa_una_vez_por_pago() -> None:
+    tid = await _negocio()
+    p = await _con(tid)
+    for pago in ("lnk-1", "lnk-1", "lnk-2"):  # la reentrega del mismo pago no repite el aviso
+        await _llega(tid, p["numero"], monto=1_000, pago=pago)
+    assert (await _fila(tid, p["order_id"])).payment_status == "pendiente"  # el agente puede cobrar el total correcto
+    assert await _avisos(tid, p["order_id"]) == 2
+
+
+async def test_otro_monto_en_un_pedido_de_la_tienda_queda_en_revision() -> None:
     from pack_commerce.pagos_pedido import aplicar_pago
-    from pack_commerce.vivos import pedido_vivo
 
     from core.db.session import get_session
     from core.shared.tenant import tenant_scope
 
     tid = await _negocio()
     p = await _con(tid)
-    await _llega(tid, p["numero"], monto=1_000)
-    assert (await _fila(tid, p["order_id"])).payment_status == "pendiente"  # como antes, en agente y mostrador
-    for _ in range(2):  # lo que hará un pedido de la tienda; repetirlo no avisa otra vez
+    # La base admite `origin = 'tienda'` desde la segunda entrega: aquí basta un pedido en memoria.
+    order = SimpleNamespace(**{**(await _fila(tid, p["order_id"]))._mapping, "origin": "tienda"})
+    for _ in range(2):
         async with tenant_scope(tid), get_session() as session:
-            order = await pedido_vivo(session, p["order_id"], tid, bloquear=True)
-            assert order is not None and await aplicar_pago(session, order, "monto_distinto") == "en_revision"
+            assert await aplicar_pago(session, order, "aprobado", monto=1_000, pago="lnk") == "en_revision"
     assert await _avisos(tid, p["order_id"]) == 1
+
+
+async def test_otro_pago_de_un_pedido_ya_pagado_avisa() -> None:
+    """Paga el link viejo (por el total anterior) y también el nuevo: el segundo no puede quedar sin rastro."""
+    tid = await _negocio()
+    p = await _con(tid)
+    await _llega(tid, p["numero"], pago="nuevo")
+    await _llega(tid, p["numero"], pago="nuevo")
+    assert await _avisos(tid, p["order_id"]) == 0
+    await _llega(tid, p["numero"], monto=50_000, pago="viejo")
+    assert (await _fila(tid, p["order_id"])).payment_status == "pagado"
+    assert await _avisos(tid, p["order_id"]) == 1
+
+
+async def test_el_aviso_de_un_pedido_archivado_no_enlaza_al_pedido() -> None:
+    tid = await _negocio()
+    p = await _con(tid, estado="cancelado")
+    await _sql(tid, "update pack_commerce_orders set deleted_at = now() where id = :i", i=p["order_id"])
+    await _llega(tid, p["numero"])
+    [n] = await _sql(tid, "select * from notifications where event_key = 'commerce.pago_por_revisar'")
+    assert "archivado" in n.body and str(p["order_id"]) not in str(n._mapping.get("target"))
 
 
 async def test_sin_agente_de_comercio_el_pago_se_aplica(monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -226,6 +254,8 @@ async def test_registrar_la_devolucion_es_final(app_client) -> None:  # type: ig
     await _llega(tid, p["numero"])
     assert (await _fila(tid, p["order_id"])).payment_status == "devuelto"
     assert await _avisos(tid, p["order_id"]) == 1
+    r = await app_client.post(f"/api/v1/pack/commerce/orders/{p['order_id']}/status", headers=h, json={"status": "abierto"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "already_refunded"
     r = await app_client.get("/api/v1/pack/commerce/orders", headers=h, params={"pago": "devuelto"})
     assert [o["id"] for o in r.json()] == [str(p["order_id"])]
 
@@ -238,6 +268,40 @@ async def test_devolucion_de_un_pagado_solo_si_se_cerro(app_client) -> None:  # 
     assert r.status_code == 409 and r.json()["error"]["code"] == "not_refundable"
     r = await _resolver(app_client, h, q["order_id"], "registrar_devolucion", nota="x")
     assert r.status_code == 200 and r.json()["payment_status"] == "devuelto"
+
+
+async def test_marcar_pagado_un_pago_en_revision_pide_el_motivo(app_client) -> None:  # type: ignore[no-untyped-def]
+    tid = await _negocio()
+    h = await api_headers(app_client, tid)
+    p = await _con(tid, pago="en_revision")
+    r = await _resolver(app_client, h, p["order_id"], "marcar_pagado")
+    assert r.status_code == 400 and r.json()["error"]["code"] == "missing_reason"
+    assert (await _fila(tid, p["order_id"])).payment_status == "en_revision"
+
+
+@pytest.mark.parametrize(("accion", "queda"), [("aceptar_pago", "pagado"), ("registrar_devolucion", "rechazado"), ("no_llego", "rechazado")])
+async def test_decidir_el_pago_cierra_su_comprobante(app_client, accion: str, queda: str) -> None:  # type: ignore[no-untyped-def]
+    tid = await _negocio()
+    h = await api_headers(app_client, tid)
+    p = await _con(tid, pago="en_revision")
+    await _sql(
+        tid,
+        "insert into pack_commerce_payment_proofs (id, tenant_id, order_id, image_key, image_sha256, extracted, match, status, created_at) "
+        "values (:p, :t, :o, 'x', repeat('a', 64), '{}', '{}', 'en_revision', now())",
+        p=uuid.uuid4(), t=tid, o=p["order_id"],
+    )
+    r = await _resolver(app_client, h, p["order_id"], accion, nota="Revisado")
+    assert r.status_code == 200 and [c["status"] for c in r.json()["items"]] == [queda], r.text
+
+
+async def test_la_contraentrega_guarda_quien_la_cobro(app_client) -> None:  # type: ignore[no-untyped-def]
+    tid = await _negocio()
+    h = await api_headers(app_client, tid)
+    p = await _con(tid)
+    await _sql(tid, "update pack_commerce_orders set payment_method = 'efectivo_contraentrega' where id = :i", i=p["order_id"])
+    r = await app_client.post(f"/api/v1/pack/commerce/orders/{p['order_id']}/status", headers=h, json={"status": "entregado"})
+    f = await _fila(tid, p["order_id"])
+    assert r.status_code == 204 and f.payment_status == "pagado" and f.payment_status_changed_by is not None
 
 
 async def test_no_llego_deja_reintentar(app_client) -> None:  # type: ignore[no-untyped-def]
