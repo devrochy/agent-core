@@ -92,12 +92,14 @@ class Perfil:
     max_bytes: int
     tenant_scoped: bool = True
     retencion_dias: int | None = None
+    # Guarda además versiones livianas de cada foto (adenda 2026-12-23 del ADR-0085, `versiones.py`).
+    versiones: bool = False
 
 
 # La carpeta es relativa a `TENANTS_ROOT/<slug>/` (o a `TENANTS_ROOT/` si no es por negocio).
 # `qa` mantiene la ruta histórica `.plataforma/pruebas/<run_id>/` para no mover evidencias.
 PERFILES: dict[str, Perfil] = {
-    "producto": Perfil("producto", "productos", _IMAGENES, 5 * MB),
+    "producto": Perfil("producto", "productos", _IMAGENES, 5 * MB, versiones=True),
     "avatar": Perfil("avatar", "avatares", _IMAGENES, 2 * MB, tenant_scoped=False),
     "avatar_cliente": Perfil("avatar_cliente", "avatares-clientes", _IMAGENES, 2 * MB),
     "conocimiento": Perfil("conocimiento", "conocimiento", _DOCUMENTOS, 20 * MB),
@@ -120,6 +122,11 @@ PERFILES: dict[str, Perfil] = {
     # Logos de la tienda (HU-TDA-03, ADR-0235): público. El manual de marca va en otro perfil, que no lo es.
     "marca": Perfil("marca", "marca", frozenset({MIME_PNG, MIME_JPEG, MIME_WEBP}), 2 * MB),
 }
+
+
+def tipo_de(nombre: str) -> str | None:
+    """Tipo del archivo por su extensión. Tabla propia: `mimetypes` depende del sistema y no siempre conoce `.webp`."""
+    return _POR_EXTENSION.get("." + nombre.rsplit(".", 1)[-1].lower())
 
 
 def carpetas_globales() -> frozenset[str]:

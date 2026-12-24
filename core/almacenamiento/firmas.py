@@ -34,7 +34,11 @@ def _firma(key: str, exp: int) -> str:
 
 def firmar(key: str, ttl_s: int, *, ahora: float | None = None) -> str:
     """Token `{key}.{exp}.{firma}` para servir un archivo durante `ttl_s` segundos."""
-    exp = int((ahora if ahora is not None else time.time()) + ttl_s)
+    return firmar_hasta(key, int((ahora if ahora is not None else time.time()) + ttl_s))
+
+
+def firmar_hasta(key: str, exp: int) -> str:
+    """Token con un vencimiento fijo: la misma `key` y el mismo `exp` dan siempre el mismo token."""
     return f"{_b64(key.encode())}.{exp}.{_firma(key, exp)}"
 
 

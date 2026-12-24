@@ -6,12 +6,14 @@ Auditoría multi-tenant 2026-10-25: el prefijo `<slug>/productos/` bastaba para 
 
 from __future__ import annotations
 
+import io
 import os
 import uuid
 from pathlib import Path
 
 import pytest
 from _api_helpers import api_headers, uniq
+from PIL import Image
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="session"),
@@ -22,7 +24,15 @@ pytestmark = [
     ),
 ]
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+def _png() -> bytes:
+    salida = io.BytesIO()
+    Image.new("RGB", (1200, 900), "teal").save(salida, "PNG")
+    return salida.getvalue()
+
+
+PNG = _png()
 BASE = "/api/v1/pack/commerce"
 
 
@@ -136,5 +146,90 @@ async def test_reemplazar_la_foto_propia_borra_la_anterior(app_client, raiz: Pat
         f"{BASE}/products", headers=h, json={"product_id": producto_id, "name": "P", "price": 1000, "image_key": segunda}
     )
     assert r.status_code == 204, r.text
-    assert not (raiz / primera).exists()
-    assert (raiz / segunda).is_file()
+    # Con sus versiones livianas (HU-CRM-30).
+    nombre = segunda.rsplit("/", 1)[1]
+    assert {a.name for a in (raiz / segunda).parent.iterdir()} == {nombre, f"{nombre}.v320.webp", f"{nombre}.v1080.webp"}
+
+
+async def _guardar(app_client, headers: dict[str, str], **datos: object) -> None:
+    r = await app_client.post(f"{BASE}/products", headers=headers, json={"price": 1000, **datos})
+    assert r.status_code == 204, r.text
+
+
+async def test_una_foto_compartida_no_se_borra_mientras_otro_producto_la_use(app_client, raiz: Path) -> None:
+    from pack_commerce.models import Product
+    from sqlalchemy import func, update
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid, _slug = await _negocio()
+    h = await api_headers(app_client, tid)
+    foto = await _subir(app_client, h)
+    for nombre in ("A", "B"):
+        await _guardar(app_client, h, name=nombre, image_key=foto)
+    a, b = await _productos(app_client, h)
+    async with tenant_scope(tid), get_session() as s:  # también cuenta un producto archivado
+        await s.execute(update(Product).where(Product.id == uuid.UUID(b["id"])).values(deleted_at=func.now()))
+
+    await _guardar(app_client, h, product_id=a["id"], name="A", image_key="")
+    assert (raiz / foto).is_file()
+
+    async with tenant_scope(tid), get_session() as s:
+        await s.execute(update(Product).where(Product.id == uuid.UUID(b["id"])).values(deleted_at=None))
+    await _guardar(app_client, h, product_id=b["id"], name="B", image_key="")
+    assert list((raiz / foto).parent.iterdir()) == []
+
+
+async def test_la_api_entrega_las_versiones_y_solo_del_negocio(app_client, raiz: Path) -> None:
+    from pack_commerce.models import Product
+    from sqlalchemy import update
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid_a, _ = await _negocio()
+    tid_b, _ = await _negocio()
+    ha, hb = await api_headers(app_client, tid_a), await api_headers(app_client, tid_b)
+    foto_b = await _subir(app_client, hb)
+    await _guardar(app_client, ha, name="Con foto", image_key=await _subir(app_client, ha))
+    p = (await _productos(app_client, ha))[0]
+    assert len({p["image_url"], p["image_url_mini"], p["image_url_grande"]}) == 3
+    r = await app_client.get(p["image_url_mini"][p["image_url_mini"].index("/api/v1/") :])
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+    assert r.headers["cache-control"] == "private, max-age=86400"
+    sync = (await app_client.get("/api/v1/sync/productos", headers=ha)).json()["items"]
+    assert "/api/v1/files/" in sync[0]["imagenUrl"]
+
+    # Una versión no puede ser la foto de un producto, ni se firma la foto bien formada de otro negocio.
+    r = await app_client.post(
+        f"{BASE}/products", headers=ha, json={"name": "X", "price": 1, "image_key": f"{p['image_key']}.v320.webp"}
+    )
+    assert r.status_code == 400 and r.json()["error"]["code"] == "image_key_invalida"
+    async with tenant_scope(tid_a), get_session() as s:
+        await s.execute(update(Product).where(Product.tenant_id == tid_a).values(image_key=foto_b))
+    p = (await _productos(app_client, ha))[0]
+    assert p["image_url"] is p["image_url_mini"] is p["image_url_grande"] is None
+    sync = (await app_client.get("/api/v1/sync/productos", headers=ha)).json()["items"]
+    assert sync[0]["imagenUrl"] is None
+
+
+async def test_una_imagen_que_no_se_puede_leer_se_rechaza(app_client, raiz: Path) -> None:
+    tid, slug = await _negocio()
+    h = await api_headers(app_client, tid)
+    falsa = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    r = await app_client.post(f"{BASE}/products/image", headers=h, files={"archivo": ("a.png", falsa, "image/png")})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "imagen_ilegible", r.text
+    assert not (raiz / slug / "productos").exists()
+
+
+async def test_un_producto_sin_el_archivo_de_su_foto_se_puede_editar(app_client, raiz: Path) -> None:
+    tid, _slug = await _negocio()
+    h = await api_headers(app_client, tid)
+    foto = await _subir(app_client, h)
+    await _guardar(app_client, h, name="P", image_key=foto)
+    (raiz / foto).unlink()
+    p = (await _productos(app_client, h))[0]
+    assert p["image_url"] is None and p["image_key"] == foto
+    await _guardar(app_client, h, product_id=p["id"], name="Otro nombre", image_key=foto)
+    assert (await _productos(app_client, h))[0]["name"] == "Otro nombre"
