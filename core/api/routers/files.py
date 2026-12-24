@@ -11,7 +11,7 @@ import mimetypes
 from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
-from core.almacenamiento import abrir, firmas
+from core.almacenamiento import abrir, es_version, firmas, tipo_de
 from core.api.errors import ApiError
 
 router = APIRouter(prefix="/files", tags=["archivos"])
@@ -25,8 +25,11 @@ async def serve_file(token: str) -> FileResponse:
     ruta = abrir(key)
     if ruta is None:
         raise ApiError.not_found("El archivo no existe.")
-    media = mimetypes.guess_type(ruta.name)[0] or "application/octet-stream"
+    media = tipo_de(ruta.name) or mimetypes.guess_type(ruta.name)[0] or "application/octet-stream"
     headers = {"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"}
+    if es_version(key):
+        # Versión liviana de una foto: su URL es la misma todo el día (ADR-0085, adenda 2026-12-23).
+        headers["Cache-Control"] = "private, max-age=86400"
     if "/facturas/" in f"/{key}":
         # Llevan NIT, dirección y correo del cliente (ADR-0221 §15): descarga, nunca se renderiza en el origen de la API.
         headers = {
