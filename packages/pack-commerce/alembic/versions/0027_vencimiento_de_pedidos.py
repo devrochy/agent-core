@@ -39,6 +39,8 @@ def upgrade() -> None:
             f"crm_0027: el rol de migraciones no puede saltar la RLS y `{_FUNCION}` diría siempre «sin atrasos». "
             "Corre la migración con el dueño de la base."
         )
+    # Todo va en una transacción: los CHECK y el índice se hacen con la tabla bloqueada, a propósito, porque tiene
+    # pocos miles de filas. En una tabla grande, validar e indexar aparte (`autocommit_block`, como 0082 del core).
     op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute(
         "ALTER TABLE pack_commerce_orders "
