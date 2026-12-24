@@ -114,7 +114,7 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
     )
     from pack_commerce.formas_de_pago import config_del_agente
     from pack_commerce.models import Order, PaymentProof
-    from pack_commerce.pagos_pedido import aplicar_pago, monto_cuadra
+    from pack_commerce.pagos_pedido import COMPROBANTE, aplicar_pago, monto_cuadra
 
     tenant_id = get_current_tenant_id()
     try:
@@ -271,7 +271,7 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
                 )
             ).scalar_one()
             return _salida(order, previo.status, repetido=True)
-        quedo = await aplicar_pago(session, order, "aprobado" if status == "pagado" else status, pago=f"comprobante:{sha}")
+        quedo = await aplicar_pago(session, order, "aprobado" if status == "pagado" else status, pago=f"{COMPROBANTE}{sha}")
         if status == "pagado" and quedo != "pagado":
             # El comprobante coincide, pero el pedido ya no está abierto: lo decide una persona (ADR-0235 §7).
             status = "en_revision"

@@ -32,6 +32,10 @@ Accion = Literal["confirmar", "rechazar", "marcar_pagado", "aceptar_pago", "regi
 CON_MOTIVO = ("rechazar", "aceptar_pago", "registrar_devolucion", "no_llego")
 
 
+# Identidad de un pago que se dio por bueno con una foto: no la dio quien lo cobró.
+COMPROBANTE = "comprobante:"
+
+
 class PagoNoPermitido(Exception):
     """El pedido no admite esa acción. `code` es estable (contrato de la API); el mensaje es para la persona."""
 
@@ -133,6 +137,7 @@ async def resolver_pago(
             raise PagoNoPermitido("not_in_review", "El pago de este pedido ya no está en revisión. Actualiza la página.")
         if accion == "no_llego":
             _poner(order, "rechazado", nota, actor)
+            order.pago_consulta = "no_llego"  # manda sobre lo automático: el cron vence sin volver a preguntar
         else:
             if order.status in CERRADOS and not await reabrir(session, order):
                 raise PagoNoPermitido(
@@ -184,14 +189,20 @@ def _poner(order: Any, estado: str, motivo: str | None, actor: uuid.UUID | None 
         order.pago_aplicado = None  # ese pago no llegó: el próximo es el bueno
     if estado == "pagado":
         order.expires_at = None
+    if estado != "rechazado" or order.pago_consulta == "sin_respuesta":
+        # Un rechazo automático posterior no borra el «no llegó» de una persona.
+        order.pago_consulta = None
     # La sincronización y la actividad del cliente toman `status_changed_at` como marca de cambio.
     order.status_changed_at = ahora
     log.info("order_payment_status_updated", order_id=str(order.id), payment_status=estado)
 
 
 def _otro(order: Any, pago: str) -> bool:
-    """Un pago con identidad distinta de la que ya tiene el pedido. Sin las dos no se afirma nada."""
-    return bool(pago and order.pago_aplicado and pago != order.pago_aplicado)
+    """Un pago con identidad distinta de la que ya tiene el pedido. Sin las dos no se afirma nada, y dos capturas de
+    una transferencia no prueban dos transferencias."""
+    if not pago or not order.pago_aplicado or pago == order.pago_aplicado:
+        return False
+    return not (pago.startswith(COMPROBANTE) and order.pago_aplicado.startswith(COMPROBANTE))
 
 
 async def _pagar(
@@ -209,6 +220,7 @@ async def _pagar(
 async def sin_respuesta(session: Any, order: Any) -> None:
     """La pasarela lleva un día sin decir si alguien pagó: lo mira una persona. El cron sigue preguntando."""
     _poner(order, "en_revision", "La pasarela no responde si este pedido se pagó")
+    order.pago_consulta = "sin_respuesta"
     # Una cuenta caída deja muchos pedidos así: un aviso por negocio y por día, no uno por pedido.
     await avisar(session, order, "sin_respuesta", clave=f"{order.tenant_id}:{datetime.now(UTC).date().isoformat()}")
 

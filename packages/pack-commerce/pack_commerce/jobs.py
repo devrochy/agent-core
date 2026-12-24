@@ -26,7 +26,6 @@ from sqlalchemy import select, text
 
 from core.db.session import get_owned, get_session
 from core.gateway import pausa_automatica
-from core.observability.sondas import registrar as registrar_sonda
 from core.shared.exceptions import PluginConfigError
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
@@ -176,26 +175,15 @@ async def revisar_tiendas() -> None:
     await _revisar_tiendas(datetime.now(UTC))
 
 
-async def _atraso_de_reservas() -> float:
-    from pack_commerce.vencimiento import atraso_s
-
-    return await atraso_s()
-
-
-# La alerta mira la edad y no los fallos: un cron en pausa o sin programar no deja ningún fallo.
-registrar_sonda(
-    "commerce_store_overdue_reservation_age_seconds",
-    _atraso_de_reservas,
-    unidad="s",
-    descripcion="Edad de la reserva vencida más vieja de las tiendas (0 si no hay)",
-)
-
-
 @register_cron(PACK_ID, "*/5 * * * *")
 async def vencer_pedidos_de_tienda() -> None:
+    """Con la bandera apagada no vence nada; la edad de la reserva más vieja se sigue midiendo. No depende de
+    `TIENDA_ENABLED`: cerrar las tiendas no puede dejar unidades apartadas para siempre."""
+    from core.config import get_settings
     from pack_commerce.vencimiento import vencer_pedidos
 
-    await vencer_pedidos()
+    if get_settings().tienda_vencimiento_enabled:
+        await vencer_pedidos()
 
 
 async def _revisar_tiendas(ahora: datetime) -> dict[str, int]:

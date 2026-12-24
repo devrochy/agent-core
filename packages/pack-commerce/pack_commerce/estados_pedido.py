@@ -76,6 +76,7 @@ async def _de_tienda(session: Any, order: Any, antes: str, nuevo: str) -> None:
             # Vuelve a esperar un pago: lo que alguien decidió sobre el anterior no vale para el próximo.
             order.payment_status = "pendiente"
             order.payment_status_changed_by = None
+        order.pago_consulta = None
     else:
         raise EstadoNoPermitido("invalid_transition", f"Un pedido {antes} de la tienda no puede pasar a {nuevo}.")
 

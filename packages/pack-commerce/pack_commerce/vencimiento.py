@@ -3,7 +3,7 @@
 - Solo `origin = 'tienda'`. No mira si el negocio tiene un agente de Comercio activo: basta con que el pedido exista.
 - **Antes de vencer un pago en línea se le pregunta a la pasarela**, sin ningún pedido bloqueado, y se revalida todo con
   el pedido bloqueado. Lo aprobado se aplica aquí mismo, sin esperar el evento.
-- Sin respuesta clara se espera; a las 24 horas pasa a revisión con aviso, y se sigue preguntando.
+- Sin respuesta clara se espera; a las 24 horas pasa a revisión con aviso, y se sigue preguntando una semana.
 - Una transacción por pedido: un worker que muere a la mitad no pierde lo hecho ni repone dos veces.
 - Primero lo que no necesita red, en todos los negocios. Una pasarela lenta no deja a nadie sin atender.
 
@@ -19,9 +19,11 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from opentelemetry import metrics
 from sqlalchemy import func, or_, select, text
 
 from core.db.session import get_session
+from core.payments import ResultadoDePago, comprobar
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
 from pack_commerce.estados_pedido import TIENDA, cerrar_y_reponer
@@ -30,8 +32,13 @@ from pack_commerce.pagos_pedido import aplicar_pago, no_hay_pago, sin_respuesta
 from pack_commerce.vivos import pedido_vivo
 
 log = get_logger(__name__)
+_resueltos = metrics.get_meter("agent-core").create_counter(
+    "commerce_store_reservations_resolved_total",
+    description="Reservas vencidas de las tiendas, por resultado (vencido, pagado, a_revision, esperando, fallos…)",
+)
 
 ESPERA_SIN_RESPUESTA = timedelta(hours=24)
+INSISTE = timedelta(days=7)  # después, un pedido en revisión sin respuesta queda solo para una persona
 LOTE = 100  # por negocio y pasada; lo que sobre sigue en la próxima
 TOPE_CONSULTA_S = 45.0
 TOPE_CONSULTA_MANUAL_S = 8.0  # alguien espera la respuesta en pantalla
@@ -49,7 +56,7 @@ async def _negocios() -> list[uuid.UUID]:
 
 def _pregunta_a_la_pasarela(order: Any) -> bool:
     """Si una persona ya dijo que el pago no llegó, no se vuelve a preguntar: volvería a revisión sin fin."""
-    return order.payment_method == "pago_en_linea" and order.payment_status_changed_by is None
+    return order.payment_method == "pago_en_linea" and order.pago_consulta != "no_llego"
 
 
 def _por_atender(order: Any, ahora: datetime) -> bool:
@@ -58,7 +65,7 @@ def _por_atender(order: Any, ahora: datetime) -> bool:
         return False
     if order.payment_status in ("pendiente", "rechazado"):
         return True
-    return order.payment_status == "en_revision" and _pregunta_a_la_pasarela(order) and order.pago_aplicado is None
+    return order.payment_status == "en_revision" and order.pago_consulta == "sin_respuesta" and vence > ahora - INSISTE
 
 
 async def _candidatos(tenant_id: uuid.UUID, ahora: datetime) -> list[Any]:
@@ -76,9 +83,8 @@ async def _candidatos(tenant_id: uuid.UUID, ahora: datetime) -> list[Any]:
                     or_(
                         Order.payment_status.in_(("pendiente", "rechazado")),
                         (Order.payment_status == "en_revision")
-                        & (Order.payment_method == "pago_en_linea")
-                        & Order.payment_status_changed_by.is_(None)
-                        & Order.pago_aplicado.is_(None),
+                        & (Order.pago_consulta == "sin_respuesta")
+                        & (_VENCE > ahora - INSISTE),
                     ),
                 )
                 # Lo que se resuelve sin red primero; lo que ya está en revisión, de último: no le quita cupo a nadie.
@@ -96,8 +102,6 @@ def _referencias(order: Any) -> list[str]:
 
 
 async def _consultar(referencias: list[str], tope_s: float) -> dict[str, Any]:
-    from core.payments import comprobar
-
     try:
         return await asyncio.wait_for(comprobar(referencias), timeout=tope_s)
     except Exception as exc:
@@ -184,14 +188,14 @@ async def vencer_pedidos(ahora: datetime | None = None) -> dict[str, int]:
             async with tenant_scope(tenant_id):
                 respuestas = await _consultar([r for c in candidatos for r in c[1]], min(TOPE_CONSULTA_S, resta))
                 for order_id, refs, _ in candidatos:
-                    from core.payments import ResultadoDePago
-
                     await atender(
                         tenant_id, order_id, _peor([respuestas.get(r, ResultadoDePago("desconocido")) for r in refs])
                     )
         except Exception:
             total["negocios_fallidos"] += 1
             log.exception("tienda_vencer_negocio_fallo", tenant_id=str(tenant_id))
+    for resultado, cuantos in total.items():
+        _resueltos.add(cuantos, {"resultado": resultado})
     if total:
         log.info("tienda_pedidos_vencidos", **total)
     return dict(total)

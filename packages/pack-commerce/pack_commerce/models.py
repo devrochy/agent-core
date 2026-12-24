@@ -252,6 +252,8 @@ class Order(TenantMixin, Base):
     payment_status_reason: Mapped[str | None] = mapped_column(Text, default=None)
     # Identidad del pago aplicado en quien lo cobró (`crm_0027`): otra identidad sobre un pagado es un segundo pago.
     pago_aplicado: Mapped[str | None] = mapped_column(Text, default=None)
+    # Al vencer: nulo = preguntar a la pasarela; `sin_respuesta` = se sigue preguntando; `no_llego` = ya decidió alguien.
+    pago_consulta: Mapped[str | None] = mapped_column(Text, default=None)
     # Pedido de la tienda (HU-TDA-06, `crm_0027`): hasta cuándo aparta stock. Confirmado por el negocio, no vence.
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

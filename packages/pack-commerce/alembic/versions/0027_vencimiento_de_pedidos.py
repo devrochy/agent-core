@@ -3,6 +3,8 @@
 - `orders.origin` admite `tienda`.
 - `orders.expires_at`, `confirmed_at` y `confirmed_by`: hasta cuándo aparta stock y si el negocio ya lo confirmó.
 - `orders.pago_aplicado`: identidad del pago en quien lo cobró. Distingue una reentrega de un segundo pago.
+- `orders.pago_consulta`: qué hacer con la pasarela al vencer. Nulo: preguntar. `sin_respuesta`: está en revisión solo
+  porque la pasarela no contestó, y se sigue preguntando. `no_llego`: una persona ya decidió, y no se pregunta más.
 - `order_items.stock_repuesto`: lo que devolvió cada renglón, para volver a descontar exactamente eso.
 - `pack_commerce_reservas_vencidas()`: `SECURITY DEFINER` de solo lectura. La RLS forzada daría 0 filas a quien
   pregunta por todos los negocios. Devuelve el negocio y desde cuándo está vencida su reserva más vieja, nunca pedidos
@@ -43,8 +45,15 @@ def upgrade() -> None:
         "ADD COLUMN IF NOT EXISTS expires_at timestamptz, "
         "ADD COLUMN IF NOT EXISTS confirmed_at timestamptz, "
         "ADD COLUMN IF NOT EXISTS confirmed_by uuid, "
-        "ADD COLUMN IF NOT EXISTS pago_aplicado text"
+        "ADD COLUMN IF NOT EXISTS pago_aplicado text, "
+        "ADD COLUMN IF NOT EXISTS pago_consulta text"
     )
+    op.execute(
+        "ALTER TABLE pack_commerce_orders DROP CONSTRAINT IF EXISTS ck_pack_commerce_orders_pago_consulta, "
+        "ADD CONSTRAINT ck_pack_commerce_orders_pago_consulta "
+        "CHECK (pago_consulta IN ('sin_respuesta', 'no_llego')) NOT VALID"
+    )
+    op.execute("ALTER TABLE pack_commerce_orders VALIDATE CONSTRAINT ck_pack_commerce_orders_pago_consulta")
     op.execute("ALTER TABLE pack_commerce_order_items ADD COLUMN IF NOT EXISTS stock_repuesto integer")
     op.execute(
         "ALTER TABLE pack_commerce_orders DROP CONSTRAINT IF EXISTS ck_pack_commerce_orders_origin, "
@@ -59,22 +68,21 @@ def upgrade() -> None:
     op.execute(
         f"""
         CREATE OR REPLACE FUNCTION {_FUNCION}
-        RETURNS TABLE(tenant_id uuid, vencida_desde timestamptz, por_consultar boolean)
+        RETURNS TABLE(tenant_id uuid, vencida_desde timestamptz)
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
             -- Sin plazo cuenta desde un día después de crearse: un pedido sin `expires_at` no puede esconderse.
             SELECT o.tenant_id,
                    min(coalesce(o.expires_at, o.created_at + interval '1 day'))
-                       FILTER (WHERE o.payment_status IN ('pendiente', 'rechazado')),
-                   bool_or(o.payment_status = 'en_revision')
+                       FILTER (WHERE o.payment_status IN ('pendiente', 'rechazado'))
               FROM public.pack_commerce_orders o
               JOIN public.tenants t ON t.id = o.tenant_id AND t.deleted_at IS NULL
              WHERE o.origin = 'tienda' AND o.status = 'abierto' AND o.deleted_at IS NULL AND o.confirmed_at IS NULL
                AND coalesce(o.expires_at, o.created_at + interval '1 day') <= now()
                AND (
                     o.payment_status IN ('pendiente', 'rechazado')
-                    -- En revisión solo porque la pasarela no respondió: nadie decidió y no hay un pago identificado.
-                    OR (o.payment_status = 'en_revision' AND o.payment_method = 'pago_en_linea'
-                        AND o.payment_status_changed_by IS NULL AND o.pago_aplicado IS NULL)
+                    -- La pasarela no contestó en un día. Se insiste una semana; después queda para una persona.
+                    OR (o.payment_status = 'en_revision' AND o.pago_consulta = 'sin_respuesta'
+                        AND coalesce(o.expires_at, o.created_at + interval '1 day') > now() - interval '7 days')
                )
              GROUP BY o.tenant_id
              ORDER BY 2 NULLS LAST;

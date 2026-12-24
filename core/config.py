@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     # Tienda virtual (SPEC-63, ADR-0235). Apagada: el panel no puede crear, publicar ni reanudar tiendas, y ninguna
     # se muestra al público.
     tienda_enabled: bool = Field(default=False, alias="TIENDA_ENABLED")
+    # Vence los pedidos de la tienda sin pagar y devuelve su stock (HU-TDA-06). Se enciende cuando API, worker y beat
+    # corren la misma versión.
+    tienda_vencimiento_enabled: bool = Field(default=False, alias="TIENDA_VENCIMIENTO_ENABLED")
     # Dirección pública de cada tienda. En test, donde no hay comodín, el nombre va en la ruta:
     # `https://tienda-test.solvershub.site/{subdominio}`.
     tienda_url: str = Field(
