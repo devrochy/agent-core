@@ -190,7 +190,20 @@ panel, la landing, los webhooks y test no cambian.
 Volver a un backend anterior a `crm_0027` y `pack_payments_0005` (vencimiento de pedidos de tienda) exige bajar las dos
 antes de cambiar la imagen: la anterior no las conoce y su API no arranca. Desde la imagen nueva, con el dueño de la base:
 apagar `TIENDA_VENCIMIENTO_ENABLED`, pausar las tiendas, y bajar `pack_commerce` a `crm_0026` y `pack_payments` a
-`pack_payments_0004`. Las columnas y sus datos quedan; volver a subir es seguro.
+`pack_payments_0004` con este script. Las columnas y sus datos quedan; volver a subir es seguro.
+
+```python
+from alembic import command
+from alembic.config import Config
+from core.db.migrations import plugin_dir, sync_database_url
+for pack, revision in (("pack_payments", "pack_payments_0004"), ("pack_commerce", "crm_0026")):
+    d = plugin_dir(pack)
+    cfg = Config(str(d / "alembic.ini"))
+    cfg.set_main_option("script_location", str(d / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", sync_database_url())
+    cfg.set_main_option("version_table", f"alembic_version_{pack}")
+    command.downgrade(cfg, revision)
+```
 
 Volver a un backend anterior a `crm_0026` exige bajarla antes. Primero, pausar las tiendas que salgan aquí, porque sin
 ella abrirían en la dirección de otro negocio (correr con el dueño de la base):

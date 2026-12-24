@@ -3,7 +3,7 @@
 - Solo `origin = 'tienda'`. No mira si el negocio tiene un agente de Comercio activo: basta con que el pedido exista.
 - **Antes de vencer un pago en línea se le pregunta a la pasarela**, sin ningún pedido bloqueado, y se revalida todo con
   el pedido bloqueado. Lo aprobado se aplica aquí mismo, sin esperar el evento.
-- Sin respuesta clara se espera; a las 24 horas pasa a revisión con aviso, y se sigue preguntando una semana.
+- Sin respuesta clara se espera; a las 24 horas pasa a revisión con aviso, y se sigue preguntando.
 - Una transacción por pedido: un worker que muere a la mitad no pierde lo hecho ni repone dos veces.
 - Primero lo que no necesita red, en todos los negocios. Una pasarela lenta no deja a nadie sin atender.
 
@@ -39,7 +39,6 @@ _resueltos = metrics.get_meter("agent-core").create_counter(
 )
 
 ESPERA_SIN_RESPUESTA = timedelta(hours=24)
-INSISTE = timedelta(days=7)  # después, un pedido en revisión sin respuesta queda solo para una persona
 LOTE = 100  # por negocio y pasada; lo que sobre sigue en la próxima
 TOPE_CONSULTA_S = 45.0
 TOPE_CONSULTA_MANUAL_S = 8.0  # alguien espera la respuesta en pantalla
@@ -66,7 +65,7 @@ def _por_atender(order: Any, ahora: datetime) -> bool:
         return False
     if order.payment_status in ("pendiente", "rechazado"):
         return True
-    return order.payment_status == "en_revision" and order.pago_consulta == "sin_respuesta" and vence > ahora - INSISTE
+    return order.payment_status == "en_revision" and order.pago_consulta == "sin_respuesta"
 
 
 async def _candidatos(tenant_id: uuid.UUID, ahora: datetime) -> list[Any]:
@@ -84,8 +83,7 @@ async def _candidatos(tenant_id: uuid.UUID, ahora: datetime) -> list[Any]:
                     or_(
                         Order.payment_status.in_(("pendiente", "rechazado")),
                         (Order.payment_status == "en_revision")
-                        & (Order.pago_consulta == "sin_respuesta")
-                        & (_VENCE > ahora - INSISTE),
+                        & (Order.pago_consulta == "sin_respuesta"),
                     ),
                 )
                 # Lo que se resuelve sin red primero; lo que ya está en revisión, de último: no le quita cupo a nadie.

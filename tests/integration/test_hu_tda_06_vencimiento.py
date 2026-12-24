@@ -261,10 +261,9 @@ async def test_lo_que_esta_en_revision_se_pregunta_aparte_y_se_sigue_midiendo(pa
     en_revision = {"payment_status": "en_revision", "pago_consulta": "sin_respuesta"}
     nuevo, viejo = await _de_tienda(tid), await _de_tienda(tid, hace=timedelta(days=5), **en_revision)
     abandonado = await _de_tienda(tid, hace=timedelta(days=9), **en_revision)
-    assert await _vencer(monkeypatch, tid) == {"esperando": 2}
-    assert pasarela.preguntas == [[nuevo["numero"]], [viejo["numero"]]]  # tras una semana ya no se insiste
-    assert await vencimiento.retenida_s() >= 9 * 86400 - 5  # pero su stock sigue apartado, y se ve
-    assert (await _fila(tid, abandonado["order_id"])).status == "abierto"
+    assert await _vencer(monkeypatch, tid) == {"esperando": 3}
+    assert pasarela.preguntas == [[nuevo["numero"]], [abandonado["numero"], viejo["numero"]]]
+    assert await vencimiento.retenida_s() >= 9 * 86400 - 5  # su stock sigue apartado, y se ve
 
 
 async def test_una_cuenta_caida_avisa_una_vez_por_negocio(pasarela, monkeypatch) -> None:

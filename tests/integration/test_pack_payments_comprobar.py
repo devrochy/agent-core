@@ -198,3 +198,34 @@ async def test_un_pago_confirmado_no_retrocede(proveedor) -> None:  # type: igno
             )
             queda = await _apply_webhook_event(evento, {}, "simulado")
             assert queda is not None and queda.status == "aprobado"
+
+
+async def test_el_nucleo_pregunta_por_el_registro_aunque_la_capacidad_no_este_activa(proveedor, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """El camino del cron: en el worker nadie activó Pagos y el negocio puede haber apagado el pago en línea."""
+    import core.payments as nucleo
+    from core.payments import PaymentRegistry, comprobar
+    from core.shared.tenant import tenant_scope
+
+    vacio = PaymentRegistry()
+    monkeypatch.setattr(nucleo, "payment_registry", vacio)
+
+    async def _activa() -> None:
+        from pack_payments.payments import WompiPaymentCapability
+
+        vacio.register("pack_payments", WompiPaymentCapability())
+
+    async with tenant_scope(await _negocio()):
+        t = await _link("A")
+        proveedor.hechas = {t.provider_reference: [_hecha("aprobado")]}
+        from core.payments import tipos_servicio
+
+        monkeypatch.setattr(tipos_servicio, "asegurar_capacidad", _activa)
+        assert (await comprobar(["A"]))["A"].estado == "aprobado"
+        assert await comprobar([]) == {}
+        vacio.unregister("pack_payments")
+
+        async def _nada() -> None:
+            return None
+
+        monkeypatch.setattr(tipos_servicio, "asegurar_capacidad", _nada)
+        assert (await comprobar(["A"]))["A"].estado == "desconocido"
