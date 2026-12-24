@@ -10,6 +10,7 @@ Uso:
   agent-core tenant create -y --name "Mi Restaurante" --preset restaurante --plan basic
   agent-core tenant presets               # presets de negocio disponibles (ADR-0110)
   agent-core tenant seed <slug>           # importa TENANTS_ROOT/<slug>/catalog.json
+  agent-core tenant fotos-livianas <slug> # crea las versiones livianas que falten de las fotos de producto
   agent-core tenant list
   agent-core tenant docs <slug>
   agent-core tenant embudo --dias 30       # embudo de activación de las altas (ADR-0124)
@@ -1097,3 +1098,44 @@ def ocultar_comercio(
         console.print("[yellow]Dry-run: nada cambió. Repite con --aplicar para ocultar.[/yellow]")
         return
     console.print(f"✓ Ocultos: {_cuenta(ocultos)}")
+
+
+@app.command("fotos-livianas")
+def fotos_livianas(
+    slug: str = typer.Argument("", help="Slug del negocio (vacío con --todos)"),
+    todos: bool = typer.Option(False, "--todos", help="Recorre todos los negocios"),
+    aplicar: bool = typer.Option(False, "--aplicar", help="Crearlas de verdad (sin la bandera solo informa)"),
+) -> None:
+    """HU-CRM-30: crea las versiones livianas que falten de las fotos de producto ya guardadas (ADR-0085).
+
+    Recorre la carpeta del negocio, sin consultar la base. Se puede repetir: una foto completa no se toca.
+    """
+    from core import almacenamiento
+    from core.onboarding import carpeta_del_tenant, tenants_root
+
+    if bool(slug) == todos:
+        raise typer.BadParameter("Indica un slug o usa --todos (uno de los dos).")
+    if todos:
+        raiz = tenants_root()
+        slugs = sorted(c.name for c in raiz.iterdir() if c.is_dir() and not c.name.startswith(".")) if raiz.is_dir() else []
+    else:
+        slugs = [slug]
+    fallidas = 0
+    for nombre in slugs:
+        try:
+            carpeta = carpeta_del_tenant(nombre)
+        except ValueError as exc:
+            if not todos:
+                raise typer.BadParameter(str(exc)) from exc
+            continue  # una carpeta que no es de un negocio
+        if not carpeta.is_dir():
+            raise typer.BadParameter(f"No existe la carpeta del negocio: {nombre}")
+        r = almacenamiento.rellenar_versiones("producto", nombre, simular=not aplicar)
+        fallidas += r.fallidas
+        if r.fotos:
+            verbo = "creadas" if aplicar else "por crear"
+            console.print(f"{nombre}: {r.fotos} fotos, {r.completas} completas, {r.creadas} {verbo}, {r.fallidas} fallidas")
+    if not aplicar:
+        console.print("[yellow]Dry-run: nada cambió. Repite con --aplicar para crearlas.[/yellow]")
+    if fallidas:
+        raise typer.Exit(1)

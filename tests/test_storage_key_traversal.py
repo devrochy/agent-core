@@ -119,11 +119,11 @@ def test_key_producto_valida_rechaza_otro_slug_aunque_exista(raiz: Path) -> None
 
 def test_url_foto_no_firma_una_key_hostil_ya_guardada(raiz: Path) -> None:
     hostil = SimpleNamespace(image_key=HOSTILES[0], image_url="https://cdn.ejemplo.com/a.jpg")
-    assert url_foto(hostil) == "https://cdn.ejemplo.com/a.jpg"
+    assert url_foto(hostil, PROPIO) == "https://cdn.ejemplo.com/a.jpg"
     sin_externa = SimpleNamespace(image_key=HOSTILES[0], image_url=None)
-    assert url_foto(sin_externa) is None
+    assert url_foto(sin_externa, PROPIO) is None
     buena = SimpleNamespace(image_key=f"{PROPIO}/productos/foto.png", image_url=None)
-    assert (url_foto(buena) or "").startswith("http") or "/api/v1/files/" in (url_foto(buena) or "")
+    assert (url_foto(buena, PROPIO) or "").startswith("http") or "/api/v1/files/" in (url_foto(buena, PROPIO) or "")
 
 
 def test_key_foto_valida_forma() -> None:

@@ -283,6 +283,21 @@ async def test_texto_libre_sin_tildes_y_filtros_de_area_y_banos() -> None:
     assert {i.id for i in con_tope.inmuebles} == {pequeno}
 
 
+async def test_la_ciudad_escrita_como_texto_encuentra_los_inmuebles_de_esa_ciudad() -> None:
+    # Visto en test (2026-12-23): «busco apartamento en Manizales» llegó como texto y no salió ninguno.
+    t = await _negocio()
+    manizales = await _inmueble(t, titulo="Apartamento con balcón", ciudad="Manizales")
+    bogota = await _inmueble(t, titulo="Apartamento con balcón", ciudad="Bogotá")
+    sin_ciudad = await _inmueble(t, titulo="Apartamento en Manizales", ciudad=None)
+
+    async def ids(texto: str) -> set[uuid.UUID]:
+        return {i.id for i in (await _buscar(t, {"operacion": "arriendo", "texto": texto})).inmuebles}
+
+    assert await ids("Manizales") == {manizales, sin_ciudad}
+    assert await ids("balcon bogota") == {bogota}
+    assert await ids("Pereira") == set()
+
+
 async def test_solo_publicados_vivos_y_de_la_operacion_pedida() -> None:
     t = await _negocio()
     publicado = await _inmueble(t)

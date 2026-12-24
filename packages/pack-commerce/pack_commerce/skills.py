@@ -30,7 +30,7 @@ from core.mcp.types import BaseSkill, MCPTool, Referencia, RegistroCreado, ToolC
 from core.memory.facts import HechoInvalido, NamespaceNoConcedido
 from core.memory.perfil import normalizar_clave
 from core.shared.logger import get_logger
-from core.shared.tenant import get_current_tenant_id
+from core.shared.tenant import current_tenant_slug, get_current_tenant_id
 from core.shared.test_mode import is_panel_test
 from pack_commerce import sandbox as sandbox_prueba
 from pack_commerce.datos import A_LEGADO, ACCION_POR_ENTREGA
@@ -563,7 +563,6 @@ async def _qr_de_transferencia(agent_id: Any, channel: str | None) -> tuple[str 
         from core import almacenamiento
         from core.gateway.channels.capacidades import soporta_imagenes
         from core.payments.tipos import qr_key_valida
-        from core.shared.tenant import current_tenant_slug
         from pack_commerce.formas_de_pago import qr_del_agente
 
         key = await qr_del_agente(agent_id)
@@ -841,6 +840,8 @@ class CatalogSkill(BaseSkill):
             if len(token) >= 3 and token not in _SEARCH_STOPWORDS
         ]
 
+        slug = await current_tenant_slug()
+
         def _match(variant: ProductVariant, product: Product, inventory: Inventory | None) -> dict[str, Any]:
             match = {
                 "product_id": str(product.id),
@@ -857,7 +858,7 @@ class CatalogSkill(BaseSkill):
             # `tiene_foto` solo cuando hay foto: sin ella, el resultado queda igual que antes de
             # HU-CRM-01 (las grabaciones de los journeys en replay lo comparan). Mismo criterio que
             # `_foto_del_unico`: una URL http vieja no cuenta.
-            if (url_foto(product) or "").strip().lower().startswith("https://"):
+            if (url_foto(product, slug) or "").strip().lower().startswith("https://"):
                 match["tiene_foto"] = True
             return match
 
@@ -894,7 +895,7 @@ class CatalogSkill(BaseSkill):
 
             if matches:
                 resultado: dict[str, Any] = {"matches": matches}
-                fotos = {str(variant.id): (url_foto(product) or "") for variant, product, _ in rows}
+                fotos = {str(variant.id): (url_foto(product, slug) or "") for variant, product, _ in rows}
                 foto = _foto_del_unico(sku, query, matches, fotos)
                 if foto:
                     # El core la adjunta a la última burbuja (safe_renderer); el LLM no la ve.

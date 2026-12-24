@@ -173,3 +173,44 @@ def test_al_quitar_la_frase_no_se_pegan_los_renglones(cierre: str) -> None:
     assert _une(f"¡Listo, Ana! {cierre}\n\nNúmero de pedido: OC-7\nTotal: $50.000", TRANSFERENCIA) == (
         f"¡Listo, Ana!\n\nNúmero de pedido: OC-7\nTotal: $50.000\n\n{TRANSFERENCIA}"
     )
+
+
+PEDIDO_CORTO = "✅ Tu pedido OC-0004 quedó confirmado. Total a pagar: $65,000."
+
+
+@pytest.mark.parametrize(
+    ("texto", "queda"),
+    [
+        # Visto en test (2026-12-23): el número quedaba solo en un renglón debajo de la confirmación.
+        ("Listo, Rita. Tu pedido quedó confirmado: OC-0004.\n\nArnés talla S.", f"Listo, Rita.\n\n{PEDIDO_CORTO}\n\nArnés talla S."),
+        ("Tu pedido quedó confirmado. OC-0004. 🎉\n\nGracias.", f"{PEDIDO_CORTO}\n\nGracias."),
+        ("Tu pedido quedó confirmado:\nOC-0004\nArnés talla S.", f"{PEDIDO_CORTO}\n\nArnés talla S."),
+        # Lo que no está en la confirmación, o contesta otra cosa, se queda.
+        ("Tu pedido quedó confirmado: OC-0005.", f"{PEDIDO_CORTO}\n\nOC-0005."),
+        ("Tu pedido quedó confirmado. ¿OC-0004?", f"{PEDIDO_CORTO}\n\n¿OC-0004?"),
+        ("Tu pedido quedó confirmado. Sí.", f"{PEDIDO_CORTO}\n\nSí."),
+        ("Tu pedido quedó confirmado: OC-0004, arnés talla S.", f"{PEDIDO_CORTO}\n\nOC-0004, arnés talla S."),
+    ],
+)
+def test_el_dato_que_ya_esta_en_la_confirmacion_no_queda_suelto(texto: str, queda: str) -> None:
+    assert _une(texto, PEDIDO_CORTO) == queda
+
+
+@pytest.mark.parametrize(
+    ("texto", "append", "se_lee"),
+    [
+        ("Tu cita quedó agendada.\n\n24/12/2026:\n- 10:00 corte\n- 11:00 color", CITA, "24/12/2026:\n- 10:00 corte\n- 11:00 color"),
+        ("Tu visita quedó agendada. Sí, el 23 de diciembre.", VISITA, "Sí, el 23 de diciembre."),
+        ("Tu visita quedó agendada. A las 11.", VISITA, "A las 11."),
+        ("Tu visita quedó agendada.\n1. Lleva tu cédula.\n2. Llega antes.", VISITA, "1. Lleva tu cédula.\n2. Llega antes."),
+        ("Tu pedido quedó confirmado.\nOC-0004:\nArnés talla S.", PEDIDO_CORTO, "OC-0004:\nArnés talla S."),
+    ],
+)
+def test_solo_se_quita_un_numero_de_pedido_suelto(texto: str, append: str, se_lee: str) -> None:
+    assert _une(texto, append).endswith(se_lee)
+
+
+def test_repetir_muchas_veces_la_confirmacion_no_congela_el_proceso() -> None:
+    antes = time.perf_counter()
+    _une("Pedido OC-0004 confirmado. OC-0004. " * 1500, PEDIDO_CORTO)
+    assert time.perf_counter() - antes < 1

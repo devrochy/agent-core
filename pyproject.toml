@@ -50,6 +50,9 @@ dependencies = [
     "sentry-sdk>=2.69.2,<3",
     # Utilidades (QR de pago, ADR-0067)
     "qrcode[png]>=7.4",
+    # Versiones livianas de las fotos de producto (ADR-0085, adenda 2026-12-23). Procesa archivos que suben los
+    # usuarios: mantener al día. Desde 11.3 el guardado en WebP no hereda metadatos de la original.
+    "pillow>=11.3",
     # Catálogo del centro de pruebas (SPEC-30): YAML de solvershub-docs
     "pyyaml>=6.0",
     # Autoinstrumentación de trazas (ADR-0188): misma serie 0.66bN que semantic-conventions del SDK.
