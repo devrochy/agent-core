@@ -189,7 +189,7 @@ async def test_un_solo_si_agenda_la_visita(chat: Chat) -> None:
 
     pregunta = await chat.dice("El primer horario")  # sin modelo: la pregunta la escribe el servidor
 
-    assert pregunta == f"Visita a {TITULO}: {etiqueta(primero)}. ¿Confirmas?"
+    assert pregunta == f"Visita a {TITULO}: {etiqueta(primero)} ¿Confirmas?"
     assert await chat.visitas() == []
 
     cierre = await chat.dice("Sí", "¡Perfecto!")  # el modelo solo escribe el cierre
@@ -197,6 +197,7 @@ async def test_un_solo_si_agenda_la_visita(chat: Chat) -> None:
 
     visitas = await chat.visitas()
     assert len(visitas) == 1 and visitas[0].inicio == primero and "quedó para el" in cierre
+    assert ".." not in pregunta + cierre
 
 
 async def test_si_el_modelo_llama_la_accion_la_pregunta_tambien_es_del_sistema(chat: Chat) -> None:
@@ -259,7 +260,7 @@ async def test_si_la_lista_cambio_el_si_no_agenda_otra_hora(chat: Chat) -> None:
     nueva = await chat.dice("Sí", (AGENDAR, {"indice": 1, "horario": 1}), "¡Agendada!")
     assert await chat.visitas() == []
     segundo = (await chat.ofrecidos())[1]
-    assert nueva == f"Visita a {TITULO}: {visitas.etiqueta(segundo)}. ¿Confirmas?"
+    assert nueva == f"Visita a {TITULO}: {visitas.etiqueta(segundo)} ¿Confirmas?"
     await chat.dice("Sí", "¡Listo!")
     assert [v.inicio for v in await chat.visitas()] == [segundo]
 
@@ -367,4 +368,4 @@ async def test_en_la_prueba_del_panel_tambien_pregunta_el_sistema(chat: Chat) ->
         assert args == {"indice": 1, "horario": 1}
         assert await eleccion_visita.REPROGRAMAR.elegir(ctx, "El primer horario", lista) is None
         pregunta = await eleccion_visita.AGENDAR.redactar(args, ctx)
-    assert pregunta == f"Visita a {TITULO}: {r['horarios'][0]['etiqueta']}. ¿Confirmas?"
+    assert pregunta == f"Visita a {TITULO}: {r['horarios'][0]['etiqueta']} ¿Confirmas?"

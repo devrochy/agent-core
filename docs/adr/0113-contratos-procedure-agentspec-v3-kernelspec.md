@@ -1236,3 +1236,16 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Lo que ya se sabe no se pide:** lo que el cliente dejó en su perfil y su teléfono, y `crear_pedido` completa con lo mismo. La dirección y la ciudad de entrega nunca salen del perfil, y el nombre que manda el canal (puede ser un apodo) no cuenta.
 - **Alternativa descartada:** la etapa `datos` con `pide_*`, como `contratar_plan`, que prefería el agente `arquitecto`. Exige una acción nueva visible para el modelo y otra etapa en cada pedido.
 - **Queda abierto:** los datos que salen del perfil no aparecen en el resumen (los que da el cliente en la charla, sí), y los datos personales de la tarea quedan en `task_events`, que es append-only, igual que en `contratar_plan`.
+
+## Adenda (2026-12-23): la confirmación de una acción se dice una sola vez
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-23). La aprueba al aceptar el PR.
+
+**Caso.** El modelo escribía «Listo, tu visita quedó agendada» y debajo salía la confirmación de la tool (`_safe_append`) con lo mismo (F23 y F43 del informe del 2026-12-22, en pedidos, citas y visitas).
+
+- **Regla.** `apply_safe_extras` cambia la frase del modelo que repite el cierre por el texto de la tool, que sigue saliendo literal. Si ninguna lo repite, el texto va al final, como antes (`core/orchestrator/cierre_repetido.py`).
+- **Solo se quita lo que no agrega nada:** mismo cierre y mismo objeto, y cada palabra, fecha y hora está en la confirmación o en un vocabulario cerrado. Una frase con otro dato, una pregunta o un enlace se conserva, y también una fecha u hora que contradiga a la tool.
+- **Con y sin motor.** A diferencia de `por_enlace`, no depende del motor: el defecto sale igual en los dos y el replay pasa sin regrabar.
+- **Con imagen** (el QR de pago) **o con un bloque aparte** (los datos de una transferencia), la confirmación va al final: la imagen sale en la última burbuja y el modelo suele anunciar los datos antes.
+- **Riesgo aceptado:** un cierre escrito con palabras fuera del vocabulario se sigue viendo repetido. Se prefiere repetir a borrar un dato.
+- **Alternativa descartada:** pedirle al modelo que no confirme. Es una instrucción que puede no seguir y obliga a regrabar.

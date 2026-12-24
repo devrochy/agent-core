@@ -2,8 +2,9 @@
 
 Solo lectura y sin sesión. Reglas de esta superficie:
 
-- **El negocio sale solo de la dirección.** `resolver_tienda` es el único punto que la traduce: hoy es el slug del
-  negocio; HU-TDA-04 le pone subdominio propio y dominios cambiando esa función.
+- **El negocio sale solo de la dirección.** `resolver_tienda` es el único punto que la traduce, con
+  `storefront_resolve` (HU-TDA-04). La dirección no es el slug: los archivos se abren con el slug del negocio resuelto.
+- **Una dirección anterior sigue abriendo**, para no romper una foto ya compartida; `/resolver` dice a cuál ir.
 - **Un solo 404.** Dirección inexistente, tienda en borrador, pausada o retirada, negocio suspendido o sin Comercio y
   tienda apagada en la plataforma responden igual, y todos suman al mismo cupo de fallos de la IP.
 - **La mora no cierra la vitrina** (D-SPEC-63-5): quien la retira, a los 30 días, es el cron.
@@ -17,40 +18,33 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
-import re
 import uuid
 from dataclasses import dataclass
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
 from core import almacenamiento
 from core.almacenamiento.metadatos import sin_metadatos
 from core.config import get_settings
+from core.db.session import get_session
 from core.security import rate_limit
 from core.security.login_lockout import client_ip
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope, tenant_slug
-from core.tenants import resolve_tenant_by_slug
 from pack_commerce.foto_pedido import moneda_del_negocio
 from pack_commerce.fotos import key_foto_valida
 
-from . import catalogo, logo, servicio
+from . import catalogo, direccion, logo, servicio
 from .configuracion import ConfigTienda, leer
 
 log = get_logger(__name__)
 router = APIRouter(prefix=catalogo.PREFIJO, tags=["public · tienda"])
 
 PACK_ID = "pack_commerce"
-
-# Una etiqueta DNS: el slug del negocio admite 64 caracteres y guion final, que no caben en una dirección.
-_ETIQUETA = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
-# Nombres de la plataforma. HU-TDA-04 los pasa a la tabla de nombres reservados.
-RESERVADOS = frozenset(
-    {"admin", "api", "app", "correo", "mail", "panel", "solvershub", "static", "test", "tienda", "tienda-test", "www"}
-)
 
 _VENTANA_S = 60
 _LECTURAS = 240  # por tienda e IP; holgado porque los celulares comparten IP de salida
@@ -69,8 +63,9 @@ class TiendaAbierta:
     tenant_id: uuid.UUID
     tienda_id: uuid.UUID
     version_id: uuid.UUID
-    subdominio: str
+    subdominio: str  # el vigente, aunque se haya entrado por uno anterior
     config: ConfigTienda
+    asistente_url: str | None = None
 
 
 class TiendaPublica(BaseModel):
@@ -78,6 +73,13 @@ class TiendaPublica(BaseModel):
     tienda_id: uuid.UUID
     version_id: uuid.UUID
     logo_url: str | None
+    redirige_a: str | None = Field(
+        default=None,
+        description="Se entró por una dirección anterior: URL vigente, sin barra final. Se le agrega la ruta pedida.",
+    )
+    asistente_url: str | None = Field(
+        default=None, description="Página del chat para incrustar. Sin ella no se muestra el botón, aunque `config` lo pida."
+    )
     config: ConfigTienda
 
 
@@ -93,21 +95,31 @@ def _demasiadas() -> HTTPException:
 
 # ------------------------------------------------------------------ de la dirección a la tienda
 def subdominio_de(host: str) -> str | None:
-    """`negocio` o `negocio.<TIENDA_DOMINIO>` → `negocio`. Otro dominio, un nombre reservado o mal formado → `None`."""
+    """`negocio` o su host según `TIENDA_URL` → `negocio`. Otro dominio o un nombre mal formado → `None`."""
     nombre = host.strip().lower().rsplit(":", 1)[0].removesuffix(".")
-    nombre = nombre.removesuffix(f".{get_settings().tienda_dominio.lower()}")
-    return nombre if _ETIQUETA.fullmatch(nombre) and nombre not in RESERVADOS else None
+    _, _, dominio = get_settings().tienda_url.partition("{subdominio}.")
+    if dominio:
+        nombre = nombre.removesuffix(f".{dominio.rsplit(':', 1)[0]}")
+    return nombre if direccion.ETIQUETA.fullmatch(nombre) else None
 
 
-async def resolver_tienda(subdominio: str) -> TiendaAbierta | None:
-    """La tienda publicada de esa dirección, o `None` si por cualquier motivo no se puede mostrar."""
+async def resolver_tienda(subdominio: str, *, con_chat: bool = False) -> TiendaAbierta | None:
+    """La tienda publicada de esa dirección, o `None` si por cualquier motivo no se puede mostrar.
+
+    `con_chat` busca además la página del asistente: solo la pide `/resolver`, no cada foto."""
     from core.agents.instalaciones_agente import packs_del_negocio
 
     if not get_settings().tienda_enabled:
         return None
-    tenant_id = await resolve_tenant_by_slug(subdominio)  # solo negocios activos
-    if tenant_id is None:
+    async with get_session() as session:  # sin negocio todavía: solo negocios activos y tiendas vivas
+        fila = (
+            await session.execute(
+                text("select tenant_id, status, subdominio from storefront_resolve(:s)"), {"s": subdominio}
+            )
+        ).one_or_none()
+    if fila is None or fila.status != "publicada":
         return None
+    tenant_id = fila.tenant_id
     async with tenant_scope(tenant_id):
         estado = await servicio.estado(tenant_id)
         if estado.tienda is None or estado.tienda.status != "publicada" or estado.publicada is None:
@@ -118,8 +130,9 @@ async def resolver_tienda(subdominio: str) -> TiendaAbierta | None:
             tenant_id=tenant_id,
             tienda_id=estado.tienda.id,
             version_id=estado.publicada.id,
-            subdominio=subdominio,
+            subdominio=fila.subdominio,
             config=leer(estado.publicada.config, estado.publicada.schema_version),
+            asistente_url=await servicio.url_del_chat(tenant_id, estado) if con_chat else None,
         )
 
 
@@ -132,7 +145,7 @@ def _origen(ip: str) -> str:
     return str(ipaddress.IPv6Network((v6, 64), strict=False).network_address)
 
 
-async def _abrir(request: Request, host: str, *, cupo: str, limite: int) -> TiendaAbierta:
+async def _abrir(request: Request, host: str, *, cupo: str, limite: int, con_chat: bool = False) -> TiendaAbierta:
     """Cuenta la visita antes de tocar la base y abre la tienda, o levanta 429 o el 404 único."""
     ip = _origen(client_ip(request))
     subdominio = subdominio_de(host)
@@ -142,7 +155,7 @@ async def _abrir(request: Request, host: str, *, cupo: str, limite: int) -> Tien
     conocida = f"rl:tienda:conocida:{subdominio}" if subdominio else None
     if await rate_limit.hit(visita, guards=(fallos,), known_key=conocida, name="tienda"):
         raise _demasiadas()
-    tienda = await resolver_tienda(subdominio) if subdominio else None
+    tienda = await resolver_tienda(subdominio, con_chat=con_chat) if subdominio else None
     if tienda is None or conocida is None:
         # Con el cupo lleno, 429 también aquí: una tienda recién cerrada sigue «conocida» y un 404 la delataría.
         raise _demasiadas() if await rate_limit.hit(fallos, name="tienda_fallos") else _no_existe()
@@ -169,14 +182,17 @@ async def resolver(
     request: Request, response: Response, host: Annotated[str, Query(min_length=1, max_length=260)]
 ) -> TiendaPublica:
     """La configuración publicada de la tienda de `host`. No incluye las secciones que el dueño ocultó."""
-    t = await _abrir(request, host, cupo="leer", limite=_LECTURAS)
-    response.headers["Cache-Control"] = CACHE_CATALOGO
+    t = await _abrir(request, host, cupo="leer", limite=_LECTURAS, con_chat=True)
+    anterior = subdominio_de(host) != t.subdominio
+    response.headers["Cache-Control"] = "no-store" if anterior else CACHE_CATALOGO
     visibles = [b for b in t.config.bloques if b.visible]
     return TiendaPublica(
         subdominio=t.subdominio,
         tienda_id=t.tienda_id,
         version_id=t.version_id,
         logo_url=f"{catalogo.PREFIJO}/{t.subdominio}/logo?v={t.config.marca.logo[:12]}" if t.config.marca.logo else None,
+        redirige_a=direccion.url_de(t.subdominio) if anterior else None,
+        asistente_url=t.asistente_url,
         config=t.config.model_copy(update={"bloques": visibles}),
     )
 

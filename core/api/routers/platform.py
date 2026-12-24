@@ -204,8 +204,7 @@ async def create_tenant(
         emitir_y_enviar_acceso,
         motivo_para_no_dar_acceso,
     )
-    from core.alta_negocio import onboard_tenant
-    from core.onboarding import _validate_slug
+    from core.alta_negocio import onboard_tenant, validar_slug_del_alta
 
     slug = payload.slug.strip() or _slugify(payload.name)
     if not payload.name.strip() or not slug:
@@ -217,7 +216,7 @@ async def create_tenant(
         )
     admin_email = payload.admin_email.strip().lower()
     try:
-        _validate_slug(slug)
+        await validar_slug_del_alta(slug)
     except ValueError as exc:
         raise ApiError.bad_request(str(exc)[:180], "invalid_tenant") from exc
     if es_tester(principal.admin):

@@ -246,7 +246,7 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - Qué devuelve Wompi mientras un pago por PSE está en proceso, y si un link admite otro intento después de un rechazo.
 - El número visible de una conexión de Twilio.
 - Si la tool se ofrece cuando la conversación tiene otra tarea abierta, y si la regla del tipo de agente llega a los agentes ya creados al republicar.
-- Qué origen recibe la API cuando el chat web se embebe en la tienda.
+- ~~Qué origen recibe la API cuando el chat web se embebe en la tienda.~~ El de la landing: ver la adenda de HU-TDA-05.
 - Qué conserva Cloudflare for SaaS al retirar un dominio, y si el túnel expone hoy `/api/pack`.
 - El costo real por generación: los créditos de SPEC-63 son estimados.
 - El texto de autorización de datos (revisión legal, P-37).
@@ -283,3 +283,43 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - **La aplicación no guarda datos entre peticiones.** Pide todo a la API en cada visita y el HTML sale `no-store`: las claves de caché de §4.9 aplicarán cuando exista una caché. El navegador puede conservar fotos y logo hasta una hora. Cuesta más trabajo por visita: se mide antes de crecer.
 - **La aplicación pasa el host completo a `/resolver`** y usa el `subdominio` que responde. No interpreta dominios: HU-TDA-04 y 10 no la cambian.
 - **Segundo contrato publicado:** `docs/openapi-tienda.json`, solo con las rutas públicas de la tienda. Es una excepción al documento único de ADR-0077, porque su consumidor es otro repositorio y no usa `/api/v1`.
+
+## Adenda 2026-12-23 — dirección propia, nombres que no se liberan y redirección (HU-TDA-04)
+
+- **Estado de la adenda:** aceptada por el dueño (2026-12-23). Ajusta §2, §3 y la adenda de HU-TDA-03 (la aplicación sí cambia: redirige).
+
+**Problema.** §2 pone el subdominio en una columna de la tienda y pasa el nombre a `storefront_reserved_names` al purgar. Así no se puede redirigir una dirección anterior, y la protección depende de no olvidar ese paso en la purga.
+
+**Decisión.**
+
+- **`storefront_reserved_names` recibe el nombre al tomarlo, no al purgar.** Tabla de sistema con `name` (clave primaria) y fecha. `app_runtime` solo lee e inserta. La purga no la toca: un nombre usado no vuelve a estar libre. El nombre puede venir del de una persona y sobrevive a la purga: se acepta como excepción, porque liberarlo entregaría sus enlaces a otro.
+- **`pack_commerce_storefront_subdomains`** guarda las direcciones de cada tienda, con una sola vigente. Tiene `tenant_id` y RLS forzada, y reemplaza la columna prevista. `name` también es único global aquí: ningún error de código puede llevar una dirección a dos tiendas.
+- **`storefront_resolve(p_subdominio)`** devuelve `tenant_id`, `storefront_id`, estado y el subdominio vigente, solo de negocios activos y tiendas vivas. Recibe el nombre ya normalizado, porque el dominio de la plataforma es configuración. HU-TDA-10 agrega los dominios propios.
+- **La dirección no es el slug.** Fotos y logo se abren con el slug del negocio ya resuelto. Un negocio que nazca con un slug igual a la dirección de otro no recibe sus visitas ni sus archivos.
+- **Se toma al publicar y nunca antes,** para que un borrador sin plan no acapare nombres. Sale del nombre de la marca, o del que elija el dueño. Si no sirve, no se publica nada y la respuesta propone alternativas: no se elige por él una dirección que va a compartir.
+- **Qué se rechaza:** lo que no es una etiqueta DNS, los nombres codificados (`xn--`), los de la plataforma y de medios de pago, los que contienen `solvershub`, los ya tomados y el slug de otro negocio. Los reservados viven en una constante (`tienda/direccion.py`), no en la tabla, y solo se miran al tomar un nombre: agregar uno no cierra una tienda que ya lo tenga.
+- **Cambiar de nombre:** hasta 5 direcciones por tienda. Volver a una anterior no gasta cupo. Las anteriores siguen abriendo catálogo, fotos y logo, para no romper lo ya compartido, y `/resolver` responde con `redirige_a`, la URL vigente sin barra final. La aplicación le pega la ruta pedida.
+- **La redirección es temporal (307) y sin caché.** Una permanente quedaría en el navegador y haría un ciclo si el dueño vuelve al nombre anterior.
+- **`TIENDA_URL`** reemplaza a `TIENDA_DOMINIO`: plantilla de la dirección pública, `https://{subdominio}.solvershub.site` por defecto y `https://tienda-test.solvershub.site/{subdominio}` en test.
+- **Tiendas ya publicadas:** la migración les asigna su slug, que era su dirección. Uno que no sirva se omite, y esa tienda toma dirección al volver a publicar.
+- **Volver atrás:** hay que bajar `crm_0026` antes de poner la imagen anterior. Bajarla quita solo la función: las tablas quedan, para no soltar nombres, y subirla otra vez es idempotente. Mientras tanto cada tienda abre por el slug de su negocio. Antes de bajarla, pausar las tiendas cuyo slug sea la dirección de otro negocio: por slug, abrirían en los enlaces del otro.
+
+**Consecuencias.** Un nombre tomado por error solo lo libera la plataforma a mano. El comodín de Cloudflare se agrega una vez en producción, con OK del dueño, cuando la aplicación y esta versión del backend ya estén allí (`docs/despliegue-coolify.md`).
+
+## Adenda 2026-12-23 — asistente web en la tienda (HU-TDA-05)
+
+- **Estado de la adenda:** aceptada por el dueño (2026-12-23).
+
+**Problema.** El chat web vive en la landing (`/w/<clave>`) y solo acepta los sitios de una lista. La tienda es otro origen, con una CSP cerrada, y en ella se va a pagar.
+
+**Decisión.**
+
+- **`config.asistente`**: `activo`, `etiqueta` y `color`, apagado por defecto. Es un campo opcional: no sube `schema_version` y las tiendas publicadas no cambian. Sin color propio usa el par primario del tema. Con uno, la aplicación elige texto negro o blanco, el que más contraste.
+- **Publicar con el asistente encendido abre el chat al público.** Agrega a los sitios permitidos el de la tienda, que incrusta la página, y el de la landing (`LANDING_BASE_URL`), que la sirve y es el `Origin` de cada mensaje. No quita ninguno, no crea un chat ni enciende uno apagado. Cambiar de dirección agrega la nueva. Guardar un borrador o publicar sobre una tienda pausada no abre nada: lo hace `reanudar`. Apagar el asistente, pausar o retirar la tienda no quita los sitios: el chat se apaga o se limita en Configuración.
+- **Lo puede hacer quien edita Comercio**, aunque no tenga permiso sobre Configuración: solo agrega esos dos sitios, calculados por el servidor. Es una excepción a la regla de que el chat web se cambia con permiso de Configuración, y la auditoría guarda los sitios agregados.
+- **`asistente_url`** en `/resolver`: la página para incrustar, solo si el chat respondería. Se revisa en cada visita que esté encendido, que admita los dos sitios, que Turnstile esté completo y que la suscripción esté al día. Si no, no hay botón. `TiendaOut.asistente_visible` se lo dice al dueño.
+- **Un `<iframe>` y un botón propio, no `widget.js`.** Así ningún script de otro sitio corre donde se paga, y el botón respeta el tema, el teclado y el lugar de los botones de compra. La página del chat es la misma.
+- **`TIENDA_CHAT_ORIGEN`** en la aplicación: el único sitio de `frame-src` y el único que recibe el micrófono, para las notas de voz. Debe ser igual a `LANDING_BASE_URL`. Sin la variable no hay asistente. `Permissions-Policy` pasa a ponerse por petición, junto a la CSP.
+- **La identidad del visitante es de cada chat.** La página del chat guarda un id por clave y no uno por navegador: quien escribe en dos tiendas es un visitante distinto en cada una.
+
+**Consecuencias.** Quien escribe desde la tienda es un visitante del chat web como cualquier otro: gasta créditos y cuenta en la cuota de clientes. Por dentro, el chat conserva el aspecto de la landing. Con el agente en pausa el botón se muestra y el chat no contesta, igual que en cualquier sitio que lo use. Se prueba que no tape la compra con los botones de hoy; HU-TDA-07 lo repite en el checkout.

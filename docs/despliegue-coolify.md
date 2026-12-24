@@ -124,7 +124,7 @@ sirve archivos con token firmado y de vida corta, `core/api/routers/files.py`). 
 no tiene ruta en el túnel: el panel lo consume por la red interna (`AGENT_CORE_API_URL`), y la landing también llama a
 la API por esa red (intake de leads y chat web). La tienda virtual (`solvershub-tienda`, ADR-0235) lee
 `/api/pack/pack_commerce/tienda/*` también por esa red: si pasara por Cloudflare, todas las visitas contarían como una sola IP.
-Depende de `TIENDA_ENABLED` (apagada por defecto) y `TIENDA_DOMINIO` (`solvershub.site`) en la API. Rutas de la API que existen pero no se publican:
+Depende de `TIENDA_ENABLED` (apagada por defecto) y `TIENDA_URL` (`https://{subdominio}.solvershub.site`) en la API. Rutas de la API que existen pero no se publican:
 `/api/v1/*` (`core/api/__init__.py:42`), `/api/pack/*` (`packages/pack-commerce/pack_commerce/api.py:54`,
 `packages/pack-cobranza/pack_cobranza/api.py:51`) y el panel clásico `/admin` (ADR-0076). Lo que
 sí entra por `/webhooks/` (`core/gateway/webhooks.py:45`): `/webhooks/whatsapp`,
@@ -164,6 +164,39 @@ Cloudflare al agregar cada ruta; ninguno apunta a una IP.
 
 Si `solvershub.site` o `www` ya apuntan a otro hosting, ese registro se borra en el momento de
 crear la ruta (el panel de Cloudflare no deja dos registros con el mismo nombre).
+
+### Comodín de las tiendas virtuales
+
+**Pendiente: no está aplicado.** Se hace una sola vez y necesita el OK del dueño y una ventana corta (HU-TDA-04). Después,
+crear una tienda no toca Cloudflare.
+
+Antes: la aplicación `solvershub-tienda` y un backend con `crm_0026` ya corren en producción, `TIENDA_HOSTS_POR_RUTA` está
+vacía y la tienda responde por la red interna con `Host: <negocio>.solvershub.site`.
+
+1. En Zero Trust → Access → Applications, comprobar que ninguna aplicación cubra `*.solvershub.site`.
+2. Guardar cómo responde todo hoy: `scripts/verificar_borde.sh > antes.txt`.
+3. En el túnel de producción, **en este orden**, justo antes de la regla final:
+   - `api.solvershub.site` sin path → `http_status:404`. Sin ella, lo que hoy da 404 en `api` iría a la tienda.
+   - `*.solvershub.site` → `http://localhost:<puerto de la tienda>`.
+4. En DNS, crear `*` como CNAME a `<uuid-túnel>.cfargotunnel.com`, Proxied. Un registro con nombre propio (`app`, `www`,
+   `test`, `landing-test`, `tienda-test`, los del correo) le gana al comodín.
+5. `scripts/verificar_borde.sh > despues.txt && diff antes.txt despues.txt`. Solo pueden cambiar los nombres
+   que no tenían DNS (`000`), que pasan a responder 404: el inventado y, si todavía no existe, `api`. Esperar unos minutos: el «no existe» queda en caché de DNS.
+6. Abrir la tienda piloto, y probar un webhook real de WhatsApp y uno de Wompi.
+
+**Reversa:** borrar el registro `*` y después las dos reglas. Nada más depende de ellas. Las tiendas dejan de abrir; el
+panel, la landing, los webhooks y test no cambian.
+
+Volver a un backend anterior a `crm_0026` exige bajarla antes. Primero, pausar las tiendas que salgan aquí, porque sin
+ella abrirían en la dirección de otro negocio (correr con el dueño de la base):
+
+```sql
+select t.slug from pack_commerce_storefronts s join tenants t on t.id = s.tenant_id
+join pack_commerce_storefront_subdomains d on d.name = t.slug and d.tenant_id <> t.id where s.deleted_at is null;
+```
+
+El certificado gratuito cubre un solo nivel (`negocio.solvershub.site`). En test no hay comodín, porque solo puede ir a un
+túnel: el negocio va en la ruta.
 
 ### Variables por recurso
 
@@ -397,6 +430,7 @@ Entorno `test` (`vs22dwtxgnmlfelvkeft3flt`) del proyecto **SolversHub** en el Co
 | Beat | clone-of-agent-core-test-beat | `set9kgdxianzvsmprklzyym7` | Celery beat |
 | Worker | clone-of-agent-core-test-work | `uqfcdd4a3cf5d4iqa0uosrp0` | Celery worker |
 | Conector waweb | agent-core-test-connector | `yqd5gq5j1r1wrgqtjedom16m` | ver [Conector de WhatsApp Web](#conector-de-whatsapp-web-qr-solo-test) |
+| Tienda virtual | solvershub-tienda-test | `qkzqr2j9lexb4zpx7d2wrq7z` | `devrochy/solvershub-tienda` (privado) · `main` · `3016:3000` · salud: `HEALTHCHECK` de la imagen (`/api/health`) · `TIENDA_API_URL=http://172.18.0.1:3013` `TIENDA_CHAT_ORIGEN=https://landing-test.solvershub.site` (igual a `LANDING_BASE_URL` de la API; sin ella no hay asistente) y `TIENDA_HOSTS_POR_RUTA=tienda-test.solvershub.site` (un negocio por ruta, solo en test). En la API de test, `TIENDA_URL=https://tienda-test.solvershub.site/{subdominio}` |
 
 Variables que cambian respecto de producción: `PUBLIC_BASE_URL=https://test.solvershub.site`;
 `DATABASE_URL` apunta a `48h2r2laml64eyrggfg6eqld:5432` como `app_runtime`;
@@ -422,6 +456,8 @@ test.solvershub.site  ^/api/v1(/|$)                 → localhost:3013   (API JS
 test.solvershub.site  ^/webhooks(/|$)               → localhost:3013
 test.solvershub.site  ^/healthz$                    → localhost:3013
 test.solvershub.site  (resto, incl. /api/* del BFF) → localhost:3014   (panel)
+landing-test.solvershub.site                        → localhost:3015   (landing)
+tienda-test.solvershub.site                         → localhost:3016   (tienda virtual, sin Access)
 ```
 
 > La regla `^/api/v1` se agregó el 2026-10-06 para la app oficial (login admin, search, sync,

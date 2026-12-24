@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
 from core import almacenamiento
@@ -23,10 +23,11 @@ from core.api.plan_limits import plan_limit_error
 from core.billing.enforcement import PlanNoIncluye
 from core.billing.features_del_plan import tienda_del_negocio
 from core.config import get_settings
+from core.security import rate_limit
 from core.shared.tenant import tenant_slug
 from pack_commerce.models import StorefrontVersion
 
-from . import logo, servicio
+from . import direccion, logo, servicio
 from .configuracion import ConfigTienda, leer
 
 router = APIRouter(prefix="/api/v1/pack/commerce/tienda", tags=["pack · comercio"])
@@ -42,6 +43,17 @@ _409: dict[str, Any] = {
         "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · "
         "`plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada."
     )
+}
+_409_DIRECCION: dict[str, Any] = {
+    "description": _409["description"]
+    + " De la dirección: `subdominio_no_disponible` (`error.details.alternativas`) · `direcciones_al_tope` · "
+    "`ya_tiene_direccion`."
+}
+_429: dict[str, Any] = {"description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."}
+_422_DIRECCION: dict[str, Any] = {
+    "description": "`subdominio_invalido`: `error.details.alternativas` propone otros.",
+    # Declarar el 422 quita el esquema que FastAPI documenta solo, y para un cliente generado eso es un retiro.
+    "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}},
 }
 _422: dict[str, Any] = {
     "description": (
@@ -74,6 +86,15 @@ class TiendaOut(BaseModel):
     draft: TiendaVersionDetalleOut | None = Field(default=None, description="Cambios guardados sin publicar.")
     published: TiendaVersionDetalleOut | None = Field(default=None, description="Lo que ve el público.")
     published_at: datetime | None = None
+    subdominio: str | None = Field(default=None, description="Se toma al publicar por primera vez.")
+    url: str | None = Field(default=None, description="Dirección pública de la tienda.")
+    asistente_visible: bool = Field(
+        default=False,
+        description=(
+            "La tienda publicada muestra el botón del chat. `false` con el asistente encendido: el chat web está apagado o "
+            "no admite la tienda, o la suscripción no está al día."
+        ),
+    )
     ineligible_since: datetime | None = Field(
         default=None, description="Desde cuándo el plan o la suscripción no dan derecho a la tienda. A los 30 días se retira."
     )
@@ -93,6 +114,9 @@ class _Entrada(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+_Subdominio = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, min_length=1, max_length=80)]
+
+
 class TiendaValidarIn(_Entrada):
     config: ConfigTienda
 
@@ -105,6 +129,21 @@ class TiendaBorradorIn(_Entrada):
 class TiendaPublicarIn(_Entrada):
     version_id: uuid.UUID = Field(description="La versión que se revisó en la vista previa, o una anterior.")
     lock_version: int = Field(ge=1)
+    subdominio: _Subdominio | None = Field(
+        default=None, description="Dirección para la primera publicación. Sin él, sale del nombre de la marca."
+    )
+
+
+class TiendaSubdominioIn(_Entrada):
+    subdominio: _Subdominio
+    lock_version: int = Field(ge=1)
+
+
+class TiendaSubdominioDisponibleOut(BaseModel):
+    subdominio: str = Field(description="El nombre que sale del texto, sin tildes ni espacios. Puede quedar vacío.")
+    url: str | None
+    disponible: bool
+    alternativas: list[str] = Field(description="Hasta tres nombres libres, si ese no está disponible.")
 
 
 class TiendaCambioIn(_Entrada):
@@ -143,6 +182,9 @@ async def _tienda_out(tenant_id: uuid.UUID, estado: servicio.EstadoTienda) -> Ti
         draft=_detalle_out(estado.borrador),
         published=_detalle_out(estado.publicada),
         published_at=tienda.published_at,
+        subdominio=estado.subdominio,
+        url=direccion.url_de(estado.subdominio) if estado.subdominio else None,
+        asistente_visible=tienda.status == "publicada" and await servicio.url_del_chat(tenant_id, estado) is not None,
         ineligible_since=tienda.ineligible_since,
     )
 
@@ -157,12 +199,18 @@ async def _exigir_disponible(tenant_id: uuid.UUID) -> None:
         raise ApiError(409, "comercio_inactivo", "Activa Comercio en un agente para usar la tienda.")
 
 
+async def _contar_nombre(tenant_id: uuid.UUID) -> None:
+    """Un solo cupo para todo lo que responde si un nombre está tomado: consultar, cambiar y publicar eligiendo uno."""
+    if await rate_limit.hit(rate_limit.Bucket(f"rl:tienda:disponible:{tenant_id}", 60, 60), name="tienda_disponible"):
+        raise ApiError(429, "rate_limited", "Espera un momento y vuelve a intentarlo.")
+
+
 @asynccontextmanager
 async def _errores() -> AsyncIterator[None]:
     try:
         yield
     except servicio.TiendaError as exc:
-        raise ApiError(exc.status, exc.code, exc.message) from exc
+        raise ApiError(exc.status, exc.code, exc.message, details=exc.details) from exc
     except PlanNoIncluye as exc:
         raise plan_limit_error(exc) from exc
     except servicio.ContrasteInsuficiente as exc:
@@ -186,6 +234,8 @@ async def _auditar(principal: Principal, accion: str, estado: servicio.EstadoTie
     from core.shared.audit import record_audit
 
     tienda = estado.tienda
+    if estado.sitios_del_chat:
+        datos["sitios_del_chat"] = list(estado.sitios_del_chat)
     await record_audit(
         f"admin:{principal.admin.email}",
         accion,
@@ -261,13 +311,60 @@ async def ver_version(version_id: uuid.UUID, principal: _Lector) -> TiendaVersio
     return detalle
 
 
-@router.post("/publicar", response_model=TiendaOut, responses={404: _404, 409: _409})
-async def publicar(payload: TiendaPublicarIn, principal: _Editor) -> TiendaOut:
-    """Publica una versión. Con una anterior, la tienda vuelve a como estaba. Ninguna versión se borra."""
+@router.get(
+    "/subdominio/disponible",
+    response_model=TiendaSubdominioDisponibleOut,
+    responses={429: _429},
+)
+async def ver_disponibilidad(
+    principal: _Editor, nombre: Annotated[str, Query(min_length=1, max_length=120)]
+) -> TiendaSubdominioDisponibleOut:
+    """La dirección que saldría de `nombre` y si se puede usar. No la aparta: se toma al publicar o al cambiarla."""
+    tenant_id = _tenant(principal)
+    await _contar_nombre(tenant_id)
+    subdominio, disponible, alternativas = await servicio.disponibilidad(tenant_id, nombre)
+    return TiendaSubdominioDisponibleOut(
+        subdominio=subdominio,
+        url=direccion.url_de(subdominio) if subdominio else None,
+        disponible=disponible,
+        alternativas=alternativas,
+    )
+
+
+@router.put(
+    "/subdominio",
+    response_model=TiendaOut,
+    responses={404: _404, 409: _409_DIRECCION, 422: _422_DIRECCION, 429: _429},
+)
+async def cambiar_subdominio(payload: TiendaSubdominioIn, principal: _Editor) -> TiendaOut:
+    """Cambia la dirección de la tienda. La anterior sigue siendo suya y lleva a la nueva."""
     await _exigir_disponible(_tenant(principal))
+    await _contar_nombre(_tenant(principal))
+    async with _errores():
+        estado = await servicio.cambiar_subdominio(
+            _tenant(principal), payload.subdominio, lock_version=payload.lock_version
+        )
+    await _auditar(principal, "tienda.cambiar_direccion", estado, subdominio=payload.subdominio)
+    return await _tienda_out(_tenant(principal), estado)
+
+
+@router.post(
+    "/publicar",
+    response_model=TiendaOut,
+    responses={404: _404, 409: _409_DIRECCION, 422: _422_DIRECCION, 429: _429},
+)
+async def publicar(payload: TiendaPublicarIn, principal: _Editor) -> TiendaOut:
+    """Publica una versión. La primera vez, la tienda toma su dirección. Con una anterior, la tienda vuelve a como estaba. Ninguna versión se borra."""
+    await _exigir_disponible(_tenant(principal))
+    if payload.subdominio:
+        await _contar_nombre(_tenant(principal))
     async with _errores():
         estado = await servicio.publicar(
-            _tenant(principal), payload.version_id, lock_version=payload.lock_version, autor=principal.admin.id
+            _tenant(principal),
+            payload.version_id,
+            lock_version=payload.lock_version,
+            autor=principal.admin.id,
+            subdominio=payload.subdominio,
         )
     await _auditar(principal, "tienda.publicar", estado, version_id=str(payload.version_id))
     return await _tienda_out(_tenant(principal), estado)

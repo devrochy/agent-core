@@ -37,7 +37,7 @@ from core.admin.collaborators_service import (
 )
 from core.admin.permissions import acceso_y_origen
 from core.admin.roles import ROLES_DE_PLATAFORMA
-from core.almacenamiento import abrir, resolver_avatar
+from core.almacenamiento import PERFILES, abrir, resolver_avatar
 from core.api.deps import Principal, es_owner_o_master, require
 from core.api.errors import ApiError
 from core.api.plan_limits import plan_limit_error, plan_limit_responses
@@ -302,7 +302,7 @@ async def list_collaborators(
             username=a.username,
             nombre=a.nombre,
             telefono=a.telefono,
-            avatar_url=resolver_avatar(a.avatar_url),
+            avatar_url=resolver_avatar(a.avatar_url, dentro_de=PERFILES["avatar"].carpeta),
             role=a.role,
             active=a.active,
             is_self=a.id == me.id,
@@ -688,7 +688,7 @@ async def get_collaborator_avatar(
             if visible is None:
                 raise ApiError.not_found("Foto no encontrada.")
         valor = target.avatar_url
-    ruta = abrir(valor)
+    ruta = abrir(valor, dentro_de=PERFILES["avatar"].carpeta)
     if ruta is None:
         raise ApiError.not_found("Foto no encontrada.")
     media = mimetypes.guess_type(ruta.name)[0] or "application/octet-stream"

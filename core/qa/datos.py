@@ -329,6 +329,12 @@ async def _reservar_negocio(ds: QaTesterDataset, nombre: str) -> None:
     ajeno con ese slug."""
     from sqlalchemy.exc import IntegrityError
 
+    from core.alta_negocio import validar_slug_del_alta
+
+    try:
+        await validar_slug_del_alta(ds.slug)  # `onboard_tenant` ya lo verá como existente
+    except ValueError as exc:
+        raise QaError("conflicto", str(exc)) from exc
     try:
         async with get_session() as session:
             tenant = (await session.execute(select(Tenant).where(Tenant.slug == ds.slug))).scalar_one_or_none()

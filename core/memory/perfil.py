@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Mapping
 from typing import Any, Literal
 from urllib.parse import quote_plus
 
@@ -153,6 +154,7 @@ _CAMPOS_DE_TEXTO = frozenset(
 )
 _CORREO = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 _URL = re.compile(r"^https?://", re.IGNORECASE)
+_URL_HTTPS = re.compile(r"https://[^\s/]\S*\Z")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
@@ -162,6 +164,19 @@ def normalizar_clave(clave: str) -> str:
     limpia = "".join(c for c in sin_tildes if not unicodedata.combining(c)).strip().lower()
     limpia = re.sub(r"[\s.\-]+", "_", limpia).strip("_")
     return _ALIAS.get(limpia, limpia)
+
+
+def fotos_no_admitidas(datos: Mapping[str, Any]) -> list[str]:
+    """Claves de `datos` que son la foto del cliente (con cualquiera de sus alias) y no traen una URL https.
+
+    Un archivo propio solo lo pone la subida de la foto. Vacío es válido: quita la foto."""
+    return [
+        clave
+        for clave, valor in datos.items()
+        if normalizar_clave(clave) == "avatar_url"
+        and valor not in (None, "")
+        and not (isinstance(valor, str) and _URL_HTTPS.match(valor))
+    ]
 
 
 def es_campo_canonico(clave: str) -> bool:

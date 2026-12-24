@@ -170,10 +170,19 @@ def borrar(key: str, *, dentro_de: str | None = None) -> None:
         destino.unlink(missing_ok=True)
 
 
-def resolver_avatar(valor: str | None) -> str | None:
-    """URL para mostrar un avatar: respeta una URL externa o firma la `key` guardada."""
-    if not valor:
+def resolver_avatar(valor: object, *, dentro_de: str | None) -> str | None:
+    """URL para mostrar un avatar: respeta una URL externa o firma la `key` guardada.
+
+    Solo firma un archivo que existe dentro de `dentro_de` (la carpeta del perfil, ver `carpeta_de`); lo demás es `None`.
+    El valor puede venir de fuera, así que no lanza: una foto que no sirve no tumba la lista."""
+    if not isinstance(valor, str) or not valor:
         return None
     if valor.startswith(("http://", "https://")):
         return valor
-    return url(valor)
+    if dentro_de is None:
+        return None
+    try:
+        existe = abrir(valor, dentro_de=dentro_de) is not None
+    except (OSError, ValueError):  # p. ej. un nombre más largo de lo que admite el disco
+        return None
+    return url(valor) if existe else None

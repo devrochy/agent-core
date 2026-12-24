@@ -29,12 +29,24 @@ async def test_master_ve_todos_los_tenants() -> None:
     """ADR-0047: un `master` ve todos los tenants activos, no solo los de
     `tenant_user` (migración 0037). El admin de tests es `master` y solo está
     vinculado a algunos tenants, pero `admin_tenants()` debe devolver igual todos
-    los activos."""
+    los activos. Los vínculos directos salen con cualquier estado (ADR-0136), así que se
+    cuentan aparte: si no, un suspendido que deje otra prueba del worker la haría fallar."""
     from sqlalchemy import select
 
-    from core.db.models import Admin, Tenant
+    from core.alta_negocio import onboard_tenant
+    from core.db.models import Admin, Tenant, TenantUser
     from core.db.session import get_session
     from core.shared.tenant import admin_tenants
+    from core.tenants import deactivate_tenant
+
+    marca = uuid.uuid4().hex[:8]
+    ajeno, _ = await onboard_tenant(name="Ajeno", slug=f"sel-ajeno-{marca}")
+    ajeno_suspendido, _ = await onboard_tenant(name="Ajeno suspendido", slug=f"sel-ajeno-susp-{marca}")
+    propio_suspendido, _ = await onboard_tenant(
+        name="Propio suspendido", slug=f"sel-propio-susp-{marca}", admin_email="admin@local"
+    )
+    await deactivate_tenant(str(ajeno_suspendido))
+    await deactivate_tenant(str(propio_suspendido))
 
     async with get_session() as session:
         admin = (
@@ -46,10 +58,16 @@ async def test_master_ve_todos_los_tenants() -> None:
             .scalars()
             .all()
         )
+        vinculados = set(
+            (await session.execute(select(TenantUser.tenant_id).where(TenantUser.admin_id == admin.id)))
+            .scalars()
+            .all()
+        )
 
     visible_ids = {tid for (tid, _name, _role) in await admin_tenants(admin.id)}
-    assert active_ids, "debe haber al menos un tenant activo"
-    assert visible_ids == active_ids, "un master debe ver todos los tenants activos"
+    assert ajeno in active_ids - vinculados and propio_suspendido in vinculados - active_ids
+    assert ajeno_suspendido not in visible_ids
+    assert visible_ids == active_ids | vinculados, "un master debe ver todos los tenants activos"
 
 
 async def test_switch_tenant_valida_acceso(app_client, moto_setup) -> None:

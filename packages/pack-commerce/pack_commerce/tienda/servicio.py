@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -23,7 +23,7 @@ from core.shared.logger import get_logger
 from core.shared.tenant import tenant_slug
 from pack_commerce.models import Storefront, StorefrontVersion
 
-from . import logo
+from . import asistente, direccion, logo
 from .configuracion import ColorPropuesto, ConfigTienda, leer, para_guardar, revisar_contraste
 
 log = get_logger(__name__)
@@ -34,10 +34,11 @@ GRACIA = timedelta(days=30)
 class TiendaError(Exception):
     """Una regla de la tienda que no se cumple. La API la traduce con `status` y `code`."""
 
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(self, status: int, code: str, message: str, details: dict[str, Any] | None = None) -> None:
         self.status = status
         self.code = code
         self.message = message
+        self.details = details
         super().__init__(message)
 
 
@@ -52,6 +53,8 @@ class EstadoTienda:
     tienda: Storefront | None
     borrador: StorefrontVersion | None = None
     publicada: StorefrontVersion | None = None
+    subdominio: str | None = None
+    sitios_del_chat: tuple[str, ...] = ()  # los que este cambio agregó a los permitidos del chat web
 
 
 def _cambio() -> TiendaError:
@@ -86,16 +89,50 @@ async def _version(
 async def _estado(session: Any, tenant_id: uuid.UUID, tienda: Storefront | None) -> EstadoTienda:
     if tienda is None:
         return EstadoTienda(None)
+    vigente = await direccion.vigente(session, tenant_id, tienda.id)
     return EstadoTienda(
         tienda,
         borrador=await _version(session, tenant_id, tienda.id, tienda.draft_version_id),
         publicada=await _version(session, tenant_id, tienda.id, tienda.published_version_id),
+        subdominio=vigente.name if vigente else None,
     )
 
 
 async def estado(tenant_id: uuid.UUID) -> EstadoTienda:
     async with get_session() as session:
         return await _estado(session, tenant_id, await _tienda(session, tenant_id))
+
+
+def con_asistente(estado: EstadoTienda) -> bool:
+    """La versión publicada tiene encendido el botón del chat."""
+    if estado.publicada is None:
+        return False
+    a = leer(estado.publicada.config, estado.publicada.schema_version).asistente
+    return a is not None and a.activo
+
+
+async def url_del_chat(tenant_id: uuid.UUID, estado: EstadoTienda) -> str | None:
+    """La página del chat de la tienda publicada, o `None` si no tiene asistente o el chat no respondería."""
+    if not estado.subdominio or not con_asistente(estado):
+        return None
+    from core.billing.enforcement import is_tenant_operational
+
+    async with get_session() as session:
+        url = await asistente.url_del_chat(session, tenant_id, estado.subdominio)
+    # Con la sesión ya cerrada: esta consulta abre las suyas y la ruta es pública. En mora la vitrina sigue abierta
+    # (D-SPEC-63-5), pero los mensajes se descartarían.
+    return url if url and await is_tenant_operational(tenant_id) else None
+
+
+async def _abrir_chat(session: Any, estado: EstadoTienda) -> EstadoTienda:
+    """Con el asistente publicado, el chat web admite la tienda. Una pausada no lo abre: lo hace `reanudar`."""
+    tienda = estado.tienda
+    if tienda is None or not estado.subdominio or not con_asistente(estado):
+        return estado
+    if (tienda.retired_from or tienda.status) != "publicada":
+        return estado
+    nuevos = await asistente.permitir(session, tienda.tenant_id, estado.subdominio)
+    return replace(estado, sitios_del_chat=tuple(nuevos))
 
 
 async def versiones(tenant_id: uuid.UUID, *, limite: int, antes_de: int | None) -> list[StorefrontVersion]:
@@ -200,18 +237,78 @@ async def _tienda_para_escribir(session: Any, tenant_id: uuid.UUID, lock_version
     return tienda
 
 
+async def _tomar(session: Any, tienda: Storefront, nombre: str) -> None:
+    """Deja `nombre` como dirección de la tienda, o levanta el motivo con otras opciones libres."""
+    if await direccion.propio(session, tienda.tenant_id, tienda.id, nombre) is None:
+        # El tope va primero: si no, una tienda que ya no puede cambiar sabría qué nombres están libres.
+        if await direccion.usadas(session, tienda.tenant_id, tienda.id) >= direccion.MAX_DIRECCIONES:
+            mensaje = f"Ya usaste {direccion.MAX_DIRECCIONES} direcciones. Puedes volver a una de las anteriores."
+            raise TiendaError(409, "direcciones_al_tope", mensaje)
+        otras = {"alternativas": await direccion.alternativas(session, tienda.tenant_id, nombre)}
+        if not direccion.bien_formado(nombre):
+            mensaje = "Usa solo letras sin tilde, números y guiones, hasta 63, sin guion al comienzo ni al final."
+            raise TiendaError(422, "subdominio_invalido", mensaje, otras)
+        if nombre not in await direccion.libres(session, tienda.tenant_id, [nombre]):
+            raise _no_disponible(otras)
+    if not await direccion.poner(session, tienda, nombre):
+        raise _no_disponible({"alternativas": await direccion.alternativas(session, tienda.tenant_id, nombre)})
+
+
+def _no_disponible(detalles: dict[str, Any]) -> TiendaError:
+    return TiendaError(409, "subdominio_no_disponible", "Esa dirección no está disponible. Elige otra.", detalles)
+
+
+async def disponibilidad(tenant_id: uuid.UUID, texto: str) -> tuple[str, bool, list[str]]:
+    """El nombre que saldría de `texto`, si se puede tomar y otras opciones. Una dirección propia sí se puede."""
+    nombre = direccion.normalizar(texto)
+    async with get_session() as session:
+        tienda = await _tienda(session, tenant_id)
+        libre = bool(nombre) and (
+            nombre in await direccion.libres(session, tenant_id, [nombre])
+            or (tienda is not None and await direccion.propio(session, tenant_id, tienda.id, nombre) is not None)
+        )
+        return nombre, libre, [] if libre else await direccion.alternativas(session, tenant_id, nombre)
+
+
+async def cambiar_subdominio(tenant_id: uuid.UUID, nombre: str, *, lock_version: int) -> EstadoTienda:
+    """Cambia la dirección de una tienda que ya se publicó. La anterior sigue siendo suya y lleva a la nueva."""
+    await _exigir_derecho(tenant_id)
+    async with get_session() as session:
+        tienda = await _tienda_para_escribir(session, tenant_id, lock_version)
+        if tienda.status == "borrador":
+            raise TiendaError(409, "estado_invalido", "La dirección se elige al publicar la tienda.")
+        actual = await direccion.vigente(session, tenant_id, tienda.id)
+        if actual is None or actual.name != nombre:
+            await _tomar(session, tienda, nombre)
+            tienda.lock_version += 1
+            await session.flush()
+        return await _abrir_chat(session, await _estado(session, tenant_id, tienda))
+
+
 async def publicar(
-    tenant_id: uuid.UUID, version_id: uuid.UUID, *, lock_version: int, autor: uuid.UUID | None
+    tenant_id: uuid.UUID,
+    version_id: uuid.UUID,
+    *,
+    lock_version: int,
+    autor: uuid.UUID | None,
+    subdominio: str | None = None,
 ) -> EstadoTienda:
     """Publica una versión: el borrador que se acaba de ver o una anterior (volver atrás).
 
-    Una tienda pausada recibe la versión nueva pero sigue pausada: solo `reanudar` la abre."""
+    Si la tienda no tiene dirección, aquí la toma: `subdominio` o, sin él, la que sale del nombre de la marca. Si no se
+    puede, no se publica nada. Una tienda pausada recibe la versión nueva pero sigue pausada: solo `reanudar` la abre."""
     await _exigir_derecho(tenant_id)
     async with get_session() as session:
         tienda = await _tienda_para_escribir(session, tenant_id, lock_version)
         elegida = await _version(session, tenant_id, tienda.id, version_id)
         if elegida is None:
             raise TiendaError(404, "not_found", "Esa versión no existe.")
+        actual = await direccion.vigente(session, tenant_id, tienda.id)
+        if actual is None:
+            marca = leer(elegida.config, elegida.schema_version).marca.nombre
+            await _tomar(session, tienda, subdominio or direccion.normalizar(marca))
+        elif subdominio not in (None, actual.name):
+            raise TiendaError(409, "ya_tiene_direccion", "Tu tienda ya tiene dirección. Cámbiala aparte.")
         ahora = datetime.now(UTC)
         if elegida.first_published_at is None:
             elegida.first_published_at = ahora
@@ -225,7 +322,7 @@ async def publicar(
         _recuperar(tienda)
         tienda.lock_version += 1
         await session.flush()
-        return await _estado(session, tenant_id, tienda)
+        return await _abrir_chat(session, await _estado(session, tenant_id, tienda))
 
 
 async def pausar(tenant_id: uuid.UUID, *, lock_version: int) -> EstadoTienda:
@@ -250,7 +347,7 @@ async def reanudar(tenant_id: uuid.UUID, *, lock_version: int) -> EstadoTienda:
         tienda.ineligible_since = None
         tienda.lock_version += 1
         await session.flush()
-        return await _estado(session, tenant_id, tienda)
+        return await _abrir_chat(session, await _estado(session, tenant_id, tienda))
 
 
 # ------------------------------------------------------------------ retiro y regreso (cron)
