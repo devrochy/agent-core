@@ -33,7 +33,7 @@ from . import aliados
 # Registra los providers de búsqueda global del pack (ADR-0096).
 from . import search as _search  # noqa: F401
 from . import sync as _sync  # noqa: F401
-from .fotos import key_foto_valida, url_foto
+from .fotos import key_foto_valida, urls_de_foto
 from .models import (
     Ally,
     Category,
@@ -160,6 +160,9 @@ class ProductOut(BaseModel):
     ally_id: uuid.UUID | None = None  # HU-CRM-03
     price: float
     image_url: str | None = None  # resuelta: firmada si hay subida, si no el link (para mostrar)
+    # HU-CRM-30: versiones livianas de 320 y 1080 px; la que falte trae la misma URL que `image_url`.
+    image_url_mini: str | None = None
+    image_url_grande: str | None = None
     image_url_externa: str | None = None  # link externo crudo (HU-CRM-01), para el formulario
     image_key: str | None = None  # HU-CRM-05 (clave de la foto subida)
     variants: list[VariantOut]
@@ -195,6 +198,11 @@ def _key_producto_valida(key: str, slug: str | None) -> bool:
     if not slug or not key_foto_valida(key, slug):
         return False
     return almacenamiento.abrir(key, dentro_de=almacenamiento.carpeta_de("producto", slug)) is not None
+
+
+async def _foto_en_uso(session: Any, tenant_id: uuid.UUID | None, key: str, *, excepto: uuid.UUID) -> bool:
+    otro = select(Product.id).where(Product.tenant_id == tenant_id, Product.image_key == key, Product.id != excepto)
+    return (await session.execute(otro.limit(1))).first() is not None
 
 
 @router.get("/products", response_model=list[ProductOut])
@@ -251,6 +259,7 @@ async def list_products(
             .all()
         )
 
+    slug = await tenant_slug(tenant_id) if tenant_id is not None else None
     cat_by_id = {c.id: c.name for c in categories}
     inv_by_variant = {i.variant_id: i.stock_quantity for i in inventory}
     variants_by_product: dict[str, list[ProductVariant]] = {}
@@ -260,6 +269,7 @@ async def list_products(
     out: list[ProductOut] = []
     for p in products:
         product_variants = variants_by_product.get(str(p.id), [])
+        foto = urls_de_foto(p, slug)
         out.append(
             ProductOut(
                 id=p.id,
@@ -269,7 +279,9 @@ async def list_products(
                 category=cat_by_id.get(p.category_id, "Sin categoría"),
                 ally_id=p.ally_id,
                 price=float(product_variants[0].price or 0) if product_variants else 0.0,
-                image_url=url_foto(p),
+                image_url=foto.original,
+                image_url_mini=foto.mini,
+                image_url_grande=foto.grande,
                 image_url_externa=p.image_url,
                 image_key=p.image_key,
                 variants=[
@@ -318,11 +330,15 @@ async def save_product(
                 product.image_url = payload.image_url or None
             if payload.image_key is not None:
                 nueva_key = payload.image_key or None
-                if nueva_key is not None and not _key_producto_valida(nueva_key, slug):
+                # La que ya tenía no se revisa otra vez: si su archivo falta, el producto se puede seguir editando.
+                if nueva_key not in (None, product.image_key) and not _key_producto_valida(nueva_key or "", slug):
                     raise ApiError.bad_request("La foto subida no es válida.", "image_key_invalida")
                 if product.image_key and product.image_key != nueva_key:
                     viejo_key = product.image_key
                 product.image_key = nueva_key
+                # Otro producto, vivo o archivado, puede usar la misma foto: entonces no se borra.
+                if viejo_key and await _foto_en_uso(session, tenant_id, viejo_key, excepto=product.id):
+                    viejo_key = None
             if cambia_aliado:
                 product.ally_id = resolved_ally_id
             variant = (
@@ -380,7 +396,7 @@ async def save_product(
     if viejo_key:
         # La foto anterior se reemplazó: se borra después de confirmar el cambio de clave.
         # Solo dentro de la carpeta de fotos del propio negocio: una key vieja sospechosa no borra nada.
-        if slug:
+        if slug and key_foto_valida(viejo_key, slug):
             almacenamiento.borrar(viejo_key, dentro_de=almacenamiento.carpeta_de("producto", slug))
     return Response(status_code=204)
 
@@ -400,7 +416,7 @@ async def upload_product_image(
     limite = almacenamiento.PERFILES["producto"].max_bytes
     contenido = await archivo.read(limite + 1)
     try:
-        ref = almacenamiento.guardar(
+        ref = await almacenamiento.guardar_foto(
             "producto", contenido, mimetype=archivo.content_type, tenant_slug=slug
         )
     except almacenamiento.StorageInvalido as exc:

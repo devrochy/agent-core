@@ -8,6 +8,7 @@ una URL usable.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from core import almacenamiento
@@ -15,8 +16,10 @@ from core import almacenamiento
 
 def key_foto_valida(key: str | None, slug: str | None = None) -> bool:
     """`True` si `key` es una foto de producto bien formada: `<slug>/productos/<archivo>`, sin
-    `..` ni rutas absolutas. Con `slug` además exige que sea de ese negocio. No mira el disco."""
-    if not almacenamiento.key_limpia(key):
+    `..` ni rutas absolutas. Con `slug` además exige que sea de ese negocio. No mira el disco.
+
+    El nombre de una versión liviana es reservado: no es la foto de un producto."""
+    if not almacenamiento.key_limpia(key) or almacenamiento.tiene_sufijo_de_version(key or ""):
         return False
     partes = (key or "").split("/")
     carpeta = almacenamiento.PERFILES["producto"].carpeta
@@ -25,11 +28,41 @@ def key_foto_valida(key: str | None, slug: str | None = None) -> bool:
     return slug is None or partes[0] == slug
 
 
-def url_foto(product: Any) -> str | None:
-    """URL de la foto del producto (firmada si se subió, externa si es un link).
-
-    Una `image_key` mal formada (dato viejo o hostil) no se firma: se cae al link externo."""
+def _key_del_negocio(product: Any, slug: str | None) -> str | None:
+    """La `image_key` del producto si es de este negocio y el archivo existe. Es lo que permite firmarla: quien tiene una
+    URL firmada obtiene el archivo."""
     key = getattr(product, "image_key", None)
-    if key and key_foto_valida(key):
+    if not key or not slug or not key_foto_valida(key, slug):
+        return None
+    return key if almacenamiento.abrir(key, dentro_de=almacenamiento.carpeta_de("producto", slug)) else None
+
+
+def url_foto(product: Any, slug: str | None) -> str | None:
+    """URL de la foto del producto (firmada si se subió, externa si es un link). `slug` es el del negocio actual.
+
+    Una `image_key` que no sirve (mal formada, de otro negocio o sin archivo) no se firma: se cae al link externo."""
+    key = _key_del_negocio(product, slug)
+    if key:
         return almacenamiento.url(key, almacenamiento.URL_TTL_CANAL)
     return (getattr(product, "image_url", None) or "").strip() or None
+
+
+@dataclass(frozen=True, slots=True)
+class UrlsDeFoto:
+    original: str | None
+    mini: str | None  # 320 px, para listas
+    grande: str | None  # 1080 px, para la vitrina y la ficha
+
+
+def urls_de_foto(product: Any, slug: str | None) -> UrlsDeFoto:
+    """La foto y sus versiones livianas (HU-CRM-30). La versión que falte lleva la misma URL que la original."""
+    original = url_foto(product, slug)
+    key = _key_del_negocio(product, slug)
+    if key is None or slug is None:
+        return UrlsDeFoto(original, original, original)
+    carpeta = almacenamiento.carpeta_de("producto", slug)
+    return UrlsDeFoto(
+        original,
+        almacenamiento.url_version(key, almacenamiento.LADO_MINI, dentro_de=carpeta) or original,
+        almacenamiento.url_version(key, almacenamiento.LADO_GRANDE, dentro_de=carpeta) or original,
+    )
