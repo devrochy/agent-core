@@ -172,8 +172,8 @@ transferencia (HU-SUB-26, repo solvershub-docs).
 
 **Decisión.**
 
-1. **`create_link` admite `expires_at: datetime | None = None`,** absoluto y con zona. Sin él rige la cuenta, como hoy. Con menos de 15 minutos por delante no se crea ni se reemplaza el link: el rechazo lleva el código `sin_tiempo`.
+1. **`create_link` admite `expires_at: datetime | None = None`,** absoluto y con zona. Sin él rige la cuenta, como hoy. Con menos de 15 minutos por delante no se crea un link: si hay uno que todavía sirve se devuelve ese, y si no, el rechazo lleva el código `sin_tiempo`.
 2. **La transacción guarda su vencimiento** (`payment_transactions.expires_at`, nulo en las anteriores). Si lo tiene, manda sobre `link_expira_horas`; si no, sigue el cálculo de hoy.
 3. **Un link con vencimiento propio no se reemplaza por uno que viva más que lo pedido:** cada llamada pasa el vencimiento que corresponde al cobro.
-4. **Operación opcional `comprobar(referencias)`.** Responde por cada una `aprobado`, `monto_distinto`, `en_proceso`, `sin_pago` o `desconocido`, con una sola consulta por cuenta. Aplica lo aprobado por la misma puerta que el webhook. Sin respuesta de la pasarela es `desconocido`, y quien consume no concluye nada. También mira las transacciones rechazadas y las reemplazadas.
+4. **Operación opcional `comprobar(referencias)`.** Responde por cada una `aprobado`, `monto_distinto`, `en_proceso`, `sin_pago` o `desconocido`, con una sola consulta por cuenta, y con el monto y la identidad del pago cuando lo hay. Lo ya guardado se responde sin consultar. Aplica lo aprobado por la misma puerta que el webhook. Sin respuesta de la pasarela es `desconocido`, y quien consume no concluye nada. También mira las transacciones rechazadas y las reemplazadas. `sin_pago` exige haber leído la lista completa; un `aprobado` vale aunque esté incompleta.
 5. Una pasarela que no implemente la operación, o que no acepte `expires_at`, sigue siendo válida: el núcleo lo resuelve con funciones propias (`core.payments`), y el consumidor recibe `desconocido`.
