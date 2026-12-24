@@ -63865,6 +63865,47 @@
         "title": "AsistenteRespuestas",
         "description": "Lo que el dueño contestó: id de pregunta → id de opción (o lista de ids en las de varias)."
       },
+      "AsistenteTienda": {
+        "properties": {
+          "activo": {
+            "type": "boolean",
+            "title": "Activo",
+            "description": "Al publicar, el chat web queda abierto a los visitantes de la tienda.",
+            "default": false
+          },
+          "etiqueta": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etiqueta",
+            "description": "Texto del botón."
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color",
+            "description": "Fondo del botón. Vacío: el primario del tema."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AsistenteTienda",
+        "description": "El botón que abre el chat web del negocio. Solo se muestra si ese chat está encendido."
+      },
       "AttemptOut": {
         "properties": {
           "attempt": {
@@ -69171,6 +69212,16 @@
           },
           "buscadores": {
             "$ref": "#/components/schemas/BuscadoresTienda"
+          },
+          "asistente": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AsistenteTienda"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -100702,6 +100753,12 @@
             ],
             "title": "Url",
             "description": "Dirección pública de la tienda."
+          },
+          "asistente_visible": {
+            "type": "boolean",
+            "title": "Asistente Visible",
+            "description": "La tienda publicada muestra el botón del chat. `false` con el asistente encendido: el chat web está apagado o no admite la tienda, o la suscripción no está al día.",
+            "default": false
           },
           "ineligible_since": {
             "anyOf": [

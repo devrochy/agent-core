@@ -65,6 +65,7 @@ class TiendaAbierta:
     version_id: uuid.UUID
     subdominio: str  # el vigente, aunque se haya entrado por uno anterior
     config: ConfigTienda
+    asistente_url: str | None = None
 
 
 class TiendaPublica(BaseModel):
@@ -75,6 +76,9 @@ class TiendaPublica(BaseModel):
     redirige_a: str | None = Field(
         default=None,
         description="Se entró por una dirección anterior: URL vigente, sin barra final. Se le agrega la ruta pedida.",
+    )
+    asistente_url: str | None = Field(
+        default=None, description="Página del chat para incrustar. Sin ella no se muestra el botón, aunque `config` lo pida."
     )
     config: ConfigTienda
 
@@ -99,8 +103,10 @@ def subdominio_de(host: str) -> str | None:
     return nombre if direccion.ETIQUETA.fullmatch(nombre) else None
 
 
-async def resolver_tienda(subdominio: str) -> TiendaAbierta | None:
-    """La tienda publicada de esa dirección, o `None` si por cualquier motivo no se puede mostrar."""
+async def resolver_tienda(subdominio: str, *, con_chat: bool = False) -> TiendaAbierta | None:
+    """La tienda publicada de esa dirección, o `None` si por cualquier motivo no se puede mostrar.
+
+    `con_chat` busca además la página del asistente: solo la pide `/resolver`, no cada foto."""
     from core.agents.instalaciones_agente import packs_del_negocio
 
     if not get_settings().tienda_enabled:
@@ -126,6 +132,7 @@ async def resolver_tienda(subdominio: str) -> TiendaAbierta | None:
             version_id=estado.publicada.id,
             subdominio=fila.subdominio,
             config=leer(estado.publicada.config, estado.publicada.schema_version),
+            asistente_url=await servicio.url_del_chat(tenant_id, estado) if con_chat else None,
         )
 
 
@@ -138,7 +145,7 @@ def _origen(ip: str) -> str:
     return str(ipaddress.IPv6Network((v6, 64), strict=False).network_address)
 
 
-async def _abrir(request: Request, host: str, *, cupo: str, limite: int) -> TiendaAbierta:
+async def _abrir(request: Request, host: str, *, cupo: str, limite: int, con_chat: bool = False) -> TiendaAbierta:
     """Cuenta la visita antes de tocar la base y abre la tienda, o levanta 429 o el 404 único."""
     ip = _origen(client_ip(request))
     subdominio = subdominio_de(host)
@@ -148,7 +155,7 @@ async def _abrir(request: Request, host: str, *, cupo: str, limite: int) -> Tien
     conocida = f"rl:tienda:conocida:{subdominio}" if subdominio else None
     if await rate_limit.hit(visita, guards=(fallos,), known_key=conocida, name="tienda"):
         raise _demasiadas()
-    tienda = await resolver_tienda(subdominio) if subdominio else None
+    tienda = await resolver_tienda(subdominio, con_chat=con_chat) if subdominio else None
     if tienda is None or conocida is None:
         # Con el cupo lleno, 429 también aquí: una tienda recién cerrada sigue «conocida» y un 404 la delataría.
         raise _demasiadas() if await rate_limit.hit(fallos, name="tienda_fallos") else _no_existe()
@@ -175,7 +182,7 @@ async def resolver(
     request: Request, response: Response, host: Annotated[str, Query(min_length=1, max_length=260)]
 ) -> TiendaPublica:
     """La configuración publicada de la tienda de `host`. No incluye las secciones que el dueño ocultó."""
-    t = await _abrir(request, host, cupo="leer", limite=_LECTURAS)
+    t = await _abrir(request, host, cupo="leer", limite=_LECTURAS, con_chat=True)
     anterior = subdominio_de(host) != t.subdominio
     response.headers["Cache-Control"] = "no-store" if anterior else CACHE_CATALOGO
     visibles = [b for b in t.config.bloques if b.visible]
@@ -185,6 +192,7 @@ async def resolver(
         version_id=t.version_id,
         logo_url=f"{catalogo.PREFIJO}/{t.subdominio}/logo?v={t.config.marca.logo[:12]}" if t.config.marca.logo else None,
         redirige_a=direccion.url_de(t.subdominio) if anterior else None,
+        asistente_url=t.asistente_url,
         config=t.config.model_copy(update={"bloques": visibles}),
     )
 

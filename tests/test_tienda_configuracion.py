@@ -116,6 +116,7 @@ def test_leer_no_perdona_un_dato_malo() -> None:
             "marca": {"nombre": "x", "logo": "a" * 32},
             "bloques": [{"tipo": "contacto", "whatsapp": "+573001234567", "visible": False}],
             "catalogo": {"mensaje_vacio": "Pronto", "mostrar_agotados": False},
+            "asistente": {"activo": True, "etiqueta": "Pregúntanos", "color": "#174534"},
         },
     ],
 )
@@ -126,7 +127,7 @@ def test_lo_guardado_se_lee_igual(config: dict) -> None:
 
 def test_un_campo_sin_usar_no_se_guarda() -> None:
     guardada = para_guardar(ConfigTienda.model_validate(BASE))
-    assert "logo" not in guardada["marca"] and "mensaje_vacio" not in guardada["catalogo"]
+    assert "logo" not in guardada["marca"] and "mensaje_vacio" not in guardada["catalogo"] and "asistente" not in guardada
 
 
 @pytest.mark.parametrize(("dado", "queda"), [("+57 300 123-4567", "+573001234567"), ("+1 (305) 5550100", "+13055550100")])
