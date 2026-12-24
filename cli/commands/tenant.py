@@ -812,6 +812,49 @@ def memoria_importar_perfil() -> None:
     console.print(f"✓ [green]{n} claves del perfil copiadas como hechos[/green]")
 
 
+@app.command()
+def renovar_visitantes_web(
+    antes_de: str = typer.Option(..., "--antes-de", help="ISO-8601 con zona: solo clientes creados antes"),
+    slug: str = typer.Option("", "--slug", help="Un solo negocio (por defecto, todos)"),
+    aplicar: bool = typer.Option(False, "--aplicar", help="Escribe los cambios; sin esto solo cuenta"),
+) -> None:
+    """Renueva los identificadores internos de los visitantes del chat web creados antes de una fecha.
+
+    Sin `--aplicar` es un simulacro. No tiene vuelta atrás: quien tenga ese chat abierto empieza uno nuevo; el negocio
+    conserva la ficha y el historial. Quien vuelve entra como cliente nuevo (cuenta en la cuota y le contesta el agente).
+    Correrlo con poco tráfico y después de publicar la versión vigente de la página del chat.
+    """
+    from core.db.models import Tenant
+    from core.db.session import get_session
+    from core.gateway.chat_web_visitantes import Renovados, renovar_visitantes
+
+    try:
+        fecha = datetime.fromisoformat(antes_de)
+    except ValueError:
+        console.print("[red]--antes-de debe ser una fecha ISO-8601 con zona, p. ej. 2027-01-15T10:00:00-05:00[/red]")
+        raise typer.Exit(1) from None
+
+    async def _run() -> dict[uuid.UUID, Renovados]:
+        tenant_id = None
+        if slug:
+            async with get_session() as session:
+                tenant_id = (await session.execute(select(Tenant.id).where(Tenant.slug == slug))).scalar_one_or_none()
+            if tenant_id is None:
+                console.print(f"[red]Tenant no encontrado:[/red] {slug}")
+                raise typer.Exit(1)
+        return await renovar_visitantes(antes_de=fecha, dry_run=not aplicar, tenant_id=tenant_id)
+
+    try:
+        renovados = asyncio.run(_run())
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from None
+    for tid, n in renovados.items():
+        console.print(f"  {tid}: {n.clientes} clientes, {n.con_persona} con el chat en pausa o escalado")
+    verbo = "renovados" if aplicar else "por renovar (simulacro: agrega --aplicar)"
+    console.print(f"✓ [green]{sum(r.clientes for r in renovados.values())} clientes {verbo}[/green] en {len(renovados)} negocios")
+
+
 # ------------------------------------------------------------------ altas automáticas (ADR-0121)
 def _uuid_del_vendedor(valor: str) -> uuid.UUID:
     try:
