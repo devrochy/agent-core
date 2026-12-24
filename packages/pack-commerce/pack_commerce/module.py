@@ -53,6 +53,7 @@ from pack_commerce.models import (
     Promotion,
     Quote,
 )
+from pack_commerce.pagos_pedido import aplicar_pago, cobrar_al_entregar
 from pack_commerce.skills import (
     CatalogSkill,
     OrderSkill,
@@ -1060,7 +1061,7 @@ async def order_update_status(request: Request, order_id: uuid.UUID, status: str
     if await _require_admin(request) is None:
         return _login_redirect()
     async with get_session() as session:
-        order = await pedido_vivo(session, order_id, get_current_tenant_id())
+        order = await pedido_vivo(session, order_id, get_current_tenant_id(), bloquear=True)
         if order is not None and status in ("abierto", "despachado", "entregado", "cancelado", "expirado"):
             antes = order.status
             order.status = status
@@ -1395,11 +1396,8 @@ class CRMModule(BaseModule):
         tenant_id = get_current_tenant_id()
         if tenant_id is None:
             return
-        from core.agents.instalaciones_agente import packs_del_negocio
-
-        if self.id not in await packs_del_negocio(tenant_id):
-            return
-
+        # Sin mirar si el negocio tiene hoy un agente de Comercio (ADR-0235 §8): para aplicar un pago basta con que
+        # el pedido exista. Una referencia de otro pack no encuentra pedido y se ignora.
         # La referencia puede venir versionada (`OC-0001-r2`): se normaliza a la
         # base para localizar el pedido.
         base_reference = reference.split("-r", 1)[0] if "-r" in reference else reference
@@ -1421,11 +1419,7 @@ class CRMModule(BaseModule):
                 )
             ).scalar_one_or_none()
             if order is None:
-                log.warning("payment_event_no_matching_order", reference=reference, payment_status=payment_status)
-                return
-            # Rechazo tardío: un pedido ya pagado no vuelve atrás.
-            if payment_status == "rechazado" and order.payment_status == "pagado":
-                log.info("order_payment_rejected_after_paid", order_id=str(order.id))
+                log.info("payment_event_no_matching_order", reference=reference, payment_status=payment_status)
                 return
             # Monto: solo se marca pagado si coincide con el total del servidor.
             if payment_status == "pagado" and amount is not None:
@@ -1441,13 +1435,10 @@ class CRMModule(BaseModule):
                     order.status_reason = (
                         f"pago con monto distinto al total ({received} != {expected})"
                     )
+                    if order.origin == "tienda":
+                        await aplicar_pago(session, order, "monto_distinto")
                     return
-            ya_pagado = order.payment_status == "pagado"
-            order.payment_status = payment_status
-            order.status_changed_at = datetime.now(UTC)
-            log.info("order_payment_status_updated", order_id=str(order.id), payment_status=payment_status)
-            if payment_status == "pagado" and not ya_pagado:
-                await self._emitir_pedido_pagado(session, tenant_id, order)
+            await aplicar_pago(session, order, "aprobado" if payment_status == "pagado" else "rechazado")
 
     @staticmethod
     async def _emitir_pedido_pagado(session, tenant_id, order: Order) -> None:  # type: ignore[no-untyped-def]
@@ -1478,11 +1469,8 @@ class CRMModule(BaseModule):
         from pack_commerce.foto_pedido import construir_foto
         from pack_commerce.skills import CONTRA_ENTREGA
 
-        # Contra entrega: se cobra al entregar. No emite `order.paid`: la factura sale de `order.delivered`.
-        if order.payment_method == CONTRA_ENTREGA and order.payment_status == "pendiente":
-            order.payment_status = "pagado"
-            order.payment_status_changed_at = datetime.now(UTC)
-            order.payment_status_reason = "Cobrado al entregar"
+        if order.payment_method == CONTRA_ENTREGA:
+            cobrar_al_entregar(order)
         await emit_domain(
             session,
             tenant_id=tenant_id,

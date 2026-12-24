@@ -316,3 +316,27 @@ async def test_aislamiento_del_comprobante(vision) -> None:  # type: ignore[no-u
     llamadas = vision["llamadas"]
     assert (await _comprobar(tid, aid, s))["error"] == "sin_comprobante"
     assert vision["llamadas"] == llamadas
+
+
+async def test_un_comprobante_que_coincide_en_un_pedido_cancelado_espera_a_una_persona(vision) -> None:  # type: ignore[no-untyped-def]
+    """HU-TDA-06: el pedido ya no está abierto, así que nadie lo da por pagado solo."""
+    from sqlalchemy import text
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid, aid = await _negocio_con_agente()
+    p = await _pedido(tid)
+    async with tenant_scope(tid), get_session() as session:
+        await session.execute(text("update pack_commerce_orders set status = 'cancelado' where id = :i"), {"i": p["order_id"]})
+    vision["leido"] = FUERTE
+    r = await _comprobar(tid, aid, p)
+    assert r["resultado"] == "en_revision" and "pago_confirmado" not in r
+    assert await _estado(tid, p["order_id"]) == ("en_revision", 1, 0)
+    async with tenant_scope(tid), get_session() as session:
+        fila = (
+            await session.execute(
+                text("select status, match from pack_commerce_payment_proofs where order_id = :i"), {"i": p["order_id"]}
+            )
+        ).one()
+    assert fila.status == "en_revision" and "pedido_no_abierto" in fila.match["motivos"]

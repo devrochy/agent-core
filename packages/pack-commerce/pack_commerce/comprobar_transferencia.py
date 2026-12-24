@@ -114,7 +114,7 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
     )
     from pack_commerce.formas_de_pago import config_del_agente
     from pack_commerce.models import Order, PaymentProof
-    from pack_commerce.module import CRMModule
+    from pack_commerce.pagos_pedido import aplicar_pago
 
     tenant_id = get_current_tenant_id()
     try:
@@ -233,21 +233,20 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
         ).scalar_one_or_none()
         if order is None:  # se ocultó entre la validación y aquí (HU-AOS-71)
             return {"error": "pedido_no_encontrado", "detail": "Pedido no encontrado."}
+        comprobante = PaymentProof(
+            tenant_id=tenant_id,
+            order_id=order_uuid,
+            conversation_id=context.conversation_id,
+            message_id=message_id,
+            image_key=image_key,
+            image_sha256=sha,
+            extracted=guardado,
+            match=match,
+            status=status,
+        )
         try:
             async with session.begin_nested():
-                session.add(
-                    PaymentProof(
-                        tenant_id=tenant_id,
-                        order_id=order_uuid,
-                        conversation_id=context.conversation_id,
-                        message_id=message_id,
-                        image_key=image_key,
-                        image_sha256=sha,
-                        extracted=guardado,
-                        match=match,
-                        status=status,
-                    )
-                )
+                session.add(comprobante)
         except IntegrityError:
             # Otra llamada guardó el mismo comprobante a la vez: vale el que quedó.
             previo = (
@@ -261,9 +260,11 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
                 )
             ).scalar_one()
             return _salida(order, previo.status, repetido=True)
-        if order.payment_status != "pagado":
-            order.payment_status = status
-            if status == "pagado":
-                await CRMModule._emitir_pedido_pagado(session, tenant_id, order)
+        quedo = await aplicar_pago(session, order, "aprobado" if status == "pagado" else status)
+        if status == "pagado" and quedo != "pagado":
+            # El comprobante coincide, pero el pedido ya no está abierto: lo decide una persona (ADR-0235 §7).
+            status = "en_revision"
+            match = {**match, "resultado": status, "motivos": [*(match.get("motivos") or []), "pedido_no_abierto"]}
+            comprobante.status, comprobante.match = status, match
         log.info("comprobante_evaluado", order_id=str(order_uuid), resultado=status, duplicado=duplicado)
         return _salida(order, status)
