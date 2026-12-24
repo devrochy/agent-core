@@ -198,7 +198,7 @@ async def test_pago_y_cancelacion_a_la_vez_dejan_un_estado_coherente() -> None:
 
     async def _cancelar(order_id: uuid.UUID) -> None:
         async with tenant_scope(tid):
-            await update_order_status(order_id, OrderStatusUpdate(status="cancelado"), SimpleNamespace(tenant_id=tid))
+            await update_order_status(order_id, OrderStatusUpdate(status="cancelado"), SimpleNamespace(tenant_id=tid, admin=None))
 
     for _ in range(6):
         p = await _con(tid)

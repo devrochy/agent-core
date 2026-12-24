@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from core.payments import PaymentLink, PaymentMethod, payment_registry, qr_png_data_uri
 
 
@@ -29,3 +31,17 @@ def test_qr_png_data_uri() -> None:
     assert qr_png_data_uri("") is None
     data = qr_png_data_uri("https://checkout.example/l/x")
     assert data is None or data.startswith("data:image/png;base64,")
+
+
+async def test_una_pasarela_que_no_sabe_vencer_links_se_rechaza_y_no_cobra():
+    from datetime import UTC, datetime
+
+    from core.payments import NO_DISPONIBLE, PaymentCapabilityError, crear_link_con_vencimiento
+
+    class _Vieja:
+        async def create_link(self, *, reference: str, amount: float):  # type: ignore[no-untyped-def]
+            raise AssertionError("no debe crear el link")
+
+    with pytest.raises(PaymentCapabilityError) as exc:
+        await crear_link_con_vencimiento(_Vieja(), expires_at=datetime.now(UTC), reference="r", amount=1)  # type: ignore[arg-type]
+    assert exc.value.code == NO_DISPONIBLE

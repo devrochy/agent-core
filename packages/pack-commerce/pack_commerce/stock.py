@@ -102,3 +102,107 @@ async def asignar_numero(session: Any, config: Any) -> tuple[int, str]:
         await session.execute(text("select pack_commerce_next_order_seq(:t)"), {"t": get_current_tenant_id()})
     ).scalar()
     return int(seq), f"{normalizar_prefijo(getattr(config, 'order_prefix', None))}-{int(seq):04d}"
+
+
+async def reponer(session: Any, order_id: uuid.UUID) -> bool:
+    """Devuelve al inventario lo que descontó cada renglón del pedido, ya bloqueado por quien llama.
+
+    El dato pasa de `stock_descontado` a `stock_repuesto`: repetirlo no devuelve dos veces y `redescontar` sabe cuánto
+    volver a tomar. `False` si algún renglón no tiene el dato (anterior a `crm_0023`): ese no se toca y alguien tiene
+    que revisar el inventario.
+    """
+    for renglon, variante, cantidad in await _renglones(session, order_id, "stock_descontado"):
+        await session.execute(
+            text(
+                "insert into pack_commerce_inventory (id, tenant_id, variant_id, stock_quantity, source, last_synced_at) "
+                "values (gen_random_uuid(), :t, :v, :q, 'manual', now()) on conflict (tenant_id, variant_id) do update "
+                "set stock_quantity = pack_commerce_inventory.stock_quantity + :q, last_synced_at = now()"
+            ),
+            {"t": get_current_tenant_id(), "v": variante, "q": cantidad},
+        )
+        await _mover(session, renglon, "stock_repuesto = stock_descontado, stock_descontado = 0")
+    sin_dato = await session.execute(
+        text(
+            "select 1 from pack_commerce_order_items "
+            "where tenant_id = :t and order_id = :o and stock_descontado is null limit 1"
+        ),
+        {"t": get_current_tenant_id(), "o": order_id},
+    )
+    return sin_dato.first() is None
+
+
+async def redescontar(session: Any, order_id: uuid.UUID) -> bool:
+    """Vuelve a tomar todo lo que el pedido había devuelto, o nada. `False` si no alcanza."""
+    try:
+        async with session.begin_nested():
+            for renglon, variante, cantidad in await _renglones(session, order_id, "stock_repuesto"):
+                if await descontar(session, variante, cantidad, permitir_faltante=False) != cantidad:
+                    raise SinStock(variante, cantidad, 0)  # la variante ya no existe
+                await _mover(session, renglon, "stock_descontado = stock_repuesto, stock_repuesto = null")
+    except SinStock:
+        return False
+    return True
+
+
+async def _renglones(session: Any, order_id: uuid.UUID, columna: str) -> list[Any]:
+    """En orden de variante, como la venta: dos pedidos con las mismas variantes no se bloquean entre sí."""
+    return list(
+        (
+            await session.execute(
+                text(
+                    f"select id, variant_id, {columna} from pack_commerce_order_items "
+                    f"where tenant_id = :t and order_id = :o and {columna} > 0 order by variant_id, id"
+                ),
+                {"t": get_current_tenant_id(), "o": order_id},
+            )
+        ).all()
+    )
+
+
+async def _mover(session: Any, renglon: uuid.UUID, cambio: str) -> None:
+    await session.execute(
+        text(f"update pack_commerce_order_items set {cambio} where tenant_id = :t and id = :i"),
+        {"t": get_current_tenant_id(), "i": renglon},
+    )
+
+
+class StockCambio(Exception):
+    """El inventario ya no es el que mostraba la pantalla."""
+
+    def __init__(self, actual: int) -> None:
+        super().__init__(f"stock_cambio:{actual}")
+        self.actual = actual
+
+
+async def fijar(session: Any, variant_id: uuid.UUID, nuevo: int, *, visto: int | None) -> None:
+    """Guarda el stock que escribió una persona sin pisar lo que se movió mientras editaba (ADR-0235, adenda).
+
+    Con `visto` igual a `nuevo` no toca nada: solo cambió el nombre o el precio. Si difieren, guarda solo si el
+    inventario sigue en `visto`. Sin `visto` (APK anterior) escribe el valor, como siempre.
+    """
+    if visto is not None and visto == nuevo:
+        return
+    datos = {"t": get_current_tenant_id(), "v": variant_id, "n": nuevo, "w": visto}
+    if visto is None or visto == 0:  # sin fila de inventario, la pantalla mostraba 0
+        await session.execute(
+            text(
+                "insert into pack_commerce_inventory (id, tenant_id, variant_id, stock_quantity, source, last_synced_at) "
+                "values (gen_random_uuid(), :t, :v, 0, 'manual', now()) on conflict (tenant_id, variant_id) do nothing"
+            ),
+            datos,
+        )
+    condicion = "" if visto is None else " and stock_quantity = :w"
+    guardado = await session.execute(
+        text(
+            "update pack_commerce_inventory set stock_quantity = :n, last_synced_at = now() "
+            f"where tenant_id = :t and variant_id = :v{condicion}"
+        ),
+        datos,
+    )
+    if visto is not None and guardado.rowcount == 0:
+        actual = (
+            await session.execute(
+                text("select stock_quantity from pack_commerce_inventory where tenant_id = :t and variant_id = :v"), datos
+            )
+        ).scalar()
+        raise StockCambio(int(actual or 0))
