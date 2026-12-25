@@ -4,6 +4,7 @@
   la ventana de 3-20h (ag-sale: ventana de mensajería proactiva).
 - revisar_tiendas: retira la tienda de un negocio con 30 días sin derecho a ella y la devuelve cuando lo recupera
   (HU-TDA-01, ADR-0235).
+- vencer_pedidos_de_tienda: vence los pedidos de la tienda sin pagar ni confirmar y devuelve su stock (HU-TDA-06).
 Los crons de leads (reenganche y recordatorios de seguimiento) son del core desde ADR-0193 (`core.leads.jobs`).
 
 El reenganche de cotizaciones es de campañas completas (Premium y Empresarial, HU-BILL-26, decisión del dueño del
@@ -40,6 +41,7 @@ PACK_ID = "pack_commerce"
 
 CRON_QUOTES = f"{PACK_ID}.follow_up_quotes"
 CRON_TIENDAS = f"{PACK_ID}.revisar_tiendas"
+CRON_VENCER = f"{PACK_ID}.vencer_pedidos_de_tienda"
 
 
 async def _tenant_ids() -> list[uuid.UUID]:
@@ -171,6 +173,17 @@ async def _follow_up_quotes_del_negocio(tenant_id: uuid.UUID, config) -> tuple[i
 @register_cron(PACK_ID, "40 * * * *")
 async def revisar_tiendas() -> None:
     await _revisar_tiendas(datetime.now(UTC))
+
+
+@register_cron(PACK_ID, "*/5 * * * *")
+async def vencer_pedidos_de_tienda() -> None:
+    """Con la bandera apagada no vence nada; la edad de la reserva más vieja se sigue midiendo. No depende de
+    `TIENDA_ENABLED`: cerrar las tiendas no puede dejar unidades apartadas para siempre."""
+    from core.config import get_settings
+    from pack_commerce.vencimiento import vencer_pedidos
+
+    if get_settings().tienda_vencimiento_enabled:
+        await vencer_pedidos()
 
 
 async def _revisar_tiendas(ahora: datetime) -> dict[str, int]:

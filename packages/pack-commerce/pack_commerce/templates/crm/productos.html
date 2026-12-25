@@ -44,6 +44,7 @@
             <div class="dropdown-menu dropdown-menu-end p-2" style="min-width:280px">
               <form method="post" action="/crm/productos/guardar">
                 <input type="hidden" name="product_id" value="{{ p.id }}">
+                <input type="hidden" name="stock_visto" value="{{ first.stock if first else 0 }}">
                 <div class="mb-2"><input name="name" value="{{ p.name }}" class="form-control form-control-sm" placeholder="Nombre"></div>
                 <div class="row g-2 mb-2">
                   <div class="col-6"><input name="sku" value="{{ first.sku if first else '' }}" class="form-control form-control-sm" placeholder="SKU"></div>

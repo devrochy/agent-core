@@ -23,10 +23,12 @@ from core.payments import (
     MONTO_NO_COINCIDE,
     NO_DISPONIBLE,
     SIN_PASARELA,
+    SIN_TIEMPO,
     YA_PAGADO,
     PaymentCapabilityError,
     PaymentLink,
     PaymentMethod,
+    ResultadoDePago,
 )
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
@@ -79,6 +81,7 @@ class WompiPaymentCapability:
         description: str = "",
         method: str | None = None,
         agent_id: uuid.UUID | None = None,
+        expires_at: datetime | None = None,
     ) -> PaymentLink:
         """Idempotente por `reference`: si ya hay un link vigente con ese monto, se
         devuelve ese (antes se creaba otro en Wompi y el insert chocaba con el índice
@@ -88,6 +91,10 @@ class WompiPaymentCapability:
         el saldo de una cuota después de un abono): la transacción vieja queda borrada
         para auditoría y para el webhook tardío. Los rechazos llevan `code` (adenda
         2026-10-10 de ADR-0067) para que el consumidor no los confunda.
+
+        Con `expires_at` (adenda 2026-12-23) el link vence en ese momento y no con la vigencia de la
+        cuenta. Con menos de 15 minutos por delante no se crea otro: se devuelve el que todavía sirva
+        o se rechaza con `sin_tiempo`.
         """
         transacciones = await _transacciones(reference)
         _rechazar_si_no_cobrable(reference, transacciones)
@@ -109,9 +116,14 @@ class WompiPaymentCapability:
                 "La pasarela de pagos no está configurada.", code=SIN_PASARELA
             ) from exc
         viva = _viva(transacciones)
-        vigente = _vigente(reference, amount, viva, config.link_expira_horas)
+        if expires_at is not None and viva is not None and _vence(viva, config.link_expira_horas) > expires_at:
+            vigente = None  # viviría más que lo que pide el cobro
+        else:
+            vigente = _vigente(reference, amount, viva, config.link_expira_horas)
         if vigente is not None:
             return _link(vigente)
+        if expires_at is not None and expires_at - utcnow() < MARGEN_VENCIMIENTO:
+            raise PaymentCapabilityError("Queda muy poco tiempo para pagar este cobro.", code=SIN_TIEMPO)
 
         provider = build_provider(config)
         try:
@@ -120,6 +132,7 @@ class WompiPaymentCapability:
                 amount=amount,
                 currency=config.currency,
                 expires_in_hours=config.link_expira_horas,
+                **({"expires_at": expires_at} if expires_at is not None else {}),
             )
         except MontoBajoMinimo as exc:
             raise PaymentCapabilityError(str(exc), code=MONTO_BAJO_MINIMO) from exc
@@ -140,6 +153,7 @@ class WompiPaymentCapability:
             reemplaza=viva,
             cuenta_id=cuenta_id,
             agent_id=agent_id,
+            expires_at=expires_at,
         )
         if guardada is not None:
             if viva is not None:
@@ -168,6 +182,12 @@ class WompiPaymentCapability:
             code=NO_DISPONIBLE,
         )
 
+    async def comprobar(self, referencias: list[str]) -> dict[str, ResultadoDePago]:
+        """Operación opcional (`core.payments.comprobar`): qué dice Wompi de cada cobro."""
+        from pack_payments.comprobacion import comprobar_referencias
+
+        return await comprobar_referencias(referencias)
+
     async def cuenta_existe(self, cuenta_id: uuid.UUID) -> bool:
         """Operación opcional (`core.payments.cuenta_existe`): la cuenta Wompi está viva en el negocio actual."""
         from pack_payments.cuentas import CuentaNoEncontrada, config_de_cuenta
@@ -193,15 +213,24 @@ def link_vencido(
 ) -> bool:
     """El link de la transacción ya no sirve para cobrar (o está por vencer).
 
-    La tabla no guarda el vencimiento: se calcula con `created_at` y la vigencia
+    Con vencimiento propio (`expires_at`, 0005) sirve hasta ese momento exacto: quien lo pidió ya
+    contó su margen. Sin él la tabla no guarda el vencimiento: se calcula con `created_at` y la vigencia
     configurada HOY (`link_expira_horas`). Si el negocio la cambió después de crear el
     link, el cálculo se corre en esa diferencia.
     """
     if transaction.status == "expirado" or not transaction.payment_link_url:
         return True
     ahora = ahora or utcnow()
-    vence = transaction.created_at + timedelta(hours=horas_vigencia)
-    return ahora >= vence - MARGEN_VENCIMIENTO
+    vence = _vence(transaction, horas_vigencia)
+    return ahora >= (vence if _propio(transaction) else vence - MARGEN_VENCIMIENTO)
+
+
+def _propio(transaction: PaymentTransaction) -> datetime | None:
+    return getattr(transaction, "expires_at", None)
+
+
+def _vence(transaction: PaymentTransaction, horas_vigencia: int) -> datetime:
+    return _propio(transaction) or transaction.created_at + timedelta(hours=horas_vigencia)
 
 
 def _mismo_monto(a: Any, b: Any) -> bool:
@@ -280,6 +309,7 @@ async def _guardar(
     reemplaza: PaymentTransaction | None,
     cuenta_id: uuid.UUID | None = None,
     agent_id: uuid.UUID | None = None,
+    expires_at: datetime | None = None,
 ) -> PaymentTransaction | None:
     """Guarda la transacción del link nuevo; `None` si la viva cambió desde que se leyó.
 
@@ -319,6 +349,7 @@ async def _guardar(
                 idempotency_key=str(uuid.uuid4()),
                 cuenta_id=cuenta_id,
                 agent_id=agent_id,
+                expires_at=expires_at,
             )
             session.add(transaction)
             # Dos llamadas sin viva a la vez: la segunda choca con el índice único

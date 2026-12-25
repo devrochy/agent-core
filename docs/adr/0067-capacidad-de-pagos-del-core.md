@@ -163,3 +163,17 @@ configuración de `pack_commerce`), pero `pack_subscriptions` no puede importar 
 Fuera de esta adenda: el reenvío del link desde el panel para un cargo sin link, y registrar el pago por
 transferencia (HU-SUB-26, repo solvershub-docs).
 
+
+## Adenda (2026-12-23): vencimiento propio del link y consulta por referencia
+
+- **Estado de la adenda:** aceptada por el dueño el 2026-12-23. La pide ADR-0235 §9 (HU-TDA-06).
+
+**Problema.** El link dura lo que diga la cuenta del negocio, 24 horas por defecto. Un pedido que aparta stock una hora necesita un link que venza antes que la reserva, y saber si alguien pagó antes de soltarla.
+
+**Decisión.**
+
+1. **`create_link` admite `expires_at: datetime | None = None`,** absoluto y con zona. Sin él rige la cuenta, como hoy. Con menos de 15 minutos por delante no se crea un link: si hay uno que todavía sirve se devuelve ese, y si no, el rechazo lleva el código `sin_tiempo`.
+2. **La transacción guarda su vencimiento** (`payment_transactions.expires_at`, nulo en las anteriores). Si lo tiene, manda sobre `link_expira_horas`; si no, sigue el cálculo de hoy.
+3. **Un link con vencimiento propio no se reemplaza por uno que viva más que lo pedido:** cada llamada pasa el vencimiento que corresponde al cobro.
+4. **Operación opcional `comprobar(referencias)`.** Responde por cada una `aprobado`, `monto_distinto`, `en_proceso`, `sin_pago` o `desconocido`, con una sola consulta por cuenta, y con el monto y la identidad del pago cuando lo hay. Lo ya guardado se responde sin consultar. Aplica lo aprobado por la misma puerta que el webhook. Sin respuesta de la pasarela es `desconocido`, y quien consume no concluye nada. También mira las transacciones rechazadas y las reemplazadas. `sin_pago` exige haber leído la lista completa; un `aprobado` vale aunque esté incompleta.
+5. Una pasarela que no implemente la operación, o que no acepte `expires_at`, sigue siendo válida: el núcleo lo resuelve con funciones propias (`core.payments`), y el consumidor recibe `desconocido`.

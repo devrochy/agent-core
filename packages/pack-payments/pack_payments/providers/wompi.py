@@ -46,6 +46,7 @@ from core.shared.logger import get_logger
 from core.shared.wompi_firma import firma_cubre_lo_obligatorio
 from pack_payments.providers.base import (
     BasePaymentProvider,
+    ConsultaIncompleta,
     MontoBajoMinimo,
     PaymentLinkResult,
     PaymentRequestRejected,
@@ -97,7 +98,7 @@ class WompiProvider(BasePaymentProvider):
         self.http = http or plugin_http(NETWORK)
 
     async def create_payment_link(
-        self, *, reference: str, amount: float, currency: str, expires_in_hours: int
+        self, *, reference: str, amount: float, currency: str, expires_in_hours: int, expires_at: datetime | None = None
     ) -> PaymentLinkResult:
         if currency == "COP" and amount < self.min_amount_cop:
             # Chequeo ANTES de llamar a la red: sabemos que Wompi va a rechazar
@@ -109,7 +110,7 @@ class WompiProvider(BasePaymentProvider):
                 f"(${self.min_amount_cop:,.0f} COP). Ofrecé otro método de pago."
             )
         amount_in_cents = round(amount * 100)
-        expires_at = (datetime.now(UTC) + timedelta(hours=expires_in_hours)).isoformat()
+        vence = expires_at.astimezone(UTC) if expires_at else datetime.now(UTC) + timedelta(hours=expires_in_hours)
         body = {
             "name": f"Pago {reference}",
             "description": f"Referencia {reference}",
@@ -120,7 +121,7 @@ class WompiProvider(BasePaymentProvider):
             "collect_shipping": False,
             "currency": currency,
             "amount_in_cents": amount_in_cents,
-            "expires_at": expires_at,
+            "expires_at": vence.isoformat(),
         }
         result = await self.http.request(
             "POST",
@@ -191,7 +192,7 @@ class WompiProvider(BasePaymentProvider):
                     )
             if len(datos) < _TAMANO_PAGINA:
                 return encontradas
-        raise PaymentRequestRejected("Demasiadas transacciones en el rango: la consulta quedó incompleta")
+        raise ConsultaIncompleta(encontradas)
 
     def verify_webhook_signature(self, payload: dict[str, Any]) -> bool:
         signature = payload.get("signature") or {}

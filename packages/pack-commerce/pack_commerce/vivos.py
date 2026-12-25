@@ -14,12 +14,14 @@ from sqlalchemy import select
 from pack_commerce.models import Order, Quote
 
 
-async def pedido_vivo(session: Any, order_id: uuid.UUID, tenant_id: uuid.UUID) -> Order | None:
-    return (
-        await session.execute(
-            select(Order).where(Order.tenant_id == tenant_id, Order.id == order_id, Order.deleted_at.is_(None))
-        )
-    ).scalar_one_or_none()
+async def pedido_vivo(
+    session: Any, order_id: uuid.UUID, tenant_id: uuid.UUID, *, bloquear: bool = False
+) -> Order | None:
+    """`bloquear` para cambiarlo: el pago y el estado se aplican sobre el pedido con `FOR UPDATE` (ADR-0235 §7)."""
+    consulta = select(Order).where(Order.tenant_id == tenant_id, Order.id == order_id, Order.deleted_at.is_(None))
+    if bloquear:
+        consulta = consulta.with_for_update()
+    return (await session.execute(consulta)).scalar_one_or_none()
 
 
 async def cotizacion_viva(session: Any, quote_id: uuid.UUID, tenant_id: uuid.UUID) -> Quote | None:

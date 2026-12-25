@@ -34,6 +34,7 @@ from core.shared.tenant import current_tenant_slug, get_current_tenant_id
 from core.shared.test_mode import is_panel_test
 from pack_commerce import sandbox as sandbox_prueba
 from pack_commerce.datos import A_LEGADO, ACCION_POR_ENTREGA
+from pack_commerce.estados_pedido import TIENDA
 from pack_commerce.foto_pedido import descripcion_de_variante, texto_descripcion
 from pack_commerce.fotos import url_foto
 from pack_commerce.models import (
@@ -536,6 +537,25 @@ _ESTADO_DE_PAGO_VISIBLE = {
     "pagado": "pagado",
     "en_revision": "en revisión",
     "rechazado": "pago rechazado",
+    "devuelto": "pago devuelto",
+}
+
+# Un pedido de la tienda se arma y se paga en su página, y vence solo (ADR-0235 §8 y §10).
+_DE_LA_TIENDA = {
+    "error": "Este pedido se hizo en la tienda virtual: se paga y se cambia allí.",
+    "hint": "Dile al cliente que abra la página de su pedido. Si ya venció, que haga otro en la tienda.",
+}
+_PAGO_SIN_COBRO = {
+    "en_revision": {
+        "error": "pago_en_revision",
+        "detail": "El negocio está revisando un pago de este pedido.",
+        "hint": "Dile que una persona del negocio le confirma. No le mandes otro link ni le pidas que pague de nuevo.",
+    },
+    "devuelto": {
+        "error": "pago_devuelto",
+        "detail": "El pago de este pedido se devolvió y el pedido quedó cerrado.",
+        "hint": "Si todavía quiere comprar, ofrécele hacer un pedido nuevo.",
+    },
 }
 
 
@@ -1856,10 +1876,14 @@ class OrderSkill(BaseSkill):
             # (ADR-0221 §4). Se relee el pedido bloqueado para que una carrera con el webhook no deje un total
             # mayor que lo pagado; la contraentrega sí admite renglones hasta que se entrega.
             await session.refresh(order, with_for_update=True)
+            if order.origin == TIENDA:
+                return dict(_DE_LA_TIENDA)
             if order.status != "abierto":
                 return {"error": "El pedido ya no está abierto; no se pueden agregar productos."}
             if order.payment_status == "pagado" and order.payment_method != "efectivo_contraentrega":
                 return {"error": "El pedido ya está pagado; no se pueden agregar productos. Hay que hacer otro pedido."}
+            if order.payment_status in _PAGO_SIN_COBRO:
+                return dict(_PAGO_SIN_COBRO[order.payment_status])
             existing_batch = (
                 await session.execute(
                     select(OrderItemBatch).where(
@@ -1902,7 +1926,9 @@ class OrderSkill(BaseSkill):
 
             batch = OrderItemBatch(order_id=order.id, idempotency_key=context.idempotency_key)
             session.add(batch)
-            for variant, quantity, price in additions:
+            # En orden de variante, como toda venta: sin bloqueos cruzados.
+            for variant, quantity, price in sorted(additions, key=lambda a: str(a[0].id)):
+                descontado = await self._decrement_stock(session, variant.id, quantity)
                 session.add(
                     OrderItem(
                         order_id=order.id,
@@ -1910,9 +1936,9 @@ class OrderSkill(BaseSkill):
                         quantity=quantity,
                         unit_price=price,
                         description=texto_descripcion(product_names.get(variant.id), variant.attributes),
+                        stock_descontado=descontado,
                     )
                 )
-                await self._decrement_stock(session, variant.id, quantity)
             order.total = new_total
             # El total cambió: el link de pago vigente queda obsoleto. Se sube la
             # versión para que la próxima `confirmar_pago_pedido` emita `-rN` y la
@@ -1952,11 +1978,15 @@ class OrderSkill(BaseSkill):
                     "public_order_number": order.public_order_number,
                     "message": "Este pedido ya está pagado.",
                 }
+            if order.origin == TIENDA:
+                return dict(_DE_LA_TIENDA)
             if order.payment_method == CONTRA_ENTREGA:
                 return {
                     "error": "Este pedido se paga al recibirlo: no lleva link de pago.",
                     "hint": "Dile al cliente que paga al recibir su pedido.",
                 }
+            if order.payment_status in _PAGO_SIN_COBRO:
+                return dict(_PAGO_SIN_COBRO[order.payment_status])
             if order.status != "abierto":
                 return {"error": "El pedido ya no está abierto; no se puede generar un link."}
             total = _float(order.total)
@@ -2035,6 +2065,8 @@ class OrderSkill(BaseSkill):
                 "hint": "Ofrécele reintentar con el link (confirmar_pago_pedido lo reenvía, o genera "
                 "uno nuevo si venció).",
             }
+        if estado in _PAGO_SIN_COBRO:
+            return dict(_PAGO_SIN_COBRO[estado])
         return {
             "error": "pago_pendiente",
             "detail": f"El pago del pedido {numero} todavía no se ha confirmado.",
