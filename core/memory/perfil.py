@@ -24,6 +24,7 @@ from collections.abc import Mapping
 from typing import Any, Literal
 from urllib.parse import quote_plus
 
+from core.shared.identificador_cliente import identificador_visible
 from core.shared.telefono import PAIS_POR_DEFECTO, dividir_telefono
 from core.shared.telefono import pais as pais_telefonico
 
@@ -302,7 +303,7 @@ def nombre_visible(
         base = f"{base} {apellido}".strip()
     if base:
         return base
-    return (alias or "").strip() or (external_id or "").strip() or "Cliente"
+    return (alias or "").strip() or (identificador_visible(external_id) or "").strip() or "Cliente"
 
 
 def direccion_completa(valores: dict[str, Any]) -> str | None:

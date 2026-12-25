@@ -53,6 +53,7 @@ from core.orchestrator import motivos_escalacion as motivos
 from core.orchestrator.motivos_escalacion import MotivoCodigo
 from core.shared.csv_seguro import celda
 from core.shared.exceptions import OutboundWindowExpiredError
+from core.shared.identificador_cliente import coincide_identificador, identificador_visible
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope, tenant_slug
 from core.shared.test_mode import TEST_CHANNEL
@@ -228,7 +229,7 @@ def _summary(
     return ConversationSummary(
         id=conv.id,
         customer_name=cust.name if cust else None,
-        external_id=cust.external_id if cust else None,
+        external_id=identificador_visible(cust.external_id) if cust else None,
         channel=conv.channel,
         status=conv.status,
         bot_paused=conv.bot_paused,
@@ -430,7 +431,7 @@ async def list_conversations(
         base = base.where(Conversation.status == status)
     if q:
         like = f"%{q}%"
-        base = base.where(or_(Customer.name.ilike(like), Customer.external_id.ilike(like)))
+        base = base.where(or_(Customer.name.ilike(like), coincide_identificador(Customer.external_id, like)))
     if connection_id is not None:
         base = base.where(Conversation.connection_id == connection_id)
 
@@ -639,7 +640,7 @@ async def export_conversations_csv(
                             [
                                 str(conv.id),
                                 celda(cust.name or ""),
-                                celda(cust.external_id or ""),
+                                celda(identificador_visible(cust.external_id) or ""),
                                 conv.channel,
                                 celda(conexion or ""),
                                 conv.status,

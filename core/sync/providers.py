@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy import func
 
 from core.db.models import Conversation, Customer
+from core.shared.identificador_cliente import identificador_visible
 from core.sync import SyncAdapter, register_sync
 
 
@@ -40,7 +41,7 @@ def _serializar_cliente(row: Customer) -> dict[str, Any]:
         "id": str(row.id),
         "nombre": row.name,
         "canal": row.channel,
-        "externalId": row.external_id,
+        "externalId": identificador_visible(row.external_id),
         "telefono": row.contact_phone,
         "creadoEn": row.created_at.isoformat(),
     }

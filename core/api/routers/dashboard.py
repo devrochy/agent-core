@@ -31,6 +31,7 @@ from core.db.models import (
     UsageLedger,
 )
 from core.db.session import get_session
+from core.shared.identificador_cliente import identificador_visible
 from core.shared.test_mode import TEST_CHANNEL, no_es_prueba
 
 router = APIRouter(prefix="/admin", tags=["admin · dashboard"])
@@ -169,7 +170,7 @@ async def get_dashboard(
             RecentConversation(
                 id=conv.id,
                 customer_name=cust.name,
-                external_id=cust.external_id,
+                external_id=identificador_visible(cust.external_id),
                 status=conv.status,
                 channel=conv.channel,
                 started_at=conv.started_at,

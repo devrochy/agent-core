@@ -35,6 +35,7 @@ from core.mcp.types import Afirmacion, BaseModule, config_de_agente
 from core.shared.cliente_mostrador import CLIENTE_MOSTRADOR_EXTERNAL_ID
 from core.shared.dinero import MONEY_IN_TEXT, MONEY_KEYS, parse_money  # noqa: F401 (API del pack)
 from core.shared.events import ON_PROCEDURE_SLOTS_SET
+from core.shared.identificador_cliente import identificador_visible
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 from core.shared.test_mode import TEST_CHANNEL
@@ -477,7 +478,7 @@ async def _leads_list() -> list[dict[str, Any]]:
         rows.append(
             {
                 "_id": str(c.id),
-                "name": c.name or (lead.name if lead else None) or c.external_id,  # perfil primero (ADR-0149)
+                "name": c.name or (lead.name if lead else None) or identificador_visible(c.external_id),  # perfil primero (ADR-0149)
                 "interest": (lead.interest if lead else "") or "",
                 "segment": await classify_customer(c.id),
                 "estado": estado,

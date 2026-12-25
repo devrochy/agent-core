@@ -14,6 +14,7 @@ from sqlalchemy import or_, select
 from core.db.models import Conversation, Customer
 from core.db.session import get_session
 from core.search import ResultadoBusqueda, escapar_ilike
+from core.shared.identificador_cliente import coincide_identificador, identificador_visible
 
 
 async def _buscar_conversaciones(
@@ -31,7 +32,7 @@ async def _buscar_conversaciones(
             Customer.deleted_at.is_(None),
             or_(
                 Customer.name.ilike(patron, escape="\\"),
-                Customer.external_id.ilike(patron, escape="\\"),
+                coincide_identificador(Customer.external_id, patron, escape="\\"),
                 Customer.contact_phone.ilike(patron, escape="\\"),
             ),
         )
@@ -48,7 +49,7 @@ async def _buscar_conversaciones(
         {
             "id": str(conv.id),
             "tipo": "conversacion",
-            "titulo": customer.name or customer.external_id,
+            "titulo": customer.name or identificador_visible(customer.external_id),
             "subtitulo": "Conversación",
             "extra": {
                 "customerId": str(customer.id),
@@ -73,7 +74,7 @@ async def _buscar_clientes_core(
                     Customer.deleted_at.is_(None),
                     or_(
                         Customer.name.ilike(patron, escape="\\"),
-                        Customer.external_id.ilike(patron, escape="\\"),
+                        coincide_identificador(Customer.external_id, patron, escape="\\"),
                         Customer.contact_phone.ilike(patron, escape="\\"),
                     ),
                 )
@@ -85,8 +86,8 @@ async def _buscar_clientes_core(
         {
             "id": str(c.id),
             "tipo": "cliente",
-            "titulo": c.name or c.external_id,
-            "subtitulo": c.external_id,
+            "titulo": c.name or identificador_visible(c.external_id),
+            "subtitulo": identificador_visible(c.external_id),
             "extra": {"canal": c.channel, "telefono": c.contact_phone or None},
         }
         for c in rows
