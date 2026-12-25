@@ -323,3 +323,30 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - **La identidad del visitante es de cada chat.** La página del chat guarda un id por clave y no uno por navegador: quien escribe en dos tiendas es un visitante distinto en cada una.
 
 **Consecuencias.** Quien escribe desde la tienda es un visitante del chat web como cualquier otro: gasta créditos y cuenta en la cuota de clientes. Por dentro, el chat conserva el aspecto de la landing. Con el agente en pausa el botón se muestra y el chat no contesta, igual que en cualquier sitio que lo use. Se prueba que no tape la compra con los botones de hoy; HU-TDA-07 lo repite en el checkout.
+
+## Adenda 2026-12-23 — pagos en una función, vencimiento y stock (HU-TDA-06)
+
+- **Estado de la adenda:** aceptada por el dueño el 2026-12-23. Precisa §7 a §9 y cambia el orden de despliegue: el vencimiento ya no espera a HU-MOS-03 ni a HU-MOS-09.
+
+**Problema.** §7 deja tres cosas sin resolver. Reponer deja `stock_descontado` en 0, así que después no se sabe cuánto volver a descontar, ni se distingue de un renglón vendido sin existencias. Ninguna ruta saca de `en_revision` un pago en línea. Y guardar un producto escribe el stock completo que el cliente tenía en pantalla: con un cron que devuelve unidades, cambiar un nombre borraría movimientos.
+
+**Decisión.**
+
+- **Dos entregas.** Primero los pagos, para todos los orígenes; después el vencimiento, solo para la tienda. Las dos piezas que se toman de SPEC-62 (reponer y ajustar por diferencia) quedan en `stock.py`, y HU-MOS-03 y HU-MOS-09 las reutilizan.
+- **`pagos_pedido.py`** es el único módulo que cambia `payment_status`. Quien llama entrega el pedido ya bloqueado. Repetir un aviso no cambia nada ni avisa dos veces.
+- **Monto distinto.** La función compara el monto con el total del pedido bloqueado. En la tienda el pago queda `en_revision`. En los demás orígenes el estado no cambia, para que el agente pueda cobrar el total correcto, pero ahora se avisa al negocio, como pide ADR-0087 §3. También se avisa si llega otro monto sobre un pedido ya pagado: suele ser el link anterior. Un segundo pago por el mismo monto todavía no se distingue de una reentrega; se resuelve en la segunda entrega, que agrega la columna con la identidad del pago aplicado.
+- **Un pago aprobado sobre un pedido `expirado` lo reabre.** Si había devuelto stock, vuelve a descontar todo o nada; si no alcanza, queda `en_revision`. Un pedido que nunca devolvió stock se reabre sin tocar el inventario.
+- **Un comprobante que coincide, en un pedido cancelado,** se guarda `en_revision` con el motivo `pedido_no_abierto`: nadie lo da por pagado sin una persona.
+- **Salidas de `en_revision`,** en la ruta que ya existe (`POST /orders/{id}/payment-status`), con motivo obligatorio: `aceptar_pago` reabre el pedido si hace falta y lo deja `pagado`; `registrar_devolucion` lo deja `devuelto` y también vale para un pedido pagado y cancelado o vencido; `no_llego` lo deja `rechazado`. La decisión también cierra el comprobante que esperaba. `marcar_pagado` sobre un pago `en_revision` exige motivo. `marcar_pagado` y `confirmar` sobre un pedido cerrado responden 409.
+- **`devuelto` es final.** Otro pago sobre ese pedido no lo cambia: solo avisa. Tampoco se reabre, en ningún origen: responde 409.
+- **Orden de salida.** Backend y panel van juntos: con el panel anterior, un pago en línea `en_revision` no tiene botón para resolverse.
+- **Mientras el pago está `en_revision` o `devuelto`,** el agente no genera otro link ni agrega productos. Dice «en revisión» o «pago devuelto» y no pide pagar de nuevo.
+- **`order_items.stock_repuesto`** (entero, nulo por defecto) guarda lo que devolvió cada renglón. Reponer mueve `stock_descontado` a esa columna y solo toca renglones mayores que 0; volver a descontar hace el camino inverso y restaura `stock_descontado`, para que cancelar después devuelva otra vez. Un renglón sin dato no se repone y el aviso pide revisar el inventario. Reemplaza la regla de §7 basada en `stock_descontado = 0`.
+- **Guardar un producto no pisa movimientos.** El cuerpo admite `stock_visto`, el que mostraba la pantalla. Si es igual a `stock`, el inventario no se toca. Si es distinto, se guarda solo si el inventario sigue en `stock_visto`; si cambió, responde 409 con el valor vigente. Aplicar la diferencia se descartó: un reintento la sumaría dos veces. Vale también para la ruta SSR. Sin ese campo rige lo de hoy, para no romper la APK instalada.
+- **La decisión de una persona manda.** Tras `no_llego`, el cron vence el pedido sin volver a consultar la pasarela: si no, el pedido volvería a `en_revision` sin fin. `no_llego` responde 409 si Pagos ya tiene un pago aprobado o por otro monto.
+- **El cron aplica lo que confirma.** Si la consulta responde `aprobado`, llama a `aplicar_pago` con el pedido bloqueado, sin esperar el evento, que puede haber fallado. Un pedido que quedó `en_revision` solo por falta de respuesta se vuelve a consultar y se resuelve solo.
+- **Un pedido por transacción,** y la consulta a la pasarela nunca con el pedido bloqueado. El inventario se toca siempre en orden de `variant_id`, para no cruzarse con otra venta.
+- **Alerta** por la antigüedad de la reserva vencida más vieja, no por fallos del cron: un cron pausado no deja fallos.
+- **Bajar de versión.** Las columnas nuevas son aditivas. La imagen anterior muestra `devuelto` como texto y no vence pedidos; antes de volver a ella, pausar las tiendas.
+
+**Consecuencias.** Un pedido del agente o del mostrador que se paga después de cancelado ya no se factura solo: espera a una persona. Mientras una APK vieja siga instalada, guardar un producto desde ella puede pisar el stock, como hoy.

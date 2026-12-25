@@ -146,7 +146,7 @@ async def _cambiar_estado_api(tid: uuid.UUID, order_id: uuid.UUID, estado: str) 
     from core.shared.tenant import tenant_scope
 
     async with tenant_scope(tid):
-        await update_order_status(order_id, OrderStatusUpdate(status=estado), SimpleNamespace(tenant_id=tid))
+        await update_order_status(order_id, OrderStatusUpdate(status=estado), SimpleNamespace(tenant_id=tid, admin=None))
 
 
 # ------------------------------------------------------------------ order.paid

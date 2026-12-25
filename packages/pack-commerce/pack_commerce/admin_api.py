@@ -28,11 +28,12 @@ from core.db.session import get_owned, get_session
 from core.shared.tenant import tenant_slug
 from core.shared.test_mode import TEST_CHANNEL
 
-from . import aliados
+from . import aliados, stock
 
 # Registra los providers de búsqueda global del pack (ADR-0096).
 from . import search as _search  # noqa: F401
 from . import sync as _sync  # noqa: F401
+from .estados_pedido import EstadoNoPermitido, cambiar_estado
 from .fotos import key_foto_valida, urls_de_foto
 from .models import (
     Ally,
@@ -44,12 +45,14 @@ from .models import (
     ProductVariant,
     Promotion,
 )
+from .pagos_pedido import CON_MOTIVO, Accion, PagoNoPermitido, resolver_pago
+from .vencimiento import pago_en_la_pasarela
 from .vivos import pedido_vivo
 
 router = APIRouter(prefix="/api/v1/pack/commerce", tags=["pack · comercio"])
 
 ORDER_STATUSES = ("abierto", "despachado", "entregado", "cancelado", "expirado")
-PAYMENT_STATUSES = ("pendiente", "en_revision", "pagado", "rechazado")
+PAYMENT_STATUSES = ("pendiente", "en_revision", "pagado", "rechazado", "devuelto")
 
 # HU-CRM-01: la foto del producto es un link público. Solo https (WhatsApp la descarga
 # por el link) y con tope de largo.
@@ -180,6 +183,12 @@ class ProductSave(BaseModel):
     # cabe en la columna (`Numeric(12, 2)`, `Integer`) para no terminar en un 500 de la base.
     price: float = Field(default=0, ge=0, le=9_999_999_999, allow_inf_nan=False)
     stock: int = Field(default=0, ge=0, le=1_000_000_000)
+    stock_visto: int | None = Field(
+        default=None,
+        ge=0,
+        description="El stock que mostraba la pantalla al abrir el producto. Si es igual a `stock`, el inventario no "
+        "se toca; si cambió mientras tanto, 409 `stock_changed` con el valor vigente. Sin él, `stock` se escribe tal cual.",
+    )
     # HU-CRM-01: None = no cambia; "" = quita la foto.
     image_url: str | None = Field(default=None, max_length=IMAGE_URL_MAX)
     # HU-CRM-05: clave de la foto subida (controlador único). None = no cambia; "" = quita.
@@ -231,7 +240,9 @@ async def list_products(
         variants = (
             (
                 await session.execute(
-                    select(ProductVariant).where(ProductVariant.tenant_id == tenant_id)
+                    select(ProductVariant)
+                    .where(ProductVariant.tenant_id == tenant_id)
+                    .order_by(ProductVariant.created_at, ProductVariant.id)
                 )
             )
             .scalars()
@@ -346,7 +357,7 @@ async def save_product(
                         select(ProductVariant).where(
                             ProductVariant.product_id == product.id,
                             ProductVariant.tenant_id == tenant_id,
-                        )
+                        ).order_by(ProductVariant.created_at, ProductVariant.id)  # la primera que muestra la lista
                     )
                 )
                 .scalars()
@@ -357,18 +368,15 @@ async def save_product(
                     variant.sku = payload.sku
                 if payload.price:
                     variant.price = payload.price
-                inventory = (
-                    await session.execute(
-                        select(Inventory).where(
-                            Inventory.variant_id == variant.id,
-                            Inventory.tenant_id == tenant_id,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if inventory is None:
-                    session.add(Inventory(variant_id=variant.id, stock_quantity=payload.stock))
-                else:
-                    inventory.stock_quantity = payload.stock
+                try:
+                    await stock.fijar(session, variant.id, payload.stock, visto=payload.stock_visto)
+                except stock.StockCambio as exc:
+                    raise ApiError(
+                        409,
+                        "stock_changed",
+                        f"El stock cambió mientras editabas: ahora hay {exc.actual}. Revísalo y guarda de nuevo.",
+                        details={"stock": exc.actual},
+                    ) from exc
         else:
             nueva_key = payload.image_key or None
             if nueva_key is not None and not _key_producto_valida(nueva_key, slug):
@@ -1107,7 +1115,7 @@ async def list_orders(
     principal: Annotated[Principal, Depends(require("pack_commerce"))],
     response: Response,
     estado: Annotated[str | None, Query(description="Estado del pedido.")] = None,
-    pago: Annotated[str | None, Query(description="Estado del pago: pendiente, en_revision, pagado o rechazado.")] = None,
+    pago: Annotated[str | None, Query(description="Estado del pago: pendiente, en_revision, pagado, rechazado o devuelto.")] = None,
     q: Annotated[
         str | None,
         Query(max_length=120, description="Número de pedido o nombre del cliente."),
@@ -1423,7 +1431,6 @@ async def create_counter_order(
 
     from core.plugin_manager import plugin_manager
 
-    from . import stock
     from .models import Order as OrderModel
 
     tenant_id = principal.tenant_id
@@ -1558,20 +1565,14 @@ async def update_order_status(
             f"Estado inválido: {payload.status}. Válidos: {', '.join(ORDER_STATUSES)}",
             "invalid_status",
         )
-    from datetime import UTC
-
     async with get_session() as session:
-        order = await pedido_vivo(session, order_id, principal.tenant_id)
+        order = await pedido_vivo(session, order_id, principal.tenant_id, bloquear=True)
         if order is None:
             raise ApiError.not_found("Pedido no encontrado.")
-        antes = order.status
-        order.status = payload.status
-        order.status_changed_at = datetime.now(UTC)
-        if payload.status == "entregado" and antes != "entregado":
-            # ADR-0221 (HU-FAC-06): mismo helper que el SSR; solo en la transición hacia `entregado`.
-            from .module import CRMModule
-
-            await CRMModule._emitir_pedido_entregado(session, principal.tenant_id, order)
+        try:
+            await cambiar_estado(session, order, payload.status, actor=getattr(principal.admin, "id", None))
+        except EstadoNoPermitido as exc:
+            raise ApiError(409, exc.code, exc.mensaje) from exc
     return Response(status_code=204)
 
 
@@ -1715,9 +1716,12 @@ class ComprobantesOut(BaseModel):
 
 
 class EstadoDePagoIn(BaseModel):
-    accion: Literal["confirmar", "rechazar", "marcar_pagado"] = Field(
+    accion: Accion = Field(
         description="`confirmar`: el comprobante en revisión es válido. `rechazar`: no lo es. "
-        "`marcar_pagado`: el pago se verificó por fuera (sin comprobante).",
+        "`marcar_pagado`: el pago se verificó por fuera (sin comprobante). Para un pago en revisión, con `nota` "
+        "obligatoria: `aceptar_pago` lo da por bueno y reabre el pedido si estaba cerrado; `registrar_devolucion` "
+        "anota que el dinero se devolvió (también en un pedido pagado y cancelado) y cancela el pedido abierto; "
+        "`no_llego` deja el pago rechazado.",
     )
     proof_id: uuid.UUID | None = Field(default=None, description="Comprobante que se confirma o rechaza.")
     nota: str = Field(default="", max_length=300)
@@ -1781,6 +1785,18 @@ async def comprobantes_del_pedido(
         return await _comprobantes_out(session, order)
 
 
+async def _comprobantes_en_revision(session: Any, order: Any) -> list[Any]:
+    from .models import PaymentProof
+
+    consulta = select(PaymentProof).where(
+        PaymentProof.tenant_id == order.tenant_id,
+        PaymentProof.order_id == order.id,
+        PaymentProof.status == "en_revision",
+        PaymentProof.deleted_at.is_(None),
+    )
+    return list((await session.execute(consulta.order_by(PaymentProof.created_at.desc()))).scalars())
+
+
 @router.post("/orders/{order_id}/payment-status", response_model=ComprobantesOut)
 async def cambiar_estado_de_pago(
     order_id: uuid.UUID,
@@ -1789,22 +1805,23 @@ async def cambiar_estado_de_pago(
 ) -> ComprobantesOut:
     """Revisión manual del pago. Queda quién, cuándo y la nota. Un pedido pagado no se vuelve a
     rechazar desde aquí (un reembolso no es un rechazo); rechazar un comprobante deja el pedido
-    `rechazado` y el agente deja de presentarlo como pagado."""
+    `rechazado` y el agente deja de presentarlo como pagado. Un pago en revisión se acepta, se registra
+    como devuelto o se marca que no llegó (ADR-0235 §7). 409 si el pedido no admite la acción."""
     from datetime import UTC
+
+    from core.shared.audit import record_audit
 
     from .models import PaymentProof
 
     nota = payload.nota.strip()
-    if payload.accion == "rechazar" and not nota:
-        raise ApiError.bad_request("Escribe el motivo del rechazo.", "missing_reason")
+    if payload.accion in CON_MOTIVO and not nota:
+        raise ApiError.bad_request("Escribe el motivo.", "missing_reason")
+    if payload.accion == "no_llego" and await pago_en_la_pasarela(order_id, principal.tenant_id):
+        raise ApiError(
+            409, "payment_found", "La pasarela sí tiene un pago de este pedido. Acéptalo o registra la devolución."
+        )
     async with get_session() as session:
-        order = (
-            await session.execute(
-                select(Order)
-                .where(Order.tenant_id == principal.tenant_id, Order.id == order_id, Order.deleted_at.is_(None))
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
+        order = await pedido_vivo(session, order_id, principal.tenant_id, bloquear=True)
         if order is None:
             raise ApiError.not_found("Pedido no encontrado.")
         proof = None
@@ -1821,29 +1838,34 @@ async def cambiar_estado_de_pago(
             ).scalar_one_or_none()
             if proof is None:
                 raise ApiError.not_found("Comprobante no encontrado.")
-        elif payload.accion != "marcar_pagado":
+        elif payload.accion in ("confirmar", "rechazar"):
             raise ApiError.bad_request("Elige el comprobante que confirmas o rechazas.", "missing_proof")
-        if order.payment_status == "pagado" and payload.accion == "rechazar":
-            raise ApiError(409, "already_paid", "El pedido ya está pagado: no se rechaza desde aquí.")
-        nuevo = "rechazado" if payload.accion == "rechazar" else "pagado"
-        ahora = datetime.now(UTC)
         actor = getattr(principal.admin, "id", None)
-        if proof is not None:
-            proof.status = nuevo
+        antes = order.payment_status
+        try:
+            await resolver_pago(session, order, payload.accion, nota=nota, actor=actor)
+        except PagoNoPermitido as exc:
+            raise ApiError(400 if exc.code == "missing_reason" else 409, exc.code, exc.mensaje) from exc
+        acepta = payload.accion in ("confirmar", "marcar_pagado", "aceptar_pago")
+        # Sin elegir comprobante, la decisión también cierra los que esperaban: si no, seguirían «en revisión».
+        proofs = [proof] if proof is not None else await _comprobantes_en_revision(session, order)
+        for proof in proofs[:1] if acepta else proofs:
+            proof.status = "pagado" if acepta else "rechazado"
             proof.reviewed_by = actor
-            proof.reviewed_at = ahora
+            proof.reviewed_at = datetime.now(UTC)
             proof.review_note = nota or None
-        ya_pagado = order.payment_status == "pagado"
-        order.payment_status = nuevo
-        order.payment_status_changed_by = actor
-        order.payment_status_changed_at = ahora
-        order.payment_status_reason = nota or {"confirmar": "Comprobante confirmado", "marcar_pagado": "Marcado pagado"}.get(
-            payload.accion
-        )
-        if nuevo == "pagado" and not ya_pagado:
-            # Cierra la tarea que espera el pago (comprobar_transferencia / tomar_pedido), como el webhook.
-            from .module import CRMModule
-
-            await CRMModule._emitir_pedido_pagado(session, principal.tenant_id, order)
         await session.flush()
-        return await _comprobantes_out(session, order)
+        salida = await _comprobantes_out(session, order)
+    # Es plata: además del autor en el pedido, que guarda solo el último, queda cada decisión en la auditoría.
+    await record_audit(
+        f"admin:{getattr(principal.admin, 'email', '')}",
+        f"pedido.pago.{payload.accion}",
+        input_data={
+            "order_id": str(order_id),
+            "antes": antes,
+            "proof_id": str(payload.proof_id) if payload.proof_id else None,
+            "con_motivo": bool(nota),
+        },
+        output_data={"payment_status": salida.payment_status},
+    )
+    return salida
