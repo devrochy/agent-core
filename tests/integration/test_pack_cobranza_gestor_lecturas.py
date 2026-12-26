@@ -7,6 +7,7 @@ ninguna prueba. Requiere el stack local.
 
 from __future__ import annotations
 
+import gc
 import os
 import uuid
 
@@ -48,6 +49,35 @@ async def test_tarjeta_refleja_saldo_pendiente_y_baja_con_el_pago(app_client) ->
 
     r = await app_client.get(f"{esc.ruta}/clientes/{uuid.uuid4()}/tarjeta", headers=esc.h())
     assert r.status_code == 404, r.text
+
+
+async def test_tarjeta_trae_las_fotos_y_no_deja_conexiones_abiertas(app_client) -> None:
+    """Las fotos se leen con la sesión del negocio abierta. Leerlas después de cerrarla las devolvía siempre vacías (la
+    RLS no ve filas sin negocio) y dejaba una transacción abierta que bloqueaba los `CREATE INDEX CONCURRENTLY`."""
+    from pack_cobranza.models import ClienteEvidencia
+
+    from core.db.session import get_engine, get_session
+    from core.shared.tenant import tenant_scope
+
+    esc = await _gestor(app_client, "lect-fotos")
+    fotos = {tipo: uuid.uuid4() for tipo in ("foto_facial", "documento_frente", "documento_reverso")}
+    async with tenant_scope(esc.tid):
+        async with get_session() as session:
+            session.add_all(
+                ClienteEvidencia(id=evid, tenant_id=esc.tid, cliente_id=esc.cliente_id, tipo=tipo, ruta_archivo="x.jpg")
+                for tipo, evid in fotos.items()
+            )
+
+    gc.collect()  # una fuga de otra prueba no debe contar aquí
+    en_uso = get_engine().pool.checkedout()
+    r = await app_client.get(f"{esc.ruta}/clientes/{esc.cliente_id}/tarjeta", headers=esc.h())
+    assert get_engine().pool.checkedout() == en_uso
+    assert r.status_code == 200, r.text
+    tarjeta = r.json()
+    base = f"/clientes/{esc.cliente_id}/evidencia"
+    assert tarjeta["fotoUrl"] == f"{base}/{fotos['foto_facial']}"
+    assert tarjeta["documentoFrenteUrl"] == f"{base}/{fotos['documento_frente']}"
+    assert tarjeta["documentoReversoUrl"] == f"{base}/{fotos['documento_reverso']}"
 
 
 async def test_notas_y_liquidaciones_se_leen_de_la_cartera(app_client) -> None:
