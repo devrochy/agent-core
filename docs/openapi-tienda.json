@@ -337,6 +337,148 @@
           }
         }
       }
+    },
+    "/api/pack/pack_commerce/tienda/{subdominio}/cotizar": {
+      "post": {
+        "tags": [
+          "public · tienda"
+        ],
+        "summary": "Cotizar",
+        "description": "Precios y disponibilidad vigentes del carrito. No aparta unidades ni guarda nada.",
+        "operationId": "cotizar_api_pack_pack_commerce_tienda__subdominio__cotizar_post",
+        "parameters": [
+          {
+            "name": "subdominio",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subdominio"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarritoIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cotizacion"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no hay nada publicado en esa dirección."
+          },
+          "409": {
+            "description": "`compra_no_disponible`: hoy es solo vitrina."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pack/pack_commerce/tienda/{subdominio}/pedidos": {
+      "post": {
+        "tags": [
+          "public · tienda"
+        ],
+        "summary": "Crear Pedido",
+        "description": "Crea el pedido. El total lo calcula el servidor; un cuerpo con precios o descuentos se rechaza.",
+        "operationId": "crear_pedido_api_pack_pack_commerce_tienda__subdominio__pedidos_post",
+        "parameters": [
+          {
+            "name": "subdominio",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subdominio"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PedidoCreado"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no hay nada publicado en esa dirección."
+          },
+          "200": {
+            "description": "Reintento con la misma `Idempotency-Key`: el pedido ya creado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PedidoCreado"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`turnstile_failed`: falta la verificación o ya se usó. Pide otra y repite con la misma clave."
+          },
+          "409": {
+            "description": "`compra_no_disponible`, `aviso_cambio`, `en_curso` (repite en un momento), `idempotency_key_en_uso`, o `renglones_no_disponibles` y `cambio_el_precio`, con la cotización nueva en `details.cotizacion`."
+          },
+          "413": {
+            "description": "`cuerpo_muy_grande`."
+          },
+          "422": {
+            "description": "`validation_error`, `faltan_datos`, `demasiadas_unidades` o `entrega_no_disponible`."
+          },
+          "429": {
+            "description": "`rate_limited`, `tienda_ocupada` o `pedidos_sin_confirmar`: ese comprador ya tiene varios en espera."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -948,6 +1090,25 @@
         "type": "object",
         "title": "BuscadoresTienda"
       },
+      "CarritoIn": {
+        "properties": {
+          "renglones": {
+            "items": {
+              "$ref": "#/components/schemas/RenglonIn"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Renglones"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "renglones"
+        ],
+        "title": "CarritoIn"
+      },
       "CatalogoPublico": {
         "properties": {
           "moneda": {
@@ -1105,6 +1266,180 @@
         "type": "object",
         "title": "ColoresTienda"
       },
+      "CompraPublica": {
+        "properties": {
+          "turnstile_site_key": {
+            "type": "string",
+            "title": "Turnstile Site Key"
+          },
+          "aviso_version": {
+            "type": "string",
+            "title": "Aviso Version",
+            "description": "Huella de `config.politicas.datos_personales`."
+          },
+          "metodos_pago": {
+            "items": {
+              "type": "string",
+              "const": "efectivo_contraentrega"
+            },
+            "type": "array",
+            "title": "Metodos Pago"
+          },
+          "max_unidades": {
+            "type": "integer",
+            "title": "Max Unidades",
+            "description": "Unidades por compra, sumando todos los renglones."
+          },
+          "campos": {
+            "additionalProperties": {
+              "items": {
+                "type": "string",
+                "enum": [
+                  "nombre",
+                  "telefono",
+                  "correo",
+                  "direccion",
+                  "ciudad",
+                  "tipo_documento",
+                  "documento"
+                ]
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "domicilio",
+                "recoger_en_tienda"
+              ]
+            },
+            "type": "object",
+            "title": "Campos",
+            "description": "Datos obligatorios según la entrega. Sus claves son las ofrecidas."
+          }
+        },
+        "type": "object",
+        "required": [
+          "turnstile_site_key",
+          "aviso_version",
+          "metodos_pago",
+          "max_unidades",
+          "campos"
+        ],
+        "title": "CompraPublica",
+        "description": "Lo que la tienda necesita para mostrar el checkout. Sin esto, es solo una vitrina."
+      },
+      "CompraTienda": {
+        "properties": {
+          "entregas": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "domicilio",
+                "recoger_en_tienda"
+              ]
+            },
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Entregas",
+            "description": "Formas de entrega que se ofrecen al comprar."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CompraTienda"
+      },
+      "CompradorIn": {
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Nombre"
+          },
+          "telefono": {
+            "type": "string",
+            "maxLength": 30,
+            "title": "Telefono"
+          },
+          "correo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 254,
+                "pattern": "^[^@\\s<>\\\"']+@[^@\\s<>\\\"']+\\.[a-zA-Z]{2,}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correo"
+          },
+          "direccion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direccion"
+          },
+          "ciudad": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ciudad"
+          },
+          "tipo_documento": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cc",
+                  "ce",
+                  "nit",
+                  "pasaporte",
+                  "otro"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tipo Documento"
+          },
+          "documento": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9A-Za-z-]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Documento"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "nombre",
+          "telefono"
+        ],
+        "title": "CompradorIn"
+      },
       "ConfigTienda": {
         "properties": {
           "schema_version": {
@@ -1188,6 +1523,16 @@
                 "type": "null"
               }
             ]
+          },
+          "compra": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompraTienda"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -1198,6 +1543,45 @@
         ],
         "title": "ConfigTienda",
         "description": "La configuración completa de una tienda."
+      },
+      "Cotizacion": {
+        "properties": {
+          "moneda": {
+            "type": "string",
+            "title": "Moneda"
+          },
+          "renglones": {
+            "items": {
+              "$ref": "#/components/schemas/RenglonCotizado"
+            },
+            "type": "array",
+            "title": "Renglones"
+          },
+          "total": {
+            "type": "string",
+            "title": "Total",
+            "description": "Suma de los renglones `ok`. No incluye el envío, que se acuerda con el negocio."
+          },
+          "se_puede_pedir": {
+            "type": "boolean",
+            "title": "Se Puede Pedir",
+            "description": "Todos los renglones están `ok`."
+          },
+          "cotizacion": {
+            "type": "string",
+            "title": "Cotizacion",
+            "description": "Se devuelve tal cual al crear el pedido."
+          }
+        },
+        "type": "object",
+        "required": [
+          "moneda",
+          "renglones",
+          "total",
+          "se_puede_pedir",
+          "cotizacion"
+        ],
+        "title": "Cotizacion"
       },
       "HTTPValidationError": {
         "properties": {
@@ -1254,6 +1638,135 @@
         ],
         "title": "MarcaTienda",
         "description": "La identidad visible. La voz de marca no se repite aquí: vive en los ajustes del asistente."
+      },
+      "PedidoCreado": {
+        "properties": {
+          "numero": {
+            "type": "string",
+            "title": "Numero"
+          },
+          "estado": {
+            "type": "string",
+            "title": "Estado"
+          },
+          "moneda": {
+            "type": "string",
+            "title": "Moneda"
+          },
+          "total": {
+            "type": "string",
+            "title": "Total"
+          },
+          "entrega": {
+            "type": "string",
+            "enum": [
+              "domicilio",
+              "recoger_en_tienda"
+            ],
+            "title": "Entrega"
+          },
+          "metodo_pago": {
+            "type": "string",
+            "title": "Metodo Pago"
+          },
+          "vence_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vence En"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token",
+            "description": "Para consultar este pedido. Va en la cabecera `X-Pedido-Token`, nunca en la dirección."
+          }
+        },
+        "type": "object",
+        "required": [
+          "numero",
+          "estado",
+          "moneda",
+          "total",
+          "entrega",
+          "metodo_pago",
+          "vence_en",
+          "token"
+        ],
+        "title": "PedidoCreado"
+      },
+      "PedidoIn": {
+        "properties": {
+          "renglones": {
+            "items": {
+              "$ref": "#/components/schemas/RenglonIn"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Renglones"
+          },
+          "cotizacion": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Cotizacion",
+            "description": "La `cotizacion` que vio el comprador."
+          },
+          "comprador": {
+            "$ref": "#/components/schemas/CompradorIn"
+          },
+          "entrega": {
+            "type": "string",
+            "enum": [
+              "domicilio",
+              "recoger_en_tienda"
+            ],
+            "title": "Entrega"
+          },
+          "metodo_pago": {
+            "type": "string",
+            "const": "efectivo_contraentrega",
+            "title": "Metodo Pago"
+          },
+          "acepta_datos": {
+            "type": "boolean",
+            "const": true,
+            "title": "Acepta Datos",
+            "description": "El comprador marcó la autorización de datos personales."
+          },
+          "aviso_version": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Aviso Version",
+            "description": "`compra.aviso_version` del texto que aceptó."
+          },
+          "turnstile_token": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Turnstile Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "renglones",
+          "cotizacion",
+          "comprador",
+          "entrega",
+          "metodo_pago",
+          "acepta_datos",
+          "aviso_version",
+          "turnstile_token"
+        ],
+        "title": "PedidoIn"
       },
       "PoliticasTienda": {
         "properties": {
@@ -1418,6 +1931,121 @@
         ],
         "title": "ProductoPublico"
       },
+      "RenglonCotizado": {
+        "properties": {
+          "variante_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Variante Id"
+          },
+          "producto_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Producto Id"
+          },
+          "nombre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nombre"
+          },
+          "atributos": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Atributos"
+          },
+          "foto_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Foto Url"
+          },
+          "cantidad": {
+            "type": "integer",
+            "title": "Cantidad"
+          },
+          "precio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precio"
+          },
+          "subtotal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtotal"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "sin_unidades",
+              "no_disponible"
+            ],
+            "title": "Estado",
+            "description": "`sin_unidades`: no alcanza para esa cantidad. `no_disponible`: ya no se vende."
+          }
+        },
+        "type": "object",
+        "required": [
+          "variante_id",
+          "cantidad",
+          "estado"
+        ],
+        "title": "RenglonCotizado"
+      },
+      "RenglonIn": {
+        "properties": {
+          "variante_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Variante Id"
+          },
+          "cantidad": {
+            "type": "integer",
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Cantidad"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "variante_id",
+          "cantidad"
+        ],
+        "title": "RenglonIn"
+      },
       "TemaTienda": {
         "properties": {
           "colores": {
@@ -1518,6 +2146,17 @@
             ],
             "title": "Asistente Url",
             "description": "Página del chat para incrustar. Sin ella no se muestra el botón, aunque `config` lo pida."
+          },
+          "compra": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompraPublica"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cómo se compra. Nulo: hoy la tienda es solo vitrina y no se muestra el carrito."
           },
           "config": {
             "$ref": "#/components/schemas/ConfigTienda"

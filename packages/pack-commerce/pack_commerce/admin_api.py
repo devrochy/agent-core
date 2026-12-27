@@ -102,7 +102,7 @@ async def commerce_dashboard(
         leads = (
             await session.execute(
                 select(Customer).where(
-                    Customer.tenant_id == tenant_id, Customer.deleted_at.is_(None)
+                    Customer.tenant_id == tenant_id, Customer.deleted_at.is_(None), Customer.provisional.is_(False)
                 )
             )
         ).scalars().all()
@@ -1094,6 +1094,17 @@ class OrderOut(BaseModel):
     status_reason: str | None = Field(default=None, description="Por qué se canceló o venció.")
 
 
+class OrderDetailOut(OrderOut):
+    """Un pedido con el contacto de quien compró en la tienda. No va en la lista: solo hace falta para atenderlo."""
+
+    buyer_phone: str | None = Field(default=None, description="Sin verificar: lo escribió el comprador.")
+    buyer_email: str | None = None
+    delivery_city: str | None = None
+    customer_visible: bool = Field(
+        default=True, description="`false`: comprador de la tienda sin compra confirmada; su ficha de cliente todavía no se abre."
+    )
+
+
 class OrderStatusUpdate(BaseModel):
     status: str
     motivo: str | None = Field(default=None, max_length=300, description="Por qué se cancela. Queda en `status_reason`.")
@@ -1332,7 +1343,10 @@ async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: Mostrador
         existe = (
             await session.execute(
                 select(Customer.id).where(
-                    Customer.tenant_id == tenant_id, Customer.id == c.customer_id, Customer.deleted_at.is_(None)
+                    Customer.tenant_id == tenant_id,
+                    Customer.id == c.customer_id,
+                    Customer.deleted_at.is_(None),
+                    Customer.provisional.is_(False),
                 )
             )
         ).scalar_one_or_none()
@@ -1566,6 +1580,30 @@ async def create_counter_order(
         if ya is None:
             raise
         return ya
+
+
+@router.get("/orders/{order_id}", response_model=OrderDetailOut)
+async def ver_pedido(
+    order_id: uuid.UUID, principal: Annotated[Principal, Depends(require("pack_commerce"))]
+) -> OrderDetailOut:
+    """El detalle de un pedido."""
+    async with get_session() as session:
+        order = await pedido_vivo(session, order_id, principal.tenant_id)
+        if order is None:
+            raise ApiError.not_found("Pedido no encontrado.")
+        base = await _pedido_out(session, principal.tenant_id, order)
+        provisional = (
+            await session.execute(
+                select(Customer.provisional).where(Customer.id == order.customer_id, Customer.tenant_id == principal.tenant_id)
+            )
+        ).scalar_one_or_none()
+        return OrderDetailOut(
+            **base.model_dump(),
+            buyer_phone=order.buyer_phone,
+            buyer_email=order.buyer_email,
+            delivery_city=order.delivery_city,
+            customer_visible=not provisional,
+        )
 
 
 @router.post("/orders/{order_id}/status", status_code=204)

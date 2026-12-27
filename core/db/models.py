@@ -227,6 +227,10 @@ class Customer(Base):
     bot_paused: Mapped[bool] = mapped_column(Boolean, default=False)  # kill-switch por cliente
     # Entity Memory (Capa 2): atributos estructurados que los plugins actualizan
     attributes: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    # Comprador de la tienda (ADR-0235 §5, `0173`). `cuenta_en_cuota`: suma en la métrica `clientes` del plan.
+    # `provisional`: sin ningún pedido confirmado ni pagado; no se lista.
+    cuenta_en_cuota: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    provisional: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

@@ -186,6 +186,8 @@ async def _count_metric_in_session(session, tenant_id: uuid.UUID, key: str, peri
                         # El cliente sintético del playground (channel "test") no
                         # es un cliente del negocio: no consume la métrica.
                         Customer.channel != TEST_CHANNEL,
+                        # Comprador de la tienda sin compra, o cuyo teléfono ya cuenta (ADR-0235 §5).
+                        Customer.cuenta_en_cuota.is_(True),
                         or_(Customer.channel != "manual", Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID),
                     )
                 )

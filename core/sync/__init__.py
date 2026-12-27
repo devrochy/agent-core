@@ -51,6 +51,8 @@ class SyncAdapter:
     serialize: Callable[..., dict[str, Any]]
     tiene_deleted_at: bool
     usa_slug: bool = False
+    # Filas que no se entregan. Al dejar de cumplirse, su marcador debe avanzar o el cursor ya las pasó.
+    visibles: Any = None
 
 
 _REGISTRY: dict[str, SyncAdapter] = {}
@@ -85,6 +87,8 @@ async def ejecutar_sync(
     # Una fila borrada no viaja en `items`: llega solo su id en `deletedIds` (HU-AOS-71).
     extra = (await tenant_slug(tenant_id),) if adapter.usa_slug else ()
     vivas = (model.deleted_at.is_(None),) if adapter.tiene_deleted_at else ()
+    if adapter.visibles is not None:
+        vivas = (*vivas, adapter.visibles)
     async with get_session() as session:
         rows = (
             await session.execute(

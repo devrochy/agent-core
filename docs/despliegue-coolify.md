@@ -124,7 +124,12 @@ sirve archivos con token firmado y de vida corta, `core/api/routers/files.py`). 
 no tiene ruta en el túnel: el panel lo consume por la red interna (`AGENT_CORE_API_URL`), y la landing también llama a
 la API por esa red (intake de leads y chat web). La tienda virtual (`solvershub-tienda`, ADR-0235) lee
 `/api/pack/pack_commerce/tienda/*` también por esa red: si pasara por Cloudflare, todas las visitas contarían como una sola IP.
-Depende de `TIENDA_ENABLED` (apagada por defecto) y `TIENDA_URL` (`https://{subdominio}.solvershub.site`) en la API. Rutas de la API que existen pero no se publican:
+Depende de `TIENDA_ENABLED` (apagada por defecto) y `TIENDA_URL` (`https://{subdominio}.solvershub.site`) en la API.
+**Para que además se pueda comprar** (HU-TDA-07) hacen falta las cuatro; sin alguna, las tiendas quedan como vitrina:
+`TIENDA_TURNSTILE_SITE_KEY` y `TIENDA_TURNSTILE_SECRET` (un widget propio, con los dominios de las tiendas),
+`TIENDA_VENCIMIENTO_ENABLED=true` y `TRUSTED_PROXY_CIDRS` con solo las direcciones del túnel, del panel, de la landing y de la tienda.
+La última no se comprueba sola: con el valor por defecto se confía en toda la red privada, y otro contenedor podría inventar la IP
+y saltarse el cupo de pedidos. Rutas de la API que existen pero no se publican:
 `/api/v1/*` (`core/api/__init__.py:42`), `/api/pack/*` (`packages/pack-commerce/pack_commerce/api.py:54`,
 `packages/pack-cobranza/pack_cobranza/api.py:51`) y el panel clásico `/admin` (ADR-0076). Lo que
 sí entra por `/webhooks/` (`core/gateway/webhooks.py:45`): `/webhooks/whatsapp`,

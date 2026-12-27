@@ -86,6 +86,14 @@ def _texto(valor: Any, tope: int = _MAX_TEXTO) -> str:
     return str(valor if valor is not None else "")[:tope]
 
 
+def cliente_fiscal(payload: Mapping[str, Any]) -> uuid.UUID | None:
+    """De quién son los datos fiscales, si el pedido lo dice (tienda, ADR-0235 §11). Si no, son los de `customer_id`."""
+    try:
+        return _uuid(payload.get("fiscal_customer_id")) if payload.get("fiscal_customer_id") else None
+    except FotoIlegible:
+        return None
+
+
 def ids_del_payload(payload: Mapping[str, Any]) -> tuple[uuid.UUID, uuid.UUID] | None:
     """`(order_id, customer_id)` si el payload los trae bien: sin ellos no hay fila posible (`NOT NULL`)."""
     try:

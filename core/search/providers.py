@@ -72,6 +72,7 @@ async def _buscar_clientes_core(
                 .where(
                     Customer.tenant_id == tenant_id,
                     Customer.deleted_at.is_(None),
+                    Customer.provisional.is_(False),
                     or_(
                         Customer.name.ilike(patron, escape="\\"),
                         coincide_identificador(Customer.external_id, patron, escape="\\"),

@@ -258,6 +258,11 @@ class Order(TenantMixin, Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     confirmed_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    # Quien compró en la tienda (HU-TDA-07, `crm_0028`). Sin verificar: solo sirve para atender este pedido.
+    buyer_customer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    buyer_phone: Mapped[str | None] = mapped_column(Text, default=None)  # E.164
+    buyer_email: Mapped[str | None] = mapped_column(Text, default=None)
+    public_token_hash: Mapped[str | None] = mapped_column(Text, default=None)  # SHA-256; el token no se guarda
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # Oculto (HU-AOS-71, `crm_0021`): no se lee en el panel, la APK, el agente ni los crons. Los índices
     # únicos siguen completos: un pedido oculto conserva su número y su clave de idempotencia.

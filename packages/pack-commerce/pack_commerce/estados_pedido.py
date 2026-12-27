@@ -13,6 +13,7 @@ from typing import Any
 
 from pack_commerce.pagos_pedido import CERRADOS, avisar, reabre_devuelto
 from pack_commerce.stock import redescontar, reponer
+from pack_commerce.tienda import comprador
 
 TIENDA = "tienda"
 CONTRAENTREGA = "efectivo_contraentrega"
@@ -109,6 +110,7 @@ async def confirmar(session: Any, order: Any, *, actor: uuid.UUID | None, reabri
         return False
     order.confirmed_at = datetime.now(UTC)
     order.confirmed_by = actor
+    await comprador.contar(session, order)
     return True
 
 

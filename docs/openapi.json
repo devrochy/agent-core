@@ -46923,6 +46923,82 @@
         }
       }
     },
+    "/api/v1/pack/commerce/orders/{order_id}": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Pedido",
+        "description": "El detalle de un pedido.",
+        "operationId": "ver_pedido_api_v1_pack_commerce_orders__order_id__get",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pack/commerce/orders/{order_id}/status": {
       "post": {
         "tags": [
@@ -68809,6 +68885,27 @@
         ],
         "title": "CommerceKpi"
       },
+      "CompraTienda": {
+        "properties": {
+          "entregas": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "domicilio",
+                "recoger_en_tienda"
+              ]
+            },
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Entregas",
+            "description": "Formas de entrega que se ofrecen al comprar."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CompraTienda"
+      },
       "ComprobanteOut": {
         "properties": {
           "id": {
@@ -69306,6 +69403,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/AsistenteTienda"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "compra": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompraTienda"
               },
               {
                 "type": "null"
@@ -105706,6 +105813,231 @@
           "items"
         ],
         "title": "OrderCreateIn"
+      },
+      "OrderDetailOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "public_order_number": {
+            "type": "string",
+            "title": "Public Order Number"
+          },
+          "customer_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Customer Id"
+          },
+          "customer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Name"
+          },
+          "total": {
+            "type": "number",
+            "title": "Total"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "payment_status": {
+            "type": "string",
+            "title": "Payment Status"
+          },
+          "payment_method": {
+            "type": "string",
+            "title": "Payment Method"
+          },
+          "delivery_method": {
+            "type": "string",
+            "title": "Delivery Method"
+          },
+          "delivery_full_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Full Name"
+          },
+          "delivery_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Address"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "line_items": {
+            "items": {
+              "$ref": "#/components/schemas/OrderLine"
+            },
+            "type": "array",
+            "title": "Line Items"
+          },
+          "origin": {
+            "type": "string",
+            "title": "Origin",
+            "default": "agente"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "awaiting_confirmation": {
+            "type": "boolean",
+            "title": "Awaiting Confirmation",
+            "description": "El negocio debe confirmarlo o rechazarlo antes de `expires_at`; si no, vence.",
+            "default": false
+          },
+          "can_reopen_and_confirm": {
+            "type": "boolean",
+            "title": "Can Reopen And Confirm",
+            "description": "Venció sin confirmarse: `POST /orders/{id}/confirm` con `reabrir` lo recupera si hay stock.",
+            "default": false
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "Hasta cuándo aparta stock un pedido de la tienda."
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "confirmed_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason",
+            "description": "Por qué se canceló o venció."
+          },
+          "buyer_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Phone",
+            "description": "Sin verificar: lo escribió el comprador."
+          },
+          "buyer_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Email"
+          },
+          "delivery_city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery City"
+          },
+          "customer_visible": {
+            "type": "boolean",
+            "title": "Customer Visible",
+            "description": "`false`: comprador de la tienda sin compra confirmada; su ficha de cliente todavía no se abre.",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "public_order_number",
+          "customer_id",
+          "total",
+          "status",
+          "payment_status",
+          "payment_method",
+          "delivery_method",
+          "delivery_full_name",
+          "delivery_address",
+          "created_at",
+          "line_items"
+        ],
+        "title": "OrderDetailOut",
+        "description": "Un pedido con el contacto de quien compró en la tienda. No va en la lista: solo hace falta para atenderlo."
       },
       "AccesoConexion": {
         "properties": {
