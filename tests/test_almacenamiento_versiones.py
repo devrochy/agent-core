@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pack_commerce.fotos import key_foto_valida, url_foto, urls_de_foto
+from pack_commerce.fotos import key_foto_valida, url_foto, url_foto_para_canal, urls_de_foto
 from PIL import Image
 from typer.testing import CliRunner
 
@@ -84,12 +84,84 @@ def test_png_de_16_bits_no_sale_blanco() -> None:
     assert 118 <= gris <= 138
 
 
-def test_una_animacion_solo_lleva_la_chica() -> None:
+@pytest.mark.parametrize("formato", ["GIF", "WEBP"])
+def test_una_animacion_solo_lleva_la_chica(formato: str) -> None:
     cuadros = [Image.new("RGB", (640, 480), c) for c in ("red", "blue")]
     salida = io.BytesIO()
-    cuadros[0].save(salida, "GIF", save_all=True, append_images=cuadros[1:])
+    cuadros[0].save(salida, formato, save_all=True, append_images=cuadros[1:])
     v = versiones.crear(salida.getvalue())
-    assert list(v) == [320] and not getattr(_abrir(v[320]), "is_animated", False)
+    assert set(v) == {320, versiones.CANAL} and not getattr(_abrir(v[320]), "is_animated", False)
+    copia = _abrir(v[versiones.CANAL])
+    assert copia.format == "JPEG" and copia.size == (640, 480) and copia.getpixel((10, 10))[0] > 200  # el primer cuadro
+
+
+# ------------------------------------------------------------------ copia JPEG para los canales
+def test_la_copia_para_canales_solo_si_no_es_jpeg_ni_png() -> None:
+    assert versiones.CANAL not in versiones.crear(_imagen()) and versiones.CANAL not in versiones.crear(_imagen(formato="PNG"))
+    copia = _abrir(versiones.crear(_imagen(5000, 400, "WEBP"))[versiones.CANAL])
+    assert copia.format == "JPEG" and copia.mode == "RGB" and copia.size == (1080, 86)
+
+
+def test_la_copia_para_canales_sale_con_fondo_blanco_derecha_y_sin_metadatos() -> None:
+    exif = Image.Exif()
+    exif[0x010F] = "MarcaDeCamara"
+    exif[0x0112] = 6  # girada
+    salida = io.BytesIO()
+    Image.new("RGBA", (800, 400), (0, 0, 0, 0)).save(salida, "WEBP", exif=exif, xmp=b"<x>autor</x>")
+    datos = versiones.crear(salida.getvalue())[versiones.CANAL]
+    img = _abrir(datos)
+    assert img.size == (400, 800) and min(img.getpixel((50, 50))) > 250
+    assert b"MarcaDeCamara" not in datos and b"autor" not in datos and not img.getexif()
+
+    salida = io.BytesIO()
+    Image.new("RGB", (64, 64), "red").save(salida, "GIF", comment=b"secreto")
+    assert b"secreto" in salida.getvalue() and b"secreto" not in versiones.crear(salida.getvalue())[versiones.CANAL]
+
+
+def _key(url: str | None) -> str | None:
+    from core.almacenamiento import firmas
+
+    return firmas.verificar((url or "").rsplit("/", 1)[1])
+
+
+async def test_al_cliente_le_llega_la_copia_y_al_panel_la_original(raiz: Path) -> None:
+    key = await _subir(_imagen(formato="WEBP"), "image/webp")
+    producto = SimpleNamespace(image_key=key, image_url=None)
+    assert _key(url_foto(producto, NEGOCIO)) == key
+    copia = url_foto_para_canal(producto, NEGOCIO)
+    assert _key(copia) == f"{key}.canal.jpg"
+    r = _cliente().get("/api/v1/files/" + (copia or "").rsplit("/", 1)[1])
+    assert (r.headers["content-type"], r.headers["cache-control"]) == ("image/jpeg", "private, max-age=300")
+
+    (raiz / f"{key}.canal.jpg").unlink()  # sin la copia, la original
+    assert _key(url_foto_para_canal(producto, NEGOCIO)) == key
+    assert versiones.faltantes(raiz / key) == [versiones.CANAL]
+    r = almacenamiento.rellenar_versiones("producto", NEGOCIO)
+    assert (r.creadas, r.fallidas) == (1, 0) and _key(url_foto_para_canal(producto, NEGOCIO)) == f"{key}.canal.jpg"
+
+    almacenamiento.borrar(key, dentro_de=CARPETA)
+    assert list((raiz / CARPETA).iterdir()) == []
+
+
+async def test_al_cliente_una_jpeg_o_un_link_salen_igual_y_una_ajena_no_sale(raiz: Path) -> None:
+    key = await _subir(_imagen())
+    assert _key(url_foto_para_canal(SimpleNamespace(image_key=key, image_url=None), NEGOCIO)) == key
+    link = SimpleNamespace(image_key=None, image_url="https://cdn.ejemplo.com/a.webp")
+    assert url_foto_para_canal(link, NEGOCIO) == "https://cdn.ejemplo.com/a.webp"
+    ajena = SimpleNamespace(image_key=await _subir(_imagen(formato="WEBP"), "image/webp", OTRO), image_url=None)
+    assert url_foto_para_canal(ajena, NEGOCIO) is None and url_foto_para_canal(ajena, None) is None
+    assert almacenamiento.url_para_canal(ajena.image_key, dentro_de=CARPETA) is None
+
+
+async def test_una_copia_que_enlaza_a_otro_negocio_no_se_firma(raiz: Path) -> None:
+    key = await _subir(_imagen(formato="WEBP"), "image/webp")
+    ajena = await _subir(_imagen(), slug=OTRO)
+    copia = raiz / f"{key}.canal.jpg"
+    copia.unlink()
+    copia.symlink_to(raiz / ajena)
+    assert _key(almacenamiento.url_para_canal(key, dentro_de=CARPETA)) == key
+    almacenamiento.borrar(key, dentro_de=CARPETA)
+    assert (raiz / ajena).is_file() and not copia.is_symlink()
 
 
 def _png_enorme(lado: int) -> bytes:
@@ -222,7 +294,7 @@ async def test_urls_solo_del_negocio_y_con_respaldo(raiz: Path) -> None:
 
 def test_el_nombre_de_una_version_es_reservado() -> None:
     assert key_foto_valida(f"{CARPETA}/a.jpg", NEGOCIO)
-    for nombre in ("a.jpg.v320.webp", "a.jpg.v1080.webp", "a.jpg.V320.WEBP"):
+    for nombre in ("a.jpg.v320.webp", "a.jpg.v1080.webp", "a.jpg.V320.WEBP", "a.webp.canal.jpg", "a.webp.CANAL.JPG"):
         assert not key_foto_valida(f"{CARPETA}/{nombre}", NEGOCIO)
 
 

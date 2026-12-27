@@ -56,6 +56,7 @@ __all__ = [
     "tiene_sufijo_de_version",
     "tipo_de",
     "url",
+    "url_para_canal",
     "url_version",
 ]
 
@@ -150,6 +151,20 @@ def url_version(key: str, lado: int, *, dentro_de: str, ahora: float | None = No
     dia = int(ahora if ahora is not None else time.time()) // _DIA_S
     base = (get_settings().public_base_url or "").rstrip("/")
     return f"{base}/api/v1/files/{firmas.firmar_hasta(version, (dia + 2) * _DIA_S)}"
+
+
+def url_para_canal(key: str, *, dentro_de: str) -> str | None:
+    """URL de una foto para enviarla a un cliente: la copia JPEG si la original no es JPEG ni PNG.
+
+    Si la copia falta, la de la original. `None` si la original no existe dentro de `dentro_de`."""
+    if abrir(key, dentro_de=dentro_de) is None:
+        return None
+    if versiones.necesita_copia_canal(key):
+        copia = versiones.key_de_version(key, versiones.CANAL)
+        if abrir(copia, dentro_de=dentro_de) is not None:
+            return url(copia, URL_TTL_CANAL)
+        log.warning("foto_sin_copia_canal", foto=key)
+    return url(key, URL_TTL_CANAL)
 
 
 def guardar(

@@ -36,7 +36,7 @@ from pack_commerce import sandbox as sandbox_prueba
 from pack_commerce.datos import A_LEGADO, ACCION_POR_ENTREGA
 from pack_commerce.estados_pedido import TIENDA
 from pack_commerce.foto_pedido import descripcion_de_variante, texto_descripcion
-from pack_commerce.fotos import url_foto
+from pack_commerce.fotos import url_foto, url_foto_para_canal
 from pack_commerce.models import (
     CategoryComplement,
     Inventory,
@@ -915,7 +915,9 @@ class CatalogSkill(BaseSkill):
 
             if matches:
                 resultado: dict[str, Any] = {"matches": matches}
-                fotos = {str(variant.id): (url_foto(product, slug) or "") for variant, product, _ in rows}
+                # Solo un resultado único lleva foto: en una lista no se busca la copia de cada una.
+                unico = rows if len(rows) == 1 else []
+                fotos = {str(variant.id): (url_foto_para_canal(product, slug) or "") for variant, product, _ in unico}
                 foto = _foto_del_unico(sku, query, matches, fotos)
                 if foto:
                     # El core la adjunta a la última burbuja (safe_renderer); el LLM no la ve.
