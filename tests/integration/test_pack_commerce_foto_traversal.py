@@ -202,10 +202,11 @@ async def test_la_api_entrega_las_versiones_y_solo_del_negocio(app_client, raiz:
     assert "/api/v1/files/" in sync[0]["imagenUrl"]
 
     # Una versión no puede ser la foto de un producto, ni se firma la foto bien formada de otro negocio.
-    r = await app_client.post(
-        f"{BASE}/products", headers=ha, json={"name": "X", "price": 1, "image_key": f"{p['image_key']}.v320.webp"}
-    )
-    assert r.status_code == 400 and r.json()["error"]["code"] == "image_key_invalida"
+    for sufijo in (".v320.webp", ".canal.jpg"):
+        r = await app_client.post(
+            f"{BASE}/products", headers=ha, json={"name": "X", "price": 1, "image_key": f"{p['image_key']}{sufijo}"}
+        )
+        assert r.status_code == 400 and r.json()["error"]["code"] == "image_key_invalida"
     async with tenant_scope(tid_a), get_session() as s:
         await s.execute(update(Product).where(Product.tenant_id == tid_a).values(image_key=foto_b))
     p = (await _productos(app_client, ha))[0]
@@ -233,3 +234,44 @@ async def test_un_producto_sin_el_archivo_de_su_foto_se_puede_editar(app_client,
     assert p["image_url"] is None and p["image_key"] == foto
     await _guardar(app_client, h, product_id=p["id"], name="Otro nombre", image_key=foto)
     assert (await _productos(app_client, h))[0]["name"] == "Otro nombre"
+
+
+async def test_el_agente_envia_la_copia_jpeg_de_una_foto_webp(
+    app_client, raiz: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El panel ve la original; `consultar_inventario` adjunta la copia para los canales (HU-CRM-30)."""
+    from pack_commerce.skills import CatalogSkill
+
+    from core.almacenamiento import firmas
+    from core.config import get_settings
+    from core.mcp.types import ToolContext
+    from core.shared.tenant import tenant_scope
+
+    # La foto solo se adjunta si su URL es https.
+    monkeypatch.setattr(get_settings(), "public_base_url", "https://api.ejemplo.com")
+    tid, slug = await _negocio()
+    h = await api_headers(app_client, tid)
+    salida = io.BytesIO()
+    Image.new("RGB", (1200, 900), "teal").save(salida, "WEBP")
+    r = await app_client.post(
+        f"{BASE}/products/image", headers=h, files={"archivo": ("a.webp", salida.getvalue(), "image/webp")}
+    )
+    assert r.status_code == 201, r.text
+    key = r.json()["image_key"]
+    r = await app_client.post(
+        f"{BASE}/products", headers=h, json={"name": "Taza", "price": 1000, "stock": 1, "sku": "TZ-1", "image_key": key}
+    )
+    assert r.status_code == 204, r.text
+
+    ctx = ToolContext(conversation_id=uuid.uuid4(), customer_id=uuid.uuid4(), idempotency_key="t", channel="whatsapp")
+    async with tenant_scope(tid):
+        resultado = await CatalogSkill().consultar_inventario({"sku": "TZ-1"}, ctx)
+    assert key.startswith(f"{slug}/productos/")
+    assert firmas.verificar(resultado["_image_url"].rsplit("/", 1)[1]) == f"{key}.canal.jpg"
+    (producto,) = await _productos(app_client, h)
+    assert firmas.verificar(producto["image_url"].rsplit("/", 1)[1]) == key
+
+    # Al quitar la foto se va también la copia.
+    assert (raiz / f"{key}.canal.jpg").is_file()
+    await _guardar(app_client, h, product_id=producto["id"], name="Taza", image_key="")
+    assert list((raiz / key).parent.iterdir()) == []
