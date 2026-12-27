@@ -1197,11 +1197,14 @@ async def tarjeta(cartera_id: str, cliente_id: str, authorization: str | None = 
                 return JSONResponse({"error": "cliente no encontrado"}, status_code=404)
             prestamos = await _prestamos_de(session, tenant_id, c.id, solo_vigentes=True)
             saldo, mora = await _saldo_y_mora(session, tenant_id, prestamos)
+            # Dentro de la sesión: después de cerrarla, la consulta abriría otra transacción que nadie cierra y sin negocio.
+            foto = await _foto(session, tenant_id, c.id)
+            documento_frente = await _foto(session, tenant_id, c.id, "documento_frente")
+            documento_reverso = await _foto(session, tenant_id, c.id, "documento_reverso")
     return JSONResponse({
         "clienteId": str(c.id), "carteraId": str(c.cartera_id), "nombre": f"{c.nombre} {c.apellido or ''}".strip(),
         "negocio": c.negocio, "telefonoWhatsapp": c.telefono_whatsapp or "", "color": c.color_riesgo,
-        "fotoUrl": await _foto(session, tenant_id, c.id), "documentoFrenteUrl": await _foto(session, tenant_id, c.id, "documento_frente"),
-        "documentoReversoUrl": await _foto(session, tenant_id, c.id, "documento_reverso"),
+        "fotoUrl": foto, "documentoFrenteUrl": documento_frente, "documentoReversoUrl": documento_reverso,
         "tipoDocumento": c.tipo_documento, "numeroDocumento": c.numero_documento, "latitud": c.lat, "longitud": c.lng,
         "latitudDomicilio": c.lat_domicilio, "longitudDomicilio": c.lng_domicilio, "tipoPago": None,
         "direccionNegocio": c.direccion_negocio, "direccionDomicilio": c.direccion_domicilio, "geoEstado": c.geo_estado,
