@@ -85,6 +85,28 @@ async def test_instruccion_de_monto_lista_los_montos_del_turno(monkeypatch) -> N
 
 
 @pytest.mark.asyncio
+async def test_monto_sin_consulta_en_el_turno_pide_consultar(monkeypatch) -> None:
+    """2026-12-27: con un precio de memoria, «usa solo los verificados» terminaba en «te confirmo en un
+    momento». Un monto de otro turno no evita la instrucción: tampoco se consultó en este."""
+
+    async def respuesta(_spec, clave):
+        return "Usa solo estos: {montos}." if clave == "verificador_monto_sin_evidencia" else None
+
+    monkeypatch.setattr("core.agents.responses.load_response", respuesta)
+    anterior = {"price": 68000, "_current_turn": False}
+    veredicto = _verificar("Para perro pequeño cuesta $45.000.", [anterior])
+    assert not veredicto.passed and veredicto.montos_turno == []
+    texto = await instruccion_correctiva(None, veredicto)
+    assert "Consulta ahora" in texto and "{montos}" not in texto
+
+    async def del_negocio(_spec, clave):
+        return "Texto del negocio." if clave == "verificador_monto_sin_consulta" else None
+
+    monkeypatch.setattr("core.agents.responses.load_response", del_negocio)
+    assert await instruccion_correctiva(None, veredicto) == "Texto del negocio."
+
+
+@pytest.mark.asyncio
 async def test_instruccion_cae_al_texto_generico_sin_seccion(monkeypatch) -> None:
     async def sin_seccion(_spec, _clave):
         return None

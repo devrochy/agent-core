@@ -244,3 +244,18 @@ le pasé tu caso a una persona del equipo… En cuanto se conecte, te escribe po
 ## Adenda propuesta (2026-10-25, HU-AOS-21): k = 4 en el gate de release
 
 Decisión del dueño del 2026-10-25: el gate de promoción de releases (ADR-0117, adenda HU-AOS-21) usa **k = 4**, no k = 8, por costo. El umbral sigue en pass^4 ≥ 0,85 por procedimiento tocado y sin regresión frente a la release activa. Se revisa con la primera medición del gate.
+
+## Adenda (2026-12-27): sin un monto consultado en el turno, el reintento pide consultar
+
+Origen: prueba del dueño en test (chat web, QA Agentes). A «¿Y para un perro pequeño?» el modelo dio un
+monto sin llamar `consultar_inventario`; el verificador lo rechazó y el reintento decía «los montos
+verificados son: ninguno. Usa solo esos o no cites cifras». El cliente recibió «déjame confirmar los
+precios y te digo en un momento», con el precio en el catálogo. En 30 días de test, 3 de 7 reintentos
+por monto terminaron sin consultar y sin dar el precio.
+
+- **Regla:** si falla `monto_sin_evidencia` y ninguna herramienta devolvió un monto en el turno, la
+  instrucción es `verificador_monto_sin_consulta`: consultar ahora, o decir que no se tiene el dato, sin
+  prometer una confirmación. Con montos en el turno sigue `verificador_monto_sin_evidencia`.
+- **Dónde:** en el playbook del kernel `verificador-estado`, que no entra al prompt; no cambia las
+  grabaciones de evals. Un negocio la reemplaza con la misma sección en `respuestas`.
+- **Sin cambio:** el veredicto, el número de reintentos y la acción ante el fallo (ADR-0092).
