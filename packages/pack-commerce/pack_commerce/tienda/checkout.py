@@ -68,11 +68,11 @@ def _corto(maximo: int) -> Any:
     return Annotated[str, _limpio(1, maximo), AfterValidator(_texto_seguro), AfterValidator(_una_linea)]
 
 
-def _telefono(valor: str) -> str:
-    e164 = normalizar_telefono(valor)
-    if e164 is None or not 8 <= len(e164) - 1 <= 15:
+def _telefono(telefono: str) -> str:
+    telefono = normalizar_telefono(telefono) or ""
+    if not 8 <= len(telefono) - 1 <= 15:
         raise ValueError("Escribe un teléfono válido.")
-    return e164
+    return telefono
 
 
 # ------------------------------------------------------------------ contrato
@@ -396,6 +396,12 @@ async def crear(
             if abiertos.todos >= tope:
                 raise _Llena
             if abiertos.del_telefono >= _POR_TELEFONO or abiertos.del_origen >= _POR_ORIGEN:
+                # Si se repite con compradores distintos, la API no está viendo la IP real (`TRUSTED_PROXY_CIDRS`).
+                log.warning(
+                    "tienda_comprador_con_muchos_pedidos",
+                    tenant_id=str(tenant_id),
+                    por="telefono" if abiertos.del_telefono >= _POR_TELEFONO else "conexion",
+                )
                 raise ApiError(
                     429, "pedidos_sin_confirmar", "Ya tienes pedidos por confirmar en esta tienda. Espera a que el negocio los revise."
                 )
@@ -505,7 +511,7 @@ async def _insertar(
 
     quien = pedido.comprador
     a_domicilio = pedido.entrega == "domicilio"
-    datos = {
+    perfil = {  # este nombre lo tapa Sentry
         "name": quien.nombre,
         "phone": quien.telefono,
         "email": quien.correo,
@@ -514,7 +520,7 @@ async def _insertar(
         "tipo_documento": quien.tipo_documento,
         "id_document": quien.documento,
     }
-    cliente = await comprador.crear(session, tenant_id, nombre=quien.nombre, perfil={k: v for k, v in datos.items() if v})
+    cliente = await comprador.crear(session, tenant_id, perfil={k: v for k, v in perfil.items() if v})
     await consentimiento.registrar(
         session,
         tenant_id=tenant_id,
@@ -544,9 +550,9 @@ async def _insertar(
         public_order_number=numero,
         delivery_full_name=quien.nombre,
         delivery_id_document=quien.documento,
-        delivery_address=datos["address"],
-        delivery_municipality=datos["municipio"],
-        delivery_city=datos["municipio"],
+        delivery_address=perfil["address"],
+        delivery_municipality=perfil["municipio"],
+        delivery_city=perfil["municipio"],
         status="abierto",
     )
     order.expires_at = vence_en(order, datetime.now(UTC))

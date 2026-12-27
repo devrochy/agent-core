@@ -629,15 +629,45 @@ async def test_se_olvida_a_quien_nunca_se_confirmo(app_client) -> None:
     assert (ido.name, ido.attributes) == (None, {}) and ido.deleted_at is not None
     assert all(filas[p.fila.customer_id].name == "Ana Ruiz" for p in (abierto, cliente))
     [o] = await _sql(t.tid, "select * from pack_commerce_orders where id = :o", o=vencido.fila.id)
+    h = await _panel(app_client, t)
+    lista = await app_client.get(f"{PANEL}/orders", headers=h)
+    assert lista.status_code == 200 and str(o.id) in lista.text, lista.text
+    detalle = await app_client.get(f"{PANEL}/orders/{o.id}", headers=h)
+    assert detalle.status_code == 200 and detalle.json()["buyer_phone"] is None, detalle.text
     assert o.buyer_phone is None and "origen" not in o.custom and float(o.total) == 20_000
 
 
-async def test_los_datos_del_comprador_no_salen_en_el_repr(app_client) -> None:
-    from pack_commerce.tienda.checkout import PedidoIn
+async def test_un_error_al_guardar_no_lleva_datos_del_comprador_a_sentry(app_client, monkeypatch) -> None:
+    """Un fallo real dentro de la compra, con las variables de cada función propia pasadas por el filtro."""
+    import sys
+
+    from pack_commerce import skills
+    from pack_commerce.tienda import checkout, comprador, publica
+
+    from core.observability.sentry_setup import _event_scrubber
 
     t = await _tienda()
-    pedido = PedidoIn.model_validate(await _cuerpo(app_client, t))
-    assert not [d for d in ("Ana", "3001112233", "Calle 1", "Manizales") if d in repr(pedido)]
+    cuerpo, marcos = await _cuerpo(app_client, t), []
+    propios = {m.__file__ for m in (checkout, comprador, publica)}
+
+    async def _falla(*_a, **_k):
+        marco = sys._getframe(1)
+        while marco:
+            if marco.f_code.co_filename in propios:
+                # Como Sentry: un `dict` se recorre y lo demás va como texto.
+                marcos.append({k: v if isinstance(v, dict) else repr(v) for k, v in marco.f_locals.items()})
+            marco = marco.f_back
+        raise RuntimeError("x")
+
+    for donde, nombre in ((skills, "_avisar_pedido_nuevo"), (comprador.facts, "escribir_hechos")):
+        with monkeypatch.context() as m:
+            m.setattr(donde, nombre, _falla)
+            with pytest.raises(RuntimeError):
+                await _pedir(app_client, t, {**cuerpo, "turnstile_token": uuid.uuid4().hex})
+    assert len(marcos) >= 6
+    evento = {"exception": {"values": [{"stacktrace": {"frames": [{"vars": m} for m in marcos]}}]}}
+    _event_scrubber().scrub_event(evento)
+    assert not [d for d in ("Ana Ruiz", "3001112233", "Calle 1", "Manizales") if d in str(evento)]
 
 
 async def test_suprimir_conserva_lo_que_esta_en_curso(app_client) -> None:

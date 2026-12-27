@@ -23,14 +23,14 @@ CANAL = "web"
 PREFIJO = "tienda:"
 
 
-async def crear(session: Any, tenant_id: uuid.UUID, *, nombre: str, perfil: dict[str, str]) -> Customer:
+async def crear(session: Any, tenant_id: uuid.UUID, *, perfil: dict[str, str]) -> Customer:
     """El cliente web de esta compra. `contact_phone` queda vacío: el core lo usa para cruzar canales y ese número lo
     escribió un desconocido. Facturación lee el contacto del perfil."""
     comprador = Customer(
         tenant_id=tenant_id,
         channel=CANAL,
         external_id=f"{PREFIJO}{uuid.uuid4()}",
-        name=nombre,
+        name=perfil["name"],
         provisional=True,
         cuenta_en_cuota=False,
     )
@@ -49,7 +49,7 @@ async def contar(session: Any, order: Any) -> None:
     tope del plan: la venta ya ocurrió."""
     if order.buyer_customer_id is None:
         return
-    datos = {"t": order.tenant_id, "c": order.buyer_customer_id, "tel": order.buyer_phone or ""}
+    datos = {"t": order.tenant_id, "c": order.buyer_customer_id, "telefono": order.buyer_phone or ""}
     if order.buyer_phone:
         # Dos pedidos del mismo teléfono que se confirman a la vez: el segundo espera y ve al primero.
         await session.execute(
@@ -68,10 +68,10 @@ async def contar(session: Any, order: Any) -> None:
     )
 
 
-def _formas(e164: str) -> dict[str, Any]:
+def _formas(telefono: str) -> dict[str, Any]:
     """Cómo puede estar escrito ese número en otro cliente: con indicativo o, si es de Colombia, sin él."""
-    digitos = e164.lstrip("+")
-    return {"formas": [digitos, digitos[2:]] if digitos.startswith("57") and len(digitos) == 12 else [digitos]}
+    telefono = telefono.lstrip("+")
+    return {"formas": [telefono, telefono[2:]] if telefono.startswith("57") and len(telefono) == 12 else [telefono]}
 
 
 # Un `@lid` de WhatsApp no es un teléfono (HU-CONN-34): sus dígitos coincidirían con el de otra persona por azar.
@@ -89,7 +89,7 @@ _YA_CUENTA = text(
     ) or exists (
         select 1 from pack_commerce_orders o
           join customers k on k.id = o.buyer_customer_id and k.tenant_id = o.tenant_id
-         where o.tenant_id = :t and o.buyer_phone = :tel and k.id <> :c and k.deleted_at is null and k.cuenta_en_cuota
+         where o.tenant_id = :t and o.buyer_phone = :telefono and k.id <> :c and k.deleted_at is null and k.cuenta_en_cuota
     )
     """
 )
