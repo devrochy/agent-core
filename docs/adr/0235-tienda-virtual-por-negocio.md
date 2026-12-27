@@ -353,7 +353,7 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 
 ## Adenda 2026-12-27 — carrito y checkout contra entrega (HU-TDA-07)
 
-- **Estado de la adenda:** propuesta. Precisa §4, §5, §7 y §11.
+- **Estado de la adenda:** aceptada por el dueño (2026-12-27). Precisa §4, §5, §7 y §11.
 
 **Problema.** Al construir el checkout, cinco puntos del ADR no alcanzan. Un token aleatorio del que solo se guarda la huella no se puede devolver en un reintento. Una sola marca en el cliente no distingue «todavía no es cliente» de «su teléfono ya cuenta». Cada pedido falso aparta stock 24 horas, y el cupo por IP no frena a quien los reparte entre muchas. La foto del pedido lleva la conversación y el canal de un chat que aquí no existe. Y nada impide vender con el vencimiento apagado.
 
