@@ -47001,6 +47001,95 @@
         }
       }
     },
+    "/api/v1/pack/commerce/orders/{order_id}/confirm": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Confirmar Pedido",
+        "description": "El negocio acepta un pedido contra entrega de la tienda: ya no vence y se puede despachar (HU-TDA-13).\nRepetirlo no cambia quién lo confirmó. Uno vencido responde 409 `order_expired`; con `reabrir` vuelve a tomar su\nstock y queda confirmado, o responde 409 `out_of_stock` sin cambiar nada.",
+        "operationId": "confirmar_pedido_api_v1_pack_commerce_orders__order_id__confirm_post",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmarPedidoIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`order_expired`, `order_closed`, `out_of_stock`, `already_refunded` o `confirmation_not_needed`."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pack/commerce/leads/{customer_id}/seguimiento/hecho": {
       "post": {
         "tags": [
@@ -69271,6 +69360,18 @@
         ],
         "title": "ConfirmarPagoBody"
       },
+      "ConfirmarPedidoIn": {
+        "properties": {
+          "reabrir": {
+            "type": "boolean",
+            "title": "Reabrir",
+            "description": "Si el pedido venció, volver a tomar su stock y confirmarlo.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ConfirmarPedidoIn"
+      },
       "ConnectIn": {
         "properties": {
           "connection_id": {
@@ -86385,6 +86486,67 @@
               }
             ],
             "title": "Created By"
+          },
+          "awaiting_confirmation": {
+            "type": "boolean",
+            "title": "Awaiting Confirmation",
+            "description": "El negocio debe confirmarlo o rechazarlo antes de `expires_at`; si no, vence.",
+            "default": false
+          },
+          "can_reopen_and_confirm": {
+            "type": "boolean",
+            "title": "Can Reopen And Confirm",
+            "description": "Venció sin confirmarse: `POST /orders/{id}/confirm` con `reabrir` lo recupera si hay stock.",
+            "default": false
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "Hasta cuándo aparta stock un pedido de la tienda."
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "confirmed_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason",
+            "description": "Por qué se canceló o venció."
           }
         },
         "type": "object",
@@ -86409,6 +86571,19 @@
           "status": {
             "type": "string",
             "title": "Status"
+          },
+          "motivo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo",
+            "description": "Por qué se cancela. Queda en `status_reason`."
           }
         },
         "type": "object",
