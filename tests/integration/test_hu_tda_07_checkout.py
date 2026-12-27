@@ -218,6 +218,7 @@ async def test_doble_clic_deja_un_solo_pedido(app_client) -> None:
         ({"aviso_version": "viejo"}, (409, "aviso_cambio")),
         ({"metodo_pago": "transferencia"}, (422, "validation_error")),
         ({"comprador": {"nombre": "Ana", "telefono": "3001112233"}}, (422, "faltan_datos")),
+        ({"comprador": {"nombre": "Ana", "telefono": "3001112233", "correo": "peña@gmail.com"}}, (422, "validation_error")),
         ({"comprador": {"nombre": "Ana", "telefono": "12"}, "entrega": "recoger_en_tienda"}, (422, "validation_error")),
     ],
 )
@@ -634,6 +635,10 @@ async def test_se_olvida_a_quien_nunca_se_confirmo(app_client) -> None:
     assert lista.status_code == 200 and str(o.id) in lista.text, lista.text
     detalle = await app_client.get(f"{PANEL}/orders/{o.id}", headers=h)
     assert detalle.status_code == 200 and detalle.json()["buyer_phone"] is None, detalle.text
+    # Sin datos no hay a quién entregarle: no se ofrece reabrirlo ni se puede.
+    assert detalle.json()["can_reopen_and_confirm"] is False
+    r = await app_client.post(f"{PANEL}/orders/{o.id}/confirm", json={"reabrir": True}, headers=h)
+    assert _codigo(r) == (409, "buyer_data_deleted")
     assert o.buyer_phone is None and "origen" not in o.custom and float(o.total) == 20_000
 
 

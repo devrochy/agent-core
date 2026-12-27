@@ -28,6 +28,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 from core import almacenamiento
 from core.almacenamiento.metadatos import sin_metadatos
@@ -55,10 +56,13 @@ class _CuerpoCorto(APIRoute):
         async def con_tope(request: Request) -> Response:
             if request.method == "POST":
                 cuerpo = bytearray()
-                async for parte in request.stream():
-                    cuerpo.extend(parte)
-                    if len(cuerpo) > _MAX_CUERPO:
-                        raise ApiError(413, "cuerpo_muy_grande", "El pedido es demasiado grande.")
+                try:
+                    async for parte in request.stream():
+                        cuerpo.extend(parte)
+                        if len(cuerpo) > _MAX_CUERPO:
+                            raise ApiError(413, "cuerpo_muy_grande", "El pedido es demasiado grande.")
+                except ClientDisconnect:
+                    raise ApiError.bad_request("La conexión se cortó.", "conexion_cortada") from None
                 request._body = bytes(cuerpo)
             return await atender(request)
 

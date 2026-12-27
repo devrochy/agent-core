@@ -33,7 +33,14 @@ from . import aliados, stock
 # Registra los providers de búsqueda global del pack (ADR-0096).
 from . import search as _search  # noqa: F401
 from . import sync as _sync  # noqa: F401
-from .estados_pedido import TIENDA, EstadoNoPermitido, admite_confirmar, cambiar_estado, confirmar
+from .estados_pedido import (
+    TIENDA,
+    EstadoNoPermitido,
+    admite_confirmar,
+    cambiar_estado,
+    confirmar,
+    sin_datos_del_comprador,
+)
 from .fotos import key_foto_valida, urls_de_foto
 from .models import (
     Ally,
@@ -1138,7 +1145,10 @@ def _order_out(o: Order, customer_name: str | None, line_items: list[OrderLine])
         origin=o.origin,
         created_by=o.created_by,
         awaiting_confirmation=confirmable and o.status == "abierto",
-        can_reopen_and_confirm=confirmable and o.status == "expirado" and o.payment_status != "devuelto",
+        can_reopen_and_confirm=confirmable
+        and o.status == "expirado"
+        and o.payment_status != "devuelto"
+        and not sin_datos_del_comprador(o),
         expires_at=o.expires_at,
         confirmed_at=o.confirmed_at,
         confirmed_by=o.confirmed_by,

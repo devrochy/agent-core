@@ -47,7 +47,7 @@ from pack_commerce.foto_pedido import moneda_del_negocio, texto_descripcion
 from pack_commerce.models import Inventory, Order, OrderItem, Product, ProductVariant
 
 from . import catalogo, comprador, direccion
-from .configuracion import CompraTienda, ConfigTienda, Correo, _limpio, _texto_seguro, _una_linea
+from .configuracion import CompraTienda, ConfigTienda, _limpio, _texto_seguro, _una_linea
 
 log = get_logger(__name__)
 
@@ -100,10 +100,19 @@ def _privado(defecto: Any) -> Any:
     return Field(default=defecto, repr=False)
 
 
+# Igual de estricto que el de facturación: uno que ella descarte dejaría la factura esperando un correo que nadie va a dar.
+_CorreoFacturable = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, max_length=254, pattern=r"^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,255}\.[A-Za-z]{2,24}$"
+    ),
+]
+
+
 class CompradorIn(_Cerrado):
     nombre: _corto(120) = _privado(...)  # type: ignore[valid-type]
     telefono: Annotated[str, StringConstraints(strip_whitespace=True, max_length=30), AfterValidator(_telefono)] = _privado(...)
-    correo: Correo | None = _privado(None)
+    correo: _CorreoFacturable | None = _privado(None)
     direccion: _corto(300) | None = _privado(None)  # type: ignore[valid-type]
     ciudad: _corto(120) | None = _privado(None)  # type: ignore[valid-type]
     tipo_documento: Literal["cc", "ce", "nit", "pasaporte", "otro"] | None = _privado(None)

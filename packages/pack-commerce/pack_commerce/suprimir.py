@@ -80,6 +80,9 @@ async def olvidar_provisionales(tenant_id: uuid.UUID, *, ahora: datetime) -> int
         ids = (await session.execute(select(Customer.id).where(*quien).order_by(Customer.created_at).limit(_LOTE))).scalars().all()
     hechos = 0
     for customer_id in ids:
+        async with get_session() as session:  # entre tanto pudieron reabrir y confirmar su pedido
+            if (await session.execute(select(Customer.id).where(Customer.id == customer_id, *quien))).first() is None:
+                continue
         informe = await suprimir_titular_del_negocio(tenant_id, customer_id, actor="system:tienda")
         if informe["fallidos"]:
             continue  # sigue en la lista: se reintenta mañana
