@@ -33,7 +33,7 @@ from . import aliados, stock
 # Registra los providers de búsqueda global del pack (ADR-0096).
 from . import search as _search  # noqa: F401
 from . import sync as _sync  # noqa: F401
-from .estados_pedido import EstadoNoPermitido, admite_confirmar, cambiar_estado, confirmar
+from .estados_pedido import TIENDA, EstadoNoPermitido, admite_confirmar, cambiar_estado, confirmar
 from .fotos import key_foto_valida, urls_de_foto
 from .models import (
     Ally,
@@ -1574,6 +1574,8 @@ async def update_order_status(
     payload: OrderStatusUpdate,
     principal: Annotated[Principal, Depends(require("pack_commerce", write=True))],
 ) -> Response:
+    from core.shared.audit import record_audit
+
     if payload.status not in ORDER_STATUSES:
         raise ApiError.bad_request(
             f"Estado inválido: {payload.status}. Válidos: {', '.join(ORDER_STATUSES)}",
@@ -1583,12 +1585,20 @@ async def update_order_status(
         order = await pedido_vivo(session, order_id, principal.tenant_id, bloquear=True)
         if order is None:
             raise ApiError.not_found("Pedido no encontrado.")
+        antes = order.status
         try:
             await cambiar_estado(
                 session, order, payload.status, actor=getattr(principal.admin, "id", None), motivo=payload.motivo
             )
         except EstadoNoPermitido as exc:
             raise ApiError(409, exc.code, exc.mensaje) from exc
+        rechazado = order.origin == TIENDA and order.status == "cancelado" and antes != "cancelado"
+    if rechazado:  # el pedido guarda el motivo, no quién lo cerró
+        await record_audit(
+            f"admin:{getattr(principal.admin, 'email', '')}",
+            "pedido.cancelar",
+            input_data={"order_id": str(order_id), "antes": antes, "con_motivo": bool(payload.motivo)},
+        )
     return Response(status_code=204)
 
 

@@ -82,6 +82,8 @@ async def test_rechazar_con_motivo_cancela_y_devuelve_el_stock(app_client) -> No
     pedido = await _en_lista(app_client, h, p["order_id"])
     assert (pedido["status"], pedido["status_reason"]) == ("cancelado", "No llegamos a esa zona")
     assert await _stock(tid, p["variante"]) == 12
+    [(actor, datos)] = await _sql(tid, "select actor, input from audit_log where action = 'pedido.cancelar'")
+    assert "@" in actor and datos["con_motivo"] is True and "zona" not in str(datos)
     # Confirmar uno que otra persona rechazó no lo recupera, ni pidiéndolo.
     assert _codigo(await _confirmar(app_client, h, p["order_id"], reabrir=True)) == (409, "order_closed")
     assert await _stock(tid, p["variante"]) == 12
