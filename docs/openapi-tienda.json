@@ -2033,7 +2033,7 @@
           },
           "cantidad": {
             "type": "integer",
-            "maximum": 99.0,
+            "maximum": 500.0,
             "minimum": 1.0,
             "title": "Cantidad"
           }

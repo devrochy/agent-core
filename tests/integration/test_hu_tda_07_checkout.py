@@ -293,9 +293,20 @@ async def test_una_persona_no_acapara_los_pedidos_de_la_tienda(app_client, monke
 
 
 async def test_un_pedido_no_aparta_todo_el_inventario(app_client) -> None:
-    t = await _tienda(stock=99)
+    from core.plugin_manager import plugin_manager
+    from core.shared.tenant import tenant_scope
+
+    t = await _tienda(stock=999)
+    assert (await _pedir(app_client, t, await _cuerpo(app_client, t, (t.variante, 50)))).status_code == 201
+    # El negocio lo cambia, y la tienda lo sabe antes de pedir.
+    async with tenant_scope(t.tid):
+        await plugin_manager.save_config("pack_commerce", {"tienda_max_unidades": 120})
+    assert (await app_client.get(f"{URL}/resolver", params={"host": t.slug})).json()["compra"]["max_unidades"] == 120
+    assert (await _pedir(app_client, t, await _cuerpo(app_client, t, (t.variante, 120)))).status_code == 201
+    async with tenant_scope(t.tid):
+        await plugin_manager.save_config("pack_commerce", {})
     cuerpo = await _cuerpo(app_client, t)
-    cuerpo["renglones"][0]["cantidad"] = 21
+    cuerpo["renglones"][0]["cantidad"] = 51
     assert _codigo(await _pedir(app_client, t, cuerpo)) == (422, "demasiadas_unidades")
     r = await app_client.post(f"{URL}/{t.slug}/cotizar", json={"renglones": cuerpo["renglones"]})
     assert _codigo(r) == (422, "demasiadas_unidades")

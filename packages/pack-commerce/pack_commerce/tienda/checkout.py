@@ -52,7 +52,7 @@ from .configuracion import CompraTienda, ConfigTienda, _limpio, _texto_seguro, _
 log = get_logger(__name__)
 
 MAX_RENGLONES = 30
-MAX_UNIDADES = 99
+MAX_UNIDADES = 500  # el tope mayor que admite `tienda_max_unidades`: el de cada negocio se revisa aparte
 ACCION_TURNSTILE = "pedido"
 # El tope de la tienda lo llenaría una sola persona. Por conexión caben más: varias personas comparten una IP.
 _POR_TELEFONO = 3
@@ -195,7 +195,7 @@ async def compra(tenant_id: uuid.UUID, config: ConfigTienda) -> CompraPublica | 
         return None
     pack = await plugin_manager.load_config("pack_commerce")
     return CompraPublica(
-        max_unidades=int(getattr(pack, "tienda_max_unidades", 20)),
+        max_unidades=int(getattr(pack, "tienda_max_unidades", 50)),
         turnstile_site_key=ajustes.tienda_turnstile_site_key,
         aviso_version=version_de(aviso),
         metodos_pago=[CONTRAENTREGA],

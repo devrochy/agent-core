@@ -114,14 +114,14 @@ class CRMConfig(BasePluginConfig):
         ),
     )
     tienda_max_unidades: int = Field(
-        default=20,
+        default=50,
         ge=1,
         le=500,
+        title="Unidades por compra en la tienda virtual",
         description=(
-            "Unidades que se pueden pedir en una compra de la tienda, sumando todos los productos. Evita que un pedido falso "
-            "aparte todo el inventario."
+            "Máximo de unidades en una compra de la tienda virtual, sumando todos los productos (1 a 500). Un número bajo evita "
+            "que un pedido falso aparte todo tu inventario."
         ),
-        json_schema_extra={"oculto": True},
     )
     tienda_max_sin_confirmar: int = Field(
         default=30,
