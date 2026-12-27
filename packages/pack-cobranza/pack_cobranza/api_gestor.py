@@ -1020,6 +1020,8 @@ async def notificaciones(authorization: str | None = Header(default=None)) -> JS
     tenant_id, payload = auth
     async with tenant_scope(tenant_id):
         async with get_session() as session:
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             visibles = {c.id: c.nombre for c in await _carteras_visibles(session, tenant_id, payload)}
             cliente_nombre = {c.id: f"{c.nombre} {c.apellido or ''}".strip() for c in (await session.execute(select(Cliente).where(Cliente.tenant_id == tenant_id))).scalars().all()}
             items: list[dict[str, Any]] = []
@@ -1093,6 +1095,8 @@ async def trayecto_diario(cartera_id: str, authorization: str | None = Header(de
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             data = await _trayecto_data(session, tenant_id, cid)
     return JSONResponse(data)
 
@@ -1112,6 +1116,8 @@ async def estadisticas_cartera(cartera_id: str, authorization: str | None = Head
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             conteos = await conteos_cartera(session, tenant_id, cid)
             snap = (await session.execute(select(CarteraEstadisticasSnapshot).where(CarteraEstadisticasSnapshot.tenant_id == tenant_id, CarteraEstadisticasSnapshot.cartera_id == cid).order_by(CarteraEstadisticasSnapshot.fecha.desc()).limit(1))).scalar_one_or_none()
             anterior = None
@@ -1169,6 +1175,8 @@ async def clientes_de_cartera(cartera_id: str, authorization: str | None = Heade
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             clientes = (await session.execute(select(Cliente).where(Cliente.tenant_id == tenant_id, Cliente.cartera_id == cid, Cliente.deleted_at.is_(None)).order_by(Cliente.nombre))).scalars().all()
             out = []
             for c in clientes:
@@ -1192,6 +1200,8 @@ async def tarjeta(cartera_id: str, cliente_id: str, authorization: str | None = 
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             c = await _cliente_o_404(session, tenant_id, cid, clid)
             if c is None:
                 return JSONResponse({"error": "cliente no encontrado"}, status_code=404)
@@ -1226,6 +1236,8 @@ async def prestamos_de_cliente(cartera_id: str, cliente_id: str, authorization: 
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             if await _cliente_o_404(session, tenant_id, cid, clid) is None:
                 return JSONResponse({"error": "cliente no encontrado"}, status_code=404)
             prestamos = await _prestamos_de(session, tenant_id, clid)
@@ -1250,6 +1262,8 @@ async def estado_cuenta(cartera_id: str, prestamo_id: str, authorization: str | 
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             p = await _vivo(session, Prestamo, pid)
             if p is None or p.cartera_id != cid:
                 return JSONResponse({"error": "préstamo no encontrado"}, status_code=404)
@@ -1293,6 +1307,8 @@ async def detalle_cuota(cartera_id: str, prestamo_id: str, cuota_id: str, author
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             cuota = await _vivo(session, Cuota, quid)
             prestamo = await _vivo(session, Prestamo, pid)
             if cuota is None or cuota.prestamo_id != pid or prestamo is None or prestamo.cartera_id != cid:
@@ -1357,6 +1373,8 @@ async def notas(cartera_id: str, authorization: str | None = Header(default=None
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             rows = (await session.execute(select(CarteraNota).where(CarteraNota.tenant_id == tenant_id, CarteraNota.cartera_id == cid, CarteraNota.deleted_at.is_(None)).order_by(CarteraNota.created_at.desc()))).scalars().all()
     return JSONResponse([{"id": str(n.id), "carteraId": str(n.cartera_id), "nota": n.nota, "creadoPorRol": n.creado_por_rol or "", "creadoPorId": str(n.creado_por_id) if n.creado_por_id else None, "createdAt": _d(n.created_at), "updatedAt": _d(n.updated_at)} for n in rows])
 
@@ -1375,6 +1393,8 @@ async def liquidaciones(cartera_id: str, authorization: str | None = Header(defa
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             rows = (await session.execute(select(Liquidacion).where(Liquidacion.tenant_id == tenant_id, Liquidacion.cartera_id == cid, Liquidacion.deleted_at.is_(None)).order_by(Liquidacion.fecha.desc()))).scalars().all()
     return JSONResponse([_liquidacion_public(liq) for liq in rows])
 
@@ -1397,10 +1417,13 @@ async def servir_evidencia(cliente_id: str, ev_id: str, authorization: str | Non
     async with tenant_scope(tenant_id):
         async with get_session() as session:
             ev = await get_owned(session, ClienteEvidencia, evid)
-            cli = await get_owned(session, Cliente, clid) if ev is not None and ev.cliente_id == clid else None
-            # Solo la evidencia de un cliente de una cartera que el token puede ver (agent-core#701).
+            cli = await _vivo(session, Cliente, clid) if ev is not None and ev.cliente_id == clid else None
+            # Solo la evidencia de un cliente vivo de una cartera que el token puede ver (agent-core#701): borrar al
+            # cliente también retira su foto y su documento de esta API, aunque se conserve la URL.
             if ev is None or cli is None or await _cartera_visible(session, tenant_id, payload, cli.cartera_id) is None:
                 return JSONResponse({"error": "evidencia no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             ruta = await ruta_evidencia(tenant_id, ev.ruta_archivo)
             if ruta is None:
                 return JSONResponse({"error": "archivo no disponible"}, status_code=404)
@@ -1611,6 +1634,8 @@ async def generar_trayecto(cartera_id: str, authorization: str | None = Header(d
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             # Mismo módulo y mismos clientes que el panel (HU-COB-04): el orden no depende de quién lo pide.
             plan, clientes, sin_ubicar = await rutas.planificar_cartera(session, tenant_id, cid)
             if not plan.orden:
@@ -2154,6 +2179,8 @@ async def exportar_liquidacion(cartera_id: str, liquidacion_id: str, authorizati
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             cartera = await get_owned(session, Cartera, cid)
             liq = await get_owned(session, Liquidacion, lid)
             if liq is None or liq.cartera_id != cid:
@@ -2364,5 +2391,7 @@ async def sync_trayecto(carteraId: str | None = None, authorization: str | None 
                 if not carteras:
                     return JSONResponse({"clientes": [], "trayectos": None})
                 cid = carteras[0].id
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             data = await _trayecto_data(session, tenant_id, cid)
     return JSONResponse(data)

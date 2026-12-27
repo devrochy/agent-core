@@ -160,6 +160,8 @@ async def clientes_dia(cartera_id: str, authorization: str | None = Header(defau
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             clientes = (await session.execute(select(Cliente).where(Cliente.tenant_id == tenant_id, Cliente.cartera_id == cid, Cliente.deleted_at.is_(None)))).scalars().all()
             out = []
             for c in clientes:
