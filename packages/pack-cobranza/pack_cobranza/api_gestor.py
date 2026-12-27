@@ -1397,8 +1397,9 @@ async def servir_evidencia(cliente_id: str, ev_id: str, authorization: str | Non
     async with tenant_scope(tenant_id):
         async with get_session() as session:
             ev = await get_owned(session, ClienteEvidencia, evid)
-            cli = await get_owned(session, Cliente, clid) if ev is not None and ev.cliente_id == clid else None
-            # Solo la evidencia de un cliente de una cartera que el token puede ver (agent-core#701).
+            cli = await _vivo(session, Cliente, clid) if ev is not None and ev.cliente_id == clid else None
+            # Solo la evidencia de un cliente vivo de una cartera que el token puede ver (agent-core#701): borrar al
+            # cliente también retira su foto y su documento de esta API, aunque se conserve la URL.
             if ev is None or cli is None or await _cartera_visible(session, tenant_id, payload, cli.cartera_id) is None:
                 return JSONResponse({"error": "evidencia no encontrada"}, status_code=404)
             ruta = await ruta_evidencia(tenant_id, ev.ruta_archivo)
