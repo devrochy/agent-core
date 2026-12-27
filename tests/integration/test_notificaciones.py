@@ -482,7 +482,7 @@ async def test_lead_y_pedido_nuevos_aparecen_en_el_feed_por_su_seccion(app_clien
     async with tenant_scope(tid):
         async with get_session() as session:
             await _avisar_lead_nuevo(session, lead_id)
-            await _avisar_pedido_nuevo(session, types.SimpleNamespace(id=order_id, public_order_number="P-1"))
+            await _avisar_pedido_nuevo(session, types.SimpleNamespace(id=order_id, public_order_number="P-1", origin="agente"))
             # Reintento del mismo evento: no duplica.
             await _avisar_lead_nuevo(session, lead_id)
 

@@ -34,7 +34,7 @@ from core.shared.tenant import current_tenant_slug, get_current_tenant_id
 from core.shared.test_mode import is_panel_test
 from pack_commerce import sandbox as sandbox_prueba
 from pack_commerce.datos import A_LEGADO, ACCION_POR_ENTREGA
-from pack_commerce.estados_pedido import TIENDA
+from pack_commerce.estados_pedido import TIENDA, admite_confirmar
 from pack_commerce.foto_pedido import descripcion_de_variante, texto_descripcion
 from pack_commerce.fotos import url_foto, url_foto_para_canal
 from pack_commerce.models import (
@@ -780,6 +780,11 @@ async def _avisar_pedido_nuevo(session, order) -> None:  # type: ignore[no-untyp
     tenant_id = get_current_tenant_id()
     if tenant_id is None:
         return
+    titulo, cuerpo = "Pedido nuevo", f"El asistente tomó el pedido {order.public_order_number}."
+    if order.origin == TIENDA:
+        titulo, cuerpo = "Pedido nuevo en tu tienda", f"Un comprador hizo el pedido {order.public_order_number} en tu tienda web."
+        if admite_confirmar(order):
+            cuerpo += " Confírmalo o recházalo antes de 24 horas: si no, vence."
     await notify(
         session,
         tenant_id,
@@ -787,8 +792,8 @@ async def _avisar_pedido_nuevo(session, order) -> None:  # type: ignore[no-untyp
             event_key="commerce.pedido_nuevo",
             category="ventas",
             severity="success",
-            title="Pedido nuevo",
-            body=f"El asistente tomó el pedido {order.public_order_number}.",
+            title=titulo,
+            body=cuerpo,
             dedupe_key=f"pedido_nuevo:{order.id}",
             section="pack_commerce",
             data={"kind": "pedido_nuevo", "order_id": str(order.id)},

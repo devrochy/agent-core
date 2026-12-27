@@ -360,6 +360,9 @@ def _instruccion_del_kernel(clave: str) -> str:
     return " ".join(lineas)
 
 
+_SIN_CONSULTA = "verificador_monto_sin_consulta"
+
+
 async def instruccion_correctiva(spec: Any, veredicto: Veredicto) -> str:
     """Instrucción del reintento: sección `verificador_<motivo>` del playbook
     `respuestas` (cero prompts en código, invariante 3). `{montos}` se llena con
@@ -368,7 +371,12 @@ async def instruccion_correctiva(spec: Any, veredicto: Veredicto) -> str:
     from core.agents.responses import load_response
 
     clave = f"verificador_{veredicto.motivo}"
-    texto = await load_response(spec, clave) or _instruccion_del_kernel(clave) or INSTRUCCION_GENERICA
+    texto = None
+    if veredicto.motivo == "monto_sin_evidencia" and not veredicto.montos_turno:
+        # Sin un monto consultado en el turno, «usa solo los verificados» dejaba al cliente sin el
+        # precio y con un «te confirmo en un momento»: aquí se pide consultar.
+        texto = await load_response(spec, _SIN_CONSULTA) or _instruccion_del_kernel(_SIN_CONSULTA)
+    texto = texto or await load_response(spec, clave) or _instruccion_del_kernel(clave) or INSTRUCCION_GENERICA
     if "{montos}" in texto:
         montos = ", ".join(_formato_monto(m) for m in veredicto.montos_turno) or "ninguno"
         texto = texto.replace("{montos}", montos)
