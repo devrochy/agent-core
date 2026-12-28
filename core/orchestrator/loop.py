@@ -512,10 +512,10 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
         conversation_id, customer_id=customer.id, channel=conversation.channel, enabled=enabled,
         disabled=disabled_for_tenant, herramientas_base=active_tools, candidatas=candidate_tools,
         texto_cliente=latest_message, confirmar_tambien=frozenset(confirmed_actions_v2(spec)),
+        en_prueba=is_panel_test(conversation),
     )
     if motor is not None:
         motor.ejecutor = _ejecutor_del_motor(conversation, customer, spec)
-        motor.en_prueba = is_panel_test(conversation)
         motor.ejecutor_de_consulta = _ejecutor_de_consulta(conversation, customer)
         # Confirmaciones de datos al empezar el turno (adenda 2026-10-12 de ADR-0113).
         await motor.al_empezar_turno()

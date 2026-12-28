@@ -1,0 +1,183 @@
+"""Adenda 2026-12-28 de ADR-0113: lo que el cliente ya eligió se guarda al abrir el recorrido, y lo que va a exigir la
+etapa siguiente se pide junto con lo de esta."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from agentcore_contracts import Procedure
+
+from core.kernel.procedures import comandos, ejecucion, registro
+from core.kernel.state import Proyeccion
+from core.kernel.tarjeta import renderizar_tarjeta
+
+
+def _proc(pid: str = "pack_x.pedir", **slots: Any) -> Procedure:
+    return Procedure.model_validate({
+        "contract": "procedure/1", "id": pid, "version": "1.0.0", "title": "Pedir",
+        "triggers": {"description": "Pide algo.", "examples": ["quiero pedir"]},
+        "slots": {
+            "entrega": {"enum": ["domicilio", "tienda"], "required": True, "resolver": "pack_x.entrega"},
+            "direccion": {"type": "string", "required": True, "dataClass": "pii"},
+            "ciudad": {"type": "string", "dataClass": "pii"},
+            "pedido": {"type": "string", "setBy": "action:crear"},
+            **slots,
+        },
+        "stages": [
+            {"id": "datos", "goal": "Pedir.", "actions": ["ver"], "exitWhen": {"slots": ["entrega", "direccion"]}},
+            {"id": "confirmar", "goal": "Confirmar.", "actions": ["crear"], "confirmation": "interactive_button",
+             "exitWhen": {"action": "crear", "ok": True}},
+        ],
+    })
+
+
+PROC = _proc()
+
+
+def _resolver(monkeypatch: pytest.MonkeyPatch, **por_nombre: Any) -> None:
+    def resolver(nombre: str, _permitidos: Any) -> Any:
+        fn = por_nombre.get(nombre.split(".")[-1])
+        return SimpleNamespace(validar=None, candidatos=fn)
+
+    monkeypatch.setattr(registro, "resolver", resolver)
+
+
+def _da(*valores: str) -> Any:
+    async def candidatos(_ctx: Any, _datos: Any) -> list[str]:
+        return list(valores)
+
+    return candidatos
+
+
+async def _al_iniciar(*procs: Procedure, cache: Any = None) -> Any:
+    return await ejecucion.opciones_al_iniciar(procs, lambda: None, frozenset(), {} if cache is None else cache)
+
+
+def test_solo_entran_datos_de_lista_publicos_y_sin_confirmacion(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    proc = _proc(
+        sin_candidatos={"enum": ["a", "b"], "resolver": "pack_x.otro"},
+        sin_resolver={"enum": ["a", "b"]},
+        confirmado={"enum": ["a", "b"], "resolver": "pack_x.entrega", "confirm": True},
+        privado={"enum": ["a", "b"], "resolver": "pack_x.entrega", "dataClass": "pii"},
+        del_servidor={"enum": ["a", "b"], "resolver": "pack_x.entrega", "setBy": "action:crear"},
+    )
+    _resolver(monkeypatch, entrega=_da("a"))
+    assert list(ejecucion.datos_al_iniciar(proc, frozenset())) == ["entrega"]
+
+
+@pytest.mark.asyncio
+async def test_salen_las_opciones_de_hoy_y_nunca_el_enum_completo_por_un_fallo(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    _resolver(monkeypatch, entrega=_da("tienda", "domicilio", "inventada"))
+    assert await _al_iniciar(PROC) == {"entrega": ("domicilio", "tienda")}
+    _resolver(monkeypatch, entrega=_da("tienda"))
+    assert await _al_iniciar(PROC) == {"entrega": ("tienda",)}
+    _resolver(monkeypatch, entrega=_da())
+    assert await _al_iniciar(PROC) == {}
+
+    llamadas = 0
+
+    async def tarda(_ctx: Any, _datos: Any) -> list[str]:
+        nonlocal llamadas
+        llamadas += 1
+        await asyncio.sleep(5)
+        return ["tienda"]
+
+    _resolver(monkeypatch, entrega=tarda)
+    monkeypatch.setattr(ejecucion, "_TIMEOUT_OPCIONES_S", 0.01)
+    cache: dict[Any, Any] = {}
+    assert await _al_iniciar(PROC, cache=cache) == await _al_iniciar(PROC, cache=cache) == {}
+    assert llamadas == 1
+
+
+@pytest.mark.asyncio
+async def test_un_nombre_con_opciones_distintas_en_dos_recorridos_no_se_ofrece(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    otro = _proc("pack_y.pedir", entrega={"enum": ["hoy", "luego"], "required": True, "resolver": "pack_y.cuando"})
+    _resolver(monkeypatch, entrega=_da("domicilio", "tienda"), cuando=_da("hoy"))
+    assert await _al_iniciar(PROC, otro) == {}
+    assert await _al_iniciar(PROC, _proc("pack_y.igual")) == {"entrega": ("domicilio", "tienda")}
+
+
+def test_el_schema_solo_cambia_si_hay_datos_que_dar() -> None:
+    def iniciar(**kw: Any) -> Any:
+        [tool] = comandos.herramientas([comandos.INICIAR], foco=None, candidatos=[PROC], **kw)
+        return tool.parameters
+
+    assert iniciar() == iniciar(al_iniciar={}) and list(iniciar()["properties"]) == ["procedure_id"]
+    con = iniciar(al_iniciar={"entrega": ("tienda",)})
+    assert con["required"] == ["procedure_id"]
+    assert con["properties"]["datos"]["properties"] == {"entrega": {"type": "string", "enum": ["tienda"]}}
+    assert con["properties"]["datos"]["additionalProperties"] is False
+    assert comandos.argumentos_invalidos(comandos.INICIAR, {"procedure_id": "x", "datos": {}}) is None
+    assert comandos.argumentos_invalidos(comandos.INICIAR, {"procedure_id": "x", "otro": 1}) is not None
+
+
+# ---------------------------------------------------------------- requisitos adelantados
+
+
+def _foco(**slots: Any) -> Any:
+    tarea = Proyeccion(
+        procedure_id=PROC.id, procedure_version=PROC.version, status="active", stage="datos", stack_position=0,
+        last_seq=1, created_at=datetime.now(UTC), updated_at=datetime.now(UTC),
+        slots={n: {"value": v, "source": "llm"} for n, v in slots.items()},
+    )
+    return ejecucion._Foco(fila=SimpleNamespace(owner_instance_id=None), tarea=tarea, proc=PROC, stage=PROC.stages[0])  # type: ignore[arg-type]
+
+
+def _requisitos(monkeypatch: pytest.MonkeyPatch, fn: Any, plugin: str = "pack_x") -> None:
+    from core.mcp.host import mcp_host
+
+    monkeypatch.setattr(mcp_host, "get_requisitos", lambda accion: (fn, plugin) if accion == "crear" else None)
+    monkeypatch.setattr(ejecucion, "_de_otro_agente", lambda fila: False)
+
+
+async def _adelantados(foco: Any, cache: Any = None) -> Any:
+    return await ejecucion.requisitos_adelantados(
+        foco, lambda: None, frozenset({"pack_x"}), {} if cache is None else cache
+    )
+
+
+@pytest.mark.asyncio
+async def test_se_adelantan_los_de_la_etapa_siguiente_que_el_modelo_puede_guardar(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    vistos: list[Any] = []
+
+    async def fn(args: Any, _ctx: Any, datos: Any, _guardables: Any) -> Any:
+        vistos.append((args, dict(datos)))
+        return {"missing_fields": ["ciudad", "pedido", "no_existe", "entrega", 7]}
+
+    _requisitos(monkeypatch, fn)
+    cache: dict[Any, Any] = {}
+    foco = _foco(entrega="domicilio")
+    assert await _adelantados(foco, cache) == await _adelantados(foco, cache) == ("ciudad",)
+    assert vistos == [({}, {"entrega": "domicilio"})]  # sin argumentos y una sola vez
+    # La etapa ya no le pide nada al cliente: no se adelanta nada ni se consulta.
+    assert await _adelantados(_foco(entrega="domicilio", direccion="Calle 1")) == ()
+    assert len(vistos) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caso", ["falla", "nada", "otro_pack", "otro_agente"])
+async def test_sin_respuesta_util_la_tarjeta_queda_como_antes(monkeypatch, caso) -> None:  # type: ignore[no-untyped-def]
+    async def fn(*_a: Any) -> Any:
+        if caso == "falla":
+            raise RuntimeError
+        return None if caso == "nada" else {"missing_fields": ["ciudad"]}
+
+    _requisitos(monkeypatch, fn, "pack_z" if caso == "otro_pack" else "pack_x")
+    if caso == "otro_agente":
+        monkeypatch.setattr(ejecucion, "_de_otro_agente", lambda fila: True)
+    assert await _adelantados(_foco(entrega="domicilio")) == ()
+
+
+def test_la_tarjeta_los_pide_en_la_misma_lista() -> None:
+    def tarjeta(**kw: Any) -> str:
+        return renderizar_tarjeta([_foco(**kw.pop("slots", {})).tarea], procedimientos=lambda *_: PROC, **kw)
+
+    con = tarjeta(slots={"entrega": "domicilio"}, tambien=("ciudad", "direccion"))
+    assert '1. "direccion" (se guarda como direccion); 2. "ciudad" (se guarda como ciudad)' in con
+    assert "3." not in con
+    completa = {"entrega": "domicilio", "direccion": "Calle 1"}
+    assert tarjeta(slots=completa, tambien=("ciudad",)) == tarjeta(slots=completa)

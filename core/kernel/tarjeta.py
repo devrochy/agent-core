@@ -214,6 +214,7 @@ def _lineas_de_tarea(
     rotulos: Mapping[str, str] | None = None,
     instrucciones: bool = True,
     opciones: Mapping[str, Sequence[str]] | None = None,
+    tambien: Sequence[str] = (),
 ) -> list[str]:
     etapa = tarea.stage if _NOMBRE.fullmatch(tarea.stage or "") else "?"
     titulo = proc.title if proc is not None else tarea.procedure_id
@@ -259,7 +260,7 @@ def _lineas_de_tarea(
     if en_foco and instrucciones and proc is not None:
         etapa_def = next((s for s in proc.stages if s.id == etapa), None)
         if etapa_def is not None:
-            pedir = describir_lo_que_se_pide(proc, etapa_def, tarea, r, rotulos, opciones)
+            pedir = describir_lo_que_se_pide(proc, etapa_def, tarea, r, rotulos, opciones, tambien)
             faltas = describir_faltas(proc, etapa_def, tarea, r)
             # Con datos que pedir, la lista numerada ya dice qué falta (adenda 2026-10-13).
             if faltas and (pedir is None or pedir == r["no_pidas_datos"]):
@@ -296,10 +297,11 @@ def describir_lo_que_se_pide(
     r: Mapping[str, str] | None = None,
     rotulos: Mapping[str, str] | None = None,
     opciones: Mapping[str, Sequence[str]] | None = None,
+    tambien: Sequence[str] = (),
 ) -> str | None:
     """La línea `pide_ahora` (los datos que faltan, en orden, numerados, con su rótulo escapado
     como dato y, si el agente no ofrece todas sus opciones, las que sí) o `no_pidas_datos` si la etapa espera otra cosa; None en una etapa sin salida.
-    Solo nombres validados."""
+    `tambien`: los que va a exigir la etapa siguiente; se suman al final, solo si esta ya pide alguno. Solo nombres validados."""
     from core.kernel.procedures.motor import siguientes_datos
 
     if stage.exitWhen is None:
@@ -308,6 +310,7 @@ def describir_lo_que_se_pide(
     datos = [n for n in siguientes_datos(proc, stage, tarea) if _NOMBRE.fullmatch(n)]
     if not datos:
         return r["no_pidas_datos"]
+    datos += [n for n in tambien if n not in datos and _NOMBRE.fullmatch(n)]
     propios = rotulos or {}
     piezas: list[str] = []
     for i, n in enumerate(datos, start=1):
@@ -332,6 +335,7 @@ def renderizar_tarjeta(
     sobrantes: Sequence[str] = (),
     foco_de_otro: str | None = None,
     opciones: Mapping[str, Sequence[str]] | None = None,
+    tambien: Sequence[str] = (),
 ) -> str:
     """La tarjeta para el prompt, o "" si no hay tareas abiertas ni sobrantes. Pura.
 
@@ -340,6 +344,7 @@ def renderizar_tarjeta(
     una sola pregunta; `sobrantes` son los títulos de lo que el cliente pidió y no cupo; con
     `foco_de_otro` (la tarea en foco la sigue otro agente) no salen instrucciones de esa tarea.
     `opciones` son las vigentes de los datos de la tarea en foco, solo de los que el agente ofrece recortados.
+    `tambien` son los datos que conviene pedir desde ya (`ejecucion.requisitos_adelantados`).
     """
     r = r or rotulos()
     abiertas = [t for t in tareas if t.status in ("active", "suspended") and t.parent_task_id is None]
@@ -359,7 +364,8 @@ def renderizar_tarjeta(
         proc_foco = proc(foco)
         propios = rotulos_de(proc_foco) if rotulos_de is not None and proc_foco is not None else None
         lineas = _lineas_de_tarea(
-            r, foco, proc_foco, en_foco=True, rotulos=propios, instrucciones=foco_de_otro is None, opciones=opciones
+            r, foco, proc_foco, en_foco=True, rotulos=propios, instrucciones=foco_de_otro is None, opciones=opciones,
+            tambien=tambien,
         )
         if foco_de_otro is not None:
             lineas.append(r["retomada_de_otro"].format(agente=escapar(foco_de_otro)))

@@ -387,6 +387,79 @@ async def test_la_ciudad_dicha_con_la_direccion_se_guarda_sin_volver_a_preguntar
     assert "Ciudad: Bogotá" in resultado.text and "Total: $50.000" in resultado.text
 
 
+def _datos_de_inicio(tools: list[Any]) -> Any:
+    [iniciar] = [t for t in tools if t.name == "iniciar_procedimiento"]
+    datos = iniciar.parameters["properties"].get("datos")
+    return None if datos is None else {n: d["enum"] for n, d in datos["properties"].items()}
+
+
+async def test_lo_dicho_antes_de_abrir_el_pedido_se_guarda_y_lo_demas_se_pide_de_una_vez(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Regrabación del 2026-12-28: con «a domicilio» en el primer mensaje la volvía a preguntar (4 de 4), y la ciudad se
+    pedía después de confirmar la dirección (2 de 3)."""
+    from core.payments import tipos_servicio
+    from core.shared.tenant import tenant_scope
+
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos, con_datos=False)
+    vistas: list[Any] = []
+    original = _Guion.generate
+
+    async def _generar(self: Any, **kwargs: Any) -> Any:
+        vistas.append(list(kwargs.get("tools") or []))
+        return await original(self, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(_Guion, "generate", _generar)
+        _, guion = await _turno(ctx, m, "Dos hamburguesas a domicilio, por favor", [
+            ("iniciar_procedimiento", {"procedure_id": PEDIDO, "datos": {
+                "delivery_method": "domicilio", "address": "inventada", "payment_method": "bitcoin"}}),
+            ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
+            "¿Me das los datos?",
+        ])
+    async with tenant_scope(tid):
+        en_linea = any(t.kind == "pago_en_linea" and t.enabled for t in await tipos_servicio.listar())
+    pagos_activos = [*(["pago_en_linea"] if en_linea else []), "transferencia", "efectivo_contraentrega"]
+    ofrecidos = _datos_de_inicio(vistas[0])
+    assert ofrecidos["payment_method"] == pagos_activos and set(ofrecidos) == {"delivery_method", "payment_method"}
+    # Uno inválido no impide abrir el pedido ni pierde el bueno; lo que no se ofrece no se escribe.
+    inicio, cotizacion = guion.resultados[0], guion.resultados[-1]
+    assert '"ok": true' in inicio and "payment_method" in inicio and "El dato address no se guardó" in inicio
+    tarea = await _tarea(ctx)
+    assert tarea.stage == "entrega" and _valor(tarea, "delivery_method") == "domicilio"
+    assert _valor(tarea, "address") is None and _valor(tarea, "payment_method") is None
+    pide = cotizacion[cotizacion.index("Faltan estos datos") :]
+    for dato in ("address", "payment_method", "full_name", "municipality"):
+        assert f"se guarda como {dato}" in pide
+    assert "se guarda como delivery_method" not in pide
+
+    resultado, _ = await _turno(ctx, monkeypatch, "Calle 1 # 2-3, Bogotá. Transferencia. Ana Ruiz, 1000000002, 3001234567", [
+        ("actualizar_tarea", {"slots": {
+            "address": "Calle 1 # 2-3", "municipality": "Bogotá", "payment_method": "transferencia",
+            "full_name": "Ana Ruiz", "id_document": "1000000002", "phone": "3001234567"}}),
+        "Anotado.",
+    ])
+    assert resultado.confirmacion is not None  # la dirección
+    resultado, _ = await _turno(ctx, monkeypatch, "Sí, confirmo", ["Te muestro el total."])
+    # Nada quedó por preguntar: el resumen sale enseguida.
+    assert resultado.confirmacion is not None and "Ciudad: Bogotá" in resultado.text
+
+
+async def test_solo_la_direccion_se_confirma_antes_de_pedir_el_resto(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Límite conocido: si contesta solo la dirección, su confirmación sale antes; el resto se pide después del sí."""
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos, con_datos=False)
+    resultado, _ = await _turno(ctx, monkeypatch, "Dos hamburguesas a domicilio, transferencia, Calle 1 # 2-3", [
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO, "datos": {
+            "delivery_method": "domicilio", "payment_method": "transferencia"}}),
+        ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
+        ("actualizar_tarea", {"slots": {"address": "Calle 1 # 2-3"}}),
+        "Anotado.",
+    ])
+    assert resultado.confirmacion is not None and "Calle 1 # 2-3" in resultado.text
+    resultado, guion = await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "¿Me das el resto?"])
+    assert "municipality" in guion.resultados[-1] and resultado.confirmacion is None
+
+
 async def test_un_procedimiento_congelado_sin_esos_datos_sigue_como_antes() -> None:
     """Una release con `tomar_pedido` 1.2.0 no puede guardar el documento: pedirlo antes sería un bucle."""
     from pack_commerce.procedimientos import datos_que_faltan

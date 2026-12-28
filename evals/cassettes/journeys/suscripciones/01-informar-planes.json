@@ -17,7 +17,7 @@
   "escena": "01-informar-planes",
   "formato": 1,
   "herramientas": {
-    "f18d8ba3e42af2b9": [
+    "6861aec2d8d6afd0": [
       {
         "description": "Devuelve el perfil estructurado del cliente (nombre, contacto y atributos guardados). Úsala antes de personalizar. Es de solo lectura.",
         "name": "get_customer_profile",
@@ -668,6 +668,27 @@
         "parameters": {
           "additionalProperties": false,
           "properties": {
+            "datos": {
+              "additionalProperties": false,
+              "description": "Lo que el cliente YA eligió en cualquiera de sus mensajes, aunque sea con otras palabras: así no se lo vuelves a preguntar. Revisa la conversación desde el principio. Si no lo dijo, o solo preguntó por ello, no lo incluyas: nunca lo supongas, ni siquiera si hay una sola opción.",
+              "properties": {
+                "delivery_method": {
+                  "enum": [
+                    "domicilio",
+                    "recoger_en_tienda"
+                  ],
+                  "type": "string"
+                },
+                "payment_method": {
+                  "enum": [
+                    "pago_en_linea",
+                    "efectivo_contraentrega"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
             "procedure_id": {
               "description": "El recorrido que pide el cliente: uno de los de la lista.",
               "enum": [
@@ -691,10 +712,10 @@
   },
   "llamadas": [
     {
-      "clave": "7e478cd66fc6ce1fb0aa42147e0820e69c5d6597f93801d34734cea8fdbe581b",
+      "clave": "5b63ec7a31240548a95821d26c7b2c0ee8867309f10bd7ac6f442704b8dc3bc4",
       "pedido": {
         "ancla": 0,
-        "herramientas": "f18d8ba3e42af2b9",
+        "herramientas": "6861aec2d8d6afd0",
         "max_tokens": 4096,
         "mensajes": [
           {
@@ -730,14 +751,14 @@
           "tool_calls": [
             {
               "arguments": {},
-              "id": "call_00_sLuChSWDhCKkYsswMZrV4498",
+              "id": "call_00_YZs3yJXkEHIs06Hiah251275",
               "name": "sub_listar_planes"
             }
           ],
           "usage": {
-            "cache_read_tokens": 13952,
+            "cache_read_tokens": 0,
             "cache_write_tokens": 0,
-            "input_tokens": 14282,
+            "input_tokens": 14441,
             "output_tokens": 24
           }
         }
@@ -745,10 +766,10 @@
       "semilla": 0
     },
     {
-      "clave": "4596d69caa43af5382f56231ae36186797430a8977fa8a780642659d9411239a",
+      "clave": "ae493673b9f0338eb306e3a6cf64f3dd5491d7ec06a9e15a692ccd0202612717",
       "pedido": {
         "ancla": 0,
-        "herramientas": "f18d8ba3e42af2b9",
+        "herramientas": "6861aec2d8d6afd0",
         "max_tokens": 4096,
         "mensajes": [
           {
@@ -794,15 +815,15 @@
       },
       "respuestas": [
         {
-          "content": "¡Hola! Estos son los planes que tenemos:\n\nPlan Free: sin costo, con 30 días de prueba.\nPlan Basic: $200.000 COP mensual, incluye clases grabadas y una tutoría al mes.\nPlan Premium: $600.000 COP mensual, con clases en vivo y tutorías ilimitadas.\n\nSobre tu pregunta: el que tiene prueba gratis es el Plan Free (30 días), no el Basic. ¿Te gustaría que te cuente más de alguno?",
+          "content": "¡Hola! Con gusto te cuento. Manejamos tres planes mensuales:\n\nPlan Free: sin costo, con 30 días de prueba.\nPlan Basic: $200.000 al mes, incluye clases grabadas y una tutoría al mes.\nPlan Premium: $600.000 al mes, con clases en vivo y tutorías ilimitadas.\n\nSobre tu pregunta: el Plan Basic no tiene prueba gratis; la prueba de 30 días es del Plan Free. ¿Te gustaría empezar con el Free o prefieres que te cuente más de algún plan?",
           "model": "deepseek-flash",
           "stop_reason": "end_turn",
           "tool_calls": [],
           "usage": {
-            "cache_read_tokens": 14208,
+            "cache_read_tokens": 14464,
             "cache_write_tokens": 0,
-            "input_tokens": 14562,
-            "output_tokens": 104
+            "input_tokens": 14721,
+            "output_tokens": 120
           }
         }
       ],

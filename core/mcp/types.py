@@ -72,7 +72,9 @@ CandidatosFn = Callable[["ToolContext", dict[str, Any]], Awaitable[list[str]]]
 # (args firmados, contexto) -> datos que el cliente confirma, o None si no hay un resumen fiel
 ResumenFn = Callable[[dict[str, Any], "ToolContext"], Awaitable["list[DatoDeResumen] | None"]]
 # lo que falta antes de pedir esa confirmación (adenda 2026-12-22 de ADR-0113): (args, contexto, datos de la tarea,
-# nombres de los datos que el procedimiento puede guardar) -> respuesta para el modelo con lo que falta, o None
+# nombres de los datos que el procedimiento puede guardar) -> respuesta para el modelo con lo que falta, o None.
+# `missing_fields` (lista de esos nombres) la lee el motor para pedirlos una etapa antes, y ahí `args` llega vacío
+# (adenda 2026-12-28)
 RequisitosFn = Callable[
     [dict[str, Any], "ToolContext", Mapping[str, Any], frozenset[str]], Awaitable["dict[str, Any] | None"]
 ]
