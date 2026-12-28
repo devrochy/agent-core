@@ -342,7 +342,8 @@ def _creado(order: Order, moneda: str) -> PedidoCreado:
         total=f"{Decimal(str(order.total)):.2f}",
         entrega=order.delivery_method,  # type: ignore[arg-type]
         metodo_pago=order.payment_method,
-        vence_en=order.expires_at,
+        # Un envío repetido puede llegar cuando el negocio ya lo confirmó: `expires_at` sigue ahí, pero ya no vence.
+        vence_en=order.expires_at if order.status == "abierto" and order.confirmed_at is None else None,
         token=token_de(order.id),
     )
 
