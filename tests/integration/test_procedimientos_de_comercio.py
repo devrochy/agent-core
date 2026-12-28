@@ -20,6 +20,7 @@ commerce marca el pedido pagado → `order.paid` → cierre), con pago rechazado
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import sys
 import types
@@ -442,6 +443,23 @@ async def test_lo_dicho_antes_de_abrir_el_pedido_se_guarda_y_lo_demas_se_pide_de
     resultado, _ = await _turno(ctx, monkeypatch, "Sí, confirmo", ["Te muestro el total."])
     # Nada quedó por preguntar: el resumen sale enseguida.
     assert resultado.confirmacion is not None and "Ciudad: Bogotá" in resultado.text
+
+
+async def test_la_ciudad_dentro_de_la_direccion_se_avisa_al_guardar(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Adenda 2026-12-28 (c): el aviso sale en el resultado que guardó la dirección, también antes de cotizar."""
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos, con_datos=False)
+    _, guion = await _turno(ctx, monkeypatch, "Dos hamburguesas a domicilio a la Calle 1 # 2-3, en Bogotá", [
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO, "datos": {"delivery_method": "domicilio"}}),
+        ("actualizar_tarea", {"slots": {"address": "Calle 1 # 2-3, Bogotá"}}),
+        ("actualizar_tarea", {"slots": {"municipality": "Bogotá"}}),
+        "¿Cómo vas a pagar?",
+    ])
+    inicio, direccion, ciudad = guion.resultados[-3:]
+    assert "next_step" not in inicio and "next_step" not in ciudad
+    aviso = json.loads(direccion)["next_step"]
+    assert "Calle 1 # 2-3, Bogotá" in aviso and "municipality" in aviso
+    assert _valor(await _tarea(ctx), "municipality") == "Bogotá"
 
 
 async def test_solo_la_direccion_se_confirma_antes_de_pedir_el_resto(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]

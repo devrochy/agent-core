@@ -54,6 +54,8 @@ La acción {accion} no está disponible para este agente en esta conexión. No i
 El dato {dato} no se guardó al iniciar el recorrido. Si el cliente ya lo dijo, guárdalo ahora con actualizar_tarea.
 ## recorrido_sin_abrir
 No hay un recorrido abierto. Si en cualquiera de sus mensajes el cliente ya pidió lo que se hace en uno de estos ({procedimientos}), ábrelo ahora con iniciar_procedimiento, antes de responderle, y guarda lo que ya eligió: no le preguntes si quiere que lo hagas ni si lo quiere así, porque ya lo dijo. Si solo preguntó (un precio, si hay, cómo funciona), responde su pregunta sin abrir nada.
+## dato_dentro_de_otro
+Guardaste {guardado} como {valor} y todavía falta {rotulo}. Si el cliente lo dijo ahí mismo, guárdalo también ahora en {dato} con actualizar_tarea, antes de responderle, y no se lo preguntes: ya lo dijo. Si ahí no está, sigue igual y pídeselo cuando toque; nunca lo adivines.
 ## correo_dudoso
 El correo de {dato} parece tener el dominio mal escrito. Antes de seguir, pregúntale al cliente si quiso decir @{sugerido}. Si dice que sí, guarda el correo con @{sugerido}; si confirma que está bien como lo escribió, vuelve a guardarlo tal cual.
 ## accion_con_lo_confirmado

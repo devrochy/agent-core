@@ -1291,3 +1291,17 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Es una indicación, no una regla.** Decide el modelo. No entra en la evidencia del verificador ni en la auditoría, y no va si el resultado es un error o espera la confirmación del cliente.
 - **Alternativa descartada:** abrir el recorrido solo por el puntaje de los disparadores. «¿El domicilio tiene costo?» puntúa 0,9 y «quiero el arnés talla S», 0.
 - No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-28, c): al guardar un dato se avisa que puede traer otro adentro
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-28). La aprueba al aceptar el PR.
+
+**Caso.** «La dirección es Calle 10 # 20-30, en Bogotá». El agente guardó todo como dirección y después pidió la ciudad. La lista de datos que faltan ya decía que guardara lo ya dicho, pero salía varios pasos después y sin nombrar la dirección.
+
+- **`inside_of`** (enmienda `register_requisitos`). El pack puede responder `{dato que falta: dato guardado que puede traerlo}`. Es solo para el motor: no viaja al modelo en el error de la acción.
+- **El aviso va donde se guardó.** Si ese dato se guardó en el turno y el otro falta, el último resultado del lote lleva `next_step` (`dato_dentro_de_otro`) con el texto guardado, escapado. Vale en cualquier etapa, también antes de cotizar.
+- **Pedidos.** Lo usa con la ciudad y la dirección, solo si la dirección trae algo más que la vía y el número. Una dirección sin más texto no cambia nada.
+- **No se separa la ciudad por texto** (sigue la adenda del 2026-12-27). «Calle 10 # 20-30, Chapinero» trae un barrio: decide el modelo, el motor comprueba que el cliente lo haya dicho y el resumen lo muestra antes de confirmar.
+- Si el pack falla o pasa de 0,5 s, no hay aviso y todo sigue como antes.
+- **Alternativa descartada:** describir cada dato en el schema de `actualizar_tarea`. Cambia lo que lee el modelo en todos los recorridos para un caso de uno.
+- No cambia el esquema ni la versión de ningún procedimiento.
