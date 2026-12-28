@@ -37,6 +37,7 @@ from core.shared.logger import get_logger
 if TYPE_CHECKING:
     import httpx
 
+    from core.datos_cliente.documento import DocumentoDelPedido
     from core.mcp.host import MCPHost
     from core.mcp.sandbox import SandboxPrueba
     from core.primeros_pasos.contrato import ContenidoCargado
@@ -802,6 +803,11 @@ class BaseModule(ABC):
         su factura (`tipo_documento`, `id_document`, `email`). Corre bajo el `tenant_scope` del negocio y no escribe.
         Default: ninguna."""
         return frozenset()
+
+    async def documento_del_pedido(self, order_id: uuid.UUID, *, enlace_s: int | None = None) -> DocumentoDelPedido | None:
+        """Hook opcional (ADR-0235 §11): la factura de un pedido, para quien lo compró en la tienda. Corre bajo el
+        `tenant_scope` del negocio, filtra por negocio y pedido, y no escribe. Default: ninguna."""
+        return None
 
     async def seed_data(self, tenant_id: uuid.UUID, data: dict[str, Any]) -> list[str]:
         """Hook opcional de seed (ADR-0083, issue #154): importa `data` a la BD

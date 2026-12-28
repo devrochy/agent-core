@@ -149,7 +149,7 @@ def _faltan(fila: Factura) -> list[str]:
 
 def _entrega(fila: Factura) -> dict[str, Any]:
     """Lo que el servidor sabe de la entrega: «enviada» solo si ya se encoló al canal. Nunca se afirma más."""
-    estado = {"entregada": "enviada", "fallida": "no_enviada", "reintentar": "reintentando"}.get(fila.delivery_state, "pendiente")
+    estado = {"entregada": "enviada", "fallida": "no_enviada", "reintentar": "reintentando", "en_pagina": "en_la_pagina_del_pedido"}.get(fila.delivery_state, "pendiente")
     salida: dict[str, Any] = {"estado": estado}
     if fila.delivery_state == "fallida" and fila.delivery_error:
         salida["motivo"] = fila.delivery_error

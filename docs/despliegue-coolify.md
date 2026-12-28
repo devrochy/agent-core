@@ -210,6 +210,9 @@ for pack, revision in (("pack_payments", "pack_payments_0004"), ("pack_commerce"
     command.downgrade(cfg, revision)
 ```
 
+Volver a un backend anterior a `pack_invoicing_0005` (factura en la página del pedido) exige bajar antes `pack_invoicing` a
+`pack_invoicing_0004` con el mismo script. Esas facturas quedan como «no se pudo enviar».
+
 Volver a un backend anterior a `crm_0026` exige bajarla antes. Primero, pausar las tiendas que salgan aquí, porque sin
 ella abrirían en la dirección de otro negocio (correr con el dueño de la base):
 

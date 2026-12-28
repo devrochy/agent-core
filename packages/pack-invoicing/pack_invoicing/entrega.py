@@ -8,6 +8,7 @@ Estados de `delivery_state`:
 - `pendiente`: aún no se intentó. `reintentar`: se intentó y falló por algo pasajero, o el negocio, el cliente o la conexión
   están en pausa (la pausa NO cuenta como intento). `entregada`: el mensaje quedó encolado en el canal. `fallida`: no se va
   a reintentar (ventana de 24 h vencida, conversación inexistente o cerrada, tope de intentos o 7 días sin entregarse).
+  `en_pagina`: venta de la tienda sin conversación; el comprador la descarga desde la página de su pedido (ADR-0235 §11).
 
 `entregada` significa «encolada»: el envío real es asíncrono. Por eso `reconciliar` mira durante 24 horas si la burbuja
 quedó `failed` y, si es así, vuelve a `reintentar` en lugar de dejar al cliente sin su documento mientras el sistema dice
@@ -37,6 +38,7 @@ from core.shared.tenant import get_current_tenant_id, tenant_scope
 from core.tasks.cron_negocio import debe_correr, registrar, registrar_fallo
 from pack_invoicing import archivos, avisos
 from pack_invoicing import emisor as emisor_
+from pack_invoicing.destino import CANAL_TIENDA, EN_PAGINA
 from pack_invoicing.documento import COMPROBANTE_INTERNO, SIMULADO, limpio
 from pack_invoicing.estados import EMITIDA
 from pack_invoicing.models import Factura, utcnow
@@ -260,10 +262,15 @@ async def entregar_una(invoice_id: uuid.UUID) -> None:
     if fila is None:
         return
     try:
+        de_la_tienda = fila.conversation_id is None and fila.channel == CANAL_TIENDA
+        if de_la_tienda and fila.pdf_key:
+            # Lo normal es que ya lo haya marcado la emisión al guardar el PDF. Nunca caduca: no hay nada que enviar.
+            await _cerrar(fila, estado=EN_PAGINA, error=None, delivery_next_at=None)
+            return
         if utcnow() - (fila.issued_at or fila.created_at) > VIDA_MAXIMA:
             await _terminal(fila, CADUCADA)
             return
-        if fila.conversation_id is None:
+        if fila.conversation_id is None and not de_la_tienda:
             await _terminal(fila, SIN_CONVERSACION)
             return
         if not fila.pdf_key:
