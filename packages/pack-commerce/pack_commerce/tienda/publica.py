@@ -84,6 +84,7 @@ _PEDIDOS = 10  # intentos de compra por tienda e IP en diez minutos
 _PEDIDOS_VENTANA_S = 600
 _TURNO_S = 45  # más que Turnstile (8 s) y la transacción
 _FALLOS = 30  # direcciones que no abren, por IP
+_DESCARGAS = 30  # facturas pedidas por tienda e IP en diez minutos
 _PAGOS = 20  # links pedidos por tienda e IP en diez minutos: cada uno habla con la pasarela
 _CONOCIDA_S = 900
 
@@ -515,3 +516,24 @@ async def pagar_pedido(request: Request, t: _TiendaDelPedido, response: Response
             return await pedido_publico.pedir_link(t.tenant_id, order, t.subdominio)
         finally:
             await rate_limit.release_slot(turno, name="tienda_pagar")
+
+
+@router.post(
+    "/{subdominio}/pedidos/documento",
+    response_model=pedido_publico.DescargaDelDocumento,
+    responses={
+        **_404_PEDIDO,
+        409: {"description": "`documento_no_disponible`: no hay factura o todavía no está lista."},
+        429: {"description": "`rate_limited`."},
+    },
+)
+async def descargar_documento(
+    request: Request, t: _TiendaDelPedido, response: Response, token: _Token = ""
+) -> pedido_publico.DescargaDelDocumento:
+    """Un enlace corto al PDF de la factura del pedido. Es `POST` porque cada llamada firma uno nuevo."""
+    response.headers["Cache-Control"] = "no-store"
+    cupo = rate_limit.Bucket(f"rl:tienda:documento:{t.tienda_id}:{_origen(client_ip(request))}", _DESCARGAS, _PEDIDOS_VENTANA_S)
+    if await rate_limit.hit(cupo, name="tienda_documento"):
+        raise _demasiadas(_PEDIDOS_VENTANA_S)
+    async with _sin_delatar(request, t), tenant_scope(t.tenant_id):
+        return await pedido_publico.descargar(t.tenant_id, token)

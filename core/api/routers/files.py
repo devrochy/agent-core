@@ -35,7 +35,7 @@ async def serve_file(token: str) -> FileResponse:
         headers = {
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
-            "Content-Disposition": "attachment",
+            "Content-Disposition": f'attachment; filename="documento{ruta.suffix}"',
             "Referrer-Policy": "no-referrer",
         }
     return FileResponse(ruta, media_type=media, headers=headers)

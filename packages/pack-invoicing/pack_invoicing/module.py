@@ -10,12 +10,14 @@ HU-FAC-01 trae el pack, sus tres tablas, la configuración del emisor y las cred
 
 from __future__ import annotations
 
+import uuid
 from typing import TYPE_CHECKING, ClassVar
 
 from fastapi import APIRouter
 
 import pack_invoicing.datos
 import pack_invoicing.jobs  # noqa: F401  (registra el cron `emitir` y la tarea `emitir_factura`)
+from core.datos_cliente.documento import DocumentoDelPedido
 from core.mcp.types import BaseModule
 from pack_invoicing.admin_api import router as admin_api_router
 from pack_invoicing.bandeja_api import router as bandeja_router
@@ -31,7 +33,7 @@ class InvoicingModule(BaseModule):
     tipo = "transversal"
     id = PLUGIN_ID
     name = "Facturación"
-    version = "0.7.0"
+    version = "0.8.0"
     description = "Facturas y comprobantes de los pedidos pagados, con proveedor intercambiable"
     display_name = "Facturación"
     category = "Cobros"
@@ -77,6 +79,11 @@ class InvoicingModule(BaseModule):
         if not vista.enabled or vista.document_kind != FACTURA_ELECTRONICA or vista.allow_final_consumer:
             return frozenset()
         return frozenset({"tipo_documento", "id_document", "email"})
+
+    async def documento_del_pedido(self, order_id: uuid.UUID, *, enlace_s: int | None = None) -> DocumentoDelPedido | None:
+        from pack_invoicing import en_pagina
+
+        return await en_pagina.documento(order_id, enlace_s=enlace_s)
 
     def admin_api_routes(self) -> list[APIRouter]:
         """API de configuración de facturación para el panel (ADR-0221 §17)."""

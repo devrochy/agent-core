@@ -8,6 +8,7 @@ Estados de `delivery_state`:
 - `pendiente`: aún no se intentó. `reintentar`: se intentó y falló por algo pasajero, o el negocio, el cliente o la conexión
   están en pausa (la pausa NO cuenta como intento). `entregada`: el mensaje quedó encolado en el canal. `fallida`: no se va
   a reintentar (ventana de 24 h vencida, conversación inexistente o cerrada, tope de intentos o 7 días sin entregarse).
+  `en_pagina`: venta de la tienda sin conversación; el comprador la descarga desde la página de su pedido (ADR-0235 §11).
 
 `entregada` significa «encolada»: el envío real es asíncrono. Por eso `reconciliar` mira durante 24 horas si la burbuja
 quedó `failed` y, si es así, vuelve a `reintentar` en lugar de dejar al cliente sin su documento mientras el sistema dice
@@ -60,6 +61,8 @@ _MARCADORES = re.compile(r"\{(?:documento|numero|enlace)\}")
 MENSAJE_POR_DEFECTO = "Aquí tienes tu {documento} {numero}: {enlace}\nEl enlace vence en 24 horas."
 
 PENDIENTE, REINTENTAR, ENTREGADA, FALLIDA = "pendiente", "reintentar", "entregada", "fallida"
+EN_PAGINA = "en_pagina"  # terminal: se descarga desde la página del pedido
+CANAL_TIENDA = "tienda"
 POR_ENTREGAR = (PENDIENTE, REINTENTAR)
 
 # Códigos de `delivery_error` (vocabulario cerrado: nunca texto del canal ni del cliente).
@@ -263,7 +266,8 @@ async def entregar_una(invoice_id: uuid.UUID) -> None:
         if utcnow() - (fila.issued_at or fila.created_at) > VIDA_MAXIMA:
             await _terminal(fila, CADUCADA)
             return
-        if fila.conversation_id is None:
+        de_la_tienda = fila.conversation_id is None and fila.channel == CANAL_TIENDA
+        if fila.conversation_id is None and not de_la_tienda:
             await _terminal(fila, SIN_CONVERSACION)
             return
         if not fila.pdf_key:
@@ -274,6 +278,10 @@ async def entregar_una(invoice_id: uuid.UUID) -> None:
                 error=SIN_ARCHIVO,
                 delivery_next_at=utcnow() + _espera(1),
             )
+            return
+        if de_la_tienda:
+            # No hay chat: el comprador la descarga desde la página de su pedido (ADR-0235 §11).
+            await _cerrar(fila, estado=EN_PAGINA, error=None, delivery_next_at=None)
             return
         async with get_session() as session:
             conversacion = await session.get(Conversation, fila.conversation_id)
