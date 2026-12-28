@@ -88,6 +88,7 @@ async def _de_tienda(session: Any, order: Any, antes: str, nuevo: str) -> None:
             order.payment_status = "pendiente"
             order.payment_status_changed_by = None
         order.pago_consulta = None
+        order.payment_link_url = None  # el link vencía con el plazo anterior
     else:
         raise EstadoNoPermitido("invalid_transition", f"Un pedido {antes} de la tienda no puede pasar a {nuevo}.")
 

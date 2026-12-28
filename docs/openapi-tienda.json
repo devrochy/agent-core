@@ -466,7 +466,7 @@
             "description": "`turnstile_failed`: falta la verificación o ya se usó. Pide otra y repite con la misma clave."
           },
           "409": {
-            "description": "`compra_no_disponible`, `aviso_cambio`, `en_curso` (repite en un momento), `idempotency_key_en_uso`, o `renglones_no_disponibles` y `cambio_el_precio`, con la cotización nueva en `details.cotizacion`."
+            "description": "`compra_no_disponible`, `metodo_no_disponible`, `bajo_el_minimo`, `aviso_cambio`, `en_curso` (repite en un momento), `idempotency_key_en_uso`, o `renglones_no_disponibles` y `cambio_el_precio`, con la cotización nueva en `details.cotizacion`."
           },
           "413": {
             "description": "`cuerpo_muy_grande`."
@@ -476,6 +476,131 @@
           },
           "429": {
             "description": "`rate_limited`, `tienda_ocupada` o `pedidos_sin_confirmar`: ese comprador ya tiene varios en espera."
+          }
+        }
+      }
+    },
+    "/api/pack/pack_commerce/tienda/{subdominio}/pedidos/estado": {
+      "get": {
+        "tags": [
+          "public · tienda"
+        ],
+        "summary": "Ver Pedido",
+        "description": "En qué va el pedido. No cambia nada: volver de la pasarela no es un pago.",
+        "operationId": "ver_pedido_api_pack_pack_commerce_tienda__subdominio__pedidos_estado_get",
+        "parameters": [
+          {
+            "name": "subdominio",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subdominio"
+            }
+          },
+          {
+            "name": "X-Pedido-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "`token` que devolvió crear el pedido.",
+              "default": "",
+              "title": "X-Pedido-Token"
+            },
+            "description": "`token` que devolvió crear el pedido."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PedidoPublico"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no hay tienda en esa dirección · `pedido_no_encontrado`: ese token no abre un pedido de esta tienda."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pack/pack_commerce/tienda/{subdominio}/pedidos/pago": {
+      "post": {
+        "tags": [
+          "public · tienda"
+        ],
+        "summary": "Pagar Pedido",
+        "description": "La página de la pasarela para pagar el pedido. Repetirlo devuelve el mismo link mientras sirva.",
+        "operationId": "pagar_pedido_api_pack_pack_commerce_tienda__subdominio__pedidos_pago_post",
+        "parameters": [
+          {
+            "name": "subdominio",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subdominio"
+            }
+          },
+          {
+            "name": "X-Pedido-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "`token` que devolvió crear el pedido.",
+              "default": "",
+              "title": "X-Pedido-Token"
+            },
+            "description": "`token` que devolvió crear el pedido."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagoDelPedido"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no hay tienda en esa dirección · `pedido_no_encontrado`: ese token no abre un pedido de esta tienda."
+          },
+          "409": {
+            "description": "`no_se_puede_pagar`: pagado, vencido, cerrado o sin pago en línea · `pago_recibido`: ya hay un pago, se está confirmando · `pago_en_proceso`: el banco no ha respondido · `sin_tiempo` · `en_curso`: repite en un momento."
+          },
+          "429": {
+            "description": "`rate_limited`."
+          },
+          "503": {
+            "description": "`pasarela_no_disponible`: el pedido sigue apartado, se puede repetir."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
         }
       }
@@ -1280,10 +1405,25 @@
           "metodos_pago": {
             "items": {
               "type": "string",
-              "const": "efectivo_contraentrega"
+              "enum": [
+                "efectivo_contraentrega",
+                "pago_en_linea"
+              ]
             },
             "type": "array",
             "title": "Metodos Pago"
+          },
+          "minimo_en_linea": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimo En Linea",
+            "description": "Total desde el que se puede pagar en línea. Nulo si no se ofrece `pago_en_linea`."
           },
           "max_unidades": {
             "type": "integer",
@@ -1639,6 +1779,20 @@
         "title": "MarcaTienda",
         "description": "La identidad visible. La voz de marca no se repite aquí: vive en los ajustes del asistente."
       },
+      "PagoDelPedido": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Página de la pasarela. Al terminar vuelve a `/pedido/{numero}` de la tienda."
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "PagoDelPedido"
+      },
       "PedidoCreado": {
         "properties": {
           "numero": {
@@ -1731,7 +1885,10 @@
           },
           "metodo_pago": {
             "type": "string",
-            "const": "efectivo_contraentrega",
+            "enum": [
+              "efectivo_contraentrega",
+              "pago_en_linea"
+            ],
             "title": "Metodo Pago"
           },
           "acepta_datos": {
@@ -1767,6 +1924,106 @@
           "turnstile_token"
         ],
         "title": "PedidoIn"
+      },
+      "PedidoPublico": {
+        "properties": {
+          "numero": {
+            "type": "string",
+            "title": "Numero"
+          },
+          "situacion": {
+            "type": "string",
+            "enum": [
+              "por_pagar",
+              "pago_rechazado",
+              "por_confirmar",
+              "confirmado",
+              "pagado",
+              "en_revision",
+              "devuelto",
+              "despachado",
+              "entregado",
+              "cancelado",
+              "vencido"
+            ],
+            "title": "Situacion",
+            "description": "`por_pagar` también mientras la pasarela confirma: volver de pagar no es un pago. `en_revision`: el negocio está mirando un pago."
+          },
+          "pagado": {
+            "type": "boolean",
+            "title": "Pagado",
+            "description": "El pago está confirmado, aunque el pedido se haya cancelado después."
+          },
+          "moneda": {
+            "type": "string",
+            "title": "Moneda"
+          },
+          "total": {
+            "type": "string",
+            "title": "Total"
+          },
+          "entrega": {
+            "type": "string",
+            "title": "Entrega"
+          },
+          "metodo_pago": {
+            "type": "string",
+            "title": "Metodo Pago"
+          },
+          "vence_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vence En",
+            "description": "Hasta cuándo se apartan los productos. Nulo: ya no vence."
+          },
+          "paga_hasta": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paga Hasta",
+            "description": "Hasta cuándo se puede pagar en línea."
+          },
+          "puede_pagar": {
+            "type": "boolean",
+            "title": "Puede Pagar",
+            "description": "Hoy se puede pedir la página de pago con `POST …/pedidos/pago`."
+          },
+          "renglones": {
+            "items": {
+              "$ref": "#/components/schemas/RenglonDelPedido"
+            },
+            "type": "array",
+            "title": "Renglones"
+          }
+        },
+        "type": "object",
+        "required": [
+          "numero",
+          "situacion",
+          "pagado",
+          "moneda",
+          "total",
+          "entrega",
+          "metodo_pago",
+          "vence_en",
+          "paga_hasta",
+          "puede_pagar",
+          "renglones"
+        ],
+        "title": "PedidoPublico"
       },
       "PoliticasTienda": {
         "properties": {
@@ -2023,6 +2280,42 @@
           "estado"
         ],
         "title": "RenglonCotizado"
+      },
+      "RenglonDelPedido": {
+        "properties": {
+          "variante_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Variante Id"
+          },
+          "descripcion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Descripcion"
+          },
+          "cantidad": {
+            "type": "integer",
+            "title": "Cantidad"
+          },
+          "precio": {
+            "type": "string",
+            "title": "Precio"
+          }
+        },
+        "type": "object",
+        "required": [
+          "variante_id",
+          "descripcion",
+          "cantidad",
+          "precio"
+        ],
+        "title": "RenglonDelPedido"
       },
       "RenglonIn": {
         "properties": {
