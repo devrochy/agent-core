@@ -157,6 +157,34 @@ async def test_si_el_aviso_se_perdio_reintentar_no_cobra_otra_vez(app_client, pa
     await _pagar(app_client, t, token)
     pasarela.hechas[pasarela.creados[0].link] = [TransaccionDeLink(id="trx", status="aprobado", amount_in_cents=20_000_000)]
     assert _codigo(await _pagar(app_client, t, token)) == (409, "pago_recibido") and len(pasarela.creados) == 1
+    v = (await _ver(app_client, t, token)).json()
+    assert (v["situacion"], v["pagado"]) == ("pagado", True) and await _avisos(t, "pedido_pagado") == 1
+    await _evento(t, pasarela)  # el aviso perdido llega tarde: es el mismo pago
+    assert await _avisos(t, "pedido_pagado") == 1 and await _eventos_de_pago(t) == 1
+
+
+async def test_si_se_perdio_el_aviso_de_otro_monto_queda_en_revision(app_client, pasarela) -> None:
+    from pack_payments.providers.base import TransaccionDeLink
+
+    t = await _en_linea()
+    token = (await _comprado(app_client, t, **LINEA)).cuerpo["token"]
+    await _pagar(app_client, t, token)
+    pasarela.hechas[pasarela.creados[0].link] = [TransaccionDeLink(id="trx", status="aprobado", amount_in_cents=15_000_000)]
+    assert _codigo(await _pagar(app_client, t, token)) == (409, "pago_recibido") and len(pasarela.creados) == 1
+    v = (await _ver(app_client, t, token)).json()
+    assert (v["situacion"], v["pagado"]) == ("en_revision", False) and await _eventos_de_pago(t) == 0
+
+
+async def test_una_pasarela_lenta_no_retiene_el_turno(app_client, pasarela, monkeypatch) -> None:
+    from pack_commerce.tienda import pedido_publico
+
+    t = await _en_linea()
+    token = (await _comprado(app_client, t, **LINEA)).cuerpo["token"]
+    monkeypatch.setattr(pedido_publico, "_TOPE_PASARELA_S", 0.2)
+    pasarela.espera = 2
+    assert _codigo(await _pagar(app_client, t, token)) == (503, "pasarela_no_disponible")
+    pasarela.espera = 0
+    assert (await _pagar(app_client, t, token)).status_code == 200
 
 
 @pytest.mark.parametrize("antes", ["pendiente", "rechazado"])
@@ -218,7 +246,7 @@ async def test_pausada_solo_responde_a_quien_ya_compro(app_client, pasarela) -> 
     assert (await _pagar(app_client, t, token)).status_code == 200
     assert (await _pedir(app_client, t, cuerpo)).status_code == 404
     nada = await app_client.get(f"{URL}/no-existe-{t.slug}/pedidos/estado", headers={"X-Pedido-Token": token})
-    for r in (await _ver(app_client, t, "0" * 64), await _pagar(app_client, t, "0" * 64), await _ver(app_client, t, "")):
+    for r in (await _ver(app_client, t, "0" * 64), await _pagar(app_client, t, "0" * 64), await _ver(app_client, t, ""), await _ver(app_client, t, "a" * 300)):
         assert (r.status_code, r.text) == (404, nada.text)
     await _sql(t.tid, "update pack_commerce_storefronts set status = 'retirada', retired_from = 'pausada', ineligible_since = now()")
     assert (await _ver(app_client, t, token)).status_code == 404

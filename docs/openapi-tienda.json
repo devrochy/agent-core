@@ -504,7 +504,6 @@
             "required": false,
             "schema": {
               "type": "string",
-              "maxLength": 200,
               "description": "`token` que devolvió crear el pedido.",
               "default": "",
               "title": "X-Pedido-Token"
@@ -563,7 +562,6 @@
             "required": false,
             "schema": {
               "type": "string",
-              "maxLength": 200,
               "description": "`token` que devolvió crear el pedido.",
               "default": "",
               "title": "X-Pedido-Token"

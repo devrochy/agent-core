@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -28,6 +29,7 @@ from pack_commerce.estados_pedido import MARGEN_DEL_LINK, vencimiento_del_link
 from pack_commerce.formas_de_pago import PAGO_EN_LINEA
 from pack_commerce.foto_pedido import moneda_del_negocio
 from pack_commerce.models import Order, OrderItem
+from pack_commerce.pagos_pedido import aplicar_pago
 from pack_commerce.vivos import pedido_vivo
 
 from . import direccion
@@ -36,6 +38,8 @@ from .checkout import huella_del_token
 log = get_logger(__name__)
 
 _MINIMO_POR_DELANTE: timedelta = MARGEN_DEL_LINK
+TURNO_S = 45  # de a un link por pedido; más que lo que se espera a la pasarela
+_TOPE_PASARELA_S = 30
 _TOKEN = re.compile(r"[0-9a-f]{64}")
 
 Situacion = Literal[
@@ -185,24 +189,19 @@ async def pedir_link(tenant_id: uuid.UUID, order: Order, subdominio: str) -> Pag
         raise _no_cobra()
     referencia = order.public_order_number
     regreso = f"{direccion.url_de(subdominio)}/pedido/{referencia}"
-    # Lo aprobado queda aplicado aquí mismo, aunque se haya perdido el aviso de la pasarela.
-    previo = (await comprobar([referencia]))[referencia].estado
-    if previo == "en_proceso":
-        raise ApiError(409, "pago_en_proceso", "Tu pago está en proceso. Espera la respuesta del banco antes de pagar otra vez.")
-    if previo in ("aprobado", "monto_distinto"):
-        raise _pago_recibido()
-    if previo == "desconocido":
-        raise _sin_pasarela()
     try:
-        link = await crear_link_con_vencimiento(
-            capacidad,
-            expires_at=vence,
-            return_url=regreso if regreso.startswith("https://") else None,
-            reference=referencia,
-            amount=float(order.total),
-            description=f"Pedido {referencia}",
-            method="online",
-        )
+        async with asyncio.timeout(_TOPE_PASARELA_S):
+            previo = (await comprobar([referencia]))[referencia]
+            if previo.estado == "sin_pago":
+                link = await crear_link_con_vencimiento(
+                    capacidad,
+                    expires_at=vence,
+                    return_url=regreso if regreso.startswith("https://") else None,
+                    reference=referencia,
+                    amount=float(order.total),
+                    description=f"Pedido {referencia}",
+                    method="online",
+                )
     except PaymentCapabilityError as exc:
         if exc.code in (YA_PAGADO, EN_REVISION):
             raise _pago_recibido() from exc
@@ -210,10 +209,19 @@ async def pedir_link(tenant_id: uuid.UUID, order: Order, subdominio: str) -> Pag
             raise ApiError(409, "sin_tiempo", "Queda muy poco tiempo para pagar este pedido. Haz uno nuevo.") from exc
         log.warning("tienda_link_de_pago_rechazado", order_id=str(order.id), code=exc.code)
         raise (_no_cobra() if exc.code in (SIN_PASARELA, MONTO_BAJO_MINIMO) else _sin_pasarela()) from exc
-    except PluginError as exc:  # la pasarela no respondió: ni se sabe si hubo link
+    except (PluginError, TimeoutError) as exc:  # no respondió: ni se sabe si hubo link
         log.warning("tienda_pasarela_sin_respuesta", order_id=str(order.id))
         raise _sin_pasarela() from exc
-    if not link.url:
+    if previo.estado == "en_proceso":
+        raise ApiError(409, "pago_en_proceso", "Tu pago está en proceso. Espera la respuesta del banco antes de pagar otra vez.")
+    if previo.estado in ("aprobado", "monto_distinto"):
+        # Se perdió el aviso de la pasarela. Un monto distinto no emite evento: sin esto el pedido no se enteraría.
+        async with get_session() as session:
+            actual = await pedido_vivo(session, order.id, tenant_id, bloquear=True)
+            if actual is not None:
+                await aplicar_pago(session, actual, previo.estado, monto=previo.monto, pago=previo.pago)
+        raise _pago_recibido()
+    if previo.estado == "desconocido" or not link.url:
         raise _sin_pasarela()
     async with get_session() as session:
         actual = await pedido_vivo(session, order.id, tenant_id, bloquear=True)

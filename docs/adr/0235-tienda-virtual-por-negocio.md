@@ -387,7 +387,7 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 **Decisión.**
 
 - **Crear el pedido no habla con la pasarela.** El pedido nace por pagar y aparta stock 75 minutos. Se agrega `POST /{subdominio}/pedidos/pago`, con el token en `X-Pedido-Token`: es el único punto que entrega un link, en el primer intento y en los reintentos.
-- **Antes de entregar un link se le pregunta a la pasarela por los anteriores.** Con un pago en proceso responde 409 `pago_en_proceso`; con uno hecho, 409 `pago_recibido`, y queda aplicado. Si la pasarela no responde, 503 y ningún link. Preferimos frenar un reintento a cobrar dos veces.
+- **Antes de entregar un link se le pregunta a la pasarela por los anteriores.** Con un pago en proceso responde 409 `pago_en_proceso`; con uno hecho, 409 `pago_recibido`, y queda aplicado. Si la pasarela no responde en 30 segundos, 503 y ningún link. Preferimos frenar un reintento a cobrar dos veces.
 - **`GET /{subdominio}/pedidos/estado` no cambia nada.** Devuelve una `situacion` calculada, los renglones, el total y si se puede pagar. No trae dirección, documento, teléfono ni correo. Volver de la pasarela se muestra como `por_pagar` hasta que el pago se confirme.
 - **Reemplaza «sin contra entrega no hay compra»:** hay compra si el negocio ofrece contra entrega o pago en línea. El pago en línea se ofrece con su tipo activo, una cuenta que declare su mínimo y moneda COP. `/resolver` publica ese mínimo y el servidor lo vuelve a exigir al crear.
 - **Una tienda pausada responde por los pedidos ya hechos,** en esas dos rutas y solo con su token. Con otro token da el mismo 404 de una dirección que no existe. Retirada, o con el negocio suspendido, no responde.

@@ -211,7 +211,8 @@ async def _abrir(
     if tienda is None or conocida is None:
         # Con el cupo lleno, 429 también aquí: una tienda recién cerrada sigue «conocida» y un 404 la delataría.
         raise _demasiadas() if await rate_limit.hit(fallos, name="tienda_fallos") else _no_existe()
-    await rate_limit.remember(conocida, _CONOCIDA_S, name="tienda")
+    if not tienda.pausada:
+        await rate_limit.remember(conocida, _CONOCIDA_S, name="tienda")
     return tienda
 
 
@@ -449,7 +450,7 @@ async def crear_pedido(
 
 
 # ------------------------------------------------------------------ el pedido ya hecho
-_Token = Annotated[str, Header(alias="X-Pedido-Token", max_length=200, description="`token` que devolvió crear el pedido.")]
+_Token = Annotated[str, Header(alias="X-Pedido-Token", description="`token` que devolvió crear el pedido.")]
 
 
 async def _por_ruta_pedido(request: Request, subdominio: str) -> TiendaAbierta:
@@ -508,7 +509,7 @@ async def pagar_pedido(request: Request, t: _TiendaDelPedido, response: Response
             raise _demasiadas(_PEDIDOS_VENTANA_S)
         turno = f"tienda:pagar:{order.id}"
         # Dos a la vez crearían dos links en la pasarela y uno quedaría huérfano.
-        if not await rate_limit.acquire_slot(turno, _TURNO_S, name="tienda_pagar"):
+        if not await rate_limit.acquire_slot(turno, pedido_publico.TURNO_S, name="tienda_pagar"):
             raise ApiError(409, "en_curso", "Estamos abriendo el pago. Espera un momento.", headers={"Retry-After": "2"})
         try:
             return await pedido_publico.pedir_link(t.tenant_id, order, t.subdominio)
