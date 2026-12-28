@@ -180,7 +180,7 @@ transferencia (HU-SUB-26, repo solvershub-docs).
 
 ## Adenda (2026-12-28): a dónde vuelve quien paga
 
-- **Estado de la adenda:** propuesta. La pide ADR-0235 (HU-TDA-08).
+- **Estado de la adenda:** aceptada por el dueño el 2026-12-28. La pide ADR-0235 (HU-TDA-08).
 
 **Problema.** Quien paga un pedido de la tienda termina en la página de Wompi, sin forma de volver a su pedido.
 

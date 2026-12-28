@@ -380,7 +380,7 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 
 ## Adenda 2026-12-28 — pago en línea y estado del pedido (HU-TDA-08)
 
-- **Estado de la adenda:** propuesta. Precisa §3, §4, §6 y §9, y reemplaza un punto de la adenda del 2026-12-27.
+- **Estado de la adenda:** aceptada por el dueño el 2026-12-28. Precisa §3, §4, §6 y §9, y reemplaza un punto de la adenda del 2026-12-27.
 
 **Problema.** El pedido con pago en línea necesita una página de pago que se pueda pedir más de una vez sin cobrar dos veces. PSE tarda en responder: quien vuelve y pulsa «pagar» otra vez podría pagar dos. Y quien ya compró no puede quedarse sin su pedido porque el dueño pausó la tienda.
 
