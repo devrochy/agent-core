@@ -878,6 +878,13 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                     messages[-1] = dataclasses.replace(
                         messages[-1], content=_con_tarjeta(messages[-1].content, motor.tarjeta_para_la_accion)
                     )
+            # Adenda 2026-12-28 (b) de ADR-0113: una consulta del primer paso sin el recorrido abierto. El último resultado
+            # es lo más cercano que lee el modelo antes de responder.
+            elif motor is not None and messages[-1].role == "tool":
+                messages[-1] = dataclasses.replace(
+                    messages[-1],
+                    content=_con_aviso(messages[-1].content, motor.aviso_sin_abrir(response.tool_calls[-1].name)),
+                )
             if motor is not None and tope < techo and all(
                 motor.es_comando(tc.name) for tc in response.tool_calls
             ):
@@ -1129,7 +1136,17 @@ def _con_tarjeta(resultado: str, tarjeta: str) -> str:
     """El resultado de una acción, ya serializado para el modelo, con la tarjeta de estado vigente. Solo cambia lo que lee
     el modelo: la evidencia del verificador y la auditoría guardan el resultado de la acción sin ella. Un resultado con
     error se queda como está: dice qué hacer (pedir la ciudad) y la tarjeta podría contradecirlo («no le pidas datos»)."""
-    if not tarjeta:
+    return _con_campo(resultado, "state_card", tarjeta)
+
+
+def _con_aviso(resultado: str, aviso: str) -> str:
+    """El resultado de una consulta con el aviso de abrir el recorrido. Mismas reglas que `_con_tarjeta`, y tampoco va si
+    la acción espera la confirmación del cliente: serían dos indicaciones opuestas."""
+    return _con_campo(resultado, "next_step", aviso, sin_status="confirmation_required")
+
+
+def _con_campo(resultado: str, campo: str, valor: str, *, sin_status: str | None = None) -> str:
+    if not valor:
         return resultado
     try:
         datos = json.loads(resultado)
@@ -1137,7 +1154,9 @@ def _con_tarjeta(resultado: str, tarjeta: str) -> str:
         return resultado
     if not isinstance(datos, dict) or datos.get("error"):
         return resultado
-    return json.dumps({**datos, "state_card": tarjeta}, ensure_ascii=False, default=str)
+    if sin_status is not None and datos.get("status") == sin_status:
+        return resultado
+    return json.dumps({**datos, campo: valor}, ensure_ascii=False, default=str)
 
 
 def _persona_frase_prohibida(response_text: str, spec) -> GuardrailResult | None:  # type: ignore[no-untyped-def]

@@ -4,6 +4,8 @@ etapa siguiente se pide junto con lo de esta."""
 from __future__ import annotations
 
 import asyncio
+import json
+import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -14,6 +16,7 @@ from agentcore_contracts import Procedure
 from core.kernel.procedures import comandos, ejecucion, registro
 from core.kernel.state import Proyeccion
 from core.kernel.tarjeta import renderizar_tarjeta
+from core.orchestrator.loop import _con_aviso
 
 
 def _proc(pid: str = "pack_x.pedir", **slots: Any) -> Procedure:
@@ -181,3 +184,60 @@ def test_la_tarjeta_los_pide_en_la_misma_lista() -> None:
     assert "3." not in con
     completa = {"entrega": "domicilio", "direccion": "Calle 1"}
     assert tarjeta(slots=completa, tambien=("ciudad",)) == tarjeta(slots=completa)
+
+
+# -- la consulta del primer paso sin abrir el recorrido (adenda 2026-12-28 b)
+def _sin_abrir(*, foco: Any = None, sin_gobierno: str | None = None, abiertas: frozenset[str] = frozenset(),
+               al_iniciar: Any = None, procs: tuple[Procedure, ...] = (PROC,)) -> ejecucion.ContextoMotor:
+    m = ejecucion.ContextoMotor(
+        tenant_id=uuid.uuid4(), conversation_id=uuid.uuid4(), customer_id=uuid.uuid4(), channel="web",
+        procedimientos={p.id: p for p in procs}, herramientas_base=[], candidatas=[], foco=foco, abiertas=abiertas,
+        sin_gobierno=sin_gobierno, tarjeta="",
+    )
+    m._al_iniciar = {"entrega": ("domicilio", "tienda")} if al_iniciar is None else al_iniciar
+    return m
+
+
+@pytest.fixture
+def _con_entrega(monkeypatch: pytest.MonkeyPatch) -> None:
+    _resolver(monkeypatch, entrega=_da("domicilio", "tienda"))
+
+
+@pytest.mark.usefixtures("_con_entrega")
+def test_consultar_sin_abrir_avisa_del_recorrido() -> None:
+    aviso = _sin_abrir().aviso_sin_abrir("ver")
+    assert "pack_x.pedir" in aviso and "iniciar_procedimiento" in aviso
+
+
+@pytest.mark.usefixtures("_con_entrega")
+@pytest.mark.parametrize("caso", [
+    {"foco": _foco()}, {"sin_gobierno": "pack_x.pedir"}, {"abiertas": frozenset({"pack_x.pedir"})}, {"al_iniciar": {}},
+], ids=["en_foco", "sin_gobierno", "ya_abierto", "sin_datos_de_inicio"])
+def test_sin_nada_que_abrir_no_avisa(caso: dict[str, Any]) -> None:
+    assert _sin_abrir(**caso).aviso_sin_abrir("ver") == ""
+
+
+@pytest.mark.usefixtures("_con_entrega")
+def test_solo_avisa_con_una_accion_del_primer_paso() -> None:
+    assert _sin_abrir().aviso_sin_abrir("crear") == ""
+    assert _sin_abrir().aviso_sin_abrir("escalate_to_human") == ""
+
+
+@pytest.mark.usefixtures("_con_entrega")
+def test_no_nombra_un_recorrido_que_no_guarda_datos_al_abrir() -> None:
+    otro = _proc("pack_x.otro", entrega={"type": "string", "required": True})
+    aviso = _sin_abrir(procs=(PROC, otro)).aviso_sin_abrir("ver")
+    assert "pack_x.pedir" in aviso and "pack_x.otro" not in aviso
+
+
+def test_un_fallo_no_rompe_el_turno(monkeypatch: pytest.MonkeyPatch) -> None:
+    m = _sin_abrir()
+    monkeypatch.setattr(m, "_comandos_aplicables", lambda: 1 / 0)
+    assert m.aviso_sin_abrir("ver") == ""
+
+
+def test_el_aviso_viaja_en_el_resultado_y_no_en_un_error() -> None:
+    assert json.loads(_con_aviso('{"matches": []}', "ABRE")) == {"matches": [], "next_step": "ABRE"}
+    for intacto in ('{"error": "no"}', '{"status": "confirmation_required"}', "[1]", "texto"):
+        assert _con_aviso(intacto, "ABRE") == intacto
+    assert _con_aviso('{"a": 1}', "") == '{"a": 1}'

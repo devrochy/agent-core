@@ -52,6 +52,8 @@ La confirmación que se le pidió al cliente ya venció (pasó más de un turno)
 La acción {accion} no está disponible para este agente en esta conexión. No insistas con ella: resuelve con las acciones ofrecidas o, si el cliente necesita otra cosa, díselo y sigue con lo que falta.
 ## dato_despues_de_iniciar
 El dato {dato} no se guardó al iniciar el recorrido. Si el cliente ya lo dijo, guárdalo ahora con actualizar_tarea.
+## recorrido_sin_abrir
+No hay un recorrido abierto. Si en cualquiera de sus mensajes el cliente ya pidió lo que se hace en uno de estos ({procedimientos}), ábrelo ahora con iniciar_procedimiento, antes de responderle, y guarda lo que ya eligió: no le preguntes si quiere que lo hagas ni si lo quiere así, porque ya lo dijo. Si solo preguntó (un precio, si hay, cómo funciona), responde su pregunta sin abrir nada.
 ## correo_dudoso
 El correo de {dato} parece tener el dominio mal escrito. Antes de seguir, pregúntale al cliente si quiso decir @{sugerido}. Si dice que sí, guarda el correo con @{sugerido}; si confirma que está bien como lo escribió, vuelve a guardarlo tal cual.
 ## accion_con_lo_confirmado

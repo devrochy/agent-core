@@ -1279,3 +1279,15 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Límites.** Un inicio sin modelo (regla `start` o la pila) no lleva datos. Si el cliente contesta solo la dirección, su confirmación sale primero y el resto se pide después del sí. El motor no comprueba que un dato público del inicio se haya dicho: el cliente lo ve en el resumen antes de confirmar.
 - **Alternativas descartadas:** admitir todos los datos (agranda el schema de cada agente y permite saltar etapas); marcar los del inicio con un campo en `Slot` (toca el contrato); una versión de `tomar_pedido` con la ciudad en la etapa de entrega (lo exigido sale de la configuración del agente, no del procedimiento).
 - No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-28, b): el aviso de abrir el recorrido va en el resultado de la consulta
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-28). La aprueba al aceptar el PR.
+
+**Caso.** Prueba en vivo: «quiero pedir a domicilio un arnés…». El agente consultó el inventario sin abrir `tomar_pedido` y preguntó «¿quieres que te lo prepare para domicilio?». La indicación de abrirlo antes ya estaba en la tarjeta y en el comando, pero lejos del resultado que el modelo lee justo antes de responder.
+
+- **`next_step`.** Sin tarea en foco, si la última acción del lote es de la primera etapa de un recorrido que el agente puede abrir, su resultado lleva el aviso `recorrido_sin_abrir`: ábrelo si el cliente ya lo pidió; si solo preguntó, responde.
+- **Solo los recorridos que guardan datos al abrir** (adenda anterior): hoy, `tomar_pedido`. Planes, citas y recordatorios no cambian.
+- **Es una indicación, no una regla.** Decide el modelo. No entra en la evidencia del verificador ni en la auditoría, y no va si el resultado es un error o espera la confirmación del cliente.
+- **Alternativa descartada:** abrir el recorrido solo por el puntaje de los disparadores. «¿El domicilio tiene costo?» puntúa 0,9 y «quiero el arnés talla S», 0.
+- No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
