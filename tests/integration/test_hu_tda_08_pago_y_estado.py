@@ -161,6 +161,7 @@ async def test_si_el_aviso_se_perdio_reintentar_no_cobra_otra_vez(app_client, pa
     assert (v["situacion"], v["pagado"]) == ("pagado", True) and await _avisos(t, "pedido_pagado") == 1
     await _evento(t, pasarela)  # el aviso perdido llega tarde: es el mismo pago
     assert await _avisos(t, "pedido_pagado") == 1 and await _eventos_de_pago(t) == 1
+    assert await _avisos(t, "pago_por_revisar") == 0  # no es «otro pago»
 
 
 async def test_si_se_perdio_el_aviso_de_otro_monto_queda_en_revision(app_client, pasarela) -> None:
@@ -173,6 +174,7 @@ async def test_si_se_perdio_el_aviso_de_otro_monto_queda_en_revision(app_client,
     assert _codigo(await _pagar(app_client, t, token)) == (409, "pago_recibido") and len(pasarela.creados) == 1
     v = (await _ver(app_client, t, token)).json()
     assert (v["situacion"], v["pagado"]) == ("en_revision", False) and await _eventos_de_pago(t) == 0
+    assert await _avisos(t, "pago_por_revisar") == 1
 
 
 async def test_una_pasarela_lenta_no_retiene_el_turno(app_client, pasarela, monkeypatch) -> None:
