@@ -220,8 +220,25 @@ async def test_pausada_solo_responde_a_quien_ya_compro(app_client, pasarela) -> 
     nada = await app_client.get(f"{URL}/no-existe-{t.slug}/pedidos/estado", headers={"X-Pedido-Token": token})
     for r in (await _ver(app_client, t, "0" * 64), await _pagar(app_client, t, "0" * 64), await _ver(app_client, t, "")):
         assert (r.status_code, r.text) == (404, nada.text)
-    await _sql(t.tid, "update pack_commerce_storefronts set status = 'retirada', ineligible_since = now()")
+    await _sql(t.tid, "update pack_commerce_storefronts set status = 'retirada', retired_from = 'pausada', ineligible_since = now()")
     assert (await _ver(app_client, t, token)).status_code == 404
+    await _sql(t.tid, "update pack_commerce_storefronts set status = 'pausada', retired_from = null")
+    # Insistir tampoco la distingue: el mismo 429 que una dirección inexistente.
+    codigos = [(await _ver(app_client, t, "0" * 64)).status_code for _ in range(32)]
+    assert codigos[0] == 404 and codigos[-1] == 429
+
+
+async def test_el_mismo_numero_en_dos_negocios_no_cruza_el_pago(app_client, pasarela) -> None:
+    a, b = await _en_linea(), await _en_linea()
+    pa, pb = [await _comprado(app_client, t, **LINEA) for t in (a, b)]
+    assert pa.cuerpo["numero"] == pb.cuerpo["numero"]
+    await _pagar(app_client, a, pa.cuerpo["token"])
+    await _evento(a, pasarela)
+    assert (await _ver(app_client, a, pa.cuerpo["token"])).json()["situacion"] == "pagado"
+    assert (await _ver(app_client, b, pb.cuerpo["token"])).json()["situacion"] == "por_pagar"
+    assert await _eventos_de_pago(b) == 0 and await _avisos(b, "pedido_pagado") == 0
+    assert (await _pagar(app_client, b, pb.cuerpo["token"])).status_code == 200
+    assert len({c.link for c in pasarela.creados}) == 2
 
 
 # ------------------------------------------------------------------ qué se ofrece

@@ -20,8 +20,8 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import uuid
-from collections.abc import Callable, Coroutine, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Annotated, Any
 
@@ -189,13 +189,17 @@ def _origen(ip: str) -> str:
     return str(ipaddress.IPv6Network((v6, 64), strict=False).network_address)
 
 
+def _cupo_de_fallos(origen: str) -> rate_limit.Bucket:
+    return rate_limit.Bucket(f"rl:tienda:fallos:{origen}", _FALLOS, _VENTANA_S)
+
+
 async def _abrir(
     request: Request, host: str, *, cupo: str, limite: int, con_chat: bool = False, admite_pausada: bool = False
 ) -> TiendaAbierta:
     """Cuenta la visita antes de tocar la base y abre la tienda, o levanta 429 o el 404 único."""
     ip = _origen(client_ip(request))
     subdominio = subdominio_de(host)
-    fallos = rate_limit.Bucket(f"rl:tienda:fallos:{ip}", _FALLOS, _VENTANA_S)
+    fallos = _cupo_de_fallos(ip)
     # Lo que no puede ser una dirección no entra a la clave: el texto es del visitante.
     visita = rate_limit.Bucket(f"rl:tienda:{cupo}:{subdominio or '!'}:{ip}", limite, _VENTANA_S)
     conocida = f"rl:tienda:conocida:{subdominio}" if subdominio else None
@@ -455,14 +459,15 @@ async def _por_ruta_pedido(request: Request, subdominio: str) -> TiendaAbierta:
 _TiendaDelPedido = Annotated[TiendaAbierta, Depends(_por_ruta_pedido)]
 
 
-@contextmanager
-def _sin_delatar(t: TiendaAbierta) -> Iterator[None]:
-    """Con una tienda pausada, un token que no abre nada recibe el 404 de una dirección que no existe."""
+@asynccontextmanager
+async def _sin_delatar(request: Request, t: TiendaAbierta) -> AsyncIterator[None]:
+    """Con una tienda pausada, un token que no abre nada recibe lo mismo que una dirección que no existe, cupo incluido."""
     try:
         yield
     except ApiError as exc:
         if t.pausada and exc.status_code == 404:
-            raise _no_existe() from None
+            lleno = await rate_limit.hit(_cupo_de_fallos(_origen(client_ip(request))), name="tienda_fallos")
+            raise (_demasiadas() if lleno else _no_existe()) from None
         raise
 
 
@@ -472,12 +477,11 @@ _404_PEDIDO: dict[int | str, dict[str, Any]] = {
 
 
 @router.get("/{subdominio}/pedidos/estado", response_model=pedido_publico.PedidoPublico, responses=_404_PEDIDO)
-async def ver_pedido(t: _TiendaDelPedido, response: Response, token: _Token = "") -> pedido_publico.PedidoPublico:
+async def ver_pedido(request: Request, t: _TiendaDelPedido, response: Response, token: _Token = "") -> pedido_publico.PedidoPublico:
     """En qué va el pedido. No cambia nada: volver de la pasarela no es un pago."""
     response.headers["Cache-Control"] = "no-store"
-    with _sin_delatar(t):
-        async with tenant_scope(t.tenant_id):
-            return await pedido_publico.ver(t.tenant_id, token)
+    async with _sin_delatar(request, t), tenant_scope(t.tenant_id):
+        return await pedido_publico.ver(t.tenant_id, token)
 
 
 @router.post(
@@ -496,12 +500,12 @@ async def ver_pedido(t: _TiendaDelPedido, response: Response, token: _Token = ""
 async def pagar_pedido(request: Request, t: _TiendaDelPedido, response: Response, token: _Token = "") -> pedido_publico.PagoDelPedido:
     """La página de la pasarela para pagar el pedido. Repetirlo devuelve el mismo link mientras sirva."""
     response.headers["Cache-Control"] = "no-store"
-    cupo = rate_limit.Bucket(f"rl:tienda:pagar:{t.tienda_id}:{_origen(client_ip(request))}", _PAGOS, _PEDIDOS_VENTANA_S)
-    if await rate_limit.hit(cupo, name="tienda_pagar", fail_closed=True):
-        raise _demasiadas(_PEDIDOS_VENTANA_S)
     async with tenant_scope(t.tenant_id):
-        with _sin_delatar(t):
+        async with _sin_delatar(request, t):
             order = await pedido_publico.pagable(t.tenant_id, token)
+        cupo = rate_limit.Bucket(f"rl:tienda:pagar:{t.tienda_id}:{_origen(client_ip(request))}", _PAGOS, _PEDIDOS_VENTANA_S)
+        if await rate_limit.hit(cupo, name="tienda_pagar", fail_closed=True):
+            raise _demasiadas(_PEDIDOS_VENTANA_S)
         turno = f"tienda:pagar:{order.id}"
         # Dos a la vez crearían dos links en la pasarela y uno quedaría huérfano.
         if not await rate_limit.acquire_slot(turno, _TURNO_S, name="tienda_pagar"):
