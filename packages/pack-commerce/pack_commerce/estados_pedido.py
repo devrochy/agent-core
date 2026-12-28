@@ -13,6 +13,7 @@ from typing import Any
 
 from pack_commerce.pagos_pedido import CERRADOS, avisar, reabre_devuelto
 from pack_commerce.stock import redescontar, reponer
+from pack_commerce.tienda import comprador
 
 TIENDA = "tienda"
 CONTRAENTREGA = "efectivo_contraentrega"
@@ -78,6 +79,8 @@ async def _de_tienda(session: Any, order: Any, antes: str, nuevo: str) -> None:
         if order.payment_status == "pagado":
             await avisar(session, order, "cancelado_pagado", clave=f"{order.id}:{datetime.now(UTC).isoformat()}")
     elif antes in CERRADOS and nuevo == "abierto":
+        if sin_datos_del_comprador(order):
+            raise EstadoNoPermitido("buyer_data_deleted", "Los datos de este comprador ya se borraron. Haz un pedido nuevo.")
         if not await tomar_de_nuevo(session, order):
             raise EstadoNoPermitido("out_of_stock", "Ya no hay unidades suficientes para reabrir este pedido.")
         if order.payment_status == "rechazado":
@@ -87,6 +90,11 @@ async def _de_tienda(session: Any, order: Any, antes: str, nuevo: str) -> None:
         order.pago_consulta = None
     else:
         raise EstadoNoPermitido("invalid_transition", f"Un pedido {antes} de la tienda no puede pasar a {nuevo}.")
+
+
+def sin_datos_del_comprador(order: Any) -> bool:
+    """Compró en la tienda y sus datos ya se suprimieron: no hay a quién entregarle."""
+    return order.buyer_customer_id is not None and order.buyer_phone is None
 
 
 def admite_confirmar(order: Any) -> bool:
@@ -109,6 +117,7 @@ async def confirmar(session: Any, order: Any, *, actor: uuid.UUID | None, reabri
         return False
     order.confirmed_at = datetime.now(UTC)
     order.confirmed_by = actor
+    await comprador.contar(session, order)
     return True
 
 

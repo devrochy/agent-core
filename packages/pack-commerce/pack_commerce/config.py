@@ -113,6 +113,26 @@ class CRMConfig(BasePluginConfig):
             "Solo afecta al mostrador: el agente sigue bloqueando al cotizar (ADR-0230)."
         ),
     )
+    tienda_max_unidades: int = Field(
+        default=50,
+        ge=1,
+        le=500,
+        title="Unidades por compra en la tienda virtual",
+        description=(
+            "Máximo de unidades en una compra de la tienda virtual, sumando todos los productos (1 a 500). Un número bajo evita "
+            "que un pedido falso aparte todo tu inventario."
+        ),
+    )
+    tienda_max_sin_confirmar: int = Field(
+        default=30,
+        ge=1,
+        le=1000,
+        description=(
+            "Pedidos contra entrega de la tienda que pueden esperar confirmación a la vez. Al llegar al tope, la tienda deja "
+            "de recibir pedidos hasta que se confirmen o venzan."
+        ),
+        json_schema_extra={"oculto": True},
+    )
     checkout_fields: dict[str, list[str]] = Field(
         default_factory=lambda: {
             "domicilio": ["full_name", "id_document", "address", "municipality", "city", "phone"],

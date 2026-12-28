@@ -1,6 +1,6 @@
-"""Rutas públicas de la tienda: configuración publicada, catálogo, producto, foto y logo (HU-TDA-02 y 03, ADR-0235 §3-4).
+"""Rutas públicas de la tienda: configuración publicada, catálogo, fotos y compra (HU-TDA-02, 03 y 07, ADR-0235 §3-6).
 
-Solo lectura y sin sesión. Reglas de esta superficie:
+Sin sesión. Solo `POST …/pedidos` escribe. Reglas de esta superficie:
 
 - **El negocio sale solo de la dirección.** `resolver_tienda` es el único punto que la traduce, con
   `storefront_resolve` (HU-TDA-04). La dirección no es el slug: los archivos se abren con el slug del negocio resuelto.
@@ -19,16 +19,20 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import uuid
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 from core import almacenamiento
 from core.almacenamiento.metadatos import sin_metadatos
+from core.api.errors import ApiError
 from core.config import get_settings
 from core.db.session import get_session
 from core.security import rate_limit
@@ -38,17 +42,45 @@ from core.shared.tenant import tenant_scope, tenant_slug
 from pack_commerce.foto_pedido import moneda_del_negocio
 from pack_commerce.fotos import key_foto_valida
 
-from . import catalogo, direccion, logo, servicio
+from . import catalogo, checkout, direccion, logo, servicio
 from .configuracion import ConfigTienda, leer
 
 log = get_logger(__name__)
-router = APIRouter(prefix=catalogo.PREFIJO, tags=["public · tienda"])
+
+class _CuerpoCorto(APIRoute):
+    """FastAPI lee el cuerpo entero antes de mirar el cupo: aquí se corta mientras llega, sin creerle a `Content-Length`."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        atender = super().get_route_handler()
+
+        async def con_tope(request: Request) -> Response:
+            if request.method == "POST":
+                cuerpo = bytearray()
+                try:
+                    async for parte in request.stream():
+                        cuerpo.extend(parte)
+                        if len(cuerpo) > _MAX_CUERPO:
+                            raise ApiError(413, "cuerpo_muy_grande", "El pedido es demasiado grande.")
+                except ClientDisconnect:
+                    raise ApiError.bad_request("La conexión se cortó.", "conexion_cortada") from None
+                request._body = bytes(cuerpo)
+            return await atender(request)
+
+        return con_tope
+
+
+router = APIRouter(prefix=catalogo.PREFIJO, tags=["public · tienda"], route_class=_CuerpoCorto)
 
 PACK_ID = "pack_commerce"
 
 _VENTANA_S = 60
 _LECTURAS = 240  # por tienda e IP; holgado porque los celulares comparten IP de salida
 _FOTOS = 900  # aparte: una sola página pide decenas
+_COTIZACIONES = 30
+_MAX_CUERPO = 64 * 1024
+_PEDIDOS = 10  # intentos de compra por tienda e IP en diez minutos
+_PEDIDOS_VENTANA_S = 600
+_TURNO_S = 45  # más que Turnstile (8 s) y la transacción
 _FALLOS = 30  # direcciones que no abren, por IP
 _CONOCIDA_S = 900
 
@@ -80,6 +112,9 @@ class TiendaPublica(BaseModel):
     asistente_url: str | None = Field(
         default=None, description="Página del chat para incrustar. Sin ella no se muestra el botón, aunque `config` lo pida."
     )
+    compra: checkout.CompraPublica | None = Field(
+        default=None, description="Cómo se compra. Nulo: hoy la tienda es solo vitrina y no se muestra el carrito."
+    )
     config: ConfigTienda
 
 
@@ -87,9 +122,9 @@ def _no_existe() -> HTTPException:
     return HTTPException(404, detail="not_found", headers={"Cache-Control": "no-store"})
 
 
-def _demasiadas() -> HTTPException:
+def _demasiadas(espera_s: int = _VENTANA_S) -> HTTPException:
     return HTTPException(
-        429, detail="rate_limited", headers={"Cache-Control": "no-store", "Retry-After": str(_VENTANA_S)}
+        429, detail="rate_limited", headers={"Cache-Control": "no-store", "Retry-After": str(espera_s)}
     )
 
 
@@ -171,6 +206,10 @@ async def _por_ruta_foto(request: Request, subdominio: str) -> TiendaAbierta:
     return await _abrir(request, subdominio, cupo="fotos", limite=_FOTOS)
 
 
+async def _por_ruta_cotizar(request: Request, subdominio: str) -> TiendaAbierta:
+    return await _abrir(request, subdominio, cupo="cotizar", limite=_COTIZACIONES)
+
+
 _Tienda = Annotated[TiendaAbierta, Depends(_por_ruta)]
 
 _404: dict[int | str, dict[str, Any]] = {404: {"description": "`not_found`: no hay nada publicado en esa dirección."}}
@@ -186,6 +225,8 @@ async def resolver(
     anterior = subdominio_de(host) != t.subdominio
     response.headers["Cache-Control"] = "no-store" if anterior else CACHE_CATALOGO
     visibles = [b for b in t.config.bloques if b.visible]
+    async with tenant_scope(t.tenant_id):
+        compra = await checkout.compra(t.tenant_id, t.config)
     return TiendaPublica(
         subdominio=t.subdominio,
         tienda_id=t.tienda_id,
@@ -193,6 +234,7 @@ async def resolver(
         logo_url=f"{catalogo.PREFIJO}/{t.subdominio}/logo?v={t.config.marca.logo[:12]}" if t.config.marca.logo else None,
         redirige_a=direccion.url_de(t.subdominio) if anterior else None,
         asistente_url=t.asistente_url,
+        compra=compra,
         config=t.config.model_copy(update={"bloques": visibles}),
     )
 
@@ -305,3 +347,84 @@ async def ver_logo(request: Request, t: Annotated[TiendaAbierta, Depends(_por_ru
     if leido is None:
         raise _no_existe()
     return Response(leido[0], media_type=leido[1], headers=cabeceras)
+
+
+# ------------------------------------------------------------------ comprar
+_SOLO_VITRINA = {"code": "compra_no_disponible", "message": "Esta tienda no está recibiendo pedidos en este momento."}
+
+
+async def _compra_abierta(t: TiendaAbierta) -> checkout.CompraPublica:
+    como = await checkout.compra(t.tenant_id, t.config)
+    if como is None:
+        raise ApiError(409, **_SOLO_VITRINA)
+    return como
+
+
+@router.post("/{subdominio}/cotizar", response_model=checkout.Cotizacion, responses={
+    **_404, 409: {"description": "`compra_no_disponible`: hoy es solo vitrina."},
+})
+async def cotizar(
+    t: Annotated[TiendaAbierta, Depends(_por_ruta_cotizar)], carrito: checkout.CarritoIn, response: Response
+) -> checkout.Cotizacion:
+    """Precios y disponibilidad vigentes del carrito. No aparta unidades ni guarda nada."""
+    response.headers["Cache-Control"] = "no-store"
+    async with tenant_scope(t.tenant_id):
+        checkout.exigir_unidades(carrito, await _compra_abierta(t))
+        return await checkout.cotizar(t.tenant_id, t.subdominio, carrito.renglones)
+
+
+@router.post(
+    "/{subdominio}/pedidos",
+    response_model=checkout.PedidoCreado,
+    status_code=201,
+    responses={
+        **_404,
+        200: {"model": checkout.PedidoCreado, "description": "Reintento con la misma `Idempotency-Key`: el pedido ya creado."},
+        403: {"description": "`turnstile_failed`: falta la verificación o ya se usó. Pide otra y repite con la misma clave."},
+        409: {
+            "description": "`compra_no_disponible`, `aviso_cambio`, `en_curso` (repite en un momento), `idempotency_key_en_uso`, "
+            "o `renglones_no_disponibles` y `cambio_el_precio`, con la cotización nueva en `details.cotizacion`."
+        },
+        413: {"description": "`cuerpo_muy_grande`."},
+        422: {"description": "`validation_error`, `faltan_datos`, `demasiadas_unidades` o `entrega_no_disponible`."},
+        429: {"description": "`rate_limited`, `tienda_ocupada` o `pedidos_sin_confirmar`: ese comprador ya tiene varios en espera."},
+    },
+)
+async def crear_pedido(
+    request: Request,
+    response: Response,
+    t: _Tienda,
+    pedido: checkout.PedidoIn,
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")],
+) -> checkout.PedidoCreado:
+    """Crea el pedido. El total lo calcula el servidor; un cuerpo con precios o descuentos se rechaza."""
+    response.headers["Cache-Control"] = "no-store"
+    ip = client_ip(request)
+    cupo = rate_limit.Bucket(f"rl:tienda:pedir:{t.tienda_id}:{_origen(ip)}", _PEDIDOS, _PEDIDOS_VENTANA_S)
+    # Sin poder contar no se crea: es la única ruta que aparta stock.
+    if await rate_limit.hit(cupo, name="tienda_pedir", fail_closed=True):
+        raise _demasiadas(_PEDIDOS_VENTANA_S)
+    async with tenant_scope(t.tenant_id):
+        # Antes que lo demás: a quien ya compró se le responde su pedido aunque la tienda haya cerrado las compras.
+        ya = await checkout.existente(t.tenant_id, t.tienda_id, idempotency_key, pedido)
+        if ya is None:
+            checkout.validar(pedido, await _compra_abierta(t))
+            turno = f"tienda:pedir:{t.tienda_id}:{idempotency_key}"
+            # El token de Turnstile sirve una vez: sin este turno, un doble clic recibiría un rechazo en vez de su pedido.
+            if not await rate_limit.acquire_slot(turno, _TURNO_S, name="tienda_pedir"):
+                raise ApiError(409, "en_curso", "Estamos creando tu pedido. Espera un momento.", headers={"Retry-After": "2"})
+            try:
+                ya = await checkout.existente(t.tenant_id, t.tienda_id, idempotency_key, pedido)
+                if ya is None:
+                    if not await checkout.exigir_turnstile(t.subdominio, pedido.turnstile_token, ip):
+                        raise ApiError(403, "turnstile_failed", "No pudimos verificar que eres una persona. Intenta de nuevo.")
+                    creado, nuevo = await checkout.crear(
+                        t.tenant_id, t.tienda_id, t.subdominio, idempotency_key, pedido, checkout.origen_de(t.tienda_id, _origen(ip))
+                    )
+                    if nuevo:
+                        return creado
+                    ya = creado
+            finally:
+                await rate_limit.release_slot(turno, name="tienda_pedir")
+    response.status_code = 200
+    return ya

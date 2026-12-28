@@ -130,7 +130,10 @@ async def _inscribir_desde_panel(body: CrearSuscripcionBody, principal: Principa
         existe = (
             await session.execute(
                 select(Customer.id).where(
-                    Customer.tenant_id == tid, Customer.id == body.customer_id, Customer.deleted_at.is_(None)
+                    Customer.tenant_id == tid,
+                    Customer.id == body.customer_id,
+                    Customer.deleted_at.is_(None),
+                    Customer.provisional.is_(False),
                 )
             )
         ).scalar_one_or_none()

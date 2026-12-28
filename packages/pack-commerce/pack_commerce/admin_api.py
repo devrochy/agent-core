@@ -33,7 +33,14 @@ from . import aliados, stock
 # Registra los providers de búsqueda global del pack (ADR-0096).
 from . import search as _search  # noqa: F401
 from . import sync as _sync  # noqa: F401
-from .estados_pedido import TIENDA, EstadoNoPermitido, admite_confirmar, cambiar_estado, confirmar
+from .estados_pedido import (
+    TIENDA,
+    EstadoNoPermitido,
+    admite_confirmar,
+    cambiar_estado,
+    confirmar,
+    sin_datos_del_comprador,
+)
 from .fotos import key_foto_valida, urls_de_foto
 from .models import (
     Ally,
@@ -102,7 +109,7 @@ async def commerce_dashboard(
         leads = (
             await session.execute(
                 select(Customer).where(
-                    Customer.tenant_id == tenant_id, Customer.deleted_at.is_(None)
+                    Customer.tenant_id == tenant_id, Customer.deleted_at.is_(None), Customer.provisional.is_(False)
                 )
             )
         ).scalars().all()
@@ -1094,6 +1101,17 @@ class OrderOut(BaseModel):
     status_reason: str | None = Field(default=None, description="Por qué se canceló o venció.")
 
 
+class OrderDetailOut(OrderOut):
+    """Un pedido con el contacto de quien compró en la tienda. No va en la lista: solo hace falta para atenderlo."""
+
+    buyer_phone: str | None = Field(default=None, description="Sin verificar: lo escribió el comprador.")
+    buyer_email: str | None = None
+    delivery_city: str | None = None
+    customer_visible: bool = Field(
+        default=True, description="`false`: comprador de la tienda sin compra confirmada; su ficha de cliente todavía no se abre."
+    )
+
+
 class OrderStatusUpdate(BaseModel):
     status: str
     motivo: str | None = Field(default=None, max_length=300, description="Por qué se cancela. Queda en `status_reason`.")
@@ -1127,7 +1145,10 @@ def _order_out(o: Order, customer_name: str | None, line_items: list[OrderLine])
         origin=o.origin,
         created_by=o.created_by,
         awaiting_confirmation=confirmable and o.status == "abierto",
-        can_reopen_and_confirm=confirmable and o.status == "expirado" and o.payment_status != "devuelto",
+        can_reopen_and_confirm=confirmable
+        and o.status == "expirado"
+        and o.payment_status != "devuelto"
+        and not sin_datos_del_comprador(o),
         expires_at=o.expires_at,
         confirmed_at=o.confirmed_at,
         confirmed_by=o.confirmed_by,
@@ -1332,7 +1353,10 @@ async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: Mostrador
         existe = (
             await session.execute(
                 select(Customer.id).where(
-                    Customer.tenant_id == tenant_id, Customer.id == c.customer_id, Customer.deleted_at.is_(None)
+                    Customer.tenant_id == tenant_id,
+                    Customer.id == c.customer_id,
+                    Customer.deleted_at.is_(None),
+                    Customer.provisional.is_(False),
                 )
             )
         ).scalar_one_or_none()
@@ -1566,6 +1590,30 @@ async def create_counter_order(
         if ya is None:
             raise
         return ya
+
+
+@router.get("/orders/{order_id}", response_model=OrderDetailOut)
+async def ver_pedido(
+    order_id: uuid.UUID, principal: Annotated[Principal, Depends(require("pack_commerce"))]
+) -> OrderDetailOut:
+    """El detalle de un pedido."""
+    async with get_session() as session:
+        order = await pedido_vivo(session, order_id, principal.tenant_id)
+        if order is None:
+            raise ApiError.not_found("Pedido no encontrado.")
+        base = await _pedido_out(session, principal.tenant_id, order)
+        provisional = (
+            await session.execute(
+                select(Customer.provisional).where(Customer.id == order.customer_id, Customer.tenant_id == principal.tenant_id)
+            )
+        ).scalar_one_or_none()
+        return OrderDetailOut(
+            **base.model_dump(),
+            buyer_phone=order.buyer_phone,
+            buyer_email=order.buyer_email,
+            delivery_city=order.delivery_city,
+            customer_visible=not provisional,
+        )
 
 
 @router.post("/orders/{order_id}/status", status_code=204)

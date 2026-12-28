@@ -74,6 +74,7 @@ async def kpis(tenant_id: uuid.UUID, p: PeriodoResumen) -> list[Kpi]:
                         Customer.created_at < hasta,
                         # El cliente sintético de la prueba del panel no es un cliente nuevo.
                         Customer.channel != TEST_CHANNEL,
+                        Customer.provisional.is_(False),
                         or_(Customer.channel != "manual", Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID),
                     )
                 )
@@ -85,7 +86,9 @@ async def kpis(tenant_id: uuid.UUID, p: PeriodoResumen) -> list[Kpi]:
         por_despachar = (
             await session.execute(
                 select(func.count(o.id)).where(
-                    o.tenant_id == tenant_id, o.deleted_at.is_(None), o.status == "abierto"
+                    o.tenant_id == tenant_id, o.deleted_at.is_(None), o.status == "abierto",
+                    # Uno de la tienda sin confirmar ni pagar todavía no hay que despacharlo (ADR-0235 §5).
+                    or_(o.origin != "tienda", o.confirmed_at.is_not(None), o.payment_status == "pagado"),
                 )
             )
         ).scalar() or 0

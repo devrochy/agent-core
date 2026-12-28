@@ -187,6 +187,7 @@ async def registrar_consentimiento(
                     Customer.tenant_id == tenant_id,
                     Customer.deleted_at.is_(None),
                     Customer.channel != TEST_CHANNEL,
+                    Customer.provisional.is_(False),
                 )
                 .with_for_update(key_share=True)
             )

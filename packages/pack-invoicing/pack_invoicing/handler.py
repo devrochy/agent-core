@@ -40,6 +40,7 @@ log = get_logger(__name__)
 CONTRA_ENTREGA = "efectivo_contraentrega"
 CANAL_DE_PRUEBA = "test"
 CANAL_MOSTRADOR = "mostrador"
+CANAL_TIENDA = "tienda"
 # Mismo valor que `pack_commerce.admin_api.CLIENTE_MOSTRADOR_EXTERNAL_ID` (un pack no importa de otro).
 CLIENTE_MOSTRADOR_EXTERNAL_ID = "mostrador:sin-datos"
 PROVEEDOR_SIMULADO = "simulado"
@@ -91,7 +92,11 @@ async def _crear(payload: dict[str, Any], *, evento: str) -> tuple[Any, str | No
 
     async with get_session() as session:
         cliente = (
-            await session.execute(select(Customer).where(Customer.id == customer_id, Customer.tenant_id == tenant_id))
+            await session.execute(
+                select(Customer).where(
+                    Customer.id == (calculo.cliente_fiscal(payload) or customer_id), Customer.tenant_id == tenant_id
+                )
+            )
         ).scalar_one_or_none()
         datos = (
             datos_cliente.desde_perfil(cliente.attributes, nombre_cliente=cliente.name, telefono=cliente.contact_phone)
@@ -102,6 +107,8 @@ async def _crear(payload: dict[str, Any], *, evento: str) -> tuple[Any, str | No
         datos_hasta = None
         # ADR-0231 §4: la venta de mostrador al cliente genérico («sin datos») sale a consumidor final de
         # inmediato si el negocio lo permite; con el cliente enfrente no se esperan las 72 h.
+        # En la tienda pasa igual: el comprador ya se fue y no hay chat por donde pedirle nada (ADR-0235 §11).
+        sin_quien_responda = canal == CANAL_TIENDA and vista.allow_final_consumer and bool(datos_cliente.faltantes(datos, tipo))
         mostrador_sin_datos = (
             canal == CANAL_MOSTRADOR
             and cliente is not None
@@ -111,7 +118,7 @@ async def _crear(payload: dict[str, Any], *, evento: str) -> tuple[Any, str | No
         )
         if estado_foto is not None:
             estado, motivo = REQUIERE_REVISION, estado_foto
-        elif mostrador_sin_datos:
+        elif mostrador_sin_datos or sin_quien_responda:
             datos = dict(datos_cliente.CONSUMIDOR_FINAL)
             estado, motivo = destino.estado_al_completar(vista.mode, metodo), None
         elif datos_cliente.faltantes(datos, tipo):

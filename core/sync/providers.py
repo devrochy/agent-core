@@ -70,5 +70,6 @@ register_sync(
         marcador_row=lambda row: row.created_at,
         serialize=_serializar_cliente,
         tiene_deleted_at=True,
+        visibles=Customer.provisional.is_(False),
     )
 )

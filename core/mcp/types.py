@@ -795,6 +795,12 @@ class BaseModule(ABC):
         que falla no deshace a los demás. Default: no hace nada (el pack no guarda datos personales)."""
         return ResumenSupresion()
 
+    async def requisitos_del_checkout(self) -> frozenset[str]:
+        """Hook opcional (ADR-0235 §11): claves del perfil que hay que pedirle a quien compra en la tienda para poder emitir
+        su factura (`tipo_documento`, `id_document`, `email`). Corre bajo el `tenant_scope` del negocio y no escribe.
+        Default: ninguna."""
+        return frozenset()
+
     async def seed_data(self, tenant_id: uuid.UUID, data: dict[str, Any]) -> list[str]:
         """Hook opcional de seed (ADR-0083, issue #154): importa `data` a la BD
         del tenant de forma idempotente. El CLI/onboarding lo invoca para CADA

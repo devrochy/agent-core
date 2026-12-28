@@ -350,3 +350,30 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - **Bajar de versión.** Las columnas nuevas son aditivas. La imagen anterior muestra `devuelto` como texto y no vence pedidos; antes de volver a ella, pausar las tiendas.
 
 **Consecuencias.** Un pedido del agente o del mostrador que se paga después de cancelado ya no se factura solo: espera a una persona. Mientras una APK vieja siga instalada, guardar un producto desde ella puede pisar el stock, como hoy.
+
+## Adenda 2026-12-27 — carrito y checkout contra entrega (HU-TDA-07)
+
+- **Estado de la adenda:** aceptada por el dueño (2026-12-27). Precisa §4, §5, §7 y §11.
+
+**Problema.** Al construir el checkout, cinco puntos del ADR no alcanzan. Un token aleatorio del que solo se guarda la huella no se puede devolver en un reintento. Una sola marca en el cliente no distingue «todavía no es cliente» de «su teléfono ya cuenta». Cada pedido falso aparta stock 24 horas, y el cupo por IP no frena a quien los reparte entre muchas. La foto del pedido lleva la conversación y el canal de un chat que aquí no existe. Y nada impide vender con el vencimiento apagado.
+
+**Decisión.**
+
+- **El token público se deriva** del id del pedido con HMAC y `APP_SECRET_KEY`, y en la base sigue solo su SHA-256. Así, un reintento con la misma `Idempotency-Key` recibe el mismo token. Si la clave cambia, los enlaces ya entregados abren hasta que alguien reintente, y entonces se guarda la huella nueva.
+- **Dos columnas en `customers`.** `provisional` lo esconde de listas, búsqueda, exportes, segmentos, KPI y sincronización de la app. `cuenta_en_cuota` decide si suma en el plan. Al confirmar o pagar deja de ser provisional siempre, y cuenta salvo que otro cliente vivo con ese teléfono ya cuente. No se unen fichas: el teléfono lo escribió el comprador y nadie lo verificó.
+- **`created_at` pasa a ser el momento en que se vuelve cliente.** La app sincroniza por esa fecha: con la de la compra, quien se confirma después no llegaría nunca.
+- **No se cuenta al entregar.** §7 lo pide, pero entregar exige que el pedido esté confirmado o pagado.
+- **Los datos del comprador entran por la memoria del cliente** (ADR-0114), para que revocar, vencer y olvidar los encuentren. La autorización queda con el propósito `tratamiento_datos`: comprar no suscribe a promociones.
+- **El precio se acepta con una huella.** `/cotizar` devuelve `cotizacion`, y el pedido la trae de vuelta. Si los precios, las cantidades o la moneda ya no coinciden, responde 409 con la cotización nueva. Un cuerpo con precio, total o descuento se rechaza.
+- **Stock todo o nada.** La respuesta nombra cada producto que no alcanzó, sin decir cuántas unidades quedan.
+- **Tope de pedidos sin confirmar por negocio:** 30, en la configuración del pack. Cuenta también los vencidos que nadie ha cerrado, porque todavía apartan stock. Al llegar, responde 429 y avisa al dueño una vez al día.
+- **Una persona no acapara la tienda.** Cada compra lleva hasta 50 unidades en total. El negocio lo cambia en la configuración de Comercio, entre 1 y 500. Así tampoco se deduce un stock mayor probando cantidades. Caben 3 pedidos sin confirmar por teléfono y 5 por conexión. La IP se guarda en el pedido como huella con clave, distinta en cada tienda.
+- **Quien nunca se confirmó se olvida a los 15 días.** No sale en Clientes, así que nadie podría atender su solicitud de borrado. Un cron diario lo suprime en todos los packs y deja el pedido sin sus datos. No toca a quien tenga un pedido en curso o un pago por revisar. Un pedido ya sin datos no se puede reabrir: no habría a quién entregarle.
+- **Los pedidos de una tienda se crean de a uno,** con un candado de la base. Quien espera más de 3 segundos recibe un 409 para reintentar. Toda configuración se lee antes de tomar el candado.
+- **Un reintento no vuelve a pedir Turnstile:** su token sirve una vez. Primero se busca el pedido de esa clave.
+- **Sin las dos llaves de Turnstile, sin aviso de datos personales, sin contra entrega o con `TIENDA_VENCIMIENTO_ENABLED` apagado, no hay compra.** `/resolver` lo dice con `compra: null` y la tienda queda como vitrina.
+- **`order/1` gana un campo opcional,** `fiscal_customer_id`, y el valor `tienda` en `channel`. `conversation_id` va vacío. Con consumidor final permitido, la factura sale sin esperar datos: no hay chat por donde pedirlos.
+- **`BaseModule.requisitos_del_checkout()`**: el pack de facturación dice qué datos exige y el de comercio los pide, sin importarse. Si la consulta falla, se vende y la factura espera los datos.
+- **Suprimir a un titular** borra su contacto de los pedidos cerrados y deja los montos. Un pedido en curso se conserva y se informa.
+
+**Consecuencias.** El KPI «Pedidos» incluye los de tienda sin confirmar; «Por despachar» no. `TRUSTED_PROXY_CIDRS` debe acotarse antes de abrir la compra: es un paso del despliegue. Volver a la imagen anterior con compras hechas mostraría a los compradores provisionales como clientes: antes hay que pausar las tiendas. Al subir, las llaves de Turnstile se ponen cuando la API y los workers ya corren esta versión: la anterior confirmaría un pedido sin convertir al comprador en cliente.

@@ -1044,7 +1044,12 @@ async def create_appointment(
                 raise ApiError.bad_request("El tipo de cita no es de este negocio.", "tipo_invalido")
         if payload.customer_id is not None:
             cliente = await session.get(Customer, payload.customer_id)
-            if cliente is None or cliente.tenant_id != principal.tenant_id or cliente.deleted_at is not None:
+            if (
+                cliente is None
+                or cliente.tenant_id != principal.tenant_id
+                or cliente.deleted_at is not None
+                or cliente.provisional  # comprador de la tienda sin compra confirmada
+            ):
                 raise ApiError.bad_request("El cliente no es de este negocio.", "cliente_invalido")
     zona = await _timezone_name()
     try:

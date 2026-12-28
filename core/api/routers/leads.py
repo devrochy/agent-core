@@ -557,6 +557,7 @@ async def _consulta(
         Customer.tenant_id == tenant_id,
         Customer.deleted_at.is_(None),
         Customer.channel != TEST_CHANNEL,
+        Customer.provisional.is_(False),  # comprador de la tienda que todavía no compra de verdad (ADR-0235 §5)
         or_(Customer.channel != "manual", Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID),  # el genérico del mostrador no es un cliente
     )
     if q:
@@ -848,6 +849,7 @@ async def _cliente(session: Any, tenant_id: uuid.UUID, lead_id: uuid.UUID) -> Cu
                 Customer.tenant_id == tenant_id,
                 Customer.deleted_at.is_(None),
                 Customer.channel != TEST_CHANNEL,
+                Customer.provisional.is_(False),
             )
         )
     ).scalar_one_or_none()

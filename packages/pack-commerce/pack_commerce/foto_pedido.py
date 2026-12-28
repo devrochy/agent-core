@@ -110,7 +110,9 @@ async def construir_foto(session, order: Order) -> dict[str, Any]:  # type: igno
         if quote is not None:
             descuento = _dec(quote.discount)
     canal = None
-    if order.conversation_id is not None:
+    if order.origin == "tienda":
+        canal = "tienda"  # antes que la conversación: al vincularlo a WhatsApp sigue siendo una venta de la tienda
+    elif order.conversation_id is not None:
         canal = (
             await session.execute(
                 select(Conversation.channel).where(
@@ -125,6 +127,8 @@ async def construir_foto(session, order: Order) -> dict[str, Any]:  # type: igno
         "order_id": str(order.id),
         "public_order_number": order.public_order_number,
         "customer_id": str(order.customer_id),
+        # De quién son los datos fiscales, si no son los de `customer_id` (ADR-0235 §11). Nulo fuera de la tienda.
+        "fiscal_customer_id": str(order.buyer_customer_id) if order.buyer_customer_id else None,
         "conversation_id": str(order.conversation_id) if order.conversation_id is not None else "",
         "channel": canal or "",
         "payment_method": order.payment_method,
