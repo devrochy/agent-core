@@ -1249,3 +1249,19 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Con imagen** (el QR de pago) **o con un bloque aparte** (los datos de una transferencia), la confirmación va al final: la imagen sale en la última burbuja y el modelo suele anunciar los datos antes.
 - **Riesgo aceptado:** un cierre escrito con palabras fuera del vocabulario se sigue viendo repetido. Se prefiere repetir a borrar un dato.
 - **Alternativa descartada:** pedirle al modelo que no confirme. Es una instrucción que puede no seguir y obliga a regrabar.
+
+## Adenda (2026-12-27): opciones vigentes de un dato y tarjeta en el resultado de la acción
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-27). La aprueba al aceptar el PR.
+
+**Caso.** Prueba con IA real en `tomar_pedido`: un negocio con solo contra entrega ofrecía transferencia y pago en línea, y un cliente que había dicho entrega y pago en su primer mensaje los tuvo que repetir.
+
+- **Opciones vigentes.** En un dato con `enum` y `resolver`, los `candidatos` del resolver son las opciones que valen hoy para el agente. Si recortan el `enum`, el schema de `actualizar_tarea` enumera solo esas y la tarjeta las nombra (`dato_a_pedir_con_opciones`, con los rótulos de la habilidad). Es distinto de `slot.candidates`, que sigue siendo «lo elige el cliente con un botón o una lista» y deja el dato fuera del comando.
+- **Solo es la oferta.** El servidor valida como antes: `enum` completo más el resolver. Un encargo a otro agente no se recorta.
+- **Sin recorte, nada cambia.** Si valen todas, si no vale ninguna, o si el resolver falla o pasa de 0,5 s, el modelo ve lo de siempre. Un fallo no se reintenta en el turno.
+- **Se lee en vivo**, sin una sesión de base abierta, una vez por estado de los datos: no se congela con la release ni pide republicar.
+- **La tarjeta llega con la acción que cambió la etapa.** El resultado que lee el modelo lleva `state_card`, como el de un comando. Antes, la última tarjeta del hilo era la de `iniciar_procedimiento`, de la etapa anterior («en esta etapa no le pidas datos»); la nueva solo iba en el bloque dinámico, que queda antes del mensaje del cliente. No entra en la evidencia del verificador ni en la auditoría. Si la tarea que quedó en foco es de otro agente, o si la acción respondió con un error, no se añade: el error ya dice qué hacer.
+- **Datos que faltan antes del resumen.** El aviso de `register_requisitos` en pedidos pide guardar primero lo que el cliente ya dijo, aunque venga dentro de otro dato («Calle 1 # 2-3, en Bogotá»), y preguntar solo el resto. No se separa la ciudad por texto: lo guarda el modelo y el cliente lo ve en el resumen antes de confirmar.
+- **Alternativa descartada:** buscar en el texto del cliente las palabras de cada opción. «Entrega a domicilio» mencionaría «contra entrega» y una pregunta («¿el domicilio cuesta?») contaría como elección; exige léxico propio y un set etiquetado.
+- **Queda abierto:** que el modelo guarde lo ya dicho sigue dependiendo de él, y las indicaciones no bastan. En las cuatro conversaciones regrabadas (2026-12-28) volvió a preguntar la entrega en todas, dicha al principio, y la ciudad en dos de tres. Queda por evaluar que `iniciar_procedimiento` reciba los datos ya dichos. Las instrucciones de Ventas todavía nombran «transferencia o contraentrega» al fallar un cobro en línea; el `hint` de la acción ya dice las activas.
+- No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.

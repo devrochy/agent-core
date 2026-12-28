@@ -66,6 +66,9 @@ _TIMEOUT_RESOLVER_S = 3.0
 _TIMEOUT_RESUMEN_S = 2.0
 _SIN_RESUMEN_DEL_PACK = object()
 _MAX_LINEAS_RESUMEN = 20
+# Opciones vigentes de los datos con `enum` (adenda 2026-12-27 de ADR-0113): tope de todas juntas, como las referencias
+# del prompt (ADR-0130 §4). Es solo la oferta: si no alcanza, se ofrece el `enum` completo y el resolver decide al guardar.
+_TIMEOUT_OPCIONES_S = 0.5
 # Presupuesto de todos los resolvers de un `actualizar_tarea` (corren con la conversación bloqueada).
 _PRESUPUESTO_RESOLVERS_S = 5.0
 # Marca de "el último inbound fue un botón": ese turno no confirma por texto (el título del botón
@@ -654,6 +657,55 @@ async def _validar_dato(
     return (veredicto.value if veredicto.value is not None else v), None
 
 
+Opciones = dict[str, tuple[str, ...]]
+# Lo ya resuelto en el turno, por procedimiento, versión y datos. `None` en la clave sin datos = falló: no se reintenta.
+CacheDeOpciones = dict[tuple[str, str, str], Opciones | None]
+
+
+async def opciones_vigentes(
+    foco: _Foco | None, ctx: Callable[[], Any], permitidos: frozenset[str], cache: CacheDeOpciones
+) -> Opciones:
+    """Las opciones que valen hoy de los datos con `enum` de la tarea en foco, según los `candidatos` de su resolver
+    (las formas de pago activas del agente). Solo los datos RECORTADOS: si valen todas, si no vale ninguna o si el
+    resolver falla, el dato no sale y el modelo ve lo de siempre. Nunca lanza. Va sin una sesión de base abierta: el
+    resolver abre la suya."""
+    if foco is None or _de_otro_agente(foco.fila):
+        return {}
+    con_enum = {
+        n: s for n, s in comandos.escribibles(foco.proc).items()
+        if s.enum and s.resolver and (r := registro.resolver(s.resolver, permitidos)) is not None and r.candidatos
+    }
+    if not con_enum:
+        return {}
+    datos = motor.valores(foco.tarea)
+    fallo = (foco.proc.id, foco.proc.version, "")
+    clave = (foco.proc.id, foco.proc.version, motor.hash_args(datos))
+    if fallo in cache:
+        return {}
+    if (sabidas := cache.get(clave)) is not None:
+        return sabidas
+    salida: Opciones = {}
+    try:
+        contexto = ctx()
+        async with asyncio.timeout(_TIMEOUT_OPCIONES_S):
+            for nombre, slot in con_enum.items():
+                r = registro.resolver(str(slot.resolver), permitidos)
+                if r is None or r.candidatos is None:
+                    continue
+                activas = {str(o) for o in await r.candidatos(contexto, dict(datos))}
+                vigentes = tuple(v for v in slot.enum or () if v in activas)
+                if not vigentes:
+                    log.warning("motor_dato_sin_opciones", procedure_id=foco.proc.id, dato=nombre)
+                elif len(vigentes) < len(slot.enum or ()):
+                    salida[nombre] = vigentes
+    except Exception as exc:
+        log.warning("motor_opciones_fallo", procedure_id=foco.proc.id, error=type(exc).__name__)
+        cache[fallo] = None
+        return {}
+    cache[clave] = salida
+    return salida
+
+
 def _contexto_de_herramienta(
     conversation_id: uuid.UUID,
     customer_id: uuid.UUID,
@@ -716,7 +768,12 @@ class ContextoMotor:
         declaradas_por_el_agente: frozenset[str] | None = None,
         a2a: Any = None,
         colaboracion: Any = None,
+        opciones: Opciones | None = None,
+        cache_de_opciones: CacheDeOpciones | None = None,
     ) -> None:
+        # Opciones recortadas de los datos de la tarea en foco (`opciones_vigentes`): se renuevan con el foco.
+        self._opciones: Opciones = dict(opciones or {})
+        self._cache_de_opciones: CacheDeOpciones = cache_de_opciones if cache_de_opciones is not None else {}
         # Prueba del panel (HU-ARCH-14): lo que escriben las acciones vive en su sandbox, y el resumen se lee de ahí.
         # Lo fija el loop, que conoce la conversación.
         self.en_prueba = False
@@ -1006,6 +1063,7 @@ class ContextoMotor:
             destinos_de_handoff=self._destinos_de_handoff(),
             oferta_encargos=self._oferta_encargos() if comandos.ENCARGAR in nombres else (),
             oferta_consultas=self._oferta_consultas() if comandos.CONSULTAR in nombres else (),
+            opciones=self._opciones,
         )
 
     def afirmaciones(self) -> list[Any]:
@@ -1021,6 +1079,12 @@ class ContextoMotor:
             except Exception as exc:
                 log.warning("motor_afirmaciones_fallo", procedure_id=proc.id, error=type(exc).__name__)
         return salida
+
+    @property
+    def tarjeta_para_la_accion(self) -> str:
+        """La tarjeta que acompaña el resultado de la acción que cambió la etapa. "" si la tarea en foco la sigue otro
+        agente (una pausada que se retomó): sus datos no se repiten en el hilo de este."""
+        return "" if self._foco is not None and _de_otro_agente(self._foco.fila) else self.tarjeta
 
     def es_comando(self, nombre: str) -> bool:
         """¿Lo despacha el motor? Solo los nombres reservados de los comandos."""
@@ -1337,14 +1401,22 @@ class ContextoMotor:
                 filas = await state.tareas_abiertas(s, tenant_id=self.tenant_id, conversation_id=self.conversation_id)
                 self._abiertas = frozenset(f.procedure_id for f in filas)
                 self._abiertas_propias = _propias(filas)
-                tarjeta = _tarjeta(filas, self._sobrantes)
                 self._foco = await _foco(s, self.tenant_id, self.conversation_id, self._permitidos)
-                self._sin_gobierno = _sin_gobierno(filas, self._foco)
-                self.tarjeta = self._con_pista_sin_foco(tarjeta)
+            self._sin_gobierno = _sin_gobierno(filas, self._foco)
+            self._opciones = await opciones_vigentes(
+                self._foco,
+                lambda: _contexto_de_herramienta(
+                    self.conversation_id, self.customer_id, self.channel, f"{self.conversation_id}:resolver"
+                ),
+                self._permitidos,
+                self._cache_de_opciones,
+            )
+            self.tarjeta = self._con_pista_sin_foco(_tarjeta(filas, self._sobrantes, self._opciones))
             return True
         except Exception as exc:
             log.warning("motor_releer_foco_fallo", error=type(exc).__name__)
             self.tarjeta = ""
+            self._opciones = {}
             self._sin_gobierno = None  # fail-closed: las puertas siguen ocultas
             return False
 
@@ -2715,9 +2787,11 @@ def _de_otro_agente(fila: Any) -> bool:
     return turno is not None and dueno is not None and dueno != turno
 
 
-def _tarjeta(filas: Sequence[Any], sobrantes: Sequence[str] = ()) -> str:
+def _tarjeta(
+    filas: Sequence[Any], sobrantes: Sequence[str] = (), opciones: Mapping[str, Sequence[str]] | None = None
+) -> str:
     """La tarjeta del turno con lo de la pila de tareas (HU-AOS-20): tope de pausadas por
-    `maxStack`, los sobrantes y la tarea en foco que sigue otro agente."""
+    `maxStack`, los sobrantes y la tarea en foco que sigue otro agente. `opciones`: las recortadas del foco."""
     from core.kernel.tarjeta import renderizar_tarjeta
     from core.shared import release_vigente
 
@@ -2732,6 +2806,7 @@ def _tarjeta(filas: Sequence[Any], sobrantes: Sequence[str] = ()) -> str:
         max_en_pausa=release_vigente.max_stack() - 1,
         sobrantes=sobrantes,
         foco_de_otro=de_otro,
+        opciones=opciones,
     )
 
 
@@ -2815,8 +2890,15 @@ async def contexto_del_motor(
             idle_minutes=release_vigente.idle_minutes(DEFAULT_IDLE_MINUTES),
         )
         filas = await state.tareas_abiertas(session, tenant_id=tenant_id, conversation_id=conversation_id)
-        tarjeta = _tarjeta(filas)
         foco = await _foco(session, tenant_id, conversation_id, comunes["permitidos"])
+    cache_de_opciones: CacheDeOpciones = {}
+    opciones = await opciones_vigentes(
+        foco,
+        lambda: _contexto_de_herramienta(conversation_id, customer_id, channel, f"{conversation_id}:resolver"),
+        comunes["permitidos"],
+        cache_de_opciones,
+    )
+    tarjeta = _tarjeta(filas, opciones=opciones)
     # HU-AOS-19: colaboración A2A del turno (solo con release `release/2` y grafo congelado).
     if "de_la_release" in comunes:
         from core.kernel import decisions
@@ -2835,7 +2917,7 @@ async def contexto_del_motor(
         foco=foco, texto_cliente=texto_cliente, por_boton=por_boton, seq_al_empezar={f.id: f.last_seq for f in filas},
         confirmar_tambien=confirmar_tambien, abiertas=frozenset(f.procedure_id for f in filas),
         abiertas_propias=_propias(filas), colaboracion=banderas.colaboracion,
-        sin_gobierno=_sin_gobierno(filas, foco), **comunes,
+        sin_gobierno=_sin_gobierno(filas, foco), opciones=opciones, cache_de_opciones=cache_de_opciones, **comunes,
     )
 
 

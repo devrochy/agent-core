@@ -463,12 +463,32 @@ async def _order_del_cliente(session, order_id, customer_id) -> Order | None:  #
     ).scalar_one_or_none()
 
 
-def _rechazo_del_link(code: str | None, public_order_number: str) -> dict[str, Any]:
+_FORMAS_SIN_LINK = {"transferencia": "transferencia", "efectivo_contraentrega": "contraentrega"}
+
+
+async def _otras_formas(agent_id: Any) -> str:
+    """Las formas de pago que el agente ofrece además del pago en línea («transferencia o contraentrega»), o "" si no
+    tiene otra. Va en los `hint` de un cobro en línea que no se puede hacer: nunca nombran una forma apagada."""
+    from pack_commerce.formas_de_pago import metodos_ofrecidos
+
+    activos = set(await metodos_ofrecidos(agent_id))
+    return " o ".join(nombre for m, nombre in _FORMAS_SIN_LINK.items() if m in activos)
+
+
+def _hint_otras_formas(otras: str) -> str:
+    if otras:
+        return f"Ofrecele {otras}."
+    return "El negocio no tiene otra forma de pago activa: decíselo y ofrecele hablar con una persona del equipo."
+
+
+def _rechazo_del_link(
+    code: str | None, public_order_number: str, otras: str = "transferencia o contraentrega"
+) -> dict[str, Any]:
     """Resultado de `confirmar_pago_pedido` cuando la capacidad rechaza el link.
 
     Antes todo rechazo salía como `monto_bajo_minimo`: un pedido ya pagado o con un pago en
     revisión se ofrecía por transferencia. Los casos que necesitan a una persona escalan
-    con `escalate` (el core lo hace, no el modelo).
+    con `escalate` (el core lo hace, no el modelo). `otras`: las formas que sí ofrece el agente (`_otras_formas`).
     """
     from core.payments import (
         EN_REVISION,
@@ -482,12 +502,12 @@ def _rechazo_del_link(code: str | None, public_order_number: str) -> dict[str, A
         return {
             "error": "monto_bajo_minimo",
             "detail": "El total es menor al mínimo de la pasarela en línea.",
-            "hint": "Ofrecele transferencia o contraentrega.",
+            "hint": _hint_otras_formas(otras),
         }
     if code == SIN_PASARELA:
         return {
             "error": "El pago en línea no está disponible para este negocio.",
-            "hint": "Ofrecele transferencia o contraentrega.",
+            "hint": _hint_otras_formas(otras),
         }
     if code == YA_PAGADO:
         # La pasarela ya aprobó el pago y el pedido todavía no lo refleja (el evento se
@@ -516,7 +536,7 @@ def _rechazo_del_link(code: str | None, public_order_number: str) -> dict[str, A
     return {
         "error": "pago_en_linea_no_disponible",
         "detail": "La pasarela no pudo generar el link de pago ahora.",
-        "hint": "Ofrecele reintentar en un momento, o transferencia o contraentrega.",
+        "hint": f"Ofrecele reintentar en un momento, o {otras}." if otras else "Ofrecele reintentar en un momento.",
     }
 
 
@@ -1692,7 +1712,7 @@ class OrderSkill(BaseSkill):
                 # la regla del playbook ("ofrecé otro método").
                 return {
                     "error": "El pago en línea no está disponible para este pedido.",
-                    "hint": "Ofrecele transferencia o contraentrega en su lugar.",
+                    "hint": _hint_otras_formas(await _otras_formas(context.agent_id)),
                 }
 
         accion_datos = _accion_de_datos(delivery_method)
@@ -1999,7 +2019,7 @@ class OrderSkill(BaseSkill):
         if capability is None:
             return {
                 "error": "El pago en línea no está disponible para este negocio.",
-                "hint": "Ofrecele transferencia o contraentrega.",
+                "hint": _hint_otras_formas(await _otras_formas(context.agent_id)),
             }
 
         # Si el pedido ya tenía link para el total actual, se reutiliza; si el
@@ -2017,7 +2037,7 @@ class OrderSkill(BaseSkill):
             # Rechazo de NEGOCIO: resultado controlado, NO una falla que apague el
             # pack (HU-ARCH-18). El `code` dice cuál (adenda 2026-10-10 de ADR-0067).
             log.warning("payment_link_rejected", order_id=order_id, code=exc.code, reason=str(exc))
-            return _rechazo_del_link(exc.code, base_reference)
+            return _rechazo_del_link(exc.code, base_reference, await _otras_formas(context.agent_id))
 
         async with get_session() as session:
             order = await _order_del_cliente(session, order_id, context.customer_id)

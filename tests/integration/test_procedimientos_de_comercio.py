@@ -248,6 +248,69 @@ async def test_pedido_a_domicilio_no_pasa_a_confirmar_sin_la_direccion_confirmad
     assert [(f.delivery_address, float(f.total)) for f in pedido] == [("Calle 1 # 2-3", 50000)]
 
 
+def _pago_en_el_comando(tools: list[Any]) -> list[str] | None:
+    comando = next((t for t in tools if t.name == "actualizar_tarea"), None)
+    return None if comando is None else comando.parameters["properties"]["slots"]["properties"]["payment_method"]["enum"]
+
+
+async def test_solo_se_ofrecen_las_formas_de_pago_activas_y_la_etapa_nueva_llega_con_la_cotizacion(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Prueba del chat web (2026-12-27): con todo dicho en el primer mensaje, volvía a preguntar entrega y pago, y ofrecía
+    formas de pago apagadas. El negocio tiene transferencia y contra entrega, sin pago en línea; después, solo contra entrega."""
+    from core.payments import tipos_servicio
+    from core.shared.tenant import tenant_scope
+
+    tid, pagos = negocio
+    pasos = [
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO}),
+        ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
+        "¿Cómo lo recibes y cómo pagas?",
+    ]
+
+    async def _pedir() -> tuple[list[Any], str, Any]:
+        ctx = await _cliente(tid, pagos)
+        vistas: list[Any] = []
+        original = _Guion.generate
+
+        async def _generar(self: Any, **kwargs: Any) -> Any:
+            vistas.append(list(kwargs.get("tools") or []))
+            return await original(self, **kwargs)
+
+        with monkeypatch.context() as m:
+            m.setattr(_Guion, "generate", _generar)
+            _, guion = await _turno(ctx, m, "Dos hamburguesas para recoger, pago en efectivo", pasos)
+        # Lo que se audita (y lo que ve el verificador) es el resultado de la acción, sin la tarjeta.
+        assert all("state_card" not in (f.output or {}) for f in await _auditoria(ctx, "generar_cotizacion"))
+        return vistas[-1], guion.resultados[-1], ctx
+
+    async with tenant_scope(tid):
+        transferencias = [t for t in await tipos_servicio.listar() if t.kind == "transferencia"]
+        en_linea = [t for t in await tipos_servicio.listar() if t.kind == "pago_en_linea" and t.enabled]
+    todas = ["pago_en_linea", "transferencia", "efectivo_contraentrega"]
+    activas = [m for m in todas if m != "pago_en_linea" or en_linea]
+
+    tools, cotizacion, _ = await _pedir()
+    assert _pago_en_el_comando(tools) == activas
+    assert '"state_card"' in cotizacion and "etapa 2/5 entrega" in cotizacion and "guárdalo primero" in cotizacion
+
+    async with tenant_scope(tid):
+        for t in [*transferencias, *en_linea]:
+            await tipos_servicio.actualizar(t.id, enabled=False)
+    try:
+        tools, cotizacion, ctx = await _pedir()
+        assert _pago_en_el_comando(tools) == ["efectivo_contraentrega"]
+        assert "solo se puede" in cotizacion and "Efectivo contra entrega" in cotizacion
+        assert "ransferencia" not in cotizacion and "en línea" not in cotizacion
+        # El servidor valida igual que antes: un valor fuera de lo ofrecido no se guarda.
+        _, guion = await _turno(ctx, monkeypatch, "Mejor por transferencia", [
+            ("actualizar_tarea", {"slots": {"payment_method": "transferencia"}}), "Solo contra entrega.",
+        ])
+        assert "contra entrega" in guion.resultados[-1] and _valor(await _tarea(ctx), "payment_method") is None
+    finally:
+        async with tenant_scope(tid):
+            for t in [*transferencias, *en_linea]:
+                await tipos_servicio.actualizar(t.id, enabled=True)
+
+
 async def test_los_datos_del_pedido_se_piden_antes_del_resumen(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     """Prueba del chat web (2026-12-22): el documento se pedía después del «sí». Ahora el resumen espera, sale con el
     documento y un solo «sí» cierra el pedido."""
@@ -294,6 +357,34 @@ async def test_los_datos_del_pedido_se_piden_antes_del_resumen(negocio, monkeypa
     finally:
         async with tenant_scope(tid):
             await plugin_manager.save_config("pack_commerce", {"checkout_fields": CHECKOUT})
+
+
+async def test_la_ciudad_dicha_con_la_direccion_se_guarda_sin_volver_a_preguntarla(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Regrabación del 2026-12-27: con «Calle 1 # 2-3, en Bogotá» todo quedaba como dirección y al cerrar se pedía la
+    ciudad. El aviso de lo que falta pide guardar lo ya dicho; con eso el resumen sale en el mismo turno y la muestra."""
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos, con_datos=False)
+    resultado, _ = await _turno(ctx, monkeypatch, "Dos hamburguesas a la Calle 1 # 2-3, en Bogotá. Transferencia. Ana Ruiz, "
+                                "documento 1000000002, cel 3001234567", [
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO}),
+        ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
+        ("actualizar_tarea", {"slots": {"delivery_method": "domicilio", "payment_method": "transferencia",
+                                        "address": "Calle 1 # 2-3, Bogotá", "full_name": "Ana Ruiz",
+                                        "id_document": "1000000002", "phone": "3001234567"}}),
+        "Anotado.",
+    ])
+    assert resultado.confirmacion is not None  # la dirección
+    resultado, guion = await _turno(ctx, monkeypatch, "Sí, confirmo", [
+        ("confirmar_cotizacion", {}),
+        ("actualizar_tarea", {"slots": {"municipality": "Bogotá"}}),
+        ("confirmar_cotizacion", {}),
+        "Te muestro el total.",
+    ])
+    aviso = next(r for r in guion.resultados if "missing_fields" in r)
+    assert '"missing_fields": ["municipality"]' in aviso and "ya dijo alguno" in aviso
+    assert "state_card" not in aviso  # la tarjeta diría «no le pidas datos»
+    assert resultado.confirmacion is not None
+    assert "Ciudad: Bogotá" in resultado.text and "Total: $50.000" in resultado.text
 
 
 async def test_un_procedimiento_congelado_sin_esos_datos_sigue_como_antes() -> None:
