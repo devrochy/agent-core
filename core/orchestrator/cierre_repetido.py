@@ -45,6 +45,8 @@ _DE_LA_LISTA = re.compile(r"\b(?:al|el|la|del) (\w+) \d\b(?![:/.,]\d)")
 # «Listo, Camila, tu visita…»: el nombre del cliente no es un dato de la confirmación.
 _SALUDO = re.compile(r"^\W*(\w+),\s+[A-ZÁÉÍÓÚÑ]\w+,")
 _CODIGO = re.compile(r"\b[^\W\d_]+-\d+\b")  # «OC-0004»
+# «quedó confirmado con el número de pedido OC-0007»: la palabra solo presenta el código, que sí se compara. Sobre `_plano`.
+_PRESENTA_EL_CODIGO = re.compile(r"\bnumero (?:de (?:pedido|orden) )?(?=[a-z]+-\d)")
 # Una fecha, una hora o un precio es una sola pieza: «12:00» no coincide con el 12 de «24/12/2026».
 _PIEZA = re.compile(r"\d+(?:[:/.,\-]\d+)*|\w+")
 
@@ -100,6 +102,7 @@ def _repite(frase: str, cierre: _Cierre) -> bool:
     plano = _DE_LA_LISTA.sub(
         lambda m: m[0][:-2] if m[1] in cierre.piezas - _DIAS else m[0], _plano(frase)
     )
+    plano = _PRESENTA_EL_CODIGO.sub("", plano)
     clases, objetos = _clases(plano), set(_OBJETO.findall(plano))
     if not clases or _NEGACION.search(plano) or not objetos <= cierre.objetos:
         return False
