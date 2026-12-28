@@ -1265,3 +1265,17 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Alternativa descartada:** buscar en el texto del cliente las palabras de cada opción. «Entrega a domicilio» mencionaría «contra entrega» y una pregunta («¿el domicilio cuesta?») contaría como elección; exige léxico propio y un set etiquetado.
 - **Queda abierto:** que el modelo guarde lo ya dicho sigue dependiendo de él, y las indicaciones no bastan. En las cuatro conversaciones regrabadas (2026-12-28) volvió a preguntar la entrega en todas, dicha al principio, y la ciudad en dos de tres. Queda por evaluar que `iniciar_procedimiento` reciba los datos ya dichos. Las instrucciones de Ventas todavía nombran «transferencia o contraentrega» al fallar un cobro en línea; el `hint` de la acción ya dice las activas.
 - No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-28): lo ya dicho se guarda al abrir el recorrido y los requisitos se piden una etapa antes
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-28). La aprueba al aceptar el PR. Cierra el punto abierto de la adenda del 2026-12-27.
+
+**Caso.** En `tomar_pedido` con IA real, el agente volvía a preguntar la entrega dicha en el primer mensaje (4 de 4) y la ciudad dicha junto con la dirección (2 de 3). Las indicaciones en la tarjeta no bastaron: al abrir el recorrido no había dónde poner lo ya dicho, y la ciudad solo se reclamaba después de confirmar la dirección.
+
+- **`iniciar_procedimiento(procedure_id, datos?)`** (enmienda la firma de HU-AOS-06). Solo ofrece datos que escribe el modelo, con `enum`, públicos, sin `confirm` y cuyo resolver tiene `candidatos`; hoy, la entrega y la forma de pago de `tomar_pedido`. Los demás no se dan al inicio porque dependen del orden de las etapas (el recordatorio por cancelar, el pago de un plan, la hora de una cita) o son personales.
+- **Con las opciones de hoy.** El schema enumera las que valen para el agente del turno. Si no se pudieron leer, si no vale ninguna o si dos recorridos usan el mismo nombre con opciones distintas, el dato no se ofrece: nunca sale el `enum` completo. Sin datos que ofrecer, el schema queda idéntico.
+- **La tarea se abre siempre.** Cada dato se guarda después, uno por uno y por el camino de `actualizar_tarea`; el que no sirve vuelve en `errors` con `ok: true`. Lo que no se ofrece no se escribe y también vuelve como error.
+- **Requisitos adelantados** (enmienda `pide_ahora` y `register_requisitos`). Si la etapa le pide datos al cliente y la acción que se confirma en la SIGUIENTE tiene requisitos, la tarjeta suma a la lista los que faltan. `missing_fields` pasa a ser una clave que lee el motor, y en esa consulta `args` llega vacío. Solo es la oferta: no frena la etapa, y si falla o pasa de 0,5 s la tarjeta queda como antes.
+- **Límites.** Un inicio sin modelo (regla `start` o la pila) no lleva datos. Si el cliente contesta solo la dirección, su confirmación sale primero y el resto se pide después del sí. El motor no comprueba que un dato público del inicio se haya dicho: el cliente lo ve en el resumen antes de confirmar.
+- **Alternativas descartadas:** admitir todos los datos (agranda el schema de cada agente y permite saltar etapas); marcar los del inicio con un campo en `Slot` (toca el contrato); una versión de `tomar_pedido` con la ciudad en la etapa de entrega (lo exigido sale de la configuración del agente, no del procedimiento).
+- No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.

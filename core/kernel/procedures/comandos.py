@@ -5,8 +5,9 @@ y el motor (`ejecucion.ContextoMotor.aplicar_comando`) los aplica. Este módulo 
 **qué** comandos se ofrecen, arma sus schemas y valida la forma de los argumentos.
 
 - Solo se ofrecen los que aplican al estado (demasiados comandos confunden al modelo):
-  - `iniciar_procedimiento(procedure_id)`: sin tarea en foco y con candidatos; `procedure_id` es
-    un enum de esos candidatos, y el motor rechaza cualquier otro id sin crear la tarea;
+  - `iniciar_procedimiento(procedure_id, datos?)`: sin tarea en foco y con candidatos; `procedure_id` es
+    un enum de esos candidatos, y el motor rechaza cualquier otro id sin crear la tarea. `datos`, lo que el cliente ya
+    dijo, solo aparece si algún candidato tiene datos de `ejecucion.datos_al_iniciar` (adenda 2026-12-28);
   - `actualizar_tarea(slots)`: con tarea en foco y datos que el modelo puede escribir (sin
     `setBy`, ni ubicación ni archivo); `slots` tiene una propiedad por dato, con su tipo, `enum`
     y `format`, y `additionalProperties: false`;
@@ -57,7 +58,7 @@ CONSULTAR = "consultar"
 NOMBRES = frozenset({INICIAR, ACTUALIZAR, CONFIRMAR, CANCELAR, PASAR, ENCARGAR, CONSULTAR})
 # Argumentos de primer nivel de cada comando (`additionalProperties: false`).
 _ARGUMENTOS: dict[str, frozenset[str]] = {
-    INICIAR: frozenset({"procedure_id"}),
+    INICIAR: frozenset({"procedure_id", "datos"}),
     ACTUALIZAR: frozenset({"slots"}),
     CONFIRMAR: frozenset(),
     CANCELAR: frozenset(),
@@ -73,6 +74,7 @@ _FORMATO_DE_DATO = {"email": "email", "uri": "uri"}
 TEXTOS = {
     INICIAR: (),
     "iniciar_procedimiento_id": (),
+    "iniciar_procedimiento_datos": (),
     "candidatos": (),
     "candidato": ("id", "titulo", "descripcion"),
     ACTUALIZAR: (),
@@ -264,9 +266,11 @@ def herramientas(
     oferta_encargos: Sequence[tuple[str, Procedure]] = (),
     oferta_consultas: Sequence[tuple[str, Any]] = (),
     opciones: Mapping[str, Sequence[str]] | None = None,
+    al_iniciar: Mapping[str, Sequence[str]] | None = None,
 ) -> list[MCPTool]:
     """Los `MCPTool` de los comandos `nombres` (salida de `aplicables`). `opciones` recorta el `enum` de los datos de
-    `actualizar_tarea`; los de un encargo no: son de otro agente."""
+    `actualizar_tarea`; los de un encargo no: son de otro agente. `al_iniciar`: los datos, con sus opciones, que se pueden
+    guardar al abrir un recorrido."""
     salida: list[MCPTool] = []
     for nombre in nombres:
         if nombre == INICIAR:
@@ -274,12 +278,17 @@ def herramientas(
                 log.warning("comandos_candidatos_recortados", cantidad=len(candidatos), tope=MAX_CANDIDATOS)
                 candidatos = list(candidatos)[:MAX_CANDIDATOS]
             ids = [p.id for p in candidatos]
-            salida.append(_tool(
-                INICIAR,
-                _descripcion_de_inicio(candidatos),
-                {"procedure_id": {"type": "string", "enum": ids, "description": texto("iniciar_procedimiento_id")}},
-                ["procedure_id"],
-            ))
+            propiedades: dict[str, Any] = {
+                "procedure_id": {"type": "string", "enum": ids, "description": texto("iniciar_procedimiento_id")}
+            }
+            if al_iniciar:
+                propiedades["datos"] = {
+                    "type": "object",
+                    "description": texto("iniciar_procedimiento_datos"),
+                    "properties": {n: {"type": "string", "enum": list(v)} for n, v in al_iniciar.items()},
+                    "additionalProperties": False,
+                }
+            salida.append(_tool(INICIAR, _descripcion_de_inicio(candidatos), propiedades, ["procedure_id"]))
         elif nombre == ACTUALIZAR and foco is not None:
             datos = escribibles(foco[1])
             slots = {

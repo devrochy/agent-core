@@ -660,6 +660,27 @@ async def _validar_dato(
 Opciones = dict[str, tuple[str, ...]]
 # Lo ya resuelto en el turno, por procedimiento, versión y datos. `None` en la clave sin datos = falló: no se reintenta.
 CacheDeOpciones = dict[tuple[str, str, str], Opciones | None]
+# Lo mismo para los requisitos adelantados; `None` = falló en este turno.
+CacheDeRequisitos = dict[tuple[str, str, str], tuple[str, ...] | None]
+
+
+def _enum_con_opciones(proc: Procedure, permitidos: frozenset[str]) -> dict[str, tuple[Slot, Any]]:
+    """Los datos que escribe el modelo con `enum` y un resolver que sabe cuáles valen hoy: (dato, `candidatos`)."""
+    salida: dict[str, tuple[Slot, Any]] = {}
+    for n, slot in comandos.escribibles(proc).items():
+        r = registro.resolver(slot.resolver, permitidos) if slot.enum and slot.resolver else None
+        if r is not None and r.candidatos is not None:
+            salida[n] = (slot, r.candidatos)
+    return salida
+
+
+async def _leer_opciones(con_enum: Mapping[str, tuple[Slot, Any]], ctx: Any, datos: Mapping[str, Any]) -> Opciones:
+    """Las opciones que valen hoy de cada dato, en el orden del procedimiento (vacía si no vale ninguna)."""
+    salida: Opciones = {}
+    for nombre, (slot, candidatos) in con_enum.items():
+        activas = {str(o) for o in await candidatos(ctx, dict(datos))}
+        salida[nombre] = tuple(v for v in slot.enum or () if v in activas)
+    return salida
 
 
 async def opciones_vigentes(
@@ -671,10 +692,7 @@ async def opciones_vigentes(
     resolver abre la suya."""
     if foco is None or _de_otro_agente(foco.fila):
         return {}
-    con_enum = {
-        n: s for n, s in comandos.escribibles(foco.proc).items()
-        if s.enum and s.resolver and (r := registro.resolver(s.resolver, permitidos)) is not None and r.candidatos
-    }
+    con_enum = _enum_con_opciones(foco.proc, permitidos)
     if not con_enum:
         return {}
     datos = motor.valores(foco.tarea)
@@ -686,22 +704,107 @@ async def opciones_vigentes(
         return sabidas
     salida: Opciones = {}
     try:
-        contexto = ctx()
         async with asyncio.timeout(_TIMEOUT_OPCIONES_S):
-            for nombre, slot in con_enum.items():
-                r = registro.resolver(str(slot.resolver), permitidos)
-                if r is None or r.candidatos is None:
-                    continue
-                activas = {str(o) for o in await r.candidatos(contexto, dict(datos))}
-                vigentes = tuple(v for v in slot.enum or () if v in activas)
-                if not vigentes:
-                    log.warning("motor_dato_sin_opciones", procedure_id=foco.proc.id, dato=nombre)
-                elif len(vigentes) < len(slot.enum or ()):
-                    salida[nombre] = vigentes
+            leidas = await _leer_opciones(con_enum, ctx(), datos)
+        for nombre, vigentes in leidas.items():
+            if not vigentes:
+                log.warning("motor_dato_sin_opciones", procedure_id=foco.proc.id, dato=nombre)
+            elif len(vigentes) < len(con_enum[nombre][0].enum or ()):
+                salida[nombre] = vigentes
     except Exception as exc:
         log.warning("motor_opciones_fallo", procedure_id=foco.proc.id, error=type(exc).__name__)
         cache[fallo] = None
         return {}
+    cache[clave] = salida
+    return salida
+
+
+def datos_al_iniciar(proc: Procedure, permitidos: frozenset[str]) -> dict[str, tuple[Slot, Any]]:
+    """Los datos que se pueden guardar al abrir el recorrido (adenda 2026-12-28 de ADR-0113): solo los que se eligen de
+    una lista que el servidor conoce, públicos y sin confirmación propia. Los demás dependen del orden de las etapas."""
+    return {
+        n: (s, c) for n, (s, c) in _enum_con_opciones(proc, permitidos).items()
+        if s.dataClass == "public" and not s.confirm
+    }
+
+
+async def opciones_al_iniciar(
+    candidatos: Sequence[Procedure], ctx: Callable[[], Any], permitidos: frozenset[str], cache: CacheDeOpciones
+) -> Opciones:
+    """Los datos que ofrece `iniciar_procedimiento`, con TODAS las opciones que valen hoy. Al revés que con la tarea en
+    foco, un dato que no se pudo leer o sin opciones no se ofrece: nunca sale el `enum` completo. Tampoco un nombre que
+    dos recorridos usan con opciones distintas: el modelo no sabría cuál vale. Nunca lanza."""
+    salida: Opciones = {}
+    ambiguos: set[str] = set()
+    for proc in candidatos:
+        con_enum = datos_al_iniciar(proc, permitidos)
+        if not con_enum:
+            continue
+        clave = ("iniciar", proc.id, proc.version)
+        if clave not in cache:
+            try:
+                async with asyncio.timeout(_TIMEOUT_OPCIONES_S):
+                    cache[clave] = await _leer_opciones(con_enum, ctx(), {})
+            except Exception as exc:
+                log.warning("motor_opciones_fallo", procedure_id=proc.id, error=type(exc).__name__)
+                cache[clave] = None
+        for nombre, vigentes in (cache[clave] or {}).items():
+            if not vigentes:
+                continue
+            if salida.setdefault(nombre, vigentes) != vigentes:
+                ambiguos.add(nombre)
+    if ambiguos:
+        log.warning("motor_datos_de_inicio_ambiguos", datos=sorted(ambiguos))
+    return {n: v for n, v in salida.items() if n not in ambiguos}
+
+
+async def _consultar_requisitos(
+    foco: _Foco, accion: str, args: Mapping[str, Any], ctx: Callable[[], Any], permitidos: frozenset[str], timeout: float
+) -> dict[str, Any] | None:
+    """Lo que responde el pack (`register_requisitos`) sobre una acción por confirmar. Lanza si falla o tarda."""
+    from core.mcp.host import mcp_host
+
+    registrado = mcp_host.get_requisitos(accion)
+    if registrado is None or registrado[1] not in permitidos:
+        return None
+    # Solo lo que el modelo puede guardar en ESTA versión del procedimiento: en una release congelada sin esos
+    # datos, pedirlos sería un bucle.
+    guardables = frozenset(n for n, slot in foco.proc.slots.items() if not str(slot.setBy or "").startswith("action:"))
+    async with asyncio.timeout(timeout):
+        falta = await registrado[0](dict(args), ctx(), motor.valores(foco.tarea), guardables)
+    return dict(falta) if falta else None
+
+
+async def requisitos_adelantados(
+    foco: _Foco | None, ctx: Callable[[], Any], permitidos: frozenset[str], cache: CacheDeRequisitos
+) -> tuple[str, ...]:
+    """Los datos que la acción por confirmar de la etapa SIGUIENTE va a exigir, para pedirlos junto con los de esta
+    (adenda 2026-12-28 de ADR-0113). Vacío si la etapa no le pide nada al cliente. Es solo la oferta: no frena la etapa.
+    Nunca lanza y va sin una sesión de base abierta, como `opciones_vigentes`."""
+    if foco is None or _de_otro_agente(foco.fila) or not motor.siguientes_datos(foco.proc, foco.stage, foco.tarea):
+        return ()
+    proxima = motor.siguiente(foco.proc, foco.stage)
+    accion = proxima.exitWhen.action if proxima is not None and proxima.exitWhen is not None else None
+    if proxima is None or not accion or not motor.requiere_confirmacion(proxima, accion):
+        return ()
+    fallo = (foco.proc.id, foco.proc.version, "")
+    clave = (foco.proc.id, foco.proc.version, f"{foco.stage.id}:{motor.hash_args(motor.valores(foco.tarea))}")
+    if fallo in cache:
+        return ()
+    if (sabidos := cache.get(clave)) is not None:
+        return sabidos
+    try:
+        falta = await _consultar_requisitos(foco, accion, {}, ctx, permitidos, _TIMEOUT_OPCIONES_S)
+    except Exception as exc:
+        log.warning("motor_requisitos_fallo", accion=accion, error=type(exc).__name__)
+        cache[fallo] = None
+        return ()
+    nombres = (falta or {}).get("missing_fields")
+    vals, escribibles = motor.valores(foco.tarea), comandos.escribibles(foco.proc)
+    salida = tuple(
+        n for n in dict.fromkeys(nombres if isinstance(nombres, list | tuple) else ())
+        if isinstance(n, str) and n in escribibles and vals.get(n) is None
+    )
     cache[clave] = salida
     return salida
 
@@ -770,12 +873,16 @@ class ContextoMotor:
         colaboracion: Any = None,
         opciones: Opciones | None = None,
         cache_de_opciones: CacheDeOpciones | None = None,
+        cache_de_requisitos: CacheDeRequisitos | None = None,
     ) -> None:
         # Opciones recortadas de los datos de la tarea en foco (`opciones_vigentes`): se renuevan con el foco.
         self._opciones: Opciones = dict(opciones or {})
         self._cache_de_opciones: CacheDeOpciones = cache_de_opciones if cache_de_opciones is not None else {}
+        self._cache_de_requisitos: CacheDeRequisitos = cache_de_requisitos if cache_de_requisitos is not None else {}
+        # Datos que ofrece `iniciar_procedimiento` (`opciones_al_iniciar`): solo sin tarea en foco.
+        self._al_iniciar: Opciones = {}
         # Prueba del panel (HU-ARCH-14): lo que escriben las acciones vive en su sandbox, y el resumen se lee de ahí.
-        # Lo fija el loop, que conoce la conversación.
+        # Lo fija `contexto_del_motor` con lo que sabe el loop.
         self.en_prueba = False
         # HU-AOS-20: banderas de la colaboración del negocio (`banderas.Colaboracion`), ya leídas
         # con el resto de banderas del turno; las usa el verificador (horarios y preguntas).
@@ -1064,6 +1171,27 @@ class ContextoMotor:
             oferta_encargos=self._oferta_encargos() if comandos.ENCARGAR in nombres else (),
             oferta_consultas=self._oferta_consultas() if comandos.CONSULTAR in nombres else (),
             opciones=self._opciones,
+            al_iniciar=self._al_iniciar,
+        )
+
+    async def cargar_datos_de_inicio(self) -> None:
+        """Lee los datos que se pueden dar al abrir un recorrido. Con una tarea en foco no hay nada que abrir."""
+        self._al_iniciar = {}
+        if self._foco is not None:
+            return
+        self._al_iniciar = await opciones_al_iniciar(
+            self._candidatos()[: comandos.MAX_CANDIDATOS], self._ctx_resolver, self._permitidos, self._cache_de_opciones
+        )
+
+    def _ctx_resolver(self) -> Any:
+        return _contexto_de_herramienta(
+            self.conversation_id, self.customer_id, self.channel, f"{self.conversation_id}:resolver"
+        )
+
+    def _ctx_requisitos(self) -> Any:
+        return _contexto_de_herramienta(
+            self.conversation_id, self.customer_id, self.channel, f"{self.conversation_id}:requisitos",
+            en_prueba=self.en_prueba,
         )
 
     def afirmaciones(self) -> list[Any]:
@@ -1404,19 +1532,19 @@ class ContextoMotor:
                 self._foco = await _foco(s, self.tenant_id, self.conversation_id, self._permitidos)
             self._sin_gobierno = _sin_gobierno(filas, self._foco)
             self._opciones = await opciones_vigentes(
-                self._foco,
-                lambda: _contexto_de_herramienta(
-                    self.conversation_id, self.customer_id, self.channel, f"{self.conversation_id}:resolver"
-                ),
-                self._permitidos,
-                self._cache_de_opciones,
+                self._foco, self._ctx_resolver, self._permitidos, self._cache_de_opciones
             )
-            self.tarjeta = self._con_pista_sin_foco(_tarjeta(filas, self._sobrantes, self._opciones))
+            tambien = await requisitos_adelantados(
+                self._foco, self._ctx_requisitos, self._permitidos, self._cache_de_requisitos
+            )
+            await self.cargar_datos_de_inicio()
+            self.tarjeta = self._con_pista_sin_foco(_tarjeta(filas, self._sobrantes, self._opciones, tambien))
             return True
         except Exception as exc:
             log.warning("motor_releer_foco_fallo", error=type(exc).__name__)
             self.tarjeta = ""
             self._opciones = {}
+            self._al_iniciar = {}
             self._sin_gobierno = None  # fail-closed: las puertas siguen ocultas
             return False
 
@@ -1726,7 +1854,10 @@ class ContextoMotor:
     async def aplicar_comando(self, nombre: str, args: Mapping[str, Any]) -> ResultadoComando:
         try:
             if nombre == "iniciar_procedimiento":
-                return await self._iniciar(str(args.get("procedure_id") or ""))
+                datos = args.get("datos")
+                return await self._iniciar(
+                    str(args.get("procedure_id") or ""), datos if isinstance(datos, Mapping) else {}
+                )
             if nombre == "actualizar_tarea":
                 slots = args.get("slots")
                 return await self._actualizar(slots if isinstance(slots, Mapping) else {})
@@ -1774,7 +1905,9 @@ class ContextoMotor:
         await self._releer_seguro()
         return ResultadoComando(True, [], self._acciones(), self.tarjeta)
 
-    async def _iniciar(self, procedure_id: str) -> ResultadoComando:
+    async def _iniciar(self, procedure_id: str, datos: Mapping[str, Any] | None = None) -> ResultadoComando:
+        """Abre la tarea y, con `datos`, guarda lo que el cliente ya había dicho. La tarea queda abierta aunque un dato
+        no sirva: el error vuelve con `ok` y el modelo lo corrige con `actualizar_tarea`."""
         from core.kernel import decisions
 
         if decisions.handoff_pendiente():
@@ -1795,7 +1928,26 @@ class ContextoMotor:
             )
             task_id = fila.id
         self._seq_al_empezar[task_id] = 1
-        return await self._terminar_comando(task_id)
+        resultado = await self._terminar_comando(task_id)
+        # Se recalcula para el procedimiento elegido: el schema junta los de todos los candidatos.
+        admitidos = datos_al_iniciar(proc, self._permitidos) if datos else {}
+        # De a uno, por el camino de siempre (`_actualizar` es todo o nada): uno inválido no pierde los demás.
+        errores = [
+            mensaje("dato_despues_de_iniciar", dato=n) if n in proc.slots
+            else mensaje("dato_desconocido", dato=_nombre_seguro(n))
+            for n in list(datos or {})[:40] if n not in admitidos
+        ]
+        for nombre in (n for n in admitidos if (datos or {}).get(n) is not None):
+            try:
+                r = await self._actualizar({nombre: (datos or {})[nombre]}, solo_en=task_id)
+            except Exception as exc:
+                log.warning("motor_dato_al_iniciar_fallo", dato=nombre, error=type(exc).__name__)
+                errores.append(mensaje("resolver_no_disponible", dato=nombre))
+                continue
+            errores.extend(r.errores)
+            if r.ok:
+                resultado = r
+        return ResultadoComando(True, errores, resultado.acciones, resultado.tarjeta)
 
     async def _pasar(self, clave: str) -> ResultadoComando:
         """Fase 1 del handoff (HU-AOS-19): la guarda decide y, si acepta, el turno guarda el
@@ -2051,11 +2203,12 @@ class ContextoMotor:
             return False
         return registro.gobernable(proc, self._permitidos - rotos)
 
-    async def _actualizar(self, slots: Mapping[str, Any]) -> ResultadoComando:
+    async def _actualizar(self, slots: Mapping[str, Any], solo_en: uuid.UUID | None = None) -> ResultadoComando:
+        """`solo_en`: la tarea que tiene que seguir en foco (la recién abierta); si es otra, no se escribe."""
         await self._exigir_foco_sano()
         async with _con_lock(self.tenant_id, self.conversation_id) as s:
             foco = await _foco(s, self.tenant_id, self.conversation_id, self._permitidos)
-            if foco is None:
+            if foco is None or (solo_en is not None and foco.fila.id != solo_en):
                 raise _NoGobierna
             proc = foco.proc
             # El servidor usa la misma lista que el schema del comando: un dato con `setBy`, de
@@ -2469,28 +2622,13 @@ class ContextoMotor:
     ) -> dict[str, Any] | None:
         """Lo que responde el pack si todavía no se puede pedir la confirmación (adenda 2026-12-22 de ADR-0113).
         Si no se pudo leer, None: la acción que ejecuta vuelve a validar y el recorrido sigue como antes."""
-        from core.mcp.host import mcp_host
-
-        registrado = mcp_host.get_requisitos(accion)
-        if registrado is None or registrado[1] not in self._permitidos:
-            return None
-        ctx = _contexto_de_herramienta(
-            self.conversation_id,
-            self.customer_id,
-            self.channel,
-            f"{self.conversation_id}:requisitos",
-            en_prueba=self.en_prueba,
-        )
-        # Solo lo que el modelo puede guardar en ESTA versión del procedimiento: en una release congelada sin esos
-        # datos, pedirlos sería un bucle.
-        guardables = frozenset(n for n, slot in foco.proc.slots.items() if not str(slot.setBy or "").startswith("action:"))
         try:
-            async with asyncio.timeout(_TIMEOUT_RESUMEN_S):
-                falta = await registrado[0](dict(args), ctx, motor.valores(foco.tarea), guardables)
+            return await _consultar_requisitos(
+                foco, accion, args, self._ctx_requisitos, self._permitidos, _TIMEOUT_RESUMEN_S
+            )
         except Exception as exc:
             log.warning("motor_requisitos_fallo", accion=accion, error=type(exc).__name__)
             return None
-        return dict(falta) if falta else None
 
     async def _lineas_del_pack(self, accion: str, args: Mapping[str, Any]) -> list[Any] | None:
         """Las líneas del resumen del pack para esos args; None si el pack respondió sin líneas.
@@ -2788,10 +2926,14 @@ def _de_otro_agente(fila: Any) -> bool:
 
 
 def _tarjeta(
-    filas: Sequence[Any], sobrantes: Sequence[str] = (), opciones: Mapping[str, Sequence[str]] | None = None
+    filas: Sequence[Any],
+    sobrantes: Sequence[str] = (),
+    opciones: Mapping[str, Sequence[str]] | None = None,
+    tambien: Sequence[str] = (),
 ) -> str:
     """La tarjeta del turno con lo de la pila de tareas (HU-AOS-20): tope de pausadas por
-    `maxStack`, los sobrantes y la tarea en foco que sigue otro agente. `opciones`: las recortadas del foco."""
+    `maxStack`, los sobrantes y la tarea en foco que sigue otro agente. `opciones`: las recortadas del foco;
+    `tambien`: los datos que conviene pedir desde ya."""
     from core.kernel.tarjeta import renderizar_tarjeta
     from core.shared import release_vigente
 
@@ -2807,6 +2949,7 @@ def _tarjeta(
         sobrantes=sobrantes,
         foco_de_otro=de_otro,
         opciones=opciones,
+        tambien=tambien,
     )
 
 
@@ -2846,6 +2989,7 @@ async def contexto_del_motor(
     candidatas: list[Any],
     texto_cliente: str,
     confirmar_tambien: frozenset[str] = frozenset(),
+    en_prueba: bool = False,
 ) -> ContextoMotor | None:
     """El motor del turno, o None sin negocio en contexto.
 
@@ -2898,7 +3042,16 @@ async def contexto_del_motor(
         comunes["permitidos"],
         cache_de_opciones,
     )
-    tarjeta = _tarjeta(filas, opciones=opciones)
+    cache_de_requisitos: CacheDeRequisitos = {}
+    tambien = await requisitos_adelantados(
+        foco,
+        lambda: _contexto_de_herramienta(
+            conversation_id, customer_id, channel, f"{conversation_id}:requisitos", en_prueba=en_prueba
+        ),
+        comunes["permitidos"],
+        cache_de_requisitos,
+    )
+    tarjeta = _tarjeta(filas, opciones=opciones, tambien=tambien)
     # HU-AOS-19: colaboración A2A del turno (solo con release `release/2` y grafo congelado).
     if "de_la_release" in comunes:
         from core.kernel import decisions
@@ -2912,13 +3065,17 @@ async def contexto_del_motor(
     por_boton = await _tomar_marca_interactivo(tenant_id, conversation_id)
     if por_boton:
         texto_cliente = ""
-    return ContextoMotor(
+    del_turno = ContextoMotor(
         procedimientos=registro.disponibles(enabled, disabled), tarjeta=tarjeta,
         foco=foco, texto_cliente=texto_cliente, por_boton=por_boton, seq_al_empezar={f.id: f.last_seq for f in filas},
         confirmar_tambien=confirmar_tambien, abiertas=frozenset(f.procedure_id for f in filas),
         abiertas_propias=_propias(filas), colaboracion=banderas.colaboracion,
-        sin_gobierno=_sin_gobierno(filas, foco), opciones=opciones, cache_de_opciones=cache_de_opciones, **comunes,
+        sin_gobierno=_sin_gobierno(filas, foco), opciones=opciones, cache_de_opciones=cache_de_opciones,
+        cache_de_requisitos=cache_de_requisitos, **comunes,
     )
+    del_turno.en_prueba = en_prueba
+    await del_turno.cargar_datos_de_inicio()
+    return del_turno
 
 
 # ---------------------------------------------------------------- entradas sin LLM (consumer)

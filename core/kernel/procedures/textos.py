@@ -46,6 +46,8 @@ MENSAJES = {
     "dato_no_dicho": ("dato",),
     "confirmacion_vencida": ("accion",),
     "confirmacion_repedida": (),
+    # Adenda 2026-12-28 de ADR-0113: lo que no se guarda al abrir el recorrido.
+    "dato_despues_de_iniciar": ("dato",),
     # Smoke de test 2026-10-20: correo con el dominio mal escrito.
     "correo_dudoso": ("dato", "sugerido"),
     # Adenda 2026-11-22 de ADR-0113: la acción confirmada corre con los args que vio el cliente.
