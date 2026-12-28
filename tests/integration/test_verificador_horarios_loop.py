@@ -129,3 +129,30 @@ async def test_el_master_enciende_la_verificacion(app_client) -> None:
     url = f"/api/v1/admin/platform/tenants/{tid}/colaboracion"
     r = await app_client.put(url, headers=master, json={"verificar_horarios": "active", "verificar_preguntas": "active"})
     assert r.status_code == 200 and r.json()["verificar_horarios"] == "active", r.text
+
+
+async def test_precio_sin_consultar_se_consulta_en_el_mismo_turno(_ruteo: None, monkeypatch: Any) -> None:
+    """2026-12-27: el modelo dio un precio de memoria; el reintento le pide consultarlo y el cliente recibe el real."""
+    tid, cid, _inst = await _con_dos_especialistas()
+    producto, variante = uuid.uuid4(), uuid.uuid4()
+    await _sql(
+        tid,
+        "insert into pack_commerce_products (id, tenant_id, name, description) values (:id, :t, 'Baño', '')",
+        id=producto, t=tid,
+    )
+    await _sql(
+        tid,
+        "insert into pack_commerce_product_variants (id, tenant_id, product_id, sku, attributes, price, active) "
+        "values (:id, :t, :p, 'BANO-P', '{\"tamaño\": \"Pequeño\"}', 38000, true)",
+        id=variante, t=tid, p=producto,
+    )
+    conv = await _conversacion(tid, cid)
+    g = await _turno(
+        tid, conv, monkeypatch,
+        ["Para perro pequeño cuesta $45.000.", ("consultar_inventario", {"query": "baño"}), "Para perro pequeño cuesta $38.000."],
+        texto="¿Y para un perro pequeño?",
+    )
+    assert _seccion("verificador_monto_sin_consulta")[:40] in g.ultimos[1]
+    assert "consultar_inventario" in g.tools[1], "el reintento conserva las herramientas"
+    assert len(g.ultimos) == 3 and "38000" in g.resultados[0]
+    assert {"kind": "monto_sin_evidencia", "verdict": "fail", "count": 1} in await _veredicto(tid, conv)

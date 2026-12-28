@@ -174,6 +174,9 @@ responde `max-age=300`.
    genere versiones es un dato de `Perfil`; hoy solo lo activa `producto`.
 2. **Copia JPEG para los canales**, de hasta 1080 px y con fondo blanco si había transparencia, solo si la original no es
    JPEG ni PNG. Meta documenta solo esos dos formatos para imágenes. Antes de programarla se confirma con un envío real.
+   *Nota 2026-12-27:* Meta ya documenta también WebP fijo, que convierte a JPEG, y rechaza los animados y los de más de
+   4096 px. Twilio lo documenta solo para stickers. El dueño decidió programar la copia sin esperar el envío real, que se
+   hace en test.
 3. **Las crea Pillow al subir la foto**, en el proceso de la API: en un hilo, de a una, y con espera máxima por el turno
    (el patrón de `core/gateway/chat_web_audio.py`). Esperar no ocupa un hilo. Sin turno a tiempo, la foto se guarda sin
    versiones y se registra. Pillow ya llega a la imagen por `neonize`; pasa a ser dependencia directa, con versión

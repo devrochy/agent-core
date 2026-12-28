@@ -203,6 +203,7 @@ async def leads_global(request: Request) -> HTMLResponse:
                     Customer.deleted_at.is_(None),
                     # El cliente sintético del playground no es un lead del negocio.
                     Customer.channel != TEST_CHANNEL,
+                    Customer.provisional.is_(False),
                 )
                 .order_by(Customer.created_at.desc())
                 .limit(500)

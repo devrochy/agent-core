@@ -31,7 +31,7 @@ class InvoicingModule(BaseModule):
     tipo = "transversal"
     id = PLUGIN_ID
     name = "Facturación"
-    version = "0.6.2"
+    version = "0.7.0"
     description = "Facturas y comprobantes de los pedidos pagados, con proveedor intercambiable"
     display_name = "Facturación"
     category = "Cobros"
@@ -67,6 +67,16 @@ class InvoicingModule(BaseModule):
         host.register_afirmaciones(afirmaciones)
         host.subscribe(ON_ORDER_PAID, al_pedido_pagado)
         host.subscribe(ON_ORDER_DELIVERED, al_pedido_entregado)
+
+    async def requisitos_del_checkout(self) -> frozenset[str]:
+        """Los datos fiscales solo si sin ellos no hay factura: con consumidor final permitido no se piden (ADR-0235 §11)."""
+        from pack_invoicing import emisor
+        from pack_invoicing.handler import FACTURA_ELECTRONICA
+
+        vista = await emisor.obtener()
+        if not vista.enabled or vista.document_kind != FACTURA_ELECTRONICA or vista.allow_final_consumer:
+            return frozenset()
+        return frozenset({"tipo_documento", "id_document", "email"})
 
     def admin_api_routes(self) -> list[APIRouter]:
         """API de configuración de facturación para el panel (ADR-0221 §17)."""

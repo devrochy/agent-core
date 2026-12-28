@@ -214,6 +214,9 @@ async def _pagar(
     from pack_commerce.module import CRMModule
 
     _poner(order, "pagado", motivo, actor)
+    from pack_commerce.tienda import comprador
+
+    await comprador.contar(session, order)
     await CRMModule._emitir_pedido_pagado(session, order.tenant_id, order)
 
 

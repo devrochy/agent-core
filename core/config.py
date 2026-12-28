@@ -93,6 +93,10 @@ class Settings(BaseSettings):
     # Vence los pedidos de la tienda sin pagar y devuelve su stock (HU-TDA-06). Se enciende cuando API, worker y beat
     # corren la misma versión.
     tienda_vencimiento_enabled: bool = Field(default=False, alias="TIENDA_VENCIMIENTO_ENABLED")
+    # Turnstile de la plataforma para comprar en cualquier tienda (HU-TDA-07). Sin las dos llaves no hay compras: la
+    # tienda queda como vitrina.
+    tienda_turnstile_site_key: str = Field(default="", alias="TIENDA_TURNSTILE_SITE_KEY")
+    tienda_turnstile_secret: str = Field(default="", alias="TIENDA_TURNSTILE_SECRET")
     # Dirección pública de cada tienda. En test, donde no hay comodín, el nombre va en la ruta:
     # `https://tienda-test.solvershub.site/{subdominio}`.
     tienda_url: str = Field(

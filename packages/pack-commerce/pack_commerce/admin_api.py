@@ -33,7 +33,14 @@ from . import aliados, stock
 # Registra los providers de búsqueda global del pack (ADR-0096).
 from . import search as _search  # noqa: F401
 from . import sync as _sync  # noqa: F401
-from .estados_pedido import EstadoNoPermitido, cambiar_estado
+from .estados_pedido import (
+    TIENDA,
+    EstadoNoPermitido,
+    admite_confirmar,
+    cambiar_estado,
+    confirmar,
+    sin_datos_del_comprador,
+)
 from .fotos import key_foto_valida, urls_de_foto
 from .models import (
     Ally,
@@ -102,7 +109,7 @@ async def commerce_dashboard(
         leads = (
             await session.execute(
                 select(Customer).where(
-                    Customer.tenant_id == tenant_id, Customer.deleted_at.is_(None)
+                    Customer.tenant_id == tenant_id, Customer.deleted_at.is_(None), Customer.provisional.is_(False)
                 )
             )
         ).scalars().all()
@@ -1081,10 +1088,72 @@ class OrderOut(BaseModel):
     # HU-MOS-01: de dónde viene el pedido y quién lo creó a mano (nulo si lo creó el agente).
     origin: str = "agente"
     created_by: uuid.UUID | None = None
+    # HU-TDA-13: el pedido contra entrega de la tienda espera que el negocio lo confirme.
+    awaiting_confirmation: bool = Field(
+        default=False, description="El negocio debe confirmarlo o rechazarlo antes de `expires_at`; si no, vence."
+    )
+    can_reopen_and_confirm: bool = Field(
+        default=False, description="Venció sin confirmarse: `POST /orders/{id}/confirm` con `reabrir` lo recupera si hay stock."
+    )
+    expires_at: datetime | None = Field(default=None, description="Hasta cuándo aparta stock un pedido de la tienda.")
+    confirmed_at: datetime | None = None
+    confirmed_by: uuid.UUID | None = None
+    status_reason: str | None = Field(default=None, description="Por qué se canceló o venció.")
+
+
+class OrderDetailOut(OrderOut):
+    """Un pedido con el contacto de quien compró en la tienda. No va en la lista: solo hace falta para atenderlo."""
+
+    buyer_phone: str | None = Field(default=None, description="Sin verificar: lo escribió el comprador.")
+    buyer_email: str | None = None
+    delivery_city: str | None = None
+    customer_visible: bool = Field(
+        default=True, description="`false`: comprador de la tienda sin compra confirmada; su ficha de cliente todavía no se abre."
+    )
 
 
 class OrderStatusUpdate(BaseModel):
     status: str
+    motivo: str | None = Field(default=None, max_length=300, description="Por qué se cancela. Queda en `status_reason`.")
+
+    @field_validator("motivo")
+    @classmethod
+    def _sin_blancos(cls, v: str | None) -> str | None:
+        return (v or "").strip() or None
+
+
+class ConfirmarPedidoIn(BaseModel):
+    reabrir: bool = Field(default=False, description="Si el pedido venció, volver a tomar su stock y confirmarlo.")
+
+
+def _order_out(o: Order, customer_name: str | None, line_items: list[OrderLine]) -> OrderOut:
+    confirmable = admite_confirmar(o) and o.confirmed_at is None
+    return OrderOut(
+        id=o.id,
+        public_order_number=o.public_order_number,
+        customer_id=o.customer_id,
+        customer_name=customer_name,
+        total=float(o.total or 0),
+        status=o.status,
+        payment_status=o.payment_status,
+        payment_method=o.payment_method,
+        delivery_method=o.delivery_method,
+        delivery_full_name=o.delivery_full_name,
+        delivery_address=o.delivery_address,
+        created_at=o.created_at,
+        line_items=line_items,
+        origin=o.origin,
+        created_by=o.created_by,
+        awaiting_confirmation=confirmable and o.status == "abierto",
+        can_reopen_and_confirm=confirmable
+        and o.status == "expirado"
+        and o.payment_status != "devuelto"
+        and not sin_datos_del_comprador(o),
+        expires_at=o.expires_at,
+        confirmed_at=o.confirmed_at,
+        confirmed_by=o.confirmed_by,
+        status_reason=o.status_reason,
+    )
 
 
 ORDERS_DEFAULT_LIMIT = 200
@@ -1237,26 +1306,7 @@ async def list_orders(
             )
         )
 
-    return [
-        OrderOut(
-            id=o.id,
-            public_order_number=o.public_order_number,
-            customer_id=o.customer_id,
-            customer_name=nombres.get(o.customer_id),
-            total=float(o.total or 0),
-            status=o.status,
-            payment_status=o.payment_status,
-            payment_method=o.payment_method,
-            delivery_method=o.delivery_method,
-            delivery_full_name=o.delivery_full_name,
-            delivery_address=o.delivery_address,
-            created_at=o.created_at,
-            line_items=items_by_order.get(str(o.id), []),
-            origin=o.origin,
-            created_by=o.created_by,
-        )
-        for o in orders
-    ]
+    return [_order_out(o, nombres.get(o.customer_id), items_by_order.get(str(o.id), [])) for o in orders]
 
 
 # --------------------------------------------------------- pedido de mostrador (HU-MOS-01, ADR-0230)
@@ -1303,7 +1353,10 @@ async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: Mostrador
         existe = (
             await session.execute(
                 select(Customer.id).where(
-                    Customer.tenant_id == tenant_id, Customer.id == c.customer_id, Customer.deleted_at.is_(None)
+                    Customer.tenant_id == tenant_id,
+                    Customer.id == c.customer_id,
+                    Customer.deleted_at.is_(None),
+                    Customer.provisional.is_(False),
                 )
             )
         ).scalar_one_or_none()
@@ -1389,23 +1442,8 @@ async def _pedido_out(session: Any, tenant_id: uuid.UUID, order: Order) -> Order
     nombre = (
         await session.execute(select(Customer.name).where(Customer.id == order.customer_id, Customer.tenant_id == tenant_id))
     ).scalar_one_or_none()
-    return OrderOut(
-        id=order.id,
-        public_order_number=order.public_order_number,
-        customer_id=order.customer_id,
-        customer_name=nombre,
-        total=float(order.total or 0),
-        status=order.status,
-        payment_status=order.payment_status,
-        payment_method=order.payment_method,
-        delivery_method=order.delivery_method,
-        delivery_full_name=order.delivery_full_name,
-        delivery_address=order.delivery_address,
-        created_at=order.created_at,
-        line_items=[OrderLine(name=n, quantity=i.quantity, unit_price=float(i.unit_price or 0)) for i, n in filas],
-        origin=order.origin,
-        created_by=order.created_by,
-    )
+    lineas = [OrderLine(name=n, quantity=i.quantity, unit_price=float(i.unit_price or 0)) for i, n in filas]
+    return _order_out(order, nombre, lineas)
 
 
 @router.post(
@@ -1554,12 +1592,38 @@ async def create_counter_order(
         return ya
 
 
+@router.get("/orders/{order_id}", response_model=OrderDetailOut)
+async def ver_pedido(
+    order_id: uuid.UUID, principal: Annotated[Principal, Depends(require("pack_commerce"))]
+) -> OrderDetailOut:
+    """El detalle de un pedido."""
+    async with get_session() as session:
+        order = await pedido_vivo(session, order_id, principal.tenant_id)
+        if order is None:
+            raise ApiError.not_found("Pedido no encontrado.")
+        base = await _pedido_out(session, principal.tenant_id, order)
+        provisional = (
+            await session.execute(
+                select(Customer.provisional).where(Customer.id == order.customer_id, Customer.tenant_id == principal.tenant_id)
+            )
+        ).scalar_one_or_none()
+        return OrderDetailOut(
+            **base.model_dump(),
+            buyer_phone=order.buyer_phone,
+            buyer_email=order.buyer_email,
+            delivery_city=order.delivery_city,
+            customer_visible=not provisional,
+        )
+
+
 @router.post("/orders/{order_id}/status", status_code=204)
 async def update_order_status(
     order_id: uuid.UUID,
     payload: OrderStatusUpdate,
     principal: Annotated[Principal, Depends(require("pack_commerce", write=True))],
 ) -> Response:
+    from core.shared.audit import record_audit
+
     if payload.status not in ORDER_STATUSES:
         raise ApiError.bad_request(
             f"Estado inválido: {payload.status}. Válidos: {', '.join(ORDER_STATUSES)}",
@@ -1569,11 +1633,61 @@ async def update_order_status(
         order = await pedido_vivo(session, order_id, principal.tenant_id, bloquear=True)
         if order is None:
             raise ApiError.not_found("Pedido no encontrado.")
+        antes = order.status
         try:
-            await cambiar_estado(session, order, payload.status, actor=getattr(principal.admin, "id", None))
+            await cambiar_estado(
+                session, order, payload.status, actor=getattr(principal.admin, "id", None), motivo=payload.motivo
+            )
         except EstadoNoPermitido as exc:
             raise ApiError(409, exc.code, exc.mensaje) from exc
+        rechazado = order.origin == TIENDA and order.status == "cancelado" and antes != "cancelado"
+    if rechazado:  # el pedido guarda el motivo, no quién lo cerró
+        await record_audit(
+            f"admin:{getattr(principal.admin, 'email', '')}",
+            "pedido.cancelar",
+            input_data={"order_id": str(order_id), "antes": antes, "con_motivo": bool(payload.motivo)},
+        )
     return Response(status_code=204)
+
+
+@router.post(
+    "/orders/{order_id}/confirm",
+    response_model=OrderOut,
+    responses={
+        409: {"description": "`order_expired`, `order_closed`, `out_of_stock`, `already_refunded` o `confirmation_not_needed`."}
+    },
+)
+async def confirmar_pedido(
+    order_id: uuid.UUID,
+    payload: ConfirmarPedidoIn,
+    principal: Annotated[Principal, Depends(require("pack_commerce", write=True))],
+) -> OrderOut:
+    """El negocio acepta un pedido contra entrega de la tienda: ya no vence y se puede despachar (HU-TDA-13).
+    Repetirlo no cambia quién lo confirmó. Uno vencido responde 409 `order_expired`; con `reabrir` vuelve a tomar su
+    stock y queda confirmado, o responde 409 `out_of_stock` sin cambiar nada."""
+    from core.shared.audit import record_audit
+
+    async with get_session() as session:
+        order = await pedido_vivo(session, order_id, principal.tenant_id, bloquear=True)
+        if order is None:
+            raise ApiError.not_found("Pedido no encontrado.")
+        antes = order.status
+        try:
+            nuevo = await confirmar(
+                session, order, actor=getattr(principal.admin, "id", None), reabrir=payload.reabrir
+            )
+        except EstadoNoPermitido as exc:
+            raise ApiError(409, exc.code, exc.mensaje) from exc
+        await session.flush()
+        salida = await _pedido_out(session, principal.tenant_id, order)
+    if nuevo:
+        await record_audit(
+            f"admin:{getattr(principal.admin, 'email', '')}",
+            "pedido.confirmar",
+            input_data={"order_id": str(order_id), "antes": antes, "reabrir": payload.reabrir},
+            output_data={"status": salida.status},
+        )
+    return salida
 
 
 # El cuerpo es el del core (ADR-0193): un solo schema `SeguimientoHechoIn` para la ruta nueva y este alias.

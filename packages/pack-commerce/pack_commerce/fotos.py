@@ -47,6 +47,14 @@ def url_foto(product: Any, slug: str | None) -> str | None:
     return (getattr(product, "image_url", None) or "").strip() or None
 
 
+def url_foto_para_canal(product: Any, slug: str | None) -> str | None:
+    """La foto que se envía al cliente: como `url_foto`, pero una subida en WebP o GIF sale en su copia JPEG (HU-CRM-30)."""
+    key = _key_del_negocio(product, slug)
+    if key is None or slug is None:
+        return url_foto(product, slug)
+    return almacenamiento.url_para_canal(key, dentro_de=almacenamiento.carpeta_de("producto", slug))
+
+
 @dataclass(frozen=True, slots=True)
 class UrlsDeFoto:
     original: str | None

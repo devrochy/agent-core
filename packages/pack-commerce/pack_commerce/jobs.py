@@ -186,6 +186,29 @@ async def vencer_pedidos_de_tienda() -> None:
         await vencer_pedidos()
 
 
+@register_cron(PACK_ID, "20 8 * * *")
+async def olvidar_compradores_de_la_tienda() -> None:
+    await _olvidar_compradores(datetime.now(UTC))
+
+
+async def _olvidar_compradores(ahora: datetime) -> int:
+    from pack_commerce.suprimir import olvidar_provisionales
+
+    total = 0
+    async with get_session() as session:
+        ids = (await session.execute(text("select id from tenants where deleted_at is null"))).scalars().all()
+    for raw in ids:
+        tenant_id = uuid.UUID(str(raw))
+        try:
+            async with tenant_scope(tenant_id):
+                total += await olvidar_provisionales(tenant_id, ahora=ahora)
+        except Exception as exc:
+            log.warning("tienda_olvidar_compradores_fallo", tenant_id=str(tenant_id), error=type(exc).__name__)
+    if total:
+        log.info("tienda_compradores_olvidados", total=total)
+    return total
+
+
 async def _revisar_tiendas(ahora: datetime) -> dict[str, int]:
     """Todos los negocios, uno por uno: sin `tenant_scope` la RLS daría 0 filas. No usa `_tenant_ids`, que filtra por
     agente activo: una tienda publicada se revisa aunque el negocio haya archivado su agente de Comercio."""

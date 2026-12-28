@@ -257,6 +257,15 @@ class AsistenteTienda(_Cerrado):
     color: Color | None = Field(default=None, description="Fondo del botón. Vacío: el primario del tema.")
 
 
+class CompraTienda(_Cerrado):
+    entregas: list[Literal["domicilio", "recoger_en_tienda"]] = Field(
+        default_factory=lambda: ["domicilio", "recoger_en_tienda"],
+        min_length=1,
+        max_length=2,
+        description="Formas de entrega que se ofrecen al comprar.",
+    )
+
+
 class ConfigTienda(_Cerrado):
     """La configuración completa de una tienda."""
 
@@ -270,6 +279,7 @@ class ConfigTienda(_Cerrado):
     politicas: PoliticasTienda = Field(default_factory=PoliticasTienda)
     buscadores: BuscadoresTienda = Field(default_factory=BuscadoresTienda)
     asistente: AsistenteTienda | None = None
+    compra: CompraTienda | None = None
 
 
 # ------------------------------------------------------------------ contraste
