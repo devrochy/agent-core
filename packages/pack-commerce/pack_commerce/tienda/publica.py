@@ -5,6 +5,7 @@ Sin sesión. Solo `POST …/pedidos` crea pedidos, y `POST …/pedidos/pago` pid
 - **El negocio sale solo de la dirección.** `resolver_tienda` es el único punto que la traduce, con
   `storefront_resolve` (HU-TDA-04). La dirección no es el slug: los archivos se abren con el slug del negocio resuelto.
 - **Una dirección anterior sigue abriendo**, para no romper una foto ya compartida; `/resolver` dice a cuál ir.
+- **Pausada, solo responde por los pedidos ya hechos** (`…/pedidos/estado` y `…/pago`), y solo con su token.
 - **Un solo 404.** Dirección inexistente, tienda en borrador, pausada o retirada, negocio suspendido o sin Comercio y
   tienda apagada en la plataforma responden igual, y todos suman al mismo cupo de fallos de la IP.
 - **La mora no cierra la vitrina** (D-SPEC-63-5): quien la retira, a los 30 días, es el cron.
@@ -19,7 +20,8 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Annotated, Any
 
@@ -99,6 +101,7 @@ class TiendaAbierta:
     subdominio: str  # el vigente, aunque se haya entrado por uno anterior
     config: ConfigTienda
     asistente_url: str | None = None
+    pausada: bool = False
 
 
 class TiendaPublica(BaseModel):
@@ -139,10 +142,13 @@ def subdominio_de(host: str) -> str | None:
     return nombre if direccion.ETIQUETA.fullmatch(nombre) else None
 
 
-async def resolver_tienda(subdominio: str, *, con_chat: bool = False) -> TiendaAbierta | None:
+async def resolver_tienda(
+    subdominio: str, *, con_chat: bool = False, admite_pausada: bool = False
+) -> TiendaAbierta | None:
     """La tienda publicada de esa dirección, o `None` si por cualquier motivo no se puede mostrar.
 
-    `con_chat` busca además la página del asistente: solo la pide `/resolver`, no cada foto."""
+    `con_chat` busca además la página del asistente: solo la pide `/resolver`, no cada foto.
+    `admite_pausada` es para quien ya compró: pausar deja de vender, pero su pedido sigue en pie."""
     from core.agents.instalaciones_agente import packs_del_negocio
 
     if not get_settings().tienda_enabled:
@@ -153,12 +159,13 @@ async def resolver_tienda(subdominio: str, *, con_chat: bool = False) -> TiendaA
                 text("select tenant_id, status, subdominio from storefront_resolve(:s)"), {"s": subdominio}
             )
         ).one_or_none()
-    if fila is None or fila.status != "publicada":
+    abiertas = ("publicada", "pausada") if admite_pausada else ("publicada",)
+    if fila is None or fila.status not in abiertas:
         return None
     tenant_id = fila.tenant_id
     async with tenant_scope(tenant_id):
         estado = await servicio.estado(tenant_id)
-        if estado.tienda is None or estado.tienda.status != "publicada" or estado.publicada is None:
+        if estado.tienda is None or estado.tienda.status not in abiertas or estado.publicada is None:
             return None
         if PACK_ID not in await packs_del_negocio(tenant_id):
             return None
@@ -169,6 +176,7 @@ async def resolver_tienda(subdominio: str, *, con_chat: bool = False) -> TiendaA
             subdominio=fila.subdominio,
             config=leer(estado.publicada.config, estado.publicada.schema_version),
             asistente_url=await servicio.url_del_chat(tenant_id, estado) if con_chat else None,
+            pausada=estado.tienda.status == "pausada",
         )
 
 
@@ -181,7 +189,9 @@ def _origen(ip: str) -> str:
     return str(ipaddress.IPv6Network((v6, 64), strict=False).network_address)
 
 
-async def _abrir(request: Request, host: str, *, cupo: str, limite: int, con_chat: bool = False) -> TiendaAbierta:
+async def _abrir(
+    request: Request, host: str, *, cupo: str, limite: int, con_chat: bool = False, admite_pausada: bool = False
+) -> TiendaAbierta:
     """Cuenta la visita antes de tocar la base y abre la tienda, o levanta 429 o el 404 único."""
     ip = _origen(client_ip(request))
     subdominio = subdominio_de(host)
@@ -191,7 +201,9 @@ async def _abrir(request: Request, host: str, *, cupo: str, limite: int, con_cha
     conocida = f"rl:tienda:conocida:{subdominio}" if subdominio else None
     if await rate_limit.hit(visita, guards=(fallos,), known_key=conocida, name="tienda"):
         raise _demasiadas()
-    tienda = await resolver_tienda(subdominio, con_chat=con_chat) if subdominio else None
+    tienda = (
+        await resolver_tienda(subdominio, con_chat=con_chat, admite_pausada=admite_pausada) if subdominio else None
+    )
     if tienda is None or conocida is None:
         # Con el cupo lleno, 429 también aquí: una tienda recién cerrada sigue «conocida» y un 404 la delataría.
         raise _demasiadas() if await rate_limit.hit(fallos, name="tienda_fallos") else _no_existe()
@@ -434,17 +446,38 @@ async def crear_pedido(
 
 # ------------------------------------------------------------------ el pedido ya hecho
 _Token = Annotated[str, Header(alias="X-Pedido-Token", max_length=200, description="`token` que devolvió crear el pedido.")]
+
+
+async def _por_ruta_pedido(request: Request, subdominio: str) -> TiendaAbierta:
+    return await _abrir(request, subdominio, cupo="leer", limite=_LECTURAS, admite_pausada=True)
+
+
+_TiendaDelPedido = Annotated[TiendaAbierta, Depends(_por_ruta_pedido)]
+
+
+@contextmanager
+def _sin_delatar(t: TiendaAbierta) -> Iterator[None]:
+    """Con una tienda pausada, un token que no abre nada recibe el 404 de una dirección que no existe."""
+    try:
+        yield
+    except ApiError as exc:
+        if t.pausada and exc.status_code == 404:
+            raise _no_existe() from None
+        raise
+
+
 _404_PEDIDO: dict[int | str, dict[str, Any]] = {
     404: {"description": "`not_found`: no hay tienda en esa dirección · `pedido_no_encontrado`: ese token no abre un pedido de esta tienda."}
 }
 
 
 @router.get("/{subdominio}/pedidos/estado", response_model=pedido_publico.PedidoPublico, responses=_404_PEDIDO)
-async def ver_pedido(t: _Tienda, response: Response, token: _Token) -> pedido_publico.PedidoPublico:
+async def ver_pedido(t: _TiendaDelPedido, response: Response, token: _Token = "") -> pedido_publico.PedidoPublico:
     """En qué va el pedido. No cambia nada: volver de la pasarela no es un pago."""
     response.headers["Cache-Control"] = "no-store"
-    async with tenant_scope(t.tenant_id):
-        return await pedido_publico.ver(t.tenant_id, token)
+    with _sin_delatar(t):
+        async with tenant_scope(t.tenant_id):
+            return await pedido_publico.ver(t.tenant_id, token)
 
 
 @router.post(
@@ -454,20 +487,21 @@ async def ver_pedido(t: _Tienda, response: Response, token: _Token) -> pedido_pu
         **_404_PEDIDO,
         409: {
             "description": "`no_se_puede_pagar`: pagado, vencido, cerrado o sin pago en línea · `pago_recibido`: ya hay un pago, se está "
-            "confirmando · `sin_tiempo` · `en_curso`: repite en un momento."
+            "confirmando · `pago_en_proceso`: el banco no ha respondido · `sin_tiempo` · `en_curso`: repite en un momento."
         },
         429: {"description": "`rate_limited`."},
         503: {"description": "`pasarela_no_disponible`: el pedido sigue apartado, se puede repetir."},
     },
 )
-async def pagar_pedido(request: Request, t: _Tienda, response: Response, token: _Token) -> pedido_publico.PagoDelPedido:
+async def pagar_pedido(request: Request, t: _TiendaDelPedido, response: Response, token: _Token = "") -> pedido_publico.PagoDelPedido:
     """La página de la pasarela para pagar el pedido. Repetirlo devuelve el mismo link mientras sirva."""
     response.headers["Cache-Control"] = "no-store"
     cupo = rate_limit.Bucket(f"rl:tienda:pagar:{t.tienda_id}:{_origen(client_ip(request))}", _PAGOS, _PEDIDOS_VENTANA_S)
     if await rate_limit.hit(cupo, name="tienda_pagar", fail_closed=True):
         raise _demasiadas(_PEDIDOS_VENTANA_S)
     async with tenant_scope(t.tenant_id):
-        order = await pedido_publico.pagable(t.tenant_id, token)
+        with _sin_delatar(t):
+            order = await pedido_publico.pagable(t.tenant_id, token)
         turno = f"tienda:pagar:{order.id}"
         # Dos a la vez crearían dos links en la pasarela y uno quedaría huérfano.
         if not await rate_limit.acquire_slot(turno, _TURNO_S, name="tienda_pagar"):

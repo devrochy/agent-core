@@ -94,7 +94,7 @@ class PaymentCapability(Protocol):
     ) -> PaymentLink:
         """Crea un link de pago correlacionado con `reference` (del caller). Con `agent_id` (ADR-0190 §7) cobra con
         la cuenta del agente que lo pide; sin él, con la del negocio. Una capacidad puede aceptar además
-        `expires_at` (absoluto y con zona, adenda 2026-12-23 de ADR-0067): y `return_url` (adenda 2026-12-28): se usan por
+        `expires_at` (absoluto y con zona, adenda 2026-12-23 de ADR-0067) y `return_url` (adenda 2026-12-28): se usan por
         `crear_link_con_vencimiento`."""
         ...
 

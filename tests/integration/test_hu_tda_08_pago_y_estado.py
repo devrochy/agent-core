@@ -42,6 +42,8 @@ def pasarela(monkeypatch) -> Any:
         return PaymentLinkResult(provider_reference=n, payment_link_url=f"https://pagos.test/{n}")
 
     async def transacciones(links, *, desde, hasta):
+        if p.falla:
+            raise p.falla
         return {k: v for k, v in p.hechas.items() if k in links}
 
     p.create_payment_link, p.transacciones_de_links = crear, transacciones
@@ -157,6 +159,20 @@ async def test_si_el_aviso_se_perdio_reintentar_no_cobra_otra_vez(app_client, pa
     assert _codigo(await _pagar(app_client, t, token)) == (409, "pago_recibido") and len(pasarela.creados) == 1
 
 
+@pytest.mark.parametrize("antes", ["pendiente", "rechazado"])
+async def test_con_un_pago_en_proceso_no_se_entrega_otro_link(app_client, pasarela, antes) -> None:
+    """PSE tarda: si el banco aprueba los dos, el comprador paga dos veces."""
+    from pack_payments.providers.base import TransaccionDeLink
+
+    t = await _en_linea()
+    token = (await _comprado(app_client, t, **LINEA)).cuerpo["token"]
+    await _pagar(app_client, t, token)
+    if antes == "rechazado":
+        await _evento(t, pasarela, "rechazado")
+    pasarela.hechas[pasarela.creados[0].link] = [TransaccionDeLink(id="trx", status="pendiente", amount_in_cents=20_000_000)]
+    assert _codigo(await _pagar(app_client, t, token)) == (409, "pago_en_proceso") and len(pasarela.creados) == 1
+
+
 async def test_dos_clics_en_pagar_dejan_un_solo_link(app_client, pasarela) -> None:
     t = await _en_linea()
     token = (await _comprado(app_client, t, **LINEA)).cuerpo["token"]
@@ -166,16 +182,46 @@ async def test_dos_clics_en_pagar_dejan_un_solo_link(app_client, pasarela) -> No
     assert {_codigo(r)[1] for r in rs if r.status_code == 409} == {"en_curso"} and len(pasarela.creados) == 1
 
 
-async def test_la_pasarela_caida_no_pierde_el_pedido(app_client, pasarela) -> None:
+@pytest.mark.parametrize("fallo", ["rechazo", "red"])
+async def test_la_pasarela_caida_no_pierde_el_pedido(app_client, pasarela, fallo) -> None:
     from pack_payments.providers.base import PaymentRequestRejected
+
+    from core.shared.exceptions import PluginError
 
     t = await _en_linea()
     token = (await _comprado(app_client, t, **LINEA)).cuerpo["token"]
-    pasarela.falla = PaymentRequestRejected("Wompi rechazó: 401 prv_test_x")
+    mensaje = "Wompi: 401 prv_test_x"
+    pasarela.falla = PaymentRequestRejected(mensaje) if fallo == "rechazo" else PluginError("pack_payments", mensaje)
     r = await _pagar(app_client, t, token)
     assert _codigo(r) == (503, "pasarela_no_disponible") and "prv_test" not in r.text
     pasarela.falla = None
     assert (await _pagar(app_client, t, token)).status_code == 200
+    # Con un link ya entregado y sin poder preguntar si lo pagaron, no se entrega otra vez.
+    pasarela.falla = PluginError("pack_payments", mensaje)
+    assert _codigo(await _pagar(app_client, t, token)) == (503, "pasarela_no_disponible") and len(pasarela.creados) == 1
+
+
+async def test_con_el_pago_en_linea_apagado_no_se_entregan_links(app_client, pasarela) -> None:
+    t = await _en_linea()
+    token = (await _comprado(app_client, t, **LINEA)).cuerpo["token"]
+    await _sql(t.tid, "update payment_types set enabled = false where kind = 'pago_en_linea'")
+    assert (await _ver(app_client, t, token)).json()["puede_pagar"] is False
+    assert _codigo(await _pagar(app_client, t, token)) == (409, "no_se_puede_pagar") and pasarela.creados == []
+
+
+async def test_pausada_solo_responde_a_quien_ya_compro(app_client, pasarela) -> None:
+    t = await _en_linea()
+    token = (await _comprado(app_client, t, **LINEA)).cuerpo["token"]
+    cuerpo = await _cuerpo(app_client, t, **LINEA)
+    await _sql(t.tid, "update pack_commerce_storefronts set status = 'pausada'")
+    assert (await _ver(app_client, t, token)).json()["situacion"] == "por_pagar"
+    assert (await _pagar(app_client, t, token)).status_code == 200
+    assert (await _pedir(app_client, t, cuerpo)).status_code == 404
+    nada = await app_client.get(f"{URL}/no-existe-{t.slug}/pedidos/estado", headers={"X-Pedido-Token": token})
+    for r in (await _ver(app_client, t, "0" * 64), await _pagar(app_client, t, "0" * 64), await _ver(app_client, t, "")):
+        assert (r.status_code, r.text) == (404, nada.text)
+    await _sql(t.tid, "update pack_commerce_storefronts set status = 'retirada', ineligible_since = now()")
+    assert (await _ver(app_client, t, token)).status_code == 404
 
 
 # ------------------------------------------------------------------ qué se ofrece
@@ -232,8 +278,10 @@ async def test_vencido_no_se_paga_y_trae_con_que_rearmar_el_carrito(app_client, 
     v = (await _ver(app_client, t, token)).json()
     assert (v["situacion"], v["puede_pagar"]) == ("por_pagar", False)
     assert _codigo(await _pagar(app_client, t, token)) == (409, "no_se_puede_pagar")
-    await _sql(t.tid, "update pack_commerce_orders set expires_at = now() + interval '20 minutes'")
-    assert _codigo(await _pagar(app_client, t, token)) == (409, "sin_tiempo")
+    # Sin link y con menos de 15 minutos para usarlo: la página no promete lo que el botón negaría.
+    await _sql(t.tid, "update pack_commerce_orders set expires_at = now() + interval '29 minutes'")
+    assert (await _ver(app_client, t, token)).json()["puede_pagar"] is False
+    assert _codigo(await _pagar(app_client, t, token)) == (409, "no_se_puede_pagar")
     await _sql(t.tid, "update pack_commerce_orders set status = 'expirado'")
     v = (await _ver(app_client, t, token)).json()
     assert (v["situacion"], v["puede_pagar"], v["paga_hasta"]) == ("vencido", False, None)
@@ -250,7 +298,7 @@ async def test_solo_abre_con_su_token_y_en_su_tienda(app_client, pasarela) -> No
             r = await pedir(app_client, tienda, llave)
             vistos.add((r.status_code, r.text))
     assert len(vistos) == 1 and next(iter(vistos))[0] == 404 and pasarela.creados == []
-    assert (await app_client.get(f"{URL}/{t.slug}/pedidos/estado")).status_code == 422
+    assert (await app_client.get(f"{URL}/{t.slug}/pedidos/estado")).status_code == 404
     # Con los datos del comprador suprimidos, el enlace deja de abrir.
     await _sql(t.tid, "update pack_commerce_orders set public_token_hash = null")
     assert (await _ver(app_client, t, token)).status_code == 404

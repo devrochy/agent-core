@@ -507,7 +507,8 @@ async def _avisar_llena(tenant_id: uuid.UUID, tienda_id: uuid.UUID, tope: int) -
                 category="ventas",
                 severity="warning",
                 title="Tu tienda dejó de recibir pedidos",
-                body=f"Hay {tope} pedidos sin confirmar. Confírmalos o recházalos para volver a vender.",
+                body=f"Hay {tope} pedidos sin pagar o sin confirmar. Confirma o rechaza los de contra entrega; los de pago en "
+                "línea se liberan solos si nadie paga.",
                 dedupe_key=f"tienda_llena:{tienda_id}:{datetime.now(UTC).date().isoformat()}",
                 section="pack_commerce",
                 data={"kind": "tienda_llena"},

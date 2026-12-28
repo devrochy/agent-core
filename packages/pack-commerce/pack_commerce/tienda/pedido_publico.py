@@ -3,9 +3,9 @@
 - **El token es la única llave.** Se busca `(tenant_id, public_token_hash)` dentro del negocio ya resuelto: el número del
   pedido no abre nada y un token de otra tienda responde el mismo 404 que uno inventado.
 - **Consultar no cambia nada.** Volver de la pasarela no prueba un pago: `pagado` lo pone solo `aplicar_pago`.
-- **Un solo punto pide el link,** en el primer intento y en los reintentos, siempre fuera de una transacción. Si la
-  pasarela falla, el pedido sigue ahí y se puede repetir: `create_link` es idempotente por referencia y, antes de crear
-  otro, le pregunta a la pasarela si ya pagaron.
+- **Un solo punto pide el link,** en el primer intento y en los reintentos, siempre fuera de una transacción. Antes le
+  pregunta a la pasarela qué pasó con los anteriores: con un pago en proceso (PSE) o sin respuesta no entrega ninguno,
+  porque el comprador podría pagar dos veces. Si la pasarela falla, el pedido sigue ahí y se puede repetir.
 - No se devuelve la dirección, el documento, el teléfono ni el correo.
 """
 
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -22,8 +22,9 @@ from sqlalchemy import select
 
 from core.api.errors import ApiError
 from core.db.session import get_session
+from core.shared.exceptions import PluginError
 from core.shared.logger import get_logger
-from pack_commerce.estados_pedido import vencimiento_del_link
+from pack_commerce.estados_pedido import MARGEN_DEL_LINK, vencimiento_del_link
 from pack_commerce.formas_de_pago import PAGO_EN_LINEA
 from pack_commerce.foto_pedido import moneda_del_negocio
 from pack_commerce.models import Order, OrderItem
@@ -34,6 +35,7 @@ from .checkout import huella_del_token
 
 log = get_logger(__name__)
 
+_MINIMO_POR_DELANTE: timedelta = MARGEN_DEL_LINK
 _TOKEN = re.compile(r"[0-9a-f]{64}")
 
 Situacion = Literal[
@@ -62,7 +64,7 @@ class PedidoPublico(BaseModel):
     metodo_pago: str
     vence_en: datetime | None = Field(description="Hasta cuándo se apartan los productos. Nulo: ya no vence.")
     paga_hasta: datetime | None = Field(description="Hasta cuándo se puede pagar en línea.")
-    puede_pagar: bool
+    puede_pagar: bool = Field(description="Hoy se puede pedir la página de pago con `POST …/pedidos/pago`.")
     renglones: list[RenglonDelPedido]
 
 
@@ -93,7 +95,10 @@ def _paga_hasta(order: Any) -> datetime | None:
 
 def _se_puede_pagar(order: Any, ahora: datetime) -> bool:
     hasta = _paga_hasta(order)
-    return hasta is not None and ahora < hasta
+    if hasta is None:
+        return False
+    # La pasarela no crea un link con tan poco tiempo por delante; uno ya creado sirve hasta que vence.
+    return ahora < (hasta if order.payment_link_url else hasta - _MINIMO_POR_DELANTE)
 
 
 async def _por_token(session: Any, tenant_id: uuid.UUID, token: str) -> Order:
@@ -114,7 +119,10 @@ async def _por_token(session: Any, tenant_id: uuid.UUID, token: str) -> Order:
 
 
 async def ver(tenant_id: uuid.UUID, token: str) -> PedidoPublico:
+    from core.payments import capacidad_de_pagos
+
     moneda = await moneda_del_negocio()
+    cobra = await capacidad_de_pagos() is not None  # con el pago en línea apagado no se entregan links
     async with get_session() as session:
         order = await _por_token(session, tenant_id, token)
         renglones = (
@@ -135,7 +143,7 @@ async def ver(tenant_id: uuid.UUID, token: str) -> PedidoPublico:
             metodo_pago=order.payment_method,
             vence_en=order.expires_at if espera else None,
             paga_hasta=_paga_hasta(order),
-            puede_pagar=_se_puede_pagar(order, datetime.now(UTC)),
+            puede_pagar=cobra and _se_puede_pagar(order, datetime.now(UTC)),
             renglones=[
                 RenglonDelPedido(
                     variante_id=r.variant_id,
@@ -161,19 +169,30 @@ async def pedir_link(tenant_id: uuid.UUID, order: Order, subdominio: str) -> Pag
     """El link vigente del pedido o uno nuevo. Sin ninguna sesión abierta: habla con la pasarela."""
     from core.payments import (
         EN_REVISION,
+        MONTO_BAJO_MINIMO,
+        SIN_PASARELA,
         SIN_TIEMPO,
         YA_PAGADO,
         PaymentCapabilityError,
         capacidad_de_pagos,
+        comprobar,
         crear_link_con_vencimiento,
     )
 
     capacidad = await capacidad_de_pagos()
     vence = vencimiento_del_link(order)
     if capacidad is None or vence is None:
-        raise ApiError(409, "no_se_puede_pagar", "El negocio no está recibiendo pagos en línea. Escríbele para acordar el pago.")
+        raise _no_cobra()
     referencia = order.public_order_number
     regreso = f"{direccion.url_de(subdominio)}/pedido/{referencia}"
+    # Lo aprobado queda aplicado aquí mismo, aunque se haya perdido el aviso de la pasarela.
+    previo = (await comprobar([referencia]))[referencia].estado
+    if previo == "en_proceso":
+        raise ApiError(409, "pago_en_proceso", "Tu pago está en proceso. Espera la respuesta del banco antes de pagar otra vez.")
+    if previo in ("aprobado", "monto_distinto"):
+        raise _pago_recibido()
+    if previo == "desconocido":
+        raise _sin_pasarela()
     try:
         link = await crear_link_con_vencimiento(
             capacidad,
@@ -186,10 +205,13 @@ async def pedir_link(tenant_id: uuid.UUID, order: Order, subdominio: str) -> Pag
         )
     except PaymentCapabilityError as exc:
         if exc.code in (YA_PAGADO, EN_REVISION):
-            raise ApiError(409, "pago_recibido", "Ya recibimos un pago de este pedido. Lo estamos confirmando.") from exc
+            raise _pago_recibido() from exc
         if exc.code == SIN_TIEMPO:
             raise ApiError(409, "sin_tiempo", "Queda muy poco tiempo para pagar este pedido. Haz uno nuevo.") from exc
         log.warning("tienda_link_de_pago_rechazado", order_id=str(order.id), code=exc.code)
+        raise (_no_cobra() if exc.code in (SIN_PASARELA, MONTO_BAJO_MINIMO) else _sin_pasarela()) from exc
+    except PluginError as exc:  # la pasarela no respondió: ni se sabe si hubo link
+        log.warning("tienda_pasarela_sin_respuesta", order_id=str(order.id))
         raise _sin_pasarela() from exc
     if not link.url:
         raise _sin_pasarela()
@@ -200,6 +222,14 @@ async def pedir_link(tenant_id: uuid.UUID, order: Order, subdominio: str) -> Pag
             raise ApiError(409, "no_se_puede_pagar", "Este pedido cambió. Revisa cómo quedó.")
         actual.payment_reference, actual.payment_link_url = referencia, link.url
     return PagoDelPedido(url=link.url)
+
+
+def _no_cobra() -> ApiError:
+    return ApiError(409, "no_se_puede_pagar", "El negocio no está recibiendo pagos en línea. Escríbele para acordar el pago.")
+
+
+def _pago_recibido() -> ApiError:
+    return ApiError(409, "pago_recibido", "Ya recibimos un pago de este pedido. Lo estamos confirmando.")
 
 
 def _sin_pasarela() -> ApiError:
