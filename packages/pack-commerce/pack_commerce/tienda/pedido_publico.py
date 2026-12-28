@@ -1,4 +1,4 @@
-"""Lo que un comprador puede hacer con su pedido: ver en qué va y pagarlo en línea (HU-TDA-08, ADR-0235 §4, §6 y §8).
+"""Lo que un comprador puede hacer con su pedido: ver en qué va, pagarlo en línea y bajar su factura (HU-TDA-08, ADR-0235 §4, §6 y §8).
 
 - **El token es la única llave.** Se busca `(tenant_id, public_token_hash)` dentro del negocio ya resuelto: el número del
   pedido no abre nada y un token de otra tienda responde el mismo 404 que uno inventado.
@@ -6,7 +6,8 @@
 - **Un solo punto pide el link,** en el primer intento y en los reintentos, siempre fuera de una transacción. Antes le
   pregunta a la pasarela qué pasó con los anteriores: con un pago en proceso (PSE) o sin respuesta no entrega ninguno,
   porque el comprador podría pagar dos veces. Si la pasarela falla, el pedido sigue ahí y se puede repetir.
-- No se devuelve la dirección, el documento, el teléfono ni el correo.
+- No se devuelve la dirección, el documento, el teléfono ni el correo. La factura sí puede traerlos: se descarga aparte,
+  con la misma llave y un enlace corto.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from core.api.errors import ApiError
+from core.datos_cliente.documento import TipoDeDocumento, documento_del_pedido
 from core.db.session import get_session
 from core.shared.exceptions import PluginError
 from core.shared.logger import get_logger
@@ -38,6 +40,7 @@ from .checkout import huella_del_token
 log = get_logger(__name__)
 
 _MINIMO_POR_DELANTE: timedelta = MARGEN_DEL_LINK
+ENLACE_S = 15 * 60  # la factura trae datos personales: su enlace dura poco
 TURNO_S = 45  # de a un link por pedido; más que lo que se espera a la pasarela
 _TOPE_PASARELA_S = 30
 _TOKEN = re.compile(r"[0-9a-f]{64}")
@@ -55,6 +58,11 @@ class RenglonDelPedido(BaseModel):
     precio: str
 
 
+class DocumentoPublico(BaseModel):
+    tipo: TipoDeDocumento = Field(description="Un `comprobante` o un documento de `prueba` no son una factura.")
+    listo: bool = Field(description="Ya se puede descargar con `POST …/pedidos/documento`. Si no, el negocio la prepara.")
+
+
 class PedidoPublico(BaseModel):
     numero: str
     situacion: Situacion = Field(
@@ -69,11 +77,16 @@ class PedidoPublico(BaseModel):
     vence_en: datetime | None = Field(description="Hasta cuándo se apartan los productos. Nulo: ya no vence.")
     paga_hasta: datetime | None = Field(description="Hasta cuándo se puede pagar en línea.")
     puede_pagar: bool = Field(description="Hoy se puede pedir la página de pago con `POST …/pedidos/pago`.")
+    documento: DocumentoPublico | None = Field(description="La factura del pedido. Nulo: no hay, o todavía no se empezó.")
     renglones: list[RenglonDelPedido]
 
 
 class PagoDelPedido(BaseModel):
     url: str = Field(description="Página de la pasarela. Al terminar vuelve a `/pedido/{numero}` de la tienda.")
+
+
+class DescargaDelDocumento(BaseModel):
+    url: str = Field(description="Enlace al PDF que vence en 15 minutos o menos. Se pide uno en cada descarga.")
 
 
 def _situacion(order: Any) -> Situacion:
@@ -134,6 +147,10 @@ async def ver(tenant_id: uuid.UUID, token: str) -> PedidoPublico:
     cobra = await capacidad_de_pagos() is not None  # con el pago en línea apagado no se entregan links
     async with get_session() as session:
         order = await _por_token(session, tenant_id, token)
+    documento = await documento_del_pedido(order.id)
+    if documento and not documento.listo and _situacion(order) in ("cancelado", "devuelto", "vencido"):
+        documento = None  # no se promete la factura de una venta que se deshizo; la ya emitida sí se descarga
+    async with get_session() as session:
         renglones = (
             await session.execute(
                 select(OrderItem)
@@ -153,6 +170,7 @@ async def ver(tenant_id: uuid.UUID, token: str) -> PedidoPublico:
             vence_en=order.expires_at if espera else None,
             paga_hasta=_paga_hasta(order),
             puede_pagar=cobra and _se_puede_pagar(order, datetime.now(UTC)),
+            documento=DocumentoPublico(tipo=documento.tipo, listo=documento.listo) if documento else None,
             renglones=[
                 RenglonDelPedido(
                     variante_id=r.variant_id,
@@ -163,6 +181,19 @@ async def ver(tenant_id: uuid.UUID, token: str) -> PedidoPublico:
                 for r in renglones
             ],
         )
+
+
+async def del_token(tenant_id: uuid.UUID, token: str) -> Order:
+    async with get_session() as session:
+        return await _por_token(session, tenant_id, token)
+
+
+async def descargar(order: Order) -> DescargaDelDocumento:
+    """Un enlace nuevo a la factura de un pedido cuya llave ya se comprobó."""
+    documento = await documento_del_pedido(order.id, enlace_s=ENLACE_S)
+    if documento is None or documento.enlace is None:
+        raise ApiError(409, "documento_no_disponible", "Todavía no se puede descargar. Intenta de nuevo en unos minutos.")
+    return DescargaDelDocumento(url=documento.enlace)
 
 
 async def pagable(tenant_id: uuid.UUID, token: str) -> Order:

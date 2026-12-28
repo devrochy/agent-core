@@ -604,6 +604,70 @@
           }
         }
       }
+    },
+    "/api/pack/pack_commerce/tienda/{subdominio}/pedidos/documento": {
+      "post": {
+        "tags": [
+          "public · tienda"
+        ],
+        "summary": "Descargar Documento",
+        "description": "Un enlace corto al PDF de la factura del pedido. Es `POST` porque cada llamada firma uno nuevo.",
+        "operationId": "descargar_documento_api_pack_pack_commerce_tienda__subdominio__pedidos_documento_post",
+        "parameters": [
+          {
+            "name": "subdominio",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subdominio"
+            }
+          },
+          {
+            "name": "X-Pedido-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "`token` que devolvió crear el pedido.",
+              "default": "",
+              "title": "X-Pedido-Token"
+            },
+            "description": "`token` que devolvió crear el pedido."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DescargaDelDocumento"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no hay tienda en esa dirección · `pedido_no_encontrado`: ese token no abre un pedido de esta tienda."
+          },
+          "409": {
+            "description": "`documento_no_disponible`: no hay factura o todavía no está lista."
+          },
+          "429": {
+            "description": "`rate_limited`."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1723,6 +1787,45 @@
         ],
         "title": "Cotizacion"
       },
+      "DescargaDelDocumento": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Enlace al PDF que vence en 15 minutos o menos. Se pide uno en cada descarga."
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "DescargaDelDocumento"
+      },
+      "DocumentoPublico": {
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "factura",
+              "comprobante",
+              "prueba"
+            ],
+            "title": "Tipo",
+            "description": "Un `comprobante` o un documento de `prueba` no son una factura."
+          },
+          "listo": {
+            "type": "boolean",
+            "title": "Listo",
+            "description": "Ya se puede descargar con `POST …/pedidos/documento`. Si no, el negocio la prepara."
+          }
+        },
+        "type": "object",
+        "required": [
+          "tipo",
+          "listo"
+        ],
+        "title": "DocumentoPublico"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2001,6 +2104,17 @@
             "title": "Puede Pagar",
             "description": "Hoy se puede pedir la página de pago con `POST …/pedidos/pago`."
           },
+          "documento": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentoPublico"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "La factura del pedido. Nulo: no hay, o todavía no se empezó."
+          },
           "renglones": {
             "items": {
               "$ref": "#/components/schemas/RenglonDelPedido"
@@ -2021,6 +2135,7 @@
           "vence_en",
           "paga_hasta",
           "puede_pagar",
+          "documento",
           "renglones"
         ],
         "title": "PedidoPublico"

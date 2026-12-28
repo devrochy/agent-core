@@ -254,7 +254,7 @@ async def test_pdf_y_xml_se_guardan_con_nombre_aleatorio_y_se_sirven_por_enlace_
         assert "987654" not in nombre and "Ana" not in nombre and "Perez" not in nombre
     r = await app_client.get("/api/v1" + archivos.enlace(slug, ref_pdf.key).split("/api/v1", 1)[1])
     assert r.status_code == 200 and r.content.startswith(b"%PDF-")
-    assert r.headers["content-disposition"] == "attachment" and r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["content-disposition"] == 'attachment; filename="documento.pdf"' and r.headers["x-content-type-options"] == "nosniff"
     assert "no-store" in r.headers["cache-control"]
     r = await app_client.get("/api/v1" + archivos.enlace(slug, ref_xml.key).split("/api/v1", 1)[1])
     assert r.status_code == 200 and b"<numero>987654</numero>" in r.content

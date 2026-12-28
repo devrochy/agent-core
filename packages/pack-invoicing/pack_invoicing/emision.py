@@ -36,6 +36,7 @@ from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id, tenant_scope
 from pack_invoicing import archivos, avisos, facturas
 from pack_invoicing import emisor as emisor_
+from pack_invoicing.destino import CANAL_TIENDA, EN_PAGINA
 from pack_invoicing.documento import (
     COMPROBANTE_INTERNO,
     PREFIJO_SIMULADO,
@@ -457,6 +458,20 @@ async def _guardar_archivos(invoice_id: uuid.UUID, *, pdf: bytes | None, xml: by
                     .where(Factura.id == invoice_id, Factura.tenant_id == _tenant(), Factura.status == EMITIDA)
                     .values(**valores)
                 )
+                if "pdf_key" in valores:
+                    # Venta de la tienda sin chat: ya se descarga desde la página del pedido (ADR-0235 §11). No le escribe a
+                    # nadie, así que no espera al cron de entrega, que se detiene con el asistente en pausa.
+                    await session.execute(
+                        update(Factura)
+                        .where(
+                            Factura.id == invoice_id,
+                            Factura.tenant_id == _tenant(),
+                            Factura.status == EMITIDA,
+                            Factura.channel == CANAL_TIENDA,
+                            Factura.conversation_id.is_(None),
+                        )
+                        .values(delivery_state=EN_PAGINA, delivery_error=None, delivery_next_at=None)
+                    )
     except Exception as exc:
         log.warning("invoicing_archivos_fallo", error=type(exc).__name__)
 
