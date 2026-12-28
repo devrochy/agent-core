@@ -412,6 +412,17 @@ async def _confirmar(app_client, t, order_id) -> None:
     assert r.status_code == 200, r.text
 
 
+async def test_repetir_el_envio_de_uno_ya_confirmado_no_dice_que_vence(app_client) -> None:
+    t = await _tienda()
+    cuerpo, clave = await _cuerpo(app_client, t), str(uuid.uuid4())
+    primero = await _pedir(app_client, t, cuerpo, clave)
+    assert primero.status_code == 201 and primero.json()["vence_en"]
+    [o] = await _sql(t.tid, "select id from pack_commerce_orders")
+    await _confirmar(app_client, t, o.id)
+    otra_vez = await _pedir(app_client, t, cuerpo, clave)
+    assert otra_vez.json() == {**primero.json(), "vence_en": None}
+
+
 async def test_cuenta_una_sola_vez_al_confirmar(app_client) -> None:
     t = await _tienda()
     primero, segundo = await _comprado(app_client, t), await _comprado(app_client, t)
