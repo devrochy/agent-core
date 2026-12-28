@@ -82,6 +82,7 @@ class WompiPaymentCapability:
         method: str | None = None,
         agent_id: uuid.UUID | None = None,
         expires_at: datetime | None = None,
+        return_url: str | None = None,
     ) -> PaymentLink:
         """Idempotente por `reference`: si ya hay un link vigente con ese monto, se
         devuelve ese (antes se creaba otro en Wompi y el insert chocaba con el índice
@@ -94,7 +95,8 @@ class WompiPaymentCapability:
 
         Con `expires_at` (adenda 2026-12-23) el link vence en ese momento y no con la vigencia de la
         cuenta. Con menos de 15 minutos por delante no se crea otro: se devuelve el que todavía sirva
-        o se rechaza con `sin_tiempo`.
+        o se rechaza con `sin_tiempo`. `return_url` (adenda 2026-12-28) solo cuenta al crear: un link que se
+        reutiliza conserva la suya.
         """
         transacciones = await _transacciones(reference)
         _rechazar_si_no_cobrable(reference, transacciones)
@@ -133,6 +135,7 @@ class WompiPaymentCapability:
                 currency=config.currency,
                 expires_in_hours=config.link_expira_horas,
                 **({"expires_at": expires_at} if expires_at is not None else {}),
+                **({"return_url": return_url} if return_url is not None else {}),
             )
         except MontoBajoMinimo as exc:
             raise PaymentCapabilityError(str(exc), code=MONTO_BAJO_MINIMO) from exc

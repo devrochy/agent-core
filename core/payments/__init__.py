@@ -94,7 +94,8 @@ class PaymentCapability(Protocol):
     ) -> PaymentLink:
         """Crea un link de pago correlacionado con `reference` (del caller). Con `agent_id` (ADR-0190 §7) cobra con
         la cuenta del agente que lo pide; sin él, con la del negocio. Una capacidad puede aceptar además
-        `expires_at` (absoluto y con zona, adenda 2026-12-23 de ADR-0067): se usa por `crear_link_con_vencimiento`."""
+        `expires_at` (absoluto y con zona, adenda 2026-12-23 de ADR-0067): y `return_url` (adenda 2026-12-28): se usan por
+        `crear_link_con_vencimiento`."""
         ...
 
 
@@ -156,13 +157,18 @@ async def procesar_evento(capability: PaymentCapability, payload: dict) -> str |
 
 
 async def crear_link_con_vencimiento(
-    capability: PaymentCapability, *, expires_at: datetime, **datos: Any
+    capability: PaymentCapability, *, expires_at: datetime, return_url: str | None = None, **datos: Any
 ) -> PaymentLink:
     """Link que deja de cobrar en `expires_at` (operación opcional, adenda 2026-12-23 de ADR-0067). Una capacidad que no
-    sepa hacerlo se rechaza: un link que viva más que la reserva cobraría un producto ya vendido a otro."""
+    sepa hacerlo se rechaza: un link que viva más que la reserva cobraría un producto ya vendido a otro.
+
+    `return_url` (adenda 2026-12-28): a dónde vuelve quien paga. Es solo comodidad: volver no prueba ningún pago, y una
+    capacidad que no la admita crea el link sin ella."""
     parametros = inspect.signature(capability.create_link).parameters
     if "expires_at" not in parametros:
         raise PaymentCapabilityError("La pasarela no admite links con vencimiento propio.", code=NO_DISPONIBLE)
+    if return_url is not None and "return_url" in parametros:
+        datos["return_url"] = return_url
     return await capability.create_link(**datos, expires_at=expires_at)  # type: ignore[call-arg]
 
 

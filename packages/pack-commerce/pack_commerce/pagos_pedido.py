@@ -218,6 +218,30 @@ async def _pagar(
 
     await comprador.contar(session, order)
     await CRMModule._emitir_pedido_pagado(session, order.tenant_id, order)
+    if order.origin == "tienda" and actor is None and order.payment_method == "pago_en_linea" and order.deleted_at is None:
+        await _avisar_pagado(session, order)
+
+
+async def _avisar_pagado(session: Any, order: Any) -> None:
+    """Nadie del negocio vio este pago: al crear el pedido se le dijo que no lo despachara todavía."""
+    from core.notifications.service import notify
+    from core.notifications.spec import NotificationSpec
+
+    await notify(
+        session,
+        order.tenant_id,
+        NotificationSpec(
+            event_key="commerce.pedido_pagado",
+            category="ventas",
+            severity="success",
+            title="Pagaron un pedido de tu tienda",
+            body=f"El pedido {order.public_order_number} ya está pagado. Puedes prepararlo.",
+            dedupe_key=f"pedido_pagado:{order.id}",
+            section="pack_commerce",
+            data={"kind": "pedido_pagado", "order_id": str(order.id)},
+            target={"entity": "pedido", "id": str(order.id), "section": "pack_commerce"},
+        ),
+    )
 
 
 async def sin_respuesta(session: Any, order: Any) -> None:

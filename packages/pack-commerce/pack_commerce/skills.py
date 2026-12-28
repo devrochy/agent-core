@@ -805,6 +805,8 @@ async def _avisar_pedido_nuevo(session, order) -> None:  # type: ignore[no-untyp
         titulo, cuerpo = "Pedido nuevo en tu tienda", f"Un comprador hizo el pedido {order.public_order_number} en tu tienda web."
         if admite_confirmar(order):
             cuerpo += " Confírmalo o recházalo antes de 24 horas: si no, vence."
+        elif order.payment_method == "pago_en_linea":
+            cuerpo += " Falta que lo pague en línea: no lo despaches todavía. Si no paga a tiempo, vence solo."
     await notify(
         session,
         tenant_id,

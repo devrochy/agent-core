@@ -178,6 +178,17 @@ async def test_create_payment_link_sends_collect_shipping_and_no_reference_field
 
 
 @pytest.mark.asyncio
+async def test_la_direccion_de_regreso_solo_viaja_si_se_pide():
+    creado = {"status": 200, "data": {"data": {"id": "link-xyz"}}}
+    http = _FakeHttp(creado, creado)
+    pide = {"reference": "OC-0001", "amount": 200_000, "currency": "COP", "expires_in_hours": 24}
+    await _provider(http=http).create_payment_link(**pide)
+    await _provider(http=http).create_payment_link(**pide, return_url="https://negocio.tienda.test/pedido")
+    sin, con = [kw["json_body"] for _, _, kw in http.calls]
+    assert "redirect_url" not in sin and con["redirect_url"] == "https://negocio.tienda.test/pedido"
+
+
+@pytest.mark.asyncio
 async def test_create_payment_link_rejection_is_recoverable_not_plugin_error():
     """Un 422 real de Wompi (ej. collect_shipping/monto) debe llegar como
     PaymentRequestRejected -- NUNCA como PluginError, que dispararía

@@ -98,7 +98,14 @@ class WompiProvider(BasePaymentProvider):
         self.http = http or plugin_http(NETWORK)
 
     async def create_payment_link(
-        self, *, reference: str, amount: float, currency: str, expires_in_hours: int, expires_at: datetime | None = None
+        self,
+        *,
+        reference: str,
+        amount: float,
+        currency: str,
+        expires_in_hours: int,
+        expires_at: datetime | None = None,
+        return_url: str | None = None,
     ) -> PaymentLinkResult:
         if currency == "COP" and amount < self.min_amount_cop:
             # Chequeo ANTES de llamar a la red: sabemos que Wompi va a rechazar
@@ -123,6 +130,8 @@ class WompiProvider(BasePaymentProvider):
             "amount_in_cents": amount_in_cents,
             "expires_at": vence.isoformat(),
         }
+        if return_url is not None:
+            body["redirect_url"] = return_url  # Wompi le agrega `?id=<transacción>`; no se usa: no prueba el pago
         result = await self.http.request(
             "POST",
             f"{self.base_url}/payment_links",
