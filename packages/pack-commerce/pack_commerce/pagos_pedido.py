@@ -201,6 +201,12 @@ def _poner(order: Any, estado: str, motivo: str | None, actor: uuid.UUID | None 
     log.info("order_payment_status_updated", order_id=str(order.id), payment_status=estado)
 
 
+def nuevo_intento(order: Any) -> None:
+    """El comprador vuelve a la pasarela: «rechazado» era del intento anterior. Lo que decidió una persona no se toca."""
+    if order.payment_status == "rechazado" and order.payment_status_changed_by is None:
+        _poner(order, "pendiente", None)
+
+
 def _otro(order: Any, pago: str) -> bool:
     """Un pago con identidad distinta de la que ya tiene el pedido. Sin las dos no se afirma nada, y dos capturas de
     una transferencia no prueban dos transferencias."""

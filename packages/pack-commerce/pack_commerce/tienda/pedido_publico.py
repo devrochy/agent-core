@@ -29,7 +29,7 @@ from pack_commerce.estados_pedido import MARGEN_DEL_LINK, vencimiento_del_link
 from pack_commerce.formas_de_pago import PAGO_EN_LINEA
 from pack_commerce.foto_pedido import moneda_del_negocio
 from pack_commerce.models import Order, OrderItem
-from pack_commerce.pagos_pedido import aplicar_pago
+from pack_commerce.pagos_pedido import aplicar_pago, nuevo_intento
 from pack_commerce.vivos import pedido_vivo
 
 from . import direccion
@@ -235,6 +235,7 @@ async def pedir_link(tenant_id: uuid.UUID, order: Order, subdominio: str) -> Pag
         if actual is None or not _en_plazo(actual, datetime.now(UTC)) or actual.expires_at != order.expires_at:
             raise ApiError(409, "no_se_puede_pagar", "Este pedido cambió. Revisa cómo quedó.")
         actual.payment_reference, actual.payment_link_url = referencia, link.url
+        nuevo_intento(actual)
     return PagoDelPedido(url=link.url)
 
 

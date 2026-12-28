@@ -135,6 +135,8 @@ async def test_un_rechazo_deja_reintentar_con_el_mismo_link(app_client, pasarela
     r = await _pagar(app_client, t, token)
     assert r.status_code == 200, r.text
     assert r.json()["url"] == url and len(pasarela.creados) == 1
+    # Vuelve de la pasarela antes que el aviso: no se le dice que su pago nuevo no pasó.
+    assert (await _ver(app_client, t, token)).json()["situacion"] == "por_pagar"
     await _evento(t, pasarela)
     assert (await _ver(app_client, t, token)).json()["situacion"] == "pagado"
 
