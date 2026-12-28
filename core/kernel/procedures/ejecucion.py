@@ -1214,6 +1214,25 @@ class ContextoMotor:
         agente (una pausada que se retomó): sus datos no se repiten en el hilo de este."""
         return "" if self._foco is not None and _de_otro_agente(self._foco.fila) else self.tarjeta
 
+    def aviso_sin_abrir(self, accion: str) -> str:
+        """Lo que acompaña el resultado de una consulta que es el primer paso de un recorrido sin abrir: si el cliente ya
+        lo pidió, se abre en vez de ofrecérselo. Solo los recorridos que guardan al abrir lo que el cliente ya eligió. ""
+        si no aplica. Nunca lanza."""
+        try:
+            if self._foco is not None or self._sin_gobierno is not None or not self._al_iniciar:
+                return ""
+            if comandos.INICIAR not in self._comandos_aplicables():
+                return ""
+            ids = [
+                p.id for p in self._candidatos()[: comandos.MAX_CANDIDATOS]
+                if p.stages and accion in p.stages[0].actions
+                and self._al_iniciar.keys() & datos_al_iniciar(p, self._permitidos).keys()
+            ]
+            return mensaje("recorrido_sin_abrir", procedimientos=", ".join(ids)) if ids else ""
+        except Exception as exc:
+            log.warning("motor_aviso_sin_abrir_fallo", error=type(exc).__name__)
+            return ""
+
     def es_comando(self, nombre: str) -> bool:
         """¿Lo despacha el motor? Solo los nombres reservados de los comandos."""
         return nombre in comandos.NOMBRES
