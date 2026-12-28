@@ -210,6 +210,36 @@ def test_solo_se_quita_un_numero_de_pedido_suelto(texto: str, append: str, se_le
     assert _une(texto, append).endswith(se_lee)
 
 
+@pytest.mark.parametrize(
+    ("texto", "queda"),
+    [
+        # Prueba en vivo del 2026-12-28 (OC-0007): la palabra «número» hacía que se leyera dos veces.
+        (
+            "¡Listo! Tu pedido quedó confirmado con el número OC-0004.\n\nArnés talla S — 1 unidad\nTotal: $65.000",
+            f"{PEDIDO_CORTO}\n\nArnés talla S — 1 unidad\nTotal: $65.000",
+        ),
+        ("Tu pedido quedó registrado con el número de pedido OC-0004. ¡Gracias!", f"{PEDIDO_CORTO}\n\n¡Gracias!"),
+        ("Tu pedido número OC-0004 quedó confirmado.", PEDIDO_CORTO),
+    ],
+)
+def test_el_numero_con_su_nombre_tambien_repite(texto: str, queda: str) -> None:
+    assert _une(texto, PEDIDO_CORTO) == queda
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Tu pedido quedó confirmado con el número OC-0005.",  # otro pedido
+        "Tu pedido quedó confirmado con el número de guía ABC-0004.",
+        "Tu pedido quedó confirmado con el número 3001234567.",
+        "Registré tu número.",
+        "Tu pedido quedó confirmado con el número OC-0004 y llega mañana.",
+    ],
+)
+def test_un_numero_que_no_es_el_del_pedido_se_conserva(texto: str) -> None:
+    assert _une(texto, PEDIDO_CORTO) == f"{texto}\n\n{PEDIDO_CORTO}"
+
+
 def test_repetir_muchas_veces_la_confirmacion_no_congela_el_proceso() -> None:
     antes = time.perf_counter()
     _une("Pedido OC-0004 confirmado. OC-0004. " * 1500, PEDIDO_CORTO)
