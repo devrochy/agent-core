@@ -97,6 +97,11 @@ def _paga_hasta(order: Any) -> datetime | None:
     return vencimiento_del_link(order)
 
 
+def _en_plazo(order: Any, ahora: datetime) -> bool:
+    hasta = _paga_hasta(order)
+    return hasta is not None and ahora < hasta
+
+
 def _se_puede_pagar(order: Any, ahora: datetime) -> bool:
     hasta = _paga_hasta(order)
     if hasta is None:
@@ -164,7 +169,8 @@ async def pagable(tenant_id: uuid.UUID, token: str) -> Order:
     """El pedido de ese token, si todavía se puede pagar en línea."""
     async with get_session() as session:
         order = await _por_token(session, tenant_id, token)
-    if not _se_puede_pagar(order, datetime.now(UTC)):
+    # Si no alcanza el tiempo para un link nuevo lo dice `create_link`: puede haber uno creado que no quedó anotado aquí.
+    if not _en_plazo(order, datetime.now(UTC)):
         raise ApiError(409, "no_se_puede_pagar", "Este pedido ya no se puede pagar en línea.")
     return order
 
@@ -226,7 +232,7 @@ async def pedir_link(tenant_id: uuid.UUID, order: Order, subdominio: str) -> Pag
     async with get_session() as session:
         actual = await pedido_vivo(session, order.id, tenant_id, bloquear=True)
         # Pudo pagarse, vencer o reabrirse con otro plazo mientras respondía la pasarela.
-        if actual is None or not _se_puede_pagar(actual, datetime.now(UTC)) or actual.expires_at != order.expires_at:
+        if actual is None or not _en_plazo(actual, datetime.now(UTC)) or actual.expires_at != order.expires_at:
             raise ApiError(409, "no_se_puede_pagar", "Este pedido cambió. Revisa cómo quedó.")
         actual.payment_reference, actual.payment_link_url = referencia, link.url
     return PagoDelPedido(url=link.url)

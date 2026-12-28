@@ -203,6 +203,72 @@ async def test_con_un_pago_en_proceso_no_se_entrega_otro_link(app_client, pasare
     assert _codigo(await _pagar(app_client, t, token)) == (409, "pago_en_proceso") and len(pasarela.creados) == 1
 
 
+async def test_marcado_pagado_a_mano_un_pago_en_linea_posterior_avisa_una_vez(app_client, pasarela) -> None:
+    """El link sigue cobrando aunque el dueño ya haya recibido la plata por otro medio."""
+    from pack_commerce.pagos_pedido import resolver_pago
+    from pack_commerce.vivos import pedido_vivo
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    t = await _en_linea()
+    p = await _comprado(app_client, t, **LINEA)
+    await _pagar(app_client, t, p.cuerpo["token"])
+    async with tenant_scope(t.tid), get_session() as s:
+        order = await pedido_vivo(s, p.fila.id, t.tid, bloquear=True)
+        await resolver_pago(s, order, "marcar_pagado", nota="Pagó en efectivo", actor=uuid.uuid4())
+    assert await _avisos(t, "pedido_pagado") == 0
+    for _ in range(2):
+        await _evento(t, pasarela)
+    assert await _avisos(t, "pago_por_revisar:pago_tras_marcar") == 1 and await _eventos_de_pago(t) == 1
+
+
+async def test_el_aviso_atrasado_de_un_pago_ya_devuelto_no_alarma(app_client, pasarela) -> None:
+    from pack_commerce.estados_pedido import cambiar_estado
+    from pack_commerce.pagos_pedido import resolver_pago
+    from pack_commerce.vivos import pedido_vivo
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    t = await _en_linea()
+    p = await _comprado(app_client, t, **LINEA)
+    await _pagar(app_client, t, p.cuerpo["token"])
+    await _evento(t, pasarela)
+    async with tenant_scope(t.tid), get_session() as s:
+        order = await pedido_vivo(s, p.fila.id, t.tid, bloquear=True)
+        await cambiar_estado(s, order, "cancelado")
+        await resolver_pago(s, order, "registrar_devolucion", nota="Devuelto")
+    await _evento(t, pasarela)
+    assert await _avisos(t, "pago_por_revisar:pago_tras_devolucion") == 0
+
+
+async def test_con_la_cuenta_cambiada_no_se_entrega_el_link_de_la_anterior(app_client, pasarela) -> None:
+    from pack_payments.cuentas import crear_cuenta
+
+    from core.shared.tenant import tenant_scope
+
+    t = await _en_linea()
+    token = (await _comprado(app_client, t, **LINEA)).cuerpo["token"]
+    await _pagar(app_client, t, token)
+    async with tenant_scope(t.tid):
+        otra = await crear_cuenta(nombre="Otra", public_key="pub_test_y", private_key="prv_test_y", events_secret="test_y")
+    await _sql(t.tid, "update payment_types set config = jsonb_set(config, '{cuenta_id}', to_jsonb(cast(:c as text))) "
+               "where kind = 'pago_en_linea'", c=str(otra.id))
+    assert _codigo(await _pagar(app_client, t, token)) == (409, "no_se_puede_pagar") and len(pasarela.creados) == 1
+
+
+async def test_un_link_que_no_quedo_anotado_se_recupera_despues_del_minuto_45(app_client, pasarela) -> None:
+    t = await _en_linea()
+    token = (await _comprado(app_client, t, **LINEA)).cuerpo["token"]
+    url = (await _pagar(app_client, t, token)).json()["url"]
+    # La pasarela lo creó, pero la respuesta no alcanzó a guardarse en el pedido.
+    await _sql(t.tid, "update pack_commerce_orders set payment_link_url = null, expires_at = now() + interval '25 minutes'")
+    await _sql(t.tid, "update pack_payments_transactions set expires_at = now() + interval '9 minutes'")
+    r = await _pagar(app_client, t, token)
+    assert r.status_code == 200 and r.json()["url"] == url and len(pasarela.creados) == 1
+
+
 async def test_dos_clics_en_pagar_dejan_un_solo_link(app_client, pasarela) -> None:
     t = await _en_linea()
     token = (await _comprado(app_client, t, **LINEA)).cuerpo["token"]
@@ -328,7 +394,7 @@ async def test_vencido_no_se_paga_y_trae_con_que_rearmar_el_carrito(app_client, 
     # Sin link y con menos de 15 minutos para usarlo: la página no promete lo que el botón negaría.
     await _sql(t.tid, "update pack_commerce_orders set expires_at = now() + interval '29 minutes'")
     assert (await _ver(app_client, t, token)).json()["puede_pagar"] is False
-    assert _codigo(await _pagar(app_client, t, token)) == (409, "no_se_puede_pagar")
+    assert _codigo(await _pagar(app_client, t, token)) == (409, "sin_tiempo")
     await _sql(t.tid, "update pack_commerce_orders set status = 'expirado'")
     v = (await _ver(app_client, t, token)).json()
     assert (v["situacion"], v["puede_pagar"], v["paga_hasta"]) == ("vencido", False, None)

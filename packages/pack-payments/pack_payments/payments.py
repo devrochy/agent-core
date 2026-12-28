@@ -123,6 +123,9 @@ class WompiPaymentCapability:
         else:
             vigente = _vigente(reference, amount, viva, config.link_expira_horas)
         if vigente is not None:
+            if expires_at is not None and vigente.cuenta_id != cuenta_id:
+                # El dueño cambió de cuenta: ese link cobraría en la anterior, y otro nuevo dejaría dos cobrando a la vez.
+                raise PaymentCapabilityError("El link vigente es de otra cuenta.", code=SIN_PASARELA)
             return _link(vigente)
         if expires_at is not None and expires_at - utcnow() < MARGEN_VENCIMIENTO:
             raise PaymentCapabilityError("Queda muy poco tiempo para pagar este cobro.", code=SIN_TIEMPO)

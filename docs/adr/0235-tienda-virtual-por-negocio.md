@@ -394,6 +394,7 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - **La mora no impide pagar un pedido existente:** el plan se valida al crear. Apagar el pago en línea sí deja de entregar links; un link ya entregado sigue cobrando y ese pago se aplica.
 - **El link nuevo exige 15 minutos por delante,** así que el primer clic se puede hacer hasta 45 minutos después de pedir. Con el link ya creado se paga hasta el minuto 60. Reabrir un pedido descarta su link.
 - **El negocio recibe un aviso cuando le pagan** un pedido de la tienda. El de pedido nuevo le dice que no despache hasta entonces.
+- **Marcar pagado a mano no apaga el link:** si después entra el pago en línea, el negocio recibe un aviso para que devuelva uno de los dos. Y si el negocio cambia de cuenta de cobro, el link de la anterior ya no se entrega.
 - **El tope de pedidos sin confirmar cuenta también los que están por pagar:** apartan el mismo stock.
 
 **Consecuencias.** Un negocio con más de mil transacciones en el rango consultado puede recibir `desconocido` y frenar reintentos: se ve en `tienda_pasarela_sin_respuesta` y en las quejas de «intenta de nuevo». Queda por verificar en el sandbox de Wompi si un link admite otro intento tras un rechazo; si no, un reintento necesitará un link nuevo.

@@ -63,10 +63,14 @@ async def aplicar_pago(
         elif llega == "monto_distinto" or (llega == "aprobado" and _otro(order, pago)):
             # No es el que ya lo pagó: es otra plata.
             await avisar(session, order, "otro_pago", clave=f"{order.id}:{pago}")
+        elif llega == "aprobado" and pago and not order.pago_aplicado and _lo_marco_alguien(order):
+            # Puede ser el pago que esa persona ya había visto, o uno más: solo ella lo sabe.
+            order.pago_aplicado = pago
+            await avisar(session, order, "pago_tras_marcar", clave=f"{order.id}:{pago}")
         return previo
     if previo == "devuelto":
         # Final. Otro pago sobre un pedido ya devuelto es plata nueva que alguien tiene que mirar.
-        if llega in ("aprobado", "monto_distinto"):
+        if llega in ("aprobado", "monto_distinto") and not (pago and pago == order.pago_aplicado):
             await avisar(session, order, "pago_tras_devolucion", clave=f"{order.id}:{pago}")
         return previo
     if llega == "rechazado":
@@ -205,6 +209,10 @@ def _otro(order: Any, pago: str) -> bool:
     return not (pago.startswith(COMPROBANTE) and order.pago_aplicado.startswith(COMPROBANTE))
 
 
+def _lo_marco_alguien(order: Any) -> bool:
+    return order.payment_method == "pago_en_linea" and order.payment_status_changed_by is not None
+
+
 async def _pagar(
     session: Any, order: Any, motivo: str | None, actor: uuid.UUID | None = None, *, pago: str = ""
 ) -> None:
@@ -287,6 +295,10 @@ _AVISOS = {
     "otro_pago": (
         "Otro pago de un pedido ya pagado",
         "El pedido {n} ya estaba pagado y llegó otro pago. Revísalo en la pasarela.",
+    ),
+    "pago_tras_marcar": (
+        "Llegó un pago en línea de un pedido que marcaste pagado",
+        "Entró un pago en línea del pedido {n}. Si ya te lo habían pagado por otro medio, devuelve uno de los dos.",
     ),
     "pago_tras_devolucion": (
         "Otro pago de un pedido ya devuelto",
