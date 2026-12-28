@@ -148,6 +148,8 @@ async def ver(tenant_id: uuid.UUID, token: str) -> PedidoPublico:
     async with get_session() as session:
         order = await _por_token(session, tenant_id, token)
     documento = await documento_del_pedido(order.id)
+    if documento and not documento.listo and _situacion(order) in ("cancelado", "devuelto", "vencido"):
+        documento = None  # no se promete la factura de una venta que se deshizo; la ya emitida sí se descarga
     async with get_session() as session:
         renglones = (
             await session.execute(
@@ -181,10 +183,13 @@ async def ver(tenant_id: uuid.UUID, token: str) -> PedidoPublico:
         )
 
 
-async def descargar(tenant_id: uuid.UUID, token: str) -> DescargaDelDocumento:
-    """Un enlace nuevo a la factura del pedido de ese token."""
+async def del_token(tenant_id: uuid.UUID, token: str) -> Order:
     async with get_session() as session:
-        order = await _por_token(session, tenant_id, token)
+        return await _por_token(session, tenant_id, token)
+
+
+async def descargar(order: Order) -> DescargaDelDocumento:
+    """Un enlace nuevo a la factura de un pedido cuya llave ya se comprobó."""
     documento = await documento_del_pedido(order.id, enlace_s=ENLACE_S)
     if documento is None or documento.enlace is None:
         raise ApiError(409, "documento_no_disponible", "Todavía no se puede descargar. Intenta de nuevo en unos minutos.")

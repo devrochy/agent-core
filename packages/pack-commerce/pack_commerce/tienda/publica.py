@@ -532,8 +532,11 @@ async def descargar_documento(
 ) -> pedido_publico.DescargaDelDocumento:
     """Un enlace corto al PDF de la factura del pedido. Es `POST` porque cada llamada firma uno nuevo."""
     response.headers["Cache-Control"] = "no-store"
-    cupo = rate_limit.Bucket(f"rl:tienda:documento:{t.tienda_id}:{_origen(client_ip(request))}", _DESCARGAS, _PEDIDOS_VENTANA_S)
-    if await rate_limit.hit(cupo, name="tienda_documento"):
-        raise _demasiadas(_PEDIDOS_VENTANA_S)
-    async with _sin_delatar(request, t), tenant_scope(t.tenant_id):
-        return await pedido_publico.descargar(t.tenant_id, token)
+    async with tenant_scope(t.tenant_id):
+        # La llave primero: contar antes distinguiría una tienda pausada de una dirección que no existe.
+        async with _sin_delatar(request, t):
+            order = await pedido_publico.del_token(t.tenant_id, token)
+        cupo = rate_limit.Bucket(f"rl:tienda:documento:{t.tienda_id}:{_origen(client_ip(request))}", _DESCARGAS, _PEDIDOS_VENTANA_S)
+        if await rate_limit.hit(cupo, name="tienda_documento"):
+            raise _demasiadas(_PEDIDOS_VENTANA_S)
+        return await pedido_publico.descargar(order)

@@ -40,7 +40,6 @@ log = get_logger(__name__)
 CONTRA_ENTREGA = "efectivo_contraentrega"
 CANAL_DE_PRUEBA = "test"
 CANAL_MOSTRADOR = "mostrador"
-CANAL_TIENDA = "tienda"
 # Mismo valor que `pack_commerce.admin_api.CLIENTE_MOSTRADOR_EXTERNAL_ID` (un pack no importa de otro).
 CLIENTE_MOSTRADOR_EXTERNAL_ID = "mostrador:sin-datos"
 PROVEEDOR_SIMULADO = "simulado"
@@ -108,7 +107,7 @@ async def _crear(payload: dict[str, Any], *, evento: str) -> tuple[Any, str | No
         # ADR-0231 §4: la venta de mostrador al cliente genérico («sin datos») sale a consumidor final de
         # inmediato si el negocio lo permite; con el cliente enfrente no se esperan las 72 h.
         # En la tienda pasa igual: el comprador ya se fue y no hay chat por donde pedirle nada (ADR-0235 §11).
-        sin_quien_responda = canal == CANAL_TIENDA and vista.allow_final_consumer and bool(datos_cliente.faltantes(datos, tipo))
+        sin_quien_responda = canal == destino.CANAL_TIENDA and vista.allow_final_consumer and bool(datos_cliente.faltantes(datos, tipo))
         mostrador_sin_datos = (
             canal == CANAL_MOSTRADOR
             and cliente is not None

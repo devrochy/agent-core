@@ -13,9 +13,9 @@ from sqlalchemy import select
 from core.datos_cliente.documento import DocumentoDelPedido, TipoDeDocumento
 from core.db.session import get_session
 from core.shared.tenant import get_current_tenant_id
-from pack_invoicing import archivos
+from pack_invoicing import archivos, emisor
 from pack_invoicing.documento import COMPROBANTE_INTERNO, SIMULADO
-from pack_invoicing.estados import DESCARTADA, EMITIDA
+from pack_invoicing.estados import DESCARTADA, EMITIDA, EMITIENDO
 from pack_invoicing.models import Factura
 
 
@@ -40,6 +40,8 @@ async def documento(order_id: uuid.UUID, *, enlace_s: int | None = None) -> Docu
         ).one_or_none()
     if fila is None or fila.status == DESCARTADA:
         return None
+    if fila.status not in (EMITIDA, EMITIENDO) and not (await emisor.obtener()).enabled:
+        return None  # con Facturación apagada no va a salir: no se promete
     if fila.status != EMITIDA or not fila.pdf_key:
         return DocumentoDelPedido(tipo=_tipo(fila.document_type), listo=False)
     enlace = None

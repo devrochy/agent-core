@@ -65,10 +65,9 @@ async def test_se_descarga_desde_la_pagina_y_el_negocio_no_recibe_un_error(app_c
     assert _codigo(await _bajar(app_client, t, token)) == (409, "documento_no_disponible")
 
     await emision.procesar_negocio(t.tid)
-    antes = len(avisos)
-    await entrega.procesar_negocio(t.tid)
-    assert await _entrega(t) == ("emitida", "en_pagina", None, None) and len(avisos) == antes
-    assert await entrega.procesar_negocio(t.tid) == 0  # no vuelve a la cola
+    # Sin el cron de entrega: con el asistente en pausa no corre, y la factura ya se puede descargar.
+    assert await _entrega(t) == ("emitida", "en_pagina", None, None)
+    assert await entrega.procesar_negocio(t.tid) == 0 and avisos == []
 
     assert (await _ver(app_client, t, token)).json()["documento"] == {"tipo": "comprobante", "listo": True}
     pedidos: list[int] = []
@@ -136,3 +135,40 @@ async def test_con_la_tienda_pausada_se_descarga(app_client) -> None:
     await _sql(t.tid, "update pack_commerce_storefronts set status = 'pausada' returning id")
     assert (await _bajar(app_client, t, token)).status_code == 200
     assert (await _bajar(app_client, t, "0" * 64)).status_code == 404
+
+
+async def test_una_que_paso_mas_de_siete_dias_en_cola_no_se_da_por_fallida(app_client, monkeypatch) -> None:
+    from pack_invoicing import entrega
+
+    avisos = capturar_avisos(monkeypatch)
+    t, *_ = await _emitida(app_client)
+    await _sql(t.tid, "update pack_invoicing_invoices set delivery_state = 'pendiente', issued_at = now() - interval '8 days'")
+    await entrega.procesar_negocio(t.tid)
+    assert await _entrega(t) == ("emitida", "en_pagina", None, None) and avisos == []
+
+
+async def test_no_se_promete_una_factura_que_no_va_a_salir(app_client) -> None:
+    t, _, token = await _emitida(app_client)
+
+    async def documento() -> Any:
+        return (await _ver(app_client, t, token)).json()["documento"]
+
+    await _sql(t.tid, "update pack_commerce_orders set status = 'cancelado'")
+    assert (await documento())["listo"]  # la ya emitida existe: se descarga
+    await _sql(t.tid, "update pack_invoicing_invoices set status = 'pendiente_aprobacion'")
+    assert await documento() is None
+    await _sql(t.tid, "update pack_commerce_orders set status = 'entregado'")
+    assert await documento() == {"tipo": "comprobante", "listo": False}
+    await _config(t.tid, enabled=False)
+    assert await documento() is None
+
+
+async def test_las_llaves_inventadas_no_gastan_el_cupo_de_descargas(app_client, monkeypatch) -> None:
+    from pack_commerce.tienda import publica
+
+    monkeypatch.setattr(publica, "_DESCARGAS", 1)
+    t, _, token = await _emitida(app_client)
+    for _ in range(3):
+        assert (await _bajar(app_client, t, "0" * 64)).status_code == 404
+    assert (await _bajar(app_client, t, token)).status_code == 200
+    assert (await _bajar(app_client, t, token)).status_code == 429
