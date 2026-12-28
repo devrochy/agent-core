@@ -202,14 +202,15 @@ def aplicables(
 # ---------------------------------------------------------------- schemas
 
 
-def schema_de_dato(slot: Slot) -> dict[str, Any]:
-    """JSON Schema de un dato (el motor vuelve a validar tipo, opciones, formato y resolver)."""
+def schema_de_dato(slot: Slot, opciones: Sequence[str] | None = None) -> dict[str, Any]:
+    """JSON Schema de un dato (el motor vuelve a validar tipo, opciones, formato y resolver). `opciones` son las del
+    `enum` que valen hoy para este agente (`ejecucion.opciones_vigentes`); sin ellas, el `enum` completo."""
     tipo = slot.type or "string"
     schema: dict[str, Any] = {"type": tipo if tipo in ("string", "integer", "number", "boolean") else "string"}
     if tipo in _FORMATO_JSON:
         schema["format"] = _FORMATO_JSON[tipo]
     if slot.enum is not None:
-        schema = {"type": "string", "enum": list(slot.enum)}
+        schema = {"type": "string", "enum": list(opciones or slot.enum)}
     if slot.format in _FORMATO_DE_DATO:
         schema["format"] = _FORMATO_DE_DATO[slot.format]
     return schema
@@ -262,8 +263,10 @@ def herramientas(
     destinos_de_handoff: Sequence[str] = (),
     oferta_encargos: Sequence[tuple[str, Procedure]] = (),
     oferta_consultas: Sequence[tuple[str, Any]] = (),
+    opciones: Mapping[str, Sequence[str]] | None = None,
 ) -> list[MCPTool]:
-    """Los `MCPTool` de los comandos `nombres` (salida de `aplicables`)."""
+    """Los `MCPTool` de los comandos `nombres` (salida de `aplicables`). `opciones` recorta el `enum` de los datos de
+    `actualizar_tarea`; los de un encargo no: son de otro agente."""
     salida: list[MCPTool] = []
     for nombre in nombres:
         if nombre == INICIAR:
@@ -282,7 +285,7 @@ def herramientas(
             slots = {
                 "type": "object",
                 "description": texto("actualizar_tarea_slots"),
-                "properties": {n: schema_de_dato(s) for n, s in datos.items()},
+                "properties": {n: schema_de_dato(s, (opciones or {}).get(n)) for n, s in datos.items()},
                 "additionalProperties": False,
             }
             salida.append(_tool(ACTUALIZAR, texto(ACTUALIZAR), {"slots": slots}, ["slots"]))

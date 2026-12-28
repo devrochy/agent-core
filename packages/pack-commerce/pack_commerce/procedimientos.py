@@ -47,8 +47,8 @@ def registrar(host: MCPHost) -> None:
     from core.kernel.procedures import de_pack
 
     host.register_procedures(de_pack.cargar(PLUGIN_ID))
-    host.register_resolver(f"{PLUGIN_ID}.metodo_de_pago", validar=metodo_de_pago)
-    host.register_resolver(f"{PLUGIN_ID}.metodo_de_entrega", validar=metodo_de_entrega)
+    host.register_resolver(f"{PLUGIN_ID}.metodo_de_pago", validar=metodo_de_pago, candidatos=formas_de_pago_activas)
+    host.register_resolver(f"{PLUGIN_ID}.metodo_de_entrega", validar=metodo_de_entrega, candidatos=entregas_activas)
     host.register_resumen("confirmar_cotizacion", resumen_de_cotizacion)
     host.register_requisitos("confirmar_cotizacion", datos_que_faltan)
     host.register_rotulos(rotulos_de_datos())
@@ -76,12 +76,17 @@ async def metodo_de_pago(valor: Any, ctx: ToolContext, datos: dict[str, Any]) ->
     activos = await metodos_ofrecidos(ctx.agent_id)
     if valor in activos:
         return ResolverResult(ok=True)
-    if valor == "pago_en_linea" and not await _pago_en_linea_disponible():
-        return ResolverResult(
-            ok=False, error="El pago en línea no está disponible en este negocio: ofrece otro método de pago."
-        )
     disponibles = ", ".join(ETIQUETAS[m].lower() for m in activos) or "ninguna"
+    if valor == "pago_en_linea" and not await _pago_en_linea_disponible():
+        return ResolverResult(ok=False, error=f"El pago en línea no está disponible en este negocio. Ofrece: {disponibles}.")
     return ResolverResult(ok=False, error=f"Esa forma de pago no está habilitada. Ofrece: {disponibles}.")
+
+
+async def formas_de_pago_activas(ctx: ToolContext, datos: dict[str, Any]) -> list[str]:
+    """Las formas de pago que el agente puede ofrecer: las mismas con las que valida `metodo_de_pago`."""
+    from pack_commerce.formas_de_pago import metodos_ofrecidos
+
+    return await metodos_ofrecidos(ctx.agent_id)
 
 
 async def _metodos_entrega_de(ctx: ToolContext) -> list[str]:
@@ -101,6 +106,11 @@ async def metodo_de_entrega(valor: Any, ctx: ToolContext, datos: dict[str, Any])
         ok=False,
         error=f"Ese método de entrega no está habilitado. Ofrece: {disponibles}.",
     )
+
+
+async def entregas_activas(ctx: ToolContext, datos: dict[str, Any]) -> list[str]:
+    """Los métodos de entrega que el agente puede ofrecer: los mismos con los que valida `metodo_de_entrega`."""
+    return await _metodos_entrega_de(ctx)
 
 
 # ------------------------------------------------------------------ antes de la confirmación
@@ -138,9 +148,12 @@ async def datos_que_faltan(
         "status": "faltan_datos_cliente",
         "error": "Faltan datos del cliente para el pedido: todavía no se le mostró el resumen.",
         "missing_fields": faltan,
-        "hint": "Pídele en un solo mensaje: "
-        + ", ".join(rotulos.get(f, f).lower() for f in faltan)
-        + ". Cuando responda, guárdalos con actualizar_tarea y llama otra vez confirmar_cotizacion.",
+        # Primero lo ya dicho: con «Calle 1 # 2-3, en Bogotá» el modelo guarda todo como dirección y la ciudad queda sin dato.
+        "hint": "Faltan: "
+        + ", ".join(f"{rotulos.get(f, f).lower()} (se guarda como {f})" for f in faltan)
+        + ". Si el cliente ya dijo alguno en la conversación, incluso dentro de otro dato (la ciudad junto con la "
+        "dirección), guárdalo con actualizar_tarea y no se lo preguntes; nunca lo adivines. Pídele en un solo mensaje "
+        "solo los que no haya dicho. Con todos guardados, llama otra vez confirmar_cotizacion.",
     }
 
 

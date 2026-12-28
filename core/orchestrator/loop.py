@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import json
 import re
 import uuid
 from collections.abc import Awaitable, Callable
@@ -871,6 +872,12 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                     prompt_ctx, state_card=motor.tarjeta, active_skills_summary=skills_summary(active_tools)
                 )
                 system_blocks = [*system_blocks[:-1], BloqueDelTurno(bloque_dinamico(prompt_ctx), ancla_del_turno)]
+                # Adenda 2026-12-27: si la etapa la cambió una ACCIÓN, su resultado también lleva la tarjeta, como el de un
+                # comando. Sin eso, la última que queda en el hilo es la de `iniciar_procedimiento` («no le pidas datos»).
+                if messages[-1].role == "tool" and not motor.es_comando(response.tool_calls[-1].name):
+                    messages[-1] = dataclasses.replace(
+                        messages[-1], content=_con_tarjeta(messages[-1].content, motor.tarjeta_para_la_accion)
+                    )
             if motor is not None and tope < techo and all(
                 motor.es_comando(tc.name) for tc in response.tool_calls
             ):
@@ -1118,6 +1125,21 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
 
 
 # ------------------------------------------------------------------ helpers
+def _con_tarjeta(resultado: str, tarjeta: str) -> str:
+    """El resultado de una acción, ya serializado para el modelo, con la tarjeta de estado vigente. Solo cambia lo que lee
+    el modelo: la evidencia del verificador y la auditoría guardan el resultado de la acción sin ella. Un resultado con
+    error se queda como está: dice qué hacer (pedir la ciudad) y la tarjeta podría contradecirlo («no le pidas datos»)."""
+    if not tarjeta:
+        return resultado
+    try:
+        datos = json.loads(resultado)
+    except ValueError:
+        return resultado
+    if not isinstance(datos, dict) or datos.get("error"):
+        return resultado
+    return json.dumps({**datos, "state_card": tarjeta}, ensure_ascii=False, default=str)
+
+
 def _persona_frase_prohibida(response_text: str, spec) -> GuardrailResult | None:  # type: ignore[no-untyped-def]
     """`forbiddenPhrases` del spec (ADR-0050): guardrail duro, comparte el reintento y
     `guardrail_fail_action` con el verificador. None si la respuesta pasa."""
