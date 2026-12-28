@@ -19,6 +19,7 @@ motor de procedimientos del core.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Mapping
 from functools import cache
@@ -114,6 +115,14 @@ async def entregas_activas(ctx: ToolContext, datos: dict[str, Any]) -> list[str]
 
 
 # ------------------------------------------------------------------ antes de la confirmación
+def _puede_traer_la_ciudad(direccion: Any) -> bool:
+    """¿La dirección trae algo más que la vía y el número? «Calle 10 # 20-30, Bogotá» sí; «Calle 10 # 20-30» no. No dice
+    cuál es la ciudad (puede ser un barrio): solo si vale la pena que el modelo lo mire."""
+    texto = str(direccion or "")
+    cola = re.split(r"\d", texto)[-1]
+    return "," in texto or sum(c.isalpha() for c in cola) >= 3
+
+
 async def datos_que_faltan(
     args: dict[str, Any], ctx: ToolContext, datos: Mapping[str, Any], guardables: frozenset[str]
 ) -> dict[str, Any] | None:
@@ -144,7 +153,9 @@ async def datos_que_faltan(
     if not faltan:
         return None
     rotulos = rotulos_de_datos()
+    ciudad_en_la_direccion = "municipality" in faltan and _puede_traer_la_ciudad(datos.get("address"))
     return {
+        **({"inside_of": {"municipality": "address"}} if ciudad_en_la_direccion else {}),
         "status": "faltan_datos_cliente",
         "error": "Faltan datos del cliente para el pedido: todavía no se le mostró el resumen.",
         "missing_fields": faltan,

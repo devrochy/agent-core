@@ -885,6 +885,11 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                     messages[-1],
                     content=_con_aviso(messages[-1].content, motor.aviso_sin_abrir(response.tool_calls[-1].name)),
                 )
+            # Adenda 2026-12-28 (c): guardó un dato que puede traer adentro otro que falta (la ciudad en la dirección).
+            if motor is not None and messages[-1].role == "tool":
+                messages[-1] = dataclasses.replace(
+                    messages[-1], content=_con_aviso(messages[-1].content, await motor.aviso_dentro_de_otro())
+                )
             if motor is not None and tope < techo and all(
                 motor.es_comando(tc.name) for tc in response.tool_calls
             ):

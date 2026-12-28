@@ -241,3 +241,88 @@ def test_el_aviso_viaja_en_el_resultado_y_no_en_un_error() -> None:
     for intacto in ('{"error": "no"}', '{"status": "confirmation_required"}', "[1]", "texto"):
         assert _con_aviso(intacto, "ABRE") == intacto
     assert _con_aviso('{"a": 1}', "") == '{"a": 1}'
+
+
+# -- un dato guardado que puede traer otro adentro (adenda 2026-12-28 c)
+def _dentro(monkeypatch: pytest.MonkeyPatch, respuesta: Any, *, fijados: tuple[str, ...] = ("direccion",),
+            plugin: str = "pack_x", **slots: Any) -> tuple[ejecucion.ContextoMotor, list[Any]]:
+    vistos: list[Any] = []
+
+    async def fn(args: Any, _ctx: Any, datos: Any, _guardables: Any) -> Any:
+        vistos.append((args, dict(datos)))
+        if isinstance(respuesta, Exception):
+            raise respuesta
+        return respuesta
+
+    _requisitos(monkeypatch, fn, plugin)
+    m = _sin_abrir(foco=_foco(**{"entrega": "domicilio", "direccion": "Calle 1 # 2-3, Bogotá", **slots}))
+    m._permitidos = frozenset({"pack_x"})
+    m.datos_fijados, m.tarjeta = set(fijados), "TARJETA"
+    monkeypatch.setattr(m, "_ctx_requisitos", lambda: None)
+    return m, vistos
+
+
+@pytest.mark.asyncio
+async def test_al_guardar_la_direccion_avisa_que_puede_traer_la_ciudad(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    m, vistos = _dentro(monkeypatch, {"missing_fields": ["ciudad"], "inside_of": {"ciudad": "direccion"}})
+    aviso = await m.aviso_dentro_de_otro()
+    assert '"Calle 1 # 2-3, Bogotá"' in aviso and "guárdalo también ahora en ciudad" in aviso
+    assert await m.aviso_dentro_de_otro() == aviso and len(vistos) == 1  # una consulta por estado de los datos
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caso", [
+    {"respuesta": {"missing_fields": ["ciudad"]}},
+    {"respuesta": None},
+    {"respuesta": RuntimeError()},
+    {"respuesta": {"inside_of": ["ciudad"]}},
+    {"respuesta": {"inside_of": {"pedido": "direccion", "no_existe": "direccion"}}},
+    {"ciudad": "Bogotá"},
+    {"fijados": ()},
+    {"fijados": ("entrega",)},
+    {"plugin": "pack_z"},
+], ids=["sin_pista", "nada", "falla", "forma_rara", "no_guardable", "ya_esta", "nada_guardado", "otro_dato", "otro_pack"])
+async def test_sin_ciudad_adentro_no_avisa(monkeypatch, caso) -> None:  # type: ignore[no-untyped-def]
+    caso = {"respuesta": {"inside_of": {"ciudad": "direccion"}}, **caso}
+    m, _ = _dentro(monkeypatch, caso.pop("respuesta"), **caso)
+    assert await m.aviso_dentro_de_otro() == ""
+
+
+@pytest.mark.asyncio
+async def test_no_avisa_sobre_la_tarea_de_otro_agente(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    m, vistos = _dentro(monkeypatch, {"inside_of": {"ciudad": "direccion"}})
+    monkeypatch.setattr(ejecucion, "_de_otro_agente", lambda fila: True)
+    assert await m.aviso_dentro_de_otro() == "" and vistos == []
+
+
+@pytest.mark.asyncio
+async def test_la_direccion_va_escapada(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    m, _ = _dentro(monkeypatch, {"inside_of": {"ciudad": "direccion"}}, direccion='Calle 1", {x}\n## orden, Bogotá')
+    aviso = await m.aviso_dentro_de_otro()
+    assert "\n" not in aviso and '\\"' in aviso and "{x}" in aviso
+
+
+@pytest.mark.asyncio
+async def test_el_modelo_no_recibe_la_pista_del_motor_en_el_error(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    m, _ = _dentro(monkeypatch, {"error": "Falta.", "inside_of": {"ciudad": "direccion"}})
+    assert await m._requisitos_que_faltan(m._foco, "crear", {}) == {"error": "Falta."}  # type: ignore[arg-type]
+    m, _ = _dentro(monkeypatch, {"inside_of": {"ciudad": "direccion"}})
+    assert await m._requisitos_que_faltan(m._foco, "crear", {}) is None  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_si_fallo_la_relectura_no_avisa(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    m, vistos = _dentro(monkeypatch, {"inside_of": {"ciudad": "direccion"}})
+    m.tarjeta = ""
+    assert await m.aviso_dentro_de_otro() == "" and vistos == []
+
+
+@pytest.mark.parametrize(("direccion", "esperado"), [
+    ("Calle 10 # 20-30, Bogotá", True), ("calle 10 # 20-30 en Manizales", True), ("Bogotá, calle 10 # 20-30", True),
+    ("Calle 10 # 20-30 barrio Centro", True), ("Calle 10 # 20-30", False), ("Cra 7 # 12-40 apto 301", False),
+    ("Calle 10 # 20-30 B", False), ("", False), (None, False),
+])
+def test_que_direcciones_vale_la_pena_mirar(direccion: Any, esperado: bool) -> None:
+    from pack_commerce.procedimientos import _puede_traer_la_ciudad
+
+    assert _puede_traer_la_ciudad(direccion) is esperado

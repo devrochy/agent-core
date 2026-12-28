@@ -74,7 +74,7 @@ ResumenFn = Callable[[dict[str, Any], "ToolContext"], Awaitable["list[DatoDeResu
 # lo que falta antes de pedir esa confirmación (adenda 2026-12-22 de ADR-0113): (args, contexto, datos de la tarea,
 # nombres de los datos que el procedimiento puede guardar) -> respuesta para el modelo con lo que falta, o None.
 # `missing_fields` (lista de esos nombres) la lee el motor para pedirlos una etapa antes, y ahí `args` llega vacío
-# (adenda 2026-12-28)
+# (adenda 2026-12-28). `inside_of` ({dato que falta: dato guardado que puede traerlo}) también es solo para el motor (adenda c)
 RequisitosFn = Callable[
     [dict[str, Any], "ToolContext", Mapping[str, Any], frozenset[str]], Awaitable["dict[str, Any] | None"]
 ]

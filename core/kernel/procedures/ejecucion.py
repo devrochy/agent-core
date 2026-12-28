@@ -662,6 +662,8 @@ Opciones = dict[str, tuple[str, ...]]
 CacheDeOpciones = dict[tuple[str, str, str], Opciones | None]
 # Lo mismo para los requisitos adelantados; `None` = falló en este turno.
 CacheDeRequisitos = dict[tuple[str, str, str], tuple[str, ...] | None]
+# (dato que falta, dato guardado que puede traerlo) por los datos de la tarea.
+CacheDeDentro = dict[str, tuple[tuple[str, str], ...]]
 
 
 def _enum_con_opciones(proc: Procedure, permitidos: frozenset[str]) -> dict[str, tuple[Slot, Any]]:
@@ -809,6 +811,36 @@ async def requisitos_adelantados(
     return salida
 
 
+async def datos_dentro_de_otros(
+    foco: _Foco | None, ctx: Callable[[], Any], permitidos: frozenset[str], cache: CacheDeDentro
+) -> tuple[tuple[str, str], ...]:
+    """Los datos que exige la acción por confirmar y que, según el pack, pueden venir dentro de otro ya guardado (la ciudad
+    en la dirección). Vale en cualquier etapa: se avisa al guardar, no al pedir (adenda 2026-12-28 c de ADR-0113). El
+    motor no los separa: lo decide el modelo. Nunca lanza y va sin una sesión de base abierta."""
+    if foco is None or _de_otro_agente(foco.fila):
+        return ()
+    from core.mcp.host import mcp_host
+
+    accion = next((a for s in foco.proc.stages for a in s.actions if mcp_host.get_requisitos(a) is not None), None)
+    if accion is None:
+        return ()
+    vals = motor.valores(foco.tarea)
+    clave = f"{foco.proc.id}:{foco.proc.version}:{motor.hash_args(vals)}"
+    if clave not in cache:
+        cache[clave] = ()
+        try:
+            falta = await _consultar_requisitos(foco, accion, {}, ctx, permitidos, _TIMEOUT_OPCIONES_S)
+        except Exception as exc:
+            log.warning("motor_requisitos_fallo", accion=accion, error=type(exc).__name__)
+            return ()
+        dentro, escribibles = (falta or {}).get("inside_of"), comandos.escribibles(foco.proc)
+        cache[clave] = tuple(
+            (n, en) for n, en in (dentro.items() if isinstance(dentro, Mapping) else ())
+            if n in escribibles and vals.get(n) is None and en in escribibles and vals.get(en) is not None
+        )
+    return cache[clave]
+
+
 def _contexto_de_herramienta(
     conversation_id: uuid.UUID,
     customer_id: uuid.UUID,
@@ -879,6 +911,7 @@ class ContextoMotor:
         self._opciones: Opciones = dict(opciones or {})
         self._cache_de_opciones: CacheDeOpciones = cache_de_opciones if cache_de_opciones is not None else {}
         self._cache_de_requisitos: CacheDeRequisitos = cache_de_requisitos if cache_de_requisitos is not None else {}
+        self._cache_de_dentro: CacheDeDentro = {}
         # Datos que ofrece `iniciar_procedimiento` (`opciones_al_iniciar`): solo sin tarea en foco.
         self._al_iniciar: Opciones = {}
         # Prueba del panel (HU-ARCH-14): lo que escriben las acciones vive en su sandbox, y el resumen se lee de ahí.
@@ -1231,6 +1264,28 @@ class ContextoMotor:
             return mensaje("recorrido_sin_abrir", procedimientos=", ".join(ids)) if ids else ""
         except Exception as exc:
             log.warning("motor_aviso_sin_abrir_fallo", error=type(exc).__name__)
+            return ""
+
+    async def aviso_dentro_de_otro(self) -> str:
+        """Lo que acompaña el último resultado si un dato guardado en ESTE turno puede traer adentro uno que falta. "" si no
+        aplica. Nunca lanza."""
+        try:
+            # Sin tarjeta falló la relectura: el foco puede ser de una tarea que ya se cerró.
+            if self._foco is None or not self.tarjeta or not self.datos_fijados:
+                return ""
+            pares = await datos_dentro_de_otros(
+                self._foco, self._ctx_requisitos, self._permitidos, self._cache_de_dentro
+            )
+            rotulos, vals = rotulos_de(self._foco.proc), motor.valores(self._foco.tarea)
+            return " ".join(
+                mensaje(
+                    "dato_dentro_de_otro", guardado=escapar(rotulos.get(en) or en), valor=escapar(vals[en]),
+                    rotulo=escapar(rotulos.get(n) or n), dato=n,
+                )
+                for n, en in pares if en in self.datos_fijados
+            )
+        except Exception as exc:
+            log.warning("motor_aviso_dentro_de_otro_fallo", error=type(exc).__name__)
             return ""
 
     def es_comando(self, nombre: str) -> bool:
@@ -2642,9 +2697,11 @@ class ContextoMotor:
         """Lo que responde el pack si todavía no se puede pedir la confirmación (adenda 2026-12-22 de ADR-0113).
         Si no se pudo leer, None: la acción que ejecuta vuelve a validar y el recorrido sigue como antes."""
         try:
-            return await _consultar_requisitos(
+            falta = await _consultar_requisitos(
                 foco, accion, args, self._ctx_requisitos, self._permitidos, _TIMEOUT_RESUMEN_S
             )
+            # `inside_of` es para el motor: el `hint` del pack ya se lo dice al modelo.
+            return {k: v for k, v in (falta or {}).items() if k != "inside_of"} or None
         except Exception as exc:
             log.warning("motor_requisitos_fallo", accion=accion, error=type(exc).__name__)
             return None
