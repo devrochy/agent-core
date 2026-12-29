@@ -398,3 +398,59 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - **El tope de pedidos sin confirmar cuenta también los que están por pagar:** apartan el mismo stock.
 
 **Consecuencias.** Un negocio con más de mil transacciones en el rango consultado puede recibir `desconocido` y frenar reintentos: se ve en `tienda_pasarela_sin_respuesta` y en las quejas de «intenta de nuevo». Queda por verificar en el sandbox de Wompi si un link admite otro intento tras un rechazo; si no, un reintento necesitará un link nuevo.
+
+## Adenda 2026-12-29 — transferencia con el agente por WhatsApp (HU-TDA-15)
+
+- **Estado de la adenda:** aceptada por el dueño (2026-12-29). Precisa §2, §5, §7, §8, §10 y §11.
+
+**Problema.** §10 deja abierto lo que pasa en los bordes. Leer una foto tarda y el pedido puede vencer mientras tanto. Un comprobante en revisión aparta stock sin límite, así que unas fotos cualquiera podrían vaciar la tienda. Quien robe el mensaje recibiría la factura de otro. Y ofrecer transferencia con un agente que no va a contestar deja al comprador sin salida.
+
+**Decisión.**
+
+*El código*
+
+- **Se deriva del id del pedido con HMAC,** como el token público, y en la base queda solo su huella (`link_code_hash`). Pedirlo dos veces da el mismo: el mensaje que ya va en camino no se invalida. Reemplaza «recargar emite otro».
+- **Solo lo entrega `POST /{subdominio}/pedidos/codigo`,** con `X-Pedido-Token` y al tocar el botón. Responde el enlace de WhatsApp completo. Consultar el estado nunca lo trae, y el número del negocio para transferir solo sale por esta ruta.
+- Emitir y vincular exigen lo mismo: transferencia, pedido abierto, pago pendiente o rechazado y datos del comprador sin suprimir. Vincular lo revalida con el pedido bloqueado.
+
+*Vincular*
+
+- **`vincular_pedido_de_tienda` está en todas las etapas de `comprobar_transferencia`,** no solo en la primera, junto con `consultar_estado_pedido`. Si la conversación ya hablaba de otro pedido, el motor cambia de pedido y retrocede. `order_id` lo sigue fijando `consultar_estado_pedido`: `procedure/1` admite un solo origen por dato.
+- Mira los últimos 5 mensajes entrantes y toma el código más reciente. Solo por WhatsApp.
+- **Una conversación tiene un solo pedido vinculado sin pagar.** Para vincular otro, el anterior debe pagarse, vencer o cancelarse.
+- Un código inventado, de otro negocio o ya usado en otra conversación recibe la misma respuesta. Eso se comprueba antes que el vencimiento. El límite de intentos cuenta solo los fallidos: nadie puede agotar el cupo de los demás con códigos buenos.
+- La respuesta incluye forma de entrega y ciudad, para que quien recibió el enlace de otra persona note que el pedido no es suyo. No incluye nombre, dirección, teléfono ni documento.
+
+*Plazos*
+
+- **Al vincular, el plazo pasa a ser al menos 30 minutos desde ese momento,** una vez. No se suman 30 a lo que quedaba.
+- **Antes de leer una foto nueva, el plazo pasa a ser al menos 10 minutos,** con el pedido bloqueado, hasta 5 fotos por pedido. El tope limita la prórroga y la lectura; el comprobante se guarda siempre.
+- **Las 24 horas para corregir** corren desde el primer rechazo y una sola vez (`transfer_rejected_at`). `extended_at` de §2 no se crea: la prórroga de 30 minutos la marca `linked_at`. Las 24 horas las dan una persona, o la lectura cuando la cuenta y la fecha son correctas y falta dinero. Cualquier otra foto rechazada no da plazo.
+- **«No llegó el pago» pone el plazo en ahora.** Si no, tras las 24 horas de un rechazo el pedido retendría stock hasta un día más.
+- Un comprobante en revisión no vence, como pide D-SPEC-63-10. Lo limitan el vínculo único por conversación y el tope de pedidos sin confirmar, y el negocio recibe un aviso.
+
+*Comprobantes*
+
+- **Solo valen las fotos enviadas después de vincular.**
+- **La misma referencia en otro pedido va a revisión.** Hoy solo se compara el archivo, y otra captura de la misma transferencia pasaría como nueva. Vale para todos los orígenes.
+- Un pago aprobado por la lectura en un pedido de la tienda avisa al negocio y le recuerda verificar en su banco.
+
+*Factura, cuota y supresión*
+
+- **La factura va al chat solo si el número de WhatsApp coincide con `buyer_phone`.** Si no, o si WhatsApp no entrega el número (`@lid`), queda en la página del pedido.
+- **Un pedido vinculado no cuenta dos veces:** al pagarse, el comprador deja de ser provisional sin sumar en el plan; ya suma quien escribió.
+- **Suprimir a quien vinculó no borra al comprador:** se desvincula y conserva los datos de la compra. Suprimir al comprador incluye sus comprobantes, con la foto.
+
+*Cuándo se ofrece*
+
+- **Una función del core responde si el WhatsApp del negocio atiende ahora,** y devuelve número y agente. Refleja lo que frena un mensaje entrante: suscripción, interruptor global, bot del negocio, conexión activa, pública, conectada y sin pausa (en Meta, la de la cuenta), horario del agente si bloquea, créditos y cupo de clientes. El agente por defecto de la release, y el de la canary si hay, deben estar sin pausa y tener la tool. Un número de prueba de Twilio no sirve.
+- Comercio agrega dos condiciones: que ese agente tenga una cuenta de transferencia, y que el mensaje escrito no contenga una palabra de escalamiento del negocio.
+- **Con varias conexiones, la principal si atiende; si no, la primera que atienda.**
+- `/resolver` la consulta con una caché de un minuto y sin candados. Crear el pedido y pedir el código la revisan sin caché. Ante un error, no se ofrece.
+- Si deja de atender después de crear el pedido, la página lo dice y conserva el contacto del negocio.
+
+*Contrato*
+
+- `situacion` gana `por_transferir` y `comprobante_rechazado`. `PedidoPublico` gana `transferencia`, que dice si se puede escribir y si ya se vinculó.
+
+**Consecuencias.** `/resolver` deja ver si el negocio ofrece transferencia en ese momento, no por qué dejó de hacerlo. Un comprador cuyo código usó otra persona no puede recuperarlo: hace otro pedido, y el negocio cancela el primero. Una conversación ya escalada, en pausa o con otro especialista no se puede prever: la atiende una persona. Queda por comprobar con un journey que el agente vincule cuando estaba en medio de otra tarea, como tomar un pedido; si no lo hace, se ajusta antes de encender la forma de pago. Los agentes actuales no la ofrecen hasta republicarse.

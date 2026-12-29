@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import types
 import uuid
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -163,6 +164,20 @@ async def test_una_tool_que_pide_escalar_escala_y_pausa_el_bot(monkeypatch) -> N
     assert [(e.reason, e.summary) for e in escalaciones] == [("plugin:crear_pedido", ERROR_MONTO)]
 
 
+async def test_una_tool_que_escala_sin_error_deja_su_detalle_en_el_resumen(monkeypatch) -> None:
+    # Un comprobante sin leer quedó recibido: no es un error, pero el equipo tiene que saber de qué pedido es.
+    t1 = await _negocio()
+    conversation_id = await _conversacion(t1)
+    detalle = "Comprobante del pedido OC-0001 sin leer: revisa el pago."
+    _tools_falsas(monkeypatch, {"crear_pedido": {"resultado": "en_revision", "detail": detalle, "escalate": True}})
+
+    result = await _turno(t1, conversation_id, monkeypatch, _Proveedor(["crear_pedido"]))
+
+    assert result is not None and result.escalated
+    _conv, escalaciones = await _estado(t1, conversation_id)
+    assert [e.summary for e in escalaciones] == [detalle]
+
+
 async def test_un_business_error_con_escalate_tambien_escala(monkeypatch) -> None:
     from core.shared.exceptions import BusinessError
 
@@ -273,3 +288,22 @@ async def test_una_tool_declarativa_nunca_escala(monkeypatch) -> None:
     assert result is not None and not result.escalated
     conv, escalaciones = await _estado(t1, conversation_id)
     assert escalaciones == [] and not conv.bot_paused
+
+
+async def test_lo_que_escribe_el_servidor_llega_una_vez_y_sin_pasar_por_el_modelo(monkeypatch) -> None:
+    # «Cuánto falta» de un comprobante: el modelo no ve la cifra y ningún verificador la quita.
+    from pack_commerce.comprobar_transferencia import _cuanto_falta
+
+    from core.orchestrator.safe_renderer import strip_reserved_keys
+
+    bloque = _cuanto_falta({"leido": "50000"}, Decimal("85000"))
+    salida = {"resultado": "rechazado", "total": 85000.0, "_safe_append": bloque}
+    assert "50.000" not in str(strip_reserved_keys(salida))
+    t1 = await _negocio()
+    conversation_id = await _conversacion(t1)
+    _tools_falsas(monkeypatch, {"crear_pedido": salida})
+
+    result = await _turno(t1, conversation_id, monkeypatch, _Proveedor(["crear_pedido"]))
+
+    assert result is not None and not result.escalated
+    assert result.text == f"Respuesta normal del modelo.\n\n{bloque}"

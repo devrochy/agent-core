@@ -38,3 +38,16 @@ comprobante de una transferencia: el pedido queda `pendiente` hasta que una pers
   campos nuevos.
 - `payment_status` suma `en_revision` (aditivo, sin backfill).
 - Riesgo de falso positivo acotado por la regla determinista; la decisión nunca sale del LLM.
+
+## Adenda 2026-12-29 — comprobante sin lectura y dinero que falta (HU-TDA-15)
+
+- **Estado de la adenda:** aceptada por el dueño (2026-12-29). Aplica ADR-0235 §10 y cambia el punto 5.
+
+**Problema.** Sin cuota, o con la visión caída, el comprobante no se guarda: el cliente ya pagó y el pedido no lo muestra. Y ante un pago incompleto el agente solo puede decir que no coincide, porque el modelo no recibe lo que leyó la visión.
+
+**Decisión.**
+
+- **Un comprobante que se pudo abrir siempre se guarda.** Con `sin_cuota`, `vision_no_disponible` o `vision_no_respondio` queda `en_revision` con ese motivo, no se cobra y la conversación pasa a una persona. El resultado no es un error. Vale para todos los orígenes.
+- **Cuánto falta lo escribe el servidor.** Si falta dinero y la cuenta y la fecha son correctas, un bloque aparte (`_safe_append`) dice el valor leído, el total y la diferencia. El modelo no recibe esas cifras y `claims` no cambia. Los comprobantes parciales no se suman: el cliente completa y una persona lo confirma.
+
+**Consecuencias.** Una lectura equivocada puede decir una diferencia errada: por eso el bloque dice «leímos» y ofrece hablar con una persona.
