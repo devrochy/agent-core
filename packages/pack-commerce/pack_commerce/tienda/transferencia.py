@@ -253,7 +253,7 @@ async def vincular(context: Any) -> dict[str, Any]:
         return salida
     if recien_llegado or not salida.get("repetido"):
         return salida | await _con_cuentas(context, cuentas)
-    return salida | {"hint": f"{salida.get('hint', '')} {_YA_VIO_LAS_CUENTAS}".strip()}
+    return salida | {"hint": f"Llama consultar_estado_pedido con {salida['public_order_number']}. {_YA_VIO_LAS_CUENTAS}"}
 
 
 async def _unir(

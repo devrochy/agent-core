@@ -318,6 +318,7 @@ async def test_el_plazo_al_vincular_es_al_menos_media_hora_y_una_sola_vez(app_cl
     await _escribe(t, chat, "ya voy")
     r = await _tool(t, chat, "vincular_pedido_de_tienda")
     assert r["repetido"] and "_safe_append" not in r and "El sistema manda las cuentas" not in r["hint"]
+    assert "consultar_estado_pedido" in r["hint"]  # es lo que fija el pedido de la tarea
 
 
 async def test_un_codigo_que_no_sirve_no_dice_por_que_y_solo_los_fallos_gastan_cupo(app_client) -> None:
