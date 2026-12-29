@@ -823,14 +823,36 @@ async def requisitos_adelantados(
         log.warning("motor_requisitos_fallo", accion=accion, error=type(exc).__name__)
         cache[fallo] = None
         return ()
+    salida = _faltantes(foco, falta)
+    cache[clave] = salida
+    return salida
+
+
+def _accion_con_requisitos(proc: Procedure) -> str | None:
+    from core.mcp.host import mcp_host
+
+    return next((a for s in proc.stages for a in s.actions if mcp_host.get_requisitos(a) is not None), None)
+
+
+async def datos_que_exige_la_accion(
+    foco: _Foco, ctx: Callable[[], Any], permitidos: frozenset[str]
+) -> tuple[str, ...]:
+    """Los datos que el modelo puede guardar, que exige la acción por confirmar y que todavía no están. En cualquier etapa.
+    Puede lanzar; va sin una sesión de base abierta."""
+    accion = _accion_con_requisitos(foco.proc)
+    if accion is None:
+        return ()
+    falta = await _consultar_requisitos(foco, accion, {}, ctx, permitidos, _TIMEOUT_OPCIONES_S)
+    return _faltantes(foco, falta)
+
+
+def _faltantes(foco: _Foco, falta: Mapping[str, Any] | None) -> tuple[str, ...]:
     nombres = (falta or {}).get("missing_fields")
     vals, escribibles = motor.valores(foco.tarea), comandos.escribibles(foco.proc)
-    salida = tuple(
+    return tuple(
         n for n in dict.fromkeys(nombres if isinstance(nombres, list | tuple) else ())
         if isinstance(n, str) and n in escribibles and vals.get(n) is None
     )
-    cache[clave] = salida
-    return salida
 
 
 async def datos_dentro_de_otros(
@@ -841,9 +863,7 @@ async def datos_dentro_de_otros(
     motor no los separa: lo decide el modelo. Nunca lanza y va sin una sesión de base abierta."""
     if foco is None or _de_otro_agente(foco.fila):
         return ()
-    from core.mcp.host import mcp_host
-
-    accion = next((a for s in foco.proc.stages for a in s.actions if mcp_host.get_requisitos(a) is not None), None)
+    accion = _accion_con_requisitos(foco.proc)
     if accion is None:
         return ()
     vals = motor.valores(foco.tarea)
@@ -1308,6 +1328,31 @@ class ContextoMotor:
             )
         except Exception as exc:
             log.warning("motor_aviso_dentro_de_otro_fallo", error=type(exc).__name__)
+            return ""
+
+    async def aviso_sin_guardar(self) -> str:
+        """Lo que se le dice al modelo si va a responder sin guardar nada mientras un dato espera el «sí» del cliente y
+        el pedido todavía exige otros: con esa espera la tarjeta ya no los pide, y el modelo preguntaba «¿están
+        correctos?» en vez de guardarlos (adenda 2026-12-29 de ADR-0113). "" si no aplica. Nunca lanza."""
+        from core.kernel.procedures.clasificador import es_asentimiento
+
+        try:
+            foco = self._foco
+            pendiente = foco.tarea.pending_confirmation if foco is not None else None
+            if foco is None or _de_otro_agente(foco.fila) or not pendiente or pendiente.get("kind") != "slot":
+                return ""
+            if int(pendiente.get("seq") or 0) > self._seq_al_empezar.get(foco.fila.id, 0):
+                return ""  # pedida en este turno: sale el mensaje del kernel
+            if self.por_boton or not self.texto_cliente.strip() or es_asentimiento(self.texto_cliente):
+                return ""
+            faltan = await datos_que_exige_la_accion(foco, self._ctx_requisitos, self._permitidos)
+            if not faltan:
+                return ""
+            rotulos = rotulos_de(foco.proc)
+            log.info("motor_aviso_sin_guardar", procedure_id=foco.proc.id, etapa=foco.stage.id, faltan=len(faltan))
+            return mensaje("datos_sin_guardar", datos=", ".join(f"{escapar(rotulos.get(n) or n)} ({n})" for n in faltan))
+        except Exception as exc:
+            log.warning("motor_aviso_sin_guardar_fallo", error=type(exc).__name__)
             return ""
 
     def es_comando(self, nombre: str) -> bool:

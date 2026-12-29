@@ -326,3 +326,47 @@ def test_que_direcciones_vale_la_pena_mirar(direccion: Any, esperado: bool) -> N
     from pack_commerce.procedimientos import _puede_traer_la_ciudad
 
     assert _puede_traer_la_ciudad(direccion) is esperado
+
+
+# -- respondió sin guardar los datos que dio el cliente (adenda 2026-12-29)
+def _sin_guardar(monkeypatch: pytest.MonkeyPatch, respuesta: Any, *, texto: str = "Ana, 3001234567",
+                 pendiente: dict[str, Any] | None = None, **kw: Any) -> tuple[ejecucion.ContextoMotor, list[Any]]:
+    import dataclasses
+
+    m, vistos = _dentro(monkeypatch, respuesta, fijados=(), **kw)
+    assert m._foco is not None
+    pedido = {"kind": "slot", "name": "direccion", "seq": 3} if pendiente is None else pendiente
+    m._foco.fila.id = uuid.uuid4()
+    m._foco = dataclasses.replace(m._foco, tarea=dataclasses.replace(m._foco.tarea, pending_confirmation=pedido))
+    m._seq_al_empezar = {m._foco.fila.id: 3}
+    m.texto_cliente = texto
+    return m, vistos
+
+
+@pytest.mark.asyncio
+async def test_avisa_los_datos_que_faltan_por_guardar(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    m, _ = _sin_guardar(monkeypatch, {"missing_fields": ["ciudad", "entrega", "pedido", "no_existe", 3]})
+    aviso = await m.aviso_sin_guardar()
+    assert "(ciudad)" in aviso and "(entrega)" not in aviso and "pedido)" not in aviso and "no_existe" not in aviso
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caso", [
+    {"texto": "sí"}, {"texto": "  "}, {"respuesta": None}, {"respuesta": RuntimeError()},
+    {"respuesta": {"missing_fields": []}}, {"plugin": "pack_z"},
+    {"pendiente": {}}, {"pendiente": {"kind": "action", "name": "crear", "seq": 3}},
+    {"pendiente": {"kind": "slot", "name": "direccion", "seq": 4}},
+], ids=["si", "vacio", "nada", "falla", "completo", "otro_pack", "sin_pendiente", "accion", "de_este_turno"])
+async def test_no_avisa_si_no_hace_falta(monkeypatch, caso) -> None:  # type: ignore[no-untyped-def]
+    m, _ = _sin_guardar(monkeypatch, **{"respuesta": {"missing_fields": ["ciudad"]}, **caso})
+    assert await m.aviso_sin_guardar() == ""
+
+
+@pytest.mark.asyncio
+async def test_no_avisa_en_la_tarea_de_otro_agente_ni_con_un_boton(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    m, vistos = _sin_guardar(monkeypatch, {"missing_fields": ["ciudad"]})
+    m.por_boton = True
+    assert await m.aviso_sin_guardar() == ""
+    m.por_boton = False
+    monkeypatch.setattr(ejecucion, "_de_otro_agente", lambda fila: True)
+    assert await m.aviso_sin_guardar() == "" and vistos == []

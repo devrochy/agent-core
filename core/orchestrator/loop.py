@@ -14,6 +14,7 @@ El LLM propone, las tools deciden (contra la BD), el core arbitra.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import dataclasses
 import json
@@ -116,6 +117,8 @@ from core.shared.test_mode import consumir_simulado, is_panel_test, is_test_chan
 from core.tools.core_skill import conversation_spent
 
 log = get_logger(__name__)
+# La vuelta que avisa de datos sin guardar no puede agotar el tiempo del turno: ya hay una respuesta lista.
+_TIMEOUT_DEL_AVISO_S = 30.0
 
 FALLBACK_REPLY = (
     "Disculpa, estoy teniendo un inconveniente técnico. "
@@ -676,6 +679,11 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     # si el texto de su único reintento falla una verificación dura, se entrega este.
     largo_guardado: tuple[str, Any] | None = None
     entrega_guardada = False
+    # Respuesta que el modelo iba a dar sin guardar los datos del cliente (adenda 2026-12-29 de ADR-0113): se le avisa una
+    # sola vez por turno, y si tampoco guarda, o el proveedor falla después, sale esta misma.
+    sin_guardar: Any = None
+    aviso_de_guardar_dado = False
+    en_el_aviso = False  # la vuelta en curso es la que contesta el aviso
     # Verificador de afirmaciones (ADR-0119, HU-ARCH-29). Las URLs que el negocio o
     # el cliente ya pusieron en la conversación son evidencia; las del asistente no.
     # El último bloque del prompt es el dinámico (perfil del cliente, memorias y
@@ -743,13 +751,14 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                 tope += 1  # esta vuelta no gasta el tope del modelo
             else:
                 with tracer.start_as_current_span("llm_call") as llm_span:
-                    response = await provider.generate(
-                        system_blocks=system_blocks,
-                        messages=messages,
-                        tools=tool_schemas,
-                        max_tokens=settings.llm_max_tokens,
-                        temperature=temperature,
-                    )
+                    async with asyncio.timeout(_TIMEOUT_DEL_AVISO_S if en_el_aviso else None):
+                        response = await provider.generate(
+                            system_blocks=system_blocks,
+                            messages=messages,
+                            tools=tool_schemas,
+                            max_tokens=settings.llm_max_tokens,
+                            temperature=temperature,
+                        )
                     span_attributes(
                         llm_span,
                         model=response.model,
@@ -757,14 +766,18 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                         tokens_out=response.usage.output_tokens,
                         cost_usd=_response_cost(provider, response),
                     )
-        except LLMProviderError:
+        except (LLMProviderError, TimeoutError, ValueError) as exc:
+            if not en_el_aviso and not isinstance(exc, LLMProviderError):
+                raise
             # v2.0.0 (ADR-0050): fallback real. Si el proveedor/modelo primario
             # falla y el tenant definió `spec.model.fallback` (distinto), se
             # intenta UNA vez con ese modelo antes de escalar.
             metricas_negocio.llm_fallo(routing.model)
             fallback_model = recortar(spec.model.fallback, techo_ia) if spec.model.fallback else spec.model.fallback
             recovered = None
-            if fallback_model and fallback_model != routing.model:
+            if en_el_aviso:
+                recovered = sin_guardar  # ya hay una respuesta: no se gasta otra llamada
+            elif fallback_model and fallback_model != routing.model:
                 try:
                     fallback_provider = _resolved_provider_fallback(app_settings, fallback_model)
                     recovered = await fallback_provider.generate(
@@ -783,6 +796,10 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                 except LLMProviderError:
                     metricas_negocio.llm_fallo(fallback_model)
                     log.exception("llm_call_fallback_failed", conversation_id=str(conversation_id))
+            if recovered is None and sin_guardar is not None and not all_tool_results and not hubo_confirmacion_pedida:
+                recovered = sin_guardar  # solo hubo comandos del hilo: la respuesta de antes del aviso sigue valiendo
+            if recovered is not None and recovered is sin_guardar:
+                log.warning("aviso_sin_guardar_recuperado", conversation_id=str(conversation_id), error=type(exc).__name__)
             if recovered is None:
                 log.exception("llm_call_failed", conversation_id=str(conversation_id))
                 await escalate(conversation_id, reason="llm_error", summary="Fallo del proveedor LLM")
@@ -792,9 +809,16 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                 return TurnResult(text=fallback_text, escalated=True, simulado=consumir_simulado())
             response = recovered
 
-        if response.model != MODELO_DEL_SISTEMA:
+        if response.model != MODELO_DEL_SISTEMA and response is not sin_guardar:
             turn_cost += _response_cost(provider, response)
             usage.add(provider, response)
+
+        if en_el_aviso:
+            en_el_aviso = False
+            if response.stop_reason != "tool_use":
+                log.info("aviso_sin_guardar_sin_efecto", conversation_id=str(conversation_id), motivo=response.stop_reason)
+                response = sin_guardar
+                del messages[-2:]
 
         # ---- tool_use
         if response.stop_reason == "tool_use":
@@ -903,6 +927,23 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             await _write_usage_ledger(conversation_id, spec, usage, turn_span)
             escalation_text = await load_response(spec, "escalation") or ESCALATION_REPLY
             return TurnResult(text=escalation_text, escalated=True, simulado=consumir_simulado())
+
+        # ---- respondió sin guardar los datos que dio el cliente (adenda 2026-12-29 de ADR-0113)
+        if (
+            motor is not None
+            and not aviso_de_guardar_dado
+            and not usage.tool_calls
+            and max_iterations > 1
+            # Con lugar para la vuelta del aviso y la que responde después de guardar (cuestan como la que ya corrió).
+            and (budget is None or await conversation_spent(conversation_id) + 3 * turn_cost < budget)
+        ):
+            aviso_de_guardar_dado = True
+            if aviso := await motor.aviso_sin_guardar():
+                sin_guardar, en_el_aviso = response, True
+                tope, techo = tope + 1, techo + 1  # la vuelta del aviso no gasta el tope ni las libres de comandos
+                messages.append(LLMMessage(role="assistant", content=response.content))
+                messages.append(LLMMessage(role="user", content=f"[SISTEMA] {aviso}"))
+                continue
 
         # ---- end_turn: guardrails
         # Se siembra con tool_results de turnos ANTERIORES (audit_log) + los del
