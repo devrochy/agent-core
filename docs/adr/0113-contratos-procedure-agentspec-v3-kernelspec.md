@@ -1305,3 +1305,18 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - Si el pack falla o pasa de 0,5 s, no hay aviso y todo sigue como antes.
 - **Alternativa descartada:** describir cada dato en el schema de `actualizar_tarea`. Cambia lo que lee el modelo en todos los recorridos para un caso de uno.
 - No cambia el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-28, d): si el cliente contesta con otros datos, el kernel repite su pregunta
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-28). La aprueba al aceptar el PR.
+
+**Caso.** El kernel preguntó «¿Está bien este dato?» por la dirección y el cliente contestó con su nombre, documento y teléfono. El modelo los guardó y repreguntó la dirección con sus palabras. El «sí» a ese texto no vale (adenda del 2026-10-12, punto 2), así que el kernel volvió a preguntar: dos «sí» para un solo dato.
+
+- **Al cerrar el turno** (`_repedir_dato_sin_contestar`) se registra otra vez la misma petición y sale el mensaje del kernel en vez del texto del modelo. Acota «no se re-pide nada» de esa adenda.
+- **Solo si** la petición es de un turno anterior, el cliente dio un dato nuevo o distinto, no preguntó ni negó nada, no corrió ninguna acción en el turno y confirmar ese dato sigue siendo lo único que falta en la etapa. En los demás casos sale la respuesta del modelo, como antes.
+- **No cambia qué vale como «sí»:** solo el que contesta directo el mensaje del kernel.
+- **Alternativa descartada:** aceptar el «sí» a la repregunta del modelo. Confirmaría algo que no armó el servidor.
+- **Queda igual:** si el cliente pregunta algo en el medio, hacen falta dos «sí»; «Sí, soy Juan, CC 123» guarda los datos y vuelve a preguntar.
+- **Riesgo aceptado:** un pedido sin signo de pregunta y sin acción («soy Juan, cuánto vale el domicilio») queda tapado por la pregunta.
+- **Si el mensaje del kernel no se puede armar**, la petición queda anulada, también la de un dato: el «sí» a otro texto no confirma y se vuelve a pedir.
+- No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.

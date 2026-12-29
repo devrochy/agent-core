@@ -254,4 +254,17 @@ def es_si_directo(texto: str, lex: Lexico | None = None) -> bool:
     return frases is not None and any(f in lx.si_directo for f in frases)
 
 
-__all__ = ["MAX_PALABRAS", "Lexico", "es_asentimiento", "es_confirmacion", "es_si_directo", "lexico", "parsear_lexico"]
+def pregunta_o_niega(texto: str, lex: Lexico | None = None) -> bool:
+    """¿El texto trae una pregunta o una negación en cualquier parte? Lo usa el motor para no tapar la
+    respuesta del modelo con una pregunta del kernel (adenda 2026-12-28, d, de ADR-0113)."""
+    from core.kernel.procedures.textos import normalizar
+
+    lx = lex if lex is not None else lexico()
+    crudo = unicodedata.normalize("NFKC", texto or "")
+    if any(c in _PREGUNTA for c in crudo):
+        return True
+    norm = f" {normalizar(crudo)} "
+    return any(f" {n} " in norm for n in lx.negaciones)
+
+
+__all__ = ["MAX_PALABRAS", "Lexico", "es_asentimiento", "es_confirmacion", "es_si_directo", "lexico", "parsear_lexico", "pregunta_o_niega"]

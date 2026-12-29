@@ -248,3 +248,35 @@ async def test_al_empezar_turno_sin_nada_pendiente_no_toca_la_base(monkeypatch: 
         stage=_etapa("datos"),
     )
     await ejecucion.ContextoMotor(foco=foco, **comunes).al_empezar_turno()  # nada que pedir
+
+
+@pytest.mark.parametrize(("texto", "tapa"), [
+    ("Ana Gómez, documento 1020304050, celular 3001234567", False),
+    ("Sí, soy Ana Gómez", False),
+    ("Soy Nora Sinisterra, de Nobsa", False),  # «no» y «sin» solo cuentan como palabra
+    ("", False),
+    ("No, está mal. Soy Juan", True),
+    ("Soy Juan ¿cuánto se demora", True),
+    ("Soy Juan, cuánto se demora\uff1f", True),  # el signo de ancho completo también
+])
+def test_pregunta_o_niega(texto: str, tapa: bool) -> None:
+    from core.kernel.procedures.clasificador import pregunta_o_niega
+
+    assert pregunta_o_niega(texto) is tapa
+
+
+def test_dio_un_dato_nuevo() -> None:
+    from types import SimpleNamespace
+
+    from core.kernel.procedures.ejecucion import _dio_un_dato_nuevo
+
+    def _ev(seq: int, tipo: str, slot: str, valor: Any = None, source: str = "llm") -> Any:
+        return SimpleNamespace(seq=seq, type=tipo, data={"slot": slot, "value": valor, "source": source})
+
+    antes = [_ev(1, "slot_set", "ciudad", "Bogotá")]
+    assert not _dio_un_dato_nuevo(antes, 1)
+    assert not _dio_un_dato_nuevo([*antes, _ev(2, "slot_set", "ciudad", "Bogotá")], 1)  # repetido
+    assert not _dio_un_dato_nuevo([*antes, _ev(2, "slot_set", "total", 5, "action:cotizar")], 1)  # del servidor
+    assert _dio_un_dato_nuevo([*antes, _ev(2, "slot_set", "ciudad", "Cali")], 1)
+    assert _dio_un_dato_nuevo([*antes, _ev(2, "slot_set", "nombre", "Ana")], 1)
+    assert _dio_un_dato_nuevo([*antes, _ev(2, "slot_cleared", "ciudad"), _ev(4, "slot_set", "ciudad", "Bogotá")], 3)

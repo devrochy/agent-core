@@ -259,10 +259,16 @@ async def _ultimo_inbound_respondido(session: AsyncSession, tenant_id: uuid.UUID
     ).scalar_one_or_none()
 
 
+def _dato_anulado(peticion: Evento) -> bool:
+    """¿Es la petición de un DATO cuyo mensaje no salió? (`_anular_peticion`): ningún «sí» la contesta y el
+    siguiente la vuelve a pedir. La de una acción la frena su hash."""
+    return (peticion.data.get("target") or {}).get("kind") == "slot" and peticion.data.get("args_hash") == "anulada"
+
+
 def _fresca(peticion: Evento | None, respondido: Any) -> bool:
     """¿La petición de confirmación es posterior al último mensaje del cliente que ya tuvo
     respuesta? (la hizo el turno inmediatamente anterior o este): solo a esa contesta un sí."""
-    return peticion is not None and respondido is not None and peticion.created_at > respondido
+    return peticion is not None and not _dato_anulado(peticion) and respondido is not None and peticion.created_at > respondido
 
 
 async def _ultimo_inbound(session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID) -> Any:
@@ -308,7 +314,7 @@ async def _contesta_el_mensaje_del_kernel(
     mensaje al cliente (no fallido: el del kernel) y el último mensaje del cliente es posterior a
     él. Un aviso proactivo ("¿confirmas tu cita? responde sí") o un mensaje de una persona del
     equipo en el medio, o un "sí" escrito antes de ver la pregunta, no confirman el dato."""
-    if peticion is None:
+    if peticion is None or _dato_anulado(peticion):
         return False
     fila = (
         await session.execute(
@@ -409,9 +415,25 @@ def _datos_de_peticion(peticion: Evento | None, pendiente: Mapping[str, Any]) ->
     """Los datos para volver a pedir la MISMA confirmación (target, hash de args y huella)."""
     data: dict[str, Any] = {"target": {"kind": pendiente.get("kind"), "name": pendiente.get("name")}}
     for clave in ("args_hash", "resumen"):
-        if peticion is not None and peticion.data.get(clave):
+        if peticion is not None and peticion.data.get(clave) and not _dato_anulado(peticion):
             data[clave] = peticion.data[clave]
     return data
+
+
+def _dio_un_dato_nuevo(eventos: Sequence[Evento], al_empezar: int) -> bool:
+    """¿En este turno el modelo guardó un dato del cliente que no estaba, o con otro valor? (repetir
+    uno igual también deja `slot_set`)."""
+    antes: dict[str, Any] = {}
+    for e in eventos:
+        if e.type == "slot_cleared" and e.seq <= al_empezar:
+            antes.pop(str(e.data.get("slot")), None)
+        elif e.type == "slot_set":
+            nombre, valor = str(e.data.get("slot")), e.data.get("value")
+            if e.seq <= al_empezar:
+                antes[nombre] = valor
+            elif e.data.get("source") == "llm" and (nombre not in antes or antes[nombre] != valor):
+                return True
+    return False
 
 
 def rotulos_de(proc: Procedure | None) -> dict[str, str]:
@@ -2488,7 +2510,7 @@ class ContextoMotor:
         """La etapa en foco declara `risk: high` (con la proyección del inicio del turno)."""
         return self.en_foco and self._foco is not None and self._foco.stage.risk == "high"
 
-    async def confirmacion_del_turno(self) -> ConfirmacionDelTurno | None:
+    async def confirmacion_del_turno(self, *, hubo_acciones: bool = False) -> ConfirmacionDelTurno | None:
         """El mensaje de confirmación que reemplaza el texto del turno, o None.
 
         Solo si la tarea en foco quedó esperando una confirmación pedida EN ESTE turno. El cuerpo
@@ -2497,10 +2519,18 @@ class ContextoMotor:
         la acción que el procedimiento declara como fuente (`claims` de tipo `amount`); nunca del
         texto del modelo. Fail-closed: si la petición es de este turno pero no hay un resumen fiel
         (faltan los args, un monto es ambiguo o choca con un argumento, o algo falla), sale el
-        texto fijo `sin_resumen`, sin datos ni botón. Solo si no se pudo leer la tarea, None."""
+        texto fijo `sin_resumen`, sin datos ni botón. Solo si no se pudo leer la tarea, None.
+
+        `hubo_acciones`: en el turno corrió alguna acción; su respuesta no se tapa repitiendo la
+        pregunta por un dato (`_repedir_dato_sin_contestar`)."""
         pedida: tuple[uuid.UUID, int, dict[str, Any]] | None = None
+        if not hubo_acciones:
+            try:
+                pedida = await self._repedir_dato_sin_contestar()
+            except Exception as exc:  # best-effort: el turno sigue con el texto del modelo
+                log.warning("motor_repedir_dato_fallo", error=type(exc).__name__)
         try:
-            pedida = await self._pedir_accion_debida()
+            pedida = pedida or await self._pedir_accion_debida()
         except Exception as exc:  # best-effort: el turno sigue con el texto del modelo
             log.warning("motor_pedir_accion_fallo", error=type(exc).__name__)
         try:
@@ -2553,6 +2583,45 @@ class ContextoMotor:
             log.warning("motor_confirmacion_del_turno_fallo", error=type(exc).__name__)
             await self._anular_peticion(foco.fila.id, seq, pendiente)
             return ConfirmacionDelTurno(confirmacion=sin_resumen(), modo="explicit")
+
+    async def _repedir_dato_sin_contestar(self) -> tuple[uuid.UUID, int, dict[str, Any]] | None:
+        """El kernel pidió confirmar un dato y el cliente contestó dando OTROS datos (adenda
+        2026-12-28, d, de ADR-0113). Sin esto el modelo lo repreguntaba con sus palabras y el «sí»
+        a ese texto no valía (`_contesta_el_mensaje_del_kernel`): el cliente confirmaba dos veces.
+        Se vuelve a registrar la misma petición y sale el mensaje del kernel, si:
+
+        - es de un dato y de un turno anterior (la de este turno ya sale);
+        - el cliente dio en este turno un dato nuevo o distinto;
+        - no preguntó ni negó nada: ahí lo que hace falta es la respuesta del modelo;
+        - confirmar ese dato sigue siendo lo único que falta para salir de la etapa.
+
+        Devuelve (tarea, seq, pendiente) de la petición, para anularla si después no se puede enviar."""
+        from dataclasses import replace
+
+        from core.kernel.procedures.clasificador import pregunta_o_niega
+
+        previa = self._foco.tarea.pending_confirmation if self._foco is not None else None
+        if previa is None or previa.get("kind") != "slot" or pregunta_o_niega(self.texto_cliente):
+            return None
+        async with _con_lock(self.tenant_id, self.conversation_id) as s:
+            foco = await _foco(s, self.tenant_id, self.conversation_id, self._permitidos)
+            pendiente = foco.tarea.pending_confirmation if foco is not None else None
+            if foco is None or _de_otro_agente(foco.fila) or not pendiente or pendiente.get("kind") != "slot":
+                return None
+            al_empezar = self._seq_al_empezar.get(foco.fila.id, 0)
+            if int(pendiente.get("seq") or 0) > al_empezar:
+                return None
+            eventos = await _eventos(s, foco)
+            if not _dio_un_dato_nuevo(eventos, al_empezar):
+                return None
+            debido = motor.dato_por_confirmar(foco.proc, foco.stage, replace(foco.tarea, pending_confirmation=None))
+            if debido is None or debido != pendiente.get("name"):
+                return None
+            peticion = _evento_por_seq(eventos, pendiente.get("seq"))
+            fila = await _registrar(s, foco.fila, "confirmation_requested", _datos_de_peticion(peticion, pendiente), "kernel")
+            pedida = (fila.id, int(fila.last_seq), {"kind": "slot", "name": debido})
+        log.info("motor_dato_sin_contestar_repedido", procedure_id=foco.proc.id, etapa=foco.stage.id)
+        return pedida
 
     async def _pedir_accion_debida(self) -> tuple[uuid.UUID, int, dict[str, Any]] | None:
         """Punto de reposo de la ACCIÓN de salida (smoke de test 2026-10-20, hermano de
@@ -2615,8 +2684,9 @@ class ContextoMotor:
         adenda 2026-10-13): el cliente no vio lo que confirmaría (ni los documentos que aceptaría).
         Se reemplaza por una petición anulada (`args_hash` que ninguna llamada produce), así un «Sí,
         confirmo» a `sin_resumen` no confirma nada y la acción, al volver a llamarse, pide otra vez
-        con su resumen. Bajo el lock; si la petición ya no es la vigente, no hace nada."""
-        if pendiente.get("kind") != "action":
+        con su resumen. La de un dato igual (`_dato_anulado`). Bajo el lock; si la petición ya no es la vigente, no hace nada."""
+        kind = pendiente.get("kind")
+        if kind not in ("action", "slot"):
             return
         try:
             async with _con_lock(self.tenant_id, self.conversation_id) as s:
@@ -2626,14 +2696,14 @@ class ContextoMotor:
                     return
                 await _registrar(
                     s, foco.fila, "confirmation_requested",
-                    {"target": {"kind": "action", "name": str(pendiente.get("name") or "")}, "args_hash": "anulada"},
+                    {"target": {"kind": kind, "name": str(pendiente.get("name") or "")}, "args_hash": "anulada"},
                     "kernel",
                 )
             log.info("motor_peticion_anulada_sin_resumen", task_id=str(task_id))
         except Exception as exc:
             log.warning("motor_anular_peticion_fallo", error=type(exc).__name__)
 
-    async def salida_al_agotar(self) -> tuple[str, ConfirmacionDelTurno | None] | None:
+    async def salida_al_agotar(self, *, hubo_acciones: bool = False) -> tuple[str, ConfirmacionDelTurno | None] | None:
         """Se agotaron las vueltas del turno con el motor activo (adenda 2026-10-13 de ADR-0113):
         en vez de escalar, el kernel responde con lo que falta, si lo sabe.
 
@@ -2645,7 +2715,7 @@ class ContextoMotor:
         None (el loop escala como siempre) sin foco, si falta una acción o un dato del servidor, o
         si algo falla. Se audita sin valores."""
         try:
-            confirmacion = await self.confirmacion_del_turno()
+            confirmacion = await self.confirmacion_del_turno(hubo_acciones=hubo_acciones)
             if confirmacion is not None:
                 return await self._auditar_sin_vueltas("confirmacion", confirmacion.confirmacion.texto, confirmacion)
             async with _con_lock(self.tenant_id, self.conversation_id) as s:
@@ -2664,7 +2734,7 @@ class ContextoMotor:
                 from core.kernel.confirmacion import pregunta
 
                 return await self._auditar_sin_vueltas("pregunta", pregunta(datos, rotulos_de(foco.proc)), None)
-            confirmacion = await self.confirmacion_del_turno()
+            confirmacion = await self.confirmacion_del_turno(hubo_acciones=hubo_acciones)
             if confirmacion is None:
                 return None
             return await self._auditar_sin_vueltas("confirmacion_de_dato", confirmacion.confirmacion.texto, confirmacion)

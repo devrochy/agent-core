@@ -1070,7 +1070,9 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
         final_text = apply_safe_extras(borrador, extras, por_enlace=motor is not None)
         # HU-AOS-09: si el turno pidió una confirmación, el cliente confirma lo que armó el
         # servidor (args firmados y datos de la tarea), no el texto del modelo.
-        confirmacion = await motor.confirmacion_del_turno() if motor is not None else None
+        confirmacion = (
+            await motor.confirmacion_del_turno(hubo_acciones=bool(all_tool_results)) if motor is not None else None
+        )
         pregunta = (
             await pregunta_del_sistema.redactada(conversation.tenant_id, active_tools, contexto_pregunta)
             if confirmacion is None and hubo_confirmacion_pedida and libre
@@ -1108,7 +1110,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
 
     # Se agotaron las iteraciones. Con el motor activo y una tarea en foco, el kernel responde con
     # lo que falta en vez de escalar (adenda 2026-10-13 de ADR-0113); si no lo sabe, escala.
-    salida = await motor.salida_al_agotar() if motor is not None else None
+    salida = await motor.salida_al_agotar(hubo_acciones=bool(all_tool_results)) if motor is not None else None
     if salida is not None:
         texto_kernel, confirmacion = salida
         if veredicto is not None and motivos_verificador:
