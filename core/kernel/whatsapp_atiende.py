@@ -141,7 +141,9 @@ async def _agentes(
             if release is None:
                 return ()
             por_defecto = release.foco(None)
-            agente = _a_quien_le_toca(release, por_defecto, mensaje)
+            agente = await _a_quien_le_toca(session, tenant_id, release, por_defecto, mensaje, ahora)
+            if agente is None:
+                return ()
             if agente.agent_id in pausados:
                 agente = por_defecto  # como el turno: un especialista en pausa le deja el paso
             if (
@@ -155,15 +157,25 @@ async def _agentes(
     return tuple(dict.fromkeys(agentes))
 
 
-def _a_quien_le_toca(release: Any, por_defecto: Any, mensaje: str) -> Any:
-    """El agente al que el router le daría ese mensaje en una conversación nueva. Sin lo que solo se sabe en el turno:
-    los datos del cliente y la hora, si una regla los usa."""
+async def _a_quien_le_toca(
+    session: Any, tenant_id: uuid.UUID, release: Any, por_defecto: Any, mensaje: str, ahora: datetime | None
+) -> Any | None:
+    """El agente al que el router le daría ese mensaje en una conversación nueva. `None` si el texto dispara varias
+    intenciones y la pila de tareas podría dárselo a otro. Los datos del cliente, si una regla los usa, no se conocen aún."""
     from core.kernel import router
 
     routing = release.ruteo()
     if router.modo_efectivo(routing) != "active":
         return por_defecto
-    return router.decidir(release, routing, router.Entrada(texto=mensaje, channel="whatsapp"), por_defecto).agente
+    hora = await router._hora_local(session, tenant_id, ahora) if router.necesita(routing)[1] else None
+    entrada = router.Entrada(texto=mensaje, channel="whatsapp", hora_local=hora)
+    agente = router.decidir(release, routing, entrada, por_defecto).agente
+    intenciones = router.detectar_intenciones(release, routing, entrada)
+    if len(intenciones) > 1 and release.procedimientos_kernel().maxStack > 1:
+        primero = router.dueno_de(release, routing, intenciones[0], None)
+        if primero is not None and primero.instance_id != agente.instance_id:
+            return None
+    return agente
 
 
 def _puede(release: Any, agente: Any, accion: str) -> bool:
