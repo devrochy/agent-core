@@ -96,6 +96,10 @@ def _salida(order: Any, status: str, *, repetido: bool = False, match: dict[str,
             " nunca le digas que no hace falta revisarla."
         )
     pendiente = order.payment_status == "rechazado" and order.status not in CERRADOS
+    if order.origin == "tienda":  # sin tiempo para completar no se le pide más dinero
+        from pack_commerce.estados_pedido import por_transferir
+
+        pendiente = pendiente and por_transferir(order, datetime.now(UTC) + _PLAZO_DE_LECTURA)
     if status == "rechazado" and pendiente and (falta := _cuanto_falta(match or {}, Decimal(str(order.total)))):
         salida["_safe_append"] = falta
         salida["detalle"] = "El comprobante es por menos del total."
@@ -270,7 +274,7 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
     )
     from pack_commerce.formas_de_pago import config_del_agente
     from pack_commerce.models import Order, PaymentProof
-    from pack_commerce.pagos_pedido import COMPROBANTE, aplicar_pago, avisar, monto_cuadra
+    from pack_commerce.pagos_pedido import CERRADOS, COMPROBANTE, aplicar_pago, avisar, monto_cuadra
 
     tenant_id = get_current_tenant_id()
     try:
@@ -470,8 +474,10 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
             pago=f"{COMPROBANTE}{sha}",
             da_plazo=motivos == ["monto_menor"],
         )
-        if order.origin == "tienda" and quedo == "en_revision" != antes and not sin_leer:
-            await avisar(session, order, "comprobante_por_revisar", clave=f"{order.id}:{order.payment_status_changed_at.isoformat()}")
+        # El que coincide con un pedido cerrado ya lo avisó `aplicar_pago`.
+        if order.origin == "tienda" and quedo == "en_revision" != antes and not sin_leer and status != "pagado":
+            codigo = "comprobante_de_cerrado" if order.status in CERRADOS else "comprobante_por_revisar"
+            await avisar(session, order, codigo, clave=f"{order.id}:{order.payment_status_changed_at.isoformat()}")
         if status == "pagado" and quedo != "pagado":
             # El comprobante coincide, pero el pedido ya no está abierto: lo decide una persona (ADR-0235 §7).
             status = "en_revision"

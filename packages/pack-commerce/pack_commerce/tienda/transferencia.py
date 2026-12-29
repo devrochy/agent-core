@@ -32,7 +32,13 @@ from core.db.session import get_session
 from core.security import rate_limit
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
-from pack_commerce.estados_pedido import TIENDA, TRANSFERENCIA, otro_vinculado, por_transferir
+from pack_commerce.estados_pedido import (
+    TIENDA,
+    TRANSFERENCIA,
+    otro_vinculado,
+    por_transferir,
+    vencer_ya,
+)
 from pack_commerce.models import Order
 from pack_commerce.vivos import pedido_vivo
 
@@ -76,26 +82,48 @@ def codigo_en(mensajes: list[str]) -> tuple[str, bool] | None:
 
 
 # ------------------------------------------------------------------ ¿hay quien conteste?
-async def quien_atiende(tenant_id: uuid.UUID, mensaje: str | None = None) -> Any | None:
-    """La conexión de WhatsApp que recibiría el pedido ahora, o `None`. Además de contestar, su agente debe tener una cuenta
-    a la cual transferir, y el mensaje no debe pasar directo a una persona."""
+async def quienes_atienden(tenant_id: uuid.UUID, mensaje: str | None = None) -> list[Any]:
+    """Las conexiones de WhatsApp que recibirían el pedido ahora; la principal primero. Además de contestar, su agente debe
+    tener una cuenta a la cual transferir, y el mensaje no debe pasar directo a una persona."""
     from core.kernel.whatsapp_atiende import whatsapp_que_atiende
     from pack_commerce.formas_de_pago import cuentas_del_agente
 
     mensaje = mensaje or mensaje_de(codigo_de(uuid.UUID(int=0)))
+    salida: list[Any] = []
     try:
-        for conexion in await whatsapp_que_atiende(tenant_id, accion=ACCION):
-            if conexion.escala(mensaje):
-                continue
-            if all([await cuentas_del_agente(agente) for agente in conexion.agentes]):
-                return conexion
+        for conexion in await whatsapp_que_atiende(tenant_id, accion=ACCION, mensaje=mensaje):
+            if not conexion.escala(mensaje) and all([await cuentas_del_agente(a) for a in conexion.agentes]):
+                salida.append(conexion)
     except Exception as exc:
         log.warning("tienda_transferencia_no_disponible", tenant_id=str(tenant_id), error=type(exc).__name__)
-    return None
+    return salida
 
 
-async def disponible(tenant_id: uuid.UUID, *, fresca: bool) -> bool:
-    """¿Se ofrece hoy la transferencia? `fresca=False` acepta la respuesta de hace un minuto: es para lo que solo se mira."""
+async def _su_conexion(tenant_id: uuid.UUID, order: Any) -> uuid.UUID | None:
+    """Un pedido vinculado sigue en el mismo WhatsApp: en otro número sería otra conversación y su código no serviría."""
+    if order.linked_at is None:
+        return None
+    from core.db.models import Conversation
+
+    async with get_session() as session:
+        return (
+            await session.execute(
+                select(Conversation.connection_id).where(
+                    Conversation.id == order.conversation_id, Conversation.tenant_id == tenant_id
+                )
+            )
+        ).scalar_one_or_none()
+
+
+async def disponible(tenant_id: uuid.UUID, *, fresca: bool, order: Any = None) -> bool:
+    """¿Se puede pagar hoy por transferencia? Con `order`, si ese pedido puede. `fresca=False` acepta la respuesta de hace un
+    minuto: es para lo que solo se mira."""
+    atienden = await _guardadas(tenant_id, fresca=fresca)
+    suya = await _su_conexion(tenant_id, order) if atienden and order is not None else None
+    return str(suya) in atienden if suya is not None else bool(atienden)
+
+
+async def _guardadas(tenant_id: uuid.UUID, *, fresca: bool) -> list[str]:
     from redis.exceptions import RedisError
 
     from core.memory.working import get_redis
@@ -103,17 +131,18 @@ async def disponible(tenant_id: uuid.UUID, *, fresca: bool) -> bool:
     clave = f"tienda:transferencia:{tenant_id}"
     if not fresca:
         try:
-            guardada = await get_redis().get(clave)
+            guardadas = await get_redis().get(clave)
         except RedisError:
-            guardada = None
-        if guardada is not None:
-            return guardada in ("1", b"1")
-    atiende = await quien_atiende(tenant_id) is not None
+            guardadas = None
+        if guardadas is not None:
+            texto = guardadas.decode() if isinstance(guardadas, bytes) else str(guardadas)
+            return texto.split()
+    ids = [str(c.connection_id) for c in await quienes_atienden(tenant_id)]
     try:
-        await get_redis().set(clave, "1" if atiende else "0", ex=_CACHE_S)
+        await get_redis().set(clave, " ".join(ids), ex=_CACHE_S)
     except RedisError:
         pass
-    return atiende
+    return ids
 
 
 # ------------------------------------------------------------------ la página pide el enlace
@@ -123,7 +152,9 @@ async def enlace_de_whatsapp(tenant_id: uuid.UUID, order: Order) -> EnlaceDeWhat
     if not por_transferir(order, datetime.now(UTC)):
         raise _no_se_puede()
     # Antes de bloquear el pedido: consulta conexiones, créditos y releases en sus propias sesiones.
-    conexion = await quien_atiende(tenant_id, mensaje_de(codigo))
+    suya = await _su_conexion(tenant_id, order)
+    atienden = await quienes_atienden(tenant_id, mensaje_de(codigo))
+    conexion = next((c for c in atienden if suya is None or c.connection_id == suya), None)
     if conexion is None:
         raise ApiError(409, "whatsapp_no_disponible", "El negocio no está atendiendo por WhatsApp en este momento.")
     async with get_session() as session:
@@ -148,6 +179,17 @@ _VENCIDO = {
     "error": "pedido_no_disponible",
     "detail": "Ese pedido ya no espera un pago: venció, se canceló o ya se pagó.",
     "hint": "Dile que revise la página de su pedido. Si venció y todavía lo quiere, que haga otro en la tienda. Que no transfiera.",
+}
+
+
+_YA_VIO_LAS_CUENTAS = (
+    "Las cuentas ya están más arriba en este chat: no las escribas. Si no las encuentra, que toque otra vez el botón de "
+    "WhatsApp en la página de su pedido y el sistema las manda de nuevo. Cuando transfiera, que mande la foto del comprobante."
+)
+_EN_REVISION = {
+    "error": "pago_en_revision",
+    "detail": "El negocio ya está revisando el comprobante de ese pedido.",
+    "hint": "Dile que su comprobante está en revisión y que le avisarán. Que no transfiera otra vez ni haga otro pedido.",
 }
 
 
@@ -209,9 +251,9 @@ async def vincular(context: Any) -> dict[str, Any]:
             await rate_limit.record(cupo, name="tienda_vincular")
     if "error" in salida:
         return salida
-    if recien_llegado or not salida.get("repetido"):  # si el código es de antes, las cuentas ya se mandaron
-        salida |= await _con_cuentas(context, cuentas)
-    return salida
+    if recien_llegado or not salida.get("repetido"):
+        return salida | await _con_cuentas(context, cuentas)
+    return salida | {"hint": _YA_VIO_LAS_CUENTAS}
 
 
 async def _unir(
@@ -233,12 +275,14 @@ async def _unir(
     if order is None or (order.linked_at is not None and order.conversation_id != context.conversation_id):
         return dict(_NO_SIRVE)
     ahora = datetime.now(UTC)
+    if order.linked_at is not None and order.status == "abierto" and order.payment_status == "en_revision":
+        return dict(_EN_REVISION)
     if not por_transferir(order, ahora):
         return dict(_VENCIDO)
     if order.linked_at is not None:
         return _vinculado(order) | {"repetido": True}
     otro = await otro_vinculado(session, tenant_id, context.conversation_id, excepto=order.id)
-    if otro is not None:
+    if otro is not None and not await vencer_ya(session, otro, ahora):
         return _ocupada(otro.public_order_number)
     if not con_cuentas:  # se la quitaron al agente después de ofrecerla: no se une un pedido que no puede pagar
         return {

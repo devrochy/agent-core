@@ -12,8 +12,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
-from pack_commerce.models import Order
+from pack_commerce.models import Order, PaymentProof
 from pack_commerce.pagos_pedido import CERRADOS, avisar, reabre_devuelto
 from pack_commerce.stock import redescontar, reponer
 from pack_commerce.tienda import comprador
@@ -65,6 +66,12 @@ async def cambiar_estado(
         order.status_reason = motivo
     elif antes in CERRADOS and nuevo not in CERRADOS:
         order.status_reason = None  # el motivo era del cierre
+    if order.linked_at is not None and antes in CERRADOS and nuevo == "abierto":
+        try:
+            async with session.begin_nested():
+                order.status = nuevo
+        except IntegrityError as exc:  # su conversación vinculó otro pedido mientras se reabría
+            raise _conversacion_ocupada() from exc
     order.status = nuevo
     order.status_changed_at = datetime.now(UTC)
     if nuevo == "entregado" and antes != "entregado":
@@ -85,13 +92,10 @@ async def _de_tienda(session: Any, order: Any, antes: str, nuevo: str) -> None:
     elif antes in CERRADOS and nuevo == "abierto":
         if sin_datos_del_comprador(order):
             raise EstadoNoPermitido("buyer_data_deleted", "Los datos de este comprador ya se borraron. Haz un pedido nuevo.")
-        if order.linked_at is not None and (
+        if order.linked_at is not None and order.payment_status != "pagado" and (
             otro := await otro_vinculado(session, order.tenant_id, order.conversation_id, excepto=order.id)
         ):
-            raise EstadoNoPermitido(
-                "conversation_busy",
-                f"Quien paga este pedido por WhatsApp ya tiene otro por pagar: {otro.public_order_number}. Primero ciérralo.",
-            )
+            raise _conversacion_ocupada(otro.public_order_number)
         if not await tomar_de_nuevo(session, order):
             raise EstadoNoPermitido("out_of_stock", "Ya no hay unidades suficientes para reabrir este pedido.")
         if order.payment_status == "rechazado":
@@ -102,6 +106,13 @@ async def _de_tienda(session: Any, order: Any, antes: str, nuevo: str) -> None:
         order.payment_link_url = None  # el link vencía con el plazo anterior
     else:
         raise EstadoNoPermitido("invalid_transition", f"Un pedido {antes} de la tienda no puede pasar a {nuevo}.")
+
+
+def _conversacion_ocupada(numero: str = "") -> EstadoNoPermitido:
+    cual = f": {numero}" if numero else ""
+    return EstadoNoPermitido(
+        "conversation_busy", f"Quien paga este pedido por WhatsApp ya tiene otro por pagar{cual}. Primero ciérralo."
+    )
 
 
 def sin_datos_del_comprador(order: Any) -> bool:
@@ -139,6 +150,31 @@ async def otro_vinculado(
     if excepto is not None:
         consulta = consulta.where(Order.id != excepto)
     return (await session.execute(consulta.limit(1))).scalar_one_or_none()
+
+
+async def vencer_ya(session: Any, order: Any, ahora: datetime) -> bool:
+    """Cierra un pedido por transferencia al que se le pasó el plazo, sin esperar el cron. `False` si no está vencido o si
+    alguien lo tiene bloqueado: quien llama ya bloqueó otro pedido y no debe esperar."""
+    libre = (
+        await session.execute(
+            select(Order)
+            .where(Order.id == order.id, Order.tenant_id == order.tenant_id)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if (
+        libre is None
+        or libre.status != "abierto"
+        or libre.payment_method != TRANSFERENCIA
+        or libre.payment_status not in ("pendiente", "rechazado")
+        or libre.expires_at is None
+        or libre.expires_at > ahora
+    ):
+        return False
+    await cerrar_y_reponer(session, libre, "expirado", "Venció sin pago ni confirmación")
+    await session.flush()  # antes de unir el otro: los dos comparten el índice único
+    return True
 
 
 def admite_confirmar(order: Any) -> bool:
@@ -181,6 +217,23 @@ async def cerrar_y_reponer(session: Any, order: Any, estado: str, motivo: str) -
     order.status_changed_at = datetime.now(UTC)
     if order.origin == TIENDA:
         await _devolver_stock(session, order)
+        if estado == "expirado" and order.pago_consulta != "no_llego" and await _quedo_incompleta(session, order):
+            await avisar(session, order, "transferencia_incompleta", clave=str(order.id))
+
+
+async def _quedo_incompleta(session: Any, order: Any) -> bool:
+    """¿Transfirieron una parte y el pedido venció así? El negocio tiene plata que no es suya."""
+    if order.payment_method != TRANSFERENCIA or order.payment_status != "rechazado":
+        return False
+    filas = await session.execute(
+        select(PaymentProof.match["motivos"]).where(
+            PaymentProof.tenant_id == order.tenant_id,
+            PaymentProof.order_id == order.id,
+            PaymentProof.status == "rechazado",
+            PaymentProof.deleted_at.is_(None),
+        )
+    )
+    return ["monto_menor"] in filas.scalars().all()
 
 
 async def _devolver_stock(session: Any, order: Any) -> None:

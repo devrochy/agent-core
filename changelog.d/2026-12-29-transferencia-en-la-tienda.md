@@ -6,6 +6,7 @@
 - Después de cinco comprobantes en un mismo pedido, los siguientes los revisa una persona.
 - Al negocio le llega un aviso cuando hay un comprobante por revisar, y el del pago pide verificar en el banco antes de despachar.
 - La factura va al chat solo si quien escribió tiene el mismo teléfono de la compra; si no, queda en la página del pedido.
-- Al borrar los datos de una persona se borran también las fotos de sus comprobantes.
+- Si un pedido vence con una transferencia por menos del total, al negocio le llega un aviso para devolver el dinero.
+- Al borrar los datos de una persona se borran también las fotos de sus comprobantes y su descripción. Un pedido con un pago por revisar se conserva hasta que alguien decida.
 - Los agentes que reciben transferencias deben publicarse de nuevo para usar la versión nueva del procedimiento.
 - Migración `crm_0029`.

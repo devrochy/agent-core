@@ -165,7 +165,8 @@ async def ver(tenant_id: uuid.UUID, token: str) -> PedidoPublico:
     transferible = None
     if por_transferir(order, datetime.now(UTC)):
         transferible = TransferenciaPublica(
-            puede_escribir=await transferencia.disponible(tenant_id, fresca=False), vinculado=order.linked_at is not None
+            puede_escribir=await transferencia.disponible(tenant_id, fresca=False, order=order),
+            vinculado=order.linked_at is not None,
         )
     documento = await documento_del_pedido(order.id)
     if documento and not documento.listo and _situacion(order) in ("cancelado", "devuelto", "vencido"):

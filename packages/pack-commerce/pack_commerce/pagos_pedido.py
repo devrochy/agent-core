@@ -156,8 +156,19 @@ async def resolver_pago(
             _poner(order, "rechazado", nota, actor)
             order.pago_consulta = "no_llego"  # manda sobre lo automático: el cron vence sin volver a preguntar
             if _por_transferencia_de_tienda(order):
-                order.expires_at = datetime.now(UTC)  # si no, seguiría apartando unidades hasta un día más
+                # Aquí mismo y no en el cron: otra foto entretanto volvería a apartar las unidades.
+                from pack_commerce.estados_pedido import cerrar_y_reponer
+
+                order.expires_at = datetime.now(UTC)
+                if order.status == "abierto":
+                    await cerrar_y_reponer(session, order, "expirado", "El pago no llegó")
         else:
+            from pack_commerce.estados_pedido import sin_datos_del_comprador
+
+            if order.status in CERRADOS and sin_datos_del_comprador(order):
+                raise PagoNoPermitido(
+                    "buyer_data_deleted", "Los datos de este comprador ya se borraron. Devuelve el dinero y registra la devolución."
+                )
             if order.status in CERRADOS and not await reabrir(session, order):
                 raise PagoNoPermitido(
                     "out_of_stock", "Ya no hay unidades para este pedido. Repón el inventario o registra la devolución."
@@ -185,8 +196,10 @@ def cobrar_al_entregar(order: Any, actor: uuid.UUID | None = None) -> None:
 async def reabrir(session: Any, order: Any) -> bool:
     """Vuelve a dejar `abierto` un pedido cancelado o vencido, tomando el stock que había devuelto. `False` si no
     alcanza: el pedido sigue cerrado."""
-    from pack_commerce.estados_pedido import tomar_de_nuevo
+    from pack_commerce.estados_pedido import sin_datos_del_comprador, tomar_de_nuevo
 
+    if sin_datos_del_comprador(order):
+        return False  # no hay a quién entregarle: el pago lo decide una persona
     if not await tomar_de_nuevo(session, order):
         return False
     order.status = "abierto"
@@ -343,6 +356,14 @@ _AVISOS = {
     "comprobante_por_revisar": (
         "Revisa un comprobante de tu tienda",
         "Llegó un comprobante del pedido {n} y hay que mirarlo. Hasta que decidas, sus productos siguen apartados.",
+    ),
+    "comprobante_de_cerrado": (
+        "Llegó un comprobante de un pedido cerrado",
+        "El pedido {n} ya no tiene unidades apartadas. Mira el comprobante y decide si devuelves el dinero.",
+    ),
+    "transferencia_incompleta": (
+        "Venció un pedido con una transferencia incompleta",
+        "Por el pedido {n} transfirieron menos del total y nadie completó. Mira el comprobante y devuelve el dinero.",
     ),
     "otro_pago": (
         "Otro pago de un pedido ya pagado",
