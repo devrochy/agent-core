@@ -44,7 +44,7 @@ from core.shared.tenant import tenant_scope, tenant_slug
 from pack_commerce.foto_pedido import moneda_del_negocio
 from pack_commerce.fotos import key_foto_valida
 
-from . import catalogo, checkout, direccion, logo, pedido_publico, servicio
+from . import catalogo, checkout, direccion, logo, pedido_publico, servicio, transferencia
 from .configuracion import ConfigTienda, leer
 
 log = get_logger(__name__)
@@ -245,7 +245,7 @@ async def resolver(
     response.headers["Cache-Control"] = "no-store" if anterior else CACHE_CATALOGO
     visibles = [b for b in t.config.bloques if b.visible]
     async with tenant_scope(t.tenant_id):
-        compra = await checkout.compra(t.tenant_id, t.config)
+        compra = await checkout.compra(t.tenant_id, t.config, fresca=False)
     return TiendaPublica(
         subdominio=t.subdominio,
         tienda_id=t.tienda_id,
@@ -372,8 +372,8 @@ async def ver_logo(request: Request, t: Annotated[TiendaAbierta, Depends(_por_ru
 _SOLO_VITRINA = {"code": "compra_no_disponible", "message": "Esta tienda no está recibiendo pedidos en este momento."}
 
 
-async def _compra_abierta(t: TiendaAbierta) -> checkout.CompraPublica:
-    como = await checkout.compra(t.tenant_id, t.config)
+async def _compra_abierta(t: TiendaAbierta, *, fresca: bool = True) -> checkout.CompraPublica:
+    como = await checkout.compra(t.tenant_id, t.config, fresca=fresca)
     if como is None:
         raise ApiError(409, **_SOLO_VITRINA)
     return como
@@ -388,7 +388,7 @@ async def cotizar(
     """Precios y disponibilidad vigentes del carrito. No aparta unidades ni guarda nada."""
     response.headers["Cache-Control"] = "no-store"
     async with tenant_scope(t.tenant_id):
-        checkout.exigir_unidades(carrito, await _compra_abierta(t))
+        checkout.exigir_unidades(carrito, await _compra_abierta(t, fresca=False))
         return await checkout.cotizar(t.tenant_id, t.subdominio, carrito.renglones)
 
 
@@ -540,3 +540,27 @@ async def descargar_documento(
         if await rate_limit.hit(cupo, name="tienda_documento"):
             raise _demasiadas(_PEDIDOS_VENTANA_S)
         return await pedido_publico.descargar(order)
+
+
+@router.post(
+    "/{subdominio}/pedidos/codigo",
+    response_model=transferencia.EnlaceDeWhatsApp,
+    responses={
+        **_404_PEDIDO,
+        409: {
+            "description": "`no_se_puede_transferir`: pagado, vencido, cerrado o con otra forma de pago · `whatsapp_no_disponible`: el "
+            "negocio no está atendiendo; el pedido sigue apartado hasta que venza."
+        },
+        429: {"description": "`rate_limited`."},
+    },
+)
+async def pedir_codigo(request: Request, t: _TiendaDelPedido, response: Response, token: _Token = "") -> transferencia.EnlaceDeWhatsApp:
+    """El enlace de WhatsApp para pagar el pedido por transferencia. Pídelo al tocar el botón. Repetirlo da el mismo código."""
+    response.headers["Cache-Control"] = "no-store"
+    async with tenant_scope(t.tenant_id):
+        async with _sin_delatar(request, t):
+            order = await pedido_publico.del_token(t.tenant_id, token)
+        cupo = rate_limit.Bucket(f"rl:tienda:codigo:{t.tienda_id}:{_origen(client_ip(request))}", _PAGOS, _PEDIDOS_VENTANA_S)
+        if await rate_limit.hit(cupo, name="tienda_codigo", fail_closed=True):
+            raise _demasiadas(_PEDIDOS_VENTANA_S)
+        return await transferencia.enlace_de_whatsapp(t.tenant_id, order)

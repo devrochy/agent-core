@@ -324,6 +324,13 @@ __all__ = [
 ]
 
 
+async def simular_vincular_pedido_de_tienda(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    return {
+        "error": "solo_por_whatsapp",
+        "detail": "Un pedido de la tienda se vincula solo por WhatsApp. En la prueba no se puede.",
+    }
+
+
 async def simular_comprobar_comprobante(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     """En la prueba no se lee ninguna imagen ni se cobra visión: el comprobante queda en revisión."""
     sandbox = await _sandbox(context)

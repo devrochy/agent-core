@@ -668,6 +668,70 @@
           }
         }
       }
+    },
+    "/api/pack/pack_commerce/tienda/{subdominio}/pedidos/codigo": {
+      "post": {
+        "tags": [
+          "public · tienda"
+        ],
+        "summary": "Pedir Codigo",
+        "description": "El enlace de WhatsApp para pagar el pedido por transferencia. Pídelo al tocar el botón. Repetirlo da el mismo código.",
+        "operationId": "pedir_codigo_api_pack_pack_commerce_tienda__subdominio__pedidos_codigo_post",
+        "parameters": [
+          {
+            "name": "subdominio",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Subdominio"
+            }
+          },
+          {
+            "name": "X-Pedido-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "`token` que devolvió crear el pedido.",
+              "default": "",
+              "title": "X-Pedido-Token"
+            },
+            "description": "`token` que devolvió crear el pedido."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnlaceDeWhatsApp"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no hay tienda en esa dirección · `pedido_no_encontrado`: ese token no abre un pedido de esta tienda."
+          },
+          "409": {
+            "description": "`no_se_puede_transferir`: pagado, vencido, cerrado o con otra forma de pago · `whatsapp_no_disponible`: el negocio no está atendiendo; el pedido sigue apartado hasta que venza."
+          },
+          "429": {
+            "description": "`rate_limited`."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1471,7 +1535,8 @@
               "type": "string",
               "enum": [
                 "efectivo_contraentrega",
-                "pago_en_linea"
+                "pago_en_linea",
+                "transferencia"
               ]
             },
             "type": "array",
@@ -1826,6 +1891,20 @@
         ],
         "title": "DocumentoPublico"
       },
+      "EnlaceDeWhatsApp": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Abre WhatsApp con el mensaje ya escrito. No lo muestres ni lo guardes: trae un código."
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "EnlaceDeWhatsApp"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1990,7 +2069,8 @@
             "type": "string",
             "enum": [
               "efectivo_contraentrega",
-              "pago_en_linea"
+              "pago_en_linea",
+              "transferencia"
             ],
             "title": "Metodo Pago"
           },
@@ -2039,6 +2119,8 @@
             "enum": [
               "por_pagar",
               "pago_rechazado",
+              "por_transferir",
+              "comprobante_rechazado",
               "por_confirmar",
               "confirmado",
               "pagado",
@@ -2050,7 +2132,7 @@
               "vencido"
             ],
             "title": "Situacion",
-            "description": "`por_pagar` también mientras la pasarela confirma: volver de pagar no es un pago. `en_revision`: el negocio está mirando un pago."
+            "description": "`por_pagar` también mientras la pasarela confirma: volver de pagar no es un pago. `en_revision`: el negocio está mirando un pago. `comprobante_rechazado`: la transferencia no coincidió y se puede corregir."
           },
           "pagado": {
             "type": "boolean",
@@ -2104,6 +2186,17 @@
             "title": "Puede Pagar",
             "description": "Hoy se puede pedir la página de pago con `POST …/pedidos/pago`."
           },
+          "transferencia": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransferenciaPublica"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Solo si espera una transferencia. Nulo en los demás casos."
+          },
           "documento": {
             "anyOf": [
               {
@@ -2135,6 +2228,7 @@
           "vence_en",
           "paga_hasta",
           "puede_pagar",
+          "transferencia",
           "documento",
           "renglones"
         ],
@@ -2579,6 +2673,26 @@
           "config"
         ],
         "title": "TiendaPublica"
+      },
+      "TransferenciaPublica": {
+        "properties": {
+          "puede_escribir": {
+            "type": "boolean",
+            "title": "Puede Escribir",
+            "description": "Hoy se puede pedir el enlace de WhatsApp con `POST …/pedidos/codigo`. `false` si el negocio no está atendiendo."
+          },
+          "vinculado": {
+            "type": "boolean",
+            "title": "Vinculado",
+            "description": "El comprador ya escribió: el pedido sigue por WhatsApp."
+          }
+        },
+        "type": "object",
+        "required": [
+          "puede_escribir",
+          "vinculado"
+        ],
+        "title": "TransferenciaPublica"
       },
       "ValidationError": {
         "properties": {

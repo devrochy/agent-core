@@ -11,17 +11,21 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import select
+
+from pack_commerce.models import Order
 from pack_commerce.pagos_pedido import CERRADOS, avisar, reabre_devuelto
 from pack_commerce.stock import redescontar, reponer
 from pack_commerce.tienda import comprador
 
 TIENDA = "tienda"
 CONTRAENTREGA = "efectivo_contraentrega"
+TRANSFERENCIA = "transferencia"
 # El link vence antes que la reserva: así un pago hecho al límite todavía encuentra sus unidades.
 MARGEN_DEL_LINK = timedelta(minutes=15)
 _PLAZOS = {
     "pago_en_linea": timedelta(minutes=75),
-    "transferencia": timedelta(minutes=60),
+    TRANSFERENCIA: timedelta(minutes=60),
     CONTRAENTREGA: timedelta(hours=24),
 }
 
@@ -81,6 +85,13 @@ async def _de_tienda(session: Any, order: Any, antes: str, nuevo: str) -> None:
     elif antes in CERRADOS and nuevo == "abierto":
         if sin_datos_del_comprador(order):
             raise EstadoNoPermitido("buyer_data_deleted", "Los datos de este comprador ya se borraron. Haz un pedido nuevo.")
+        if order.linked_at is not None and (
+            otro := await otro_vinculado(session, order.tenant_id, order.conversation_id, excepto=order.id)
+        ):
+            raise EstadoNoPermitido(
+                "conversation_busy",
+                f"Quien paga este pedido por WhatsApp ya tiene otro por pagar: {otro.public_order_number}. Primero ciérralo.",
+            )
         if not await tomar_de_nuevo(session, order):
             raise EstadoNoPermitido("out_of_stock", "Ya no hay unidades suficientes para reabrir este pedido.")
         if order.payment_status == "rechazado":
@@ -96,6 +107,38 @@ async def _de_tienda(session: Any, order: Any, antes: str, nuevo: str) -> None:
 def sin_datos_del_comprador(order: Any) -> bool:
     """Compró en la tienda y sus datos ya se suprimieron: no hay a quién entregarle."""
     return order.buyer_customer_id is not None and order.buyer_phone is None
+
+
+def por_transferir(order: Any, ahora: datetime) -> bool:
+    """El pedido de la tienda espera una transferencia: la misma regla para dar el código, vincular y alargar el plazo."""
+    return (
+        order.origin == TIENDA
+        and order.payment_method == TRANSFERENCIA
+        and order.status == "abierto"
+        and order.deleted_at is None
+        and order.payment_status in ("pendiente", "rechazado")
+        and order.pago_consulta != "no_llego"
+        and order.expires_at is not None
+        and order.expires_at > ahora
+        and not sin_datos_del_comprador(order)
+    )
+
+
+async def otro_vinculado(
+    session: Any, tenant_id: uuid.UUID, conversation_id: uuid.UUID | None, *, excepto: uuid.UUID | None = None
+) -> Any | None:
+    """El pedido de la tienda sin pagar que ya tiene esa conversación. La misma condición del índice único de `crm_0029`."""
+    consulta = select(Order).where(
+        Order.tenant_id == tenant_id,
+        Order.conversation_id == conversation_id,
+        Order.linked_at.is_not(None),
+        Order.status == "abierto",
+        Order.payment_status != "pagado",
+        Order.deleted_at.is_(None),
+    )
+    if excepto is not None:
+        consulta = consulta.where(Order.id != excepto)
+    return (await session.execute(consulta.limit(1))).scalar_one_or_none()
 
 
 def admite_confirmar(order: Any) -> bool:

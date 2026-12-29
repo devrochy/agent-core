@@ -14,7 +14,7 @@ Todo ocurre en la transacción de quien llama, con `order.paid` en el outbox.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from core.shared.logger import get_logger
@@ -34,6 +34,8 @@ CON_MOTIVO = ("rechazar", "aceptar_pago", "registrar_devolucion", "no_llego")
 
 # Identidad de un pago que se dio por bueno con una foto: no la dio quien lo cobró.
 COMPROBANTE = "comprobante:"
+# Para corregir una transferencia rechazada (ADR-0235 §10). Una sola vez por pedido.
+PLAZO_PARA_CORREGIR = timedelta(hours=24)
 
 
 class PagoNoPermitido(Exception):
@@ -46,12 +48,20 @@ class PagoNoPermitido(Exception):
 
 
 async def aplicar_pago(
-    session: Any, order: Any, llega: Llega, *, motivo: str | None = None, monto: float | None = None, pago: str = ""
+    session: Any,
+    order: Any,
+    llega: Llega,
+    *,
+    motivo: str | None = None,
+    monto: float | None = None,
+    pago: str = "",
+    da_plazo: bool = False,
 ) -> str:
     """Aplica lo que informó la pasarela o la lectura del comprobante. Devuelve el `payment_status` que quedó.
 
     `monto` se compara con el total del pedido bloqueado (ADR-0087 §3): si no cuadra, un aprobado no paga. `pago`
-    identifica el pago en quien lo cobró, para que una reentrega no repita el aviso.
+    identifica el pago en quien lo cobró, para que una reentrega no repita el aviso. `da_plazo`: el rechazo es de una
+    transferencia buena por menos dinero, y se puede completar.
     """
     previo = order.payment_status
     if llega == "aprobado" and monto is not None and not monto_cuadra(monto, order.total):
@@ -76,6 +86,8 @@ async def aplicar_pago(
     if llega == "rechazado":
         if previo != "en_revision":  # un rechazo automático no tapa un pago que una persona está revisando
             _poner(order, "rechazado", motivo or "La pasarela rechazó el pago")
+            if da_plazo:
+                _dar_plazo_para_corregir(order)
         return order.payment_status
     if llega == "en_revision":
         if previo != "en_revision":
@@ -125,6 +137,7 @@ async def resolver_pago(
         if previo == "pagado":
             raise PagoNoPermitido("already_paid", "El pedido ya está pagado: no se rechaza desde aquí.")
         _poner(order, "rechazado", nota, actor)
+        _dar_plazo_para_corregir(order)
     elif accion == "registrar_devolucion":
         if previo != "en_revision" and not (previo == "pagado" and order.status in CERRADOS):
             raise PagoNoPermitido(
@@ -142,6 +155,8 @@ async def resolver_pago(
         if accion == "no_llego":
             _poner(order, "rechazado", nota, actor)
             order.pago_consulta = "no_llego"  # manda sobre lo automático: el cron vence sin volver a preguntar
+            if _por_transferencia_de_tienda(order):
+                order.expires_at = datetime.now(UTC)  # si no, seguiría apartando unidades hasta un día más
         else:
             if order.status in CERRADOS and not await reabrir(session, order):
                 raise PagoNoPermitido(
@@ -201,6 +216,25 @@ def _poner(order: Any, estado: str, motivo: str | None, actor: uuid.UUID | None 
     log.info("order_payment_status_updated", order_id=str(order.id), payment_status=estado)
 
 
+def _por_transferencia_de_tienda(order: Any) -> bool:
+    return order.origin == "tienda" and order.payment_method == "transferencia"
+
+
+def _dar_plazo_para_corregir(order: Any) -> None:
+    """24 horas desde el primer rechazo. Un rechazo posterior no da más: el pedido aparta unidades."""
+    if (
+        not _por_transferencia_de_tienda(order)
+        or order.linked_at is None
+        or order.transfer_rejected_at is not None
+        or order.status != "abierto"
+        or order.pago_consulta == "no_llego"
+    ):
+        return
+    ahora = datetime.now(UTC)
+    order.transfer_rejected_at = ahora
+    order.expires_at = max(order.expires_at or ahora, ahora + PLAZO_PARA_CORREGIR)
+
+
 def nuevo_intento(order: Any) -> None:
     """El comprador vuelve a la pasarela: «rechazado» era del intento anterior. Lo que decidió una persona no se toca."""
     if order.payment_status == "rechazado" and order.payment_status_changed_by is None:
@@ -232,7 +266,8 @@ async def _pagar(
 
     await comprador.contar(session, order)
     await CRMModule._emitir_pedido_pagado(session, order.tenant_id, order)
-    if order.origin == "tienda" and actor is None and order.payment_method == "pago_en_linea" and order.deleted_at is None:
+    sin_nadie = actor is None and order.payment_method in ("pago_en_linea", "transferencia")
+    if order.origin == "tienda" and sin_nadie and order.deleted_at is None:
         await _avisar_pagado(session, order)
 
 
@@ -241,6 +276,13 @@ async def _avisar_pagado(session: Any, order: Any) -> None:
     from core.notifications.service import notify
     from core.notifications.spec import NotificationSpec
 
+    titulo, cuerpo = "Pagaron un pedido de tu tienda", f"El pedido {order.public_order_number} ya está pagado. Puedes prepararlo."
+    if order.payment_method == "transferencia":
+        titulo = "Llegó un comprobante que coincide"
+        cuerpo = (
+            f"El comprobante del pedido {order.public_order_number} de tu tienda coincide con el total. "
+            "Verifica en tu banco que el dinero llegó antes de despacharlo."
+        )
     await notify(
         session,
         order.tenant_id,
@@ -248,8 +290,8 @@ async def _avisar_pagado(session: Any, order: Any) -> None:
             event_key="commerce.pedido_pagado",
             category="ventas",
             severity="success",
-            title="Pagaron un pedido de tu tienda",
-            body=f"El pedido {order.public_order_number} ya está pagado. Puedes prepararlo.",
+            title=titulo,
+            body=cuerpo,
             dedupe_key=f"pedido_pagado:{order.id}",
             section="pack_commerce",
             data={"kind": "pedido_pagado", "order_id": str(order.id)},
@@ -297,6 +339,10 @@ _AVISOS = {
     "cancelado_pagado": (
         "Cancelaste un pedido que ya estaba pagado",
         "Devuelve el dinero del pedido {n} en tu pasarela o tu banco y registra la devolución.",
+    ),
+    "comprobante_por_revisar": (
+        "Revisa un comprobante de tu tienda",
+        "Llegó un comprobante del pedido {n} y hay que mirarlo. Hasta que decidas, sus productos siguen apartados.",
     ),
     "otro_pago": (
         "Otro pago de un pedido ya pagado",

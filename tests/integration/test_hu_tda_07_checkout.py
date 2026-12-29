@@ -216,7 +216,7 @@ async def test_doble_clic_deja_un_solo_pedido(app_client) -> None:
         ({"turnstile_token": ""}, (422, "validation_error")),
         ({"turnstile_token": "malo"}, (403, "turnstile_failed")),
         ({"aviso_version": "viejo"}, (409, "aviso_cambio")),
-        ({"metodo_pago": "transferencia"}, (422, "validation_error")),
+        ({"metodo_pago": "transferencia"}, (409, "metodo_no_disponible")),
         ({"comprador": {"nombre": "Ana", "telefono": "3001112233"}}, (422, "faltan_datos")),
         ({"comprador": {"nombre": "Ana", "telefono": "3001112233", "correo": "peña@gmail.com"}}, (422, "validation_error")),
         ({"comprador": {"nombre": "Ana", "telefono": "12"}, "entrega": "recoger_en_tienda"}, (422, "validation_error")),

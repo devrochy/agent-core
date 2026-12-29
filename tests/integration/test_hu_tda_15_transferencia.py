@@ -1,0 +1,547 @@
+"""HU-TDA-15 · ADR-0235, adenda 2026-12-29 · Transferencia con el agente por WhatsApp, contra la BD real y sin red."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import uuid
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+from _tipos_de_pago import registrar_transferencia
+from release_de_prueba import montar_release_en
+from test_enrutamiento_especialistas import (  # noqa: F401
+    _especialista,
+    _proceso,
+    _publicar_release,
+    _turno,
+)
+from test_hu_tda_02_catalogo_publico import URL, _entorno, _packs_registrados, _sql  # noqa: F401
+from test_hu_tda_07_checkout import (  # noqa: F401
+    _codigo,
+    _comprado,
+    _cuerpo,
+    _pedir,
+    _tienda,
+    pytestmark,
+    turnstile,
+)
+from test_hu_tda_08_pago_y_estado import _ver
+from test_pack_commerce_comprobar_comprobante import _JPEG, vision  # noqa: F401
+
+PROC = "pack_commerce.comprobar_transferencia"
+ACCIONES = {"consultar_estado_pedido", "comprobar_comprobante", "vincular_pedido_de_tienda"}
+TRANSFIERE = {"metodo_pago": "transferencia"}
+TELEFONO = "whatsapp:+573001112233"  # el de la compra de `_cuerpo`
+LEIDO = {"monto": 20_000, "estado": "exitoso", "cuenta_destino": "****2233", "banco": "Nequi", "confianza": 0.95}
+AHORA = lambda: datetime.now(UTC)  # noqa: E731
+
+
+@pytest.fixture(autouse=True)
+async def _sin_cupos() -> None:
+    from core.memory.working import get_redis
+
+    claves = [k async for k in get_redis().scan_iter("rl:tienda:*")]
+    if claves:
+        await get_redis().delete(*claves)
+
+
+async def _atendida(**k: Any) -> SimpleNamespace:
+    """Una tienda con un WhatsApp conectado, cuyo agente recibe transferencias."""
+    from core.agents.instalaciones_agente import instalar_en_agente
+    from core.payments import tipos_servicio
+    from core.shared.tenant import tenant_scope
+
+    t = await _tienda(**k)
+    async with tenant_scope(t.tid):
+        tipo = await registrar_transferencia()
+        [config] = [x.config for x in await tipos_servicio.listar() if x.id == tipo]
+        await tipos_servicio.actualizar(tipo, config={**config, "ocr_enabled": True})
+    t.cid = await montar_release_en(t.tid, "qr")
+    t.numero = f"57310{uuid.uuid4().int % 10**7:07d}"
+    await _sql(
+        t.tid,
+        "insert into waweb_sessions (id, tenant_id, connection_id, phone, status) values (:i, :t, :c, :n, 'connected')",
+        i=uuid.uuid4(), c=t.cid, n=t.numero,
+    )
+    t.agente = await _especialista(t.tid, t.cid, "ventas_wa", PROC, ACCIONES, defecto=True)
+    async with tenant_scope(t.tid):
+        await instalar_en_agente(t.tid, t.agente, "pack_commerce")
+    await _publicar_release(t.tid, t.cid)
+    await _limpiar_cache(t)
+    return t
+
+
+async def _limpiar_cache(t) -> None:
+    from core.memory.working import get_redis
+
+    await get_redis().delete(f"tienda:transferencia:{t.tid}")
+
+
+async def _enlace(app_client, t, token: str):
+    return await app_client.post(f"{URL}/{t.slug}/pedidos/codigo", headers={"X-Pedido-Token": token})
+
+
+async def _mensaje_del_enlace(app_client, t, p) -> str:
+    r = await _enlace(app_client, t, p.cuerpo["token"])
+    assert r.status_code == 200, r.text
+    return parse_qs(urlparse(r.json()["url"]).query)["text"][0]
+
+
+async def _chat(t, telefono: str = TELEFONO) -> SimpleNamespace:
+    [existe] = [*await _sql(t.tid, "select id from customers where channel = 'whatsapp' and external_id = :e", e=telefono), None][:1]
+    cliente, conv = existe[0] if existe else uuid.uuid4(), uuid.uuid4()
+    if not existe:
+        await _sql(
+            t.tid, "insert into customers (id, tenant_id, channel, external_id) values (:i, :t, 'whatsapp', :e)", i=cliente, e=telefono
+        )
+    await _sql(
+        t.tid,
+        "insert into conversations (id, tenant_id, customer_id, channel, connection_id) values (:i, :t, :k, 'whatsapp', :c)",
+        i=conv, k=cliente, c=t.cid,
+    )
+    return SimpleNamespace(conv=conv, cliente=cliente)
+
+
+async def _escribe(t, chat, texto: str, *, foto: bytes | None = None, cuando: datetime | None = None) -> None:
+    from core import almacenamiento
+
+    clave = almacenamiento.guardar("media", foto, mimetype="image/jpeg", tenant_slug=t.slug).key if foto else None
+    await _sql(
+        t.tid,
+        "insert into messages (id, tenant_id, conversation_id, direction, sender_type, content, media_type, media_url, created_at) "
+        "values (:i, :t, :c, 'inbound', 'customer', :x, :mt, :mu, :w)",
+        i=uuid.uuid4(), c=chat.conv, x=texto, mt="image/jpeg" if foto else None, mu=clave, w=cuando or AHORA(),
+    )
+
+
+async def _tool(t, chat, nombre: str, canal: str = "whatsapp", **args: Any) -> dict[str, Any]:
+    from pack_commerce.skills import OrderSkill
+
+    from core.mcp.types import ToolContext
+    from core.shared.tenant import tenant_scope
+
+    ctx = ToolContext(
+        conversation_id=chat.conv, customer_id=chat.cliente, idempotency_key=uuid.uuid4().hex, channel=canal, agent_id=t.agente
+    )
+    async with tenant_scope(t.tid):
+        return await getattr(OrderSkill(), nombre)(args, ctx)
+
+
+async def _vincula(t, chat, texto: str) -> dict[str, Any]:
+    await _escribe(t, chat, texto)
+    return await _tool(t, chat, "vincular_pedido_de_tienda")
+
+
+async def _vinculado(app_client, t, telefono: str = TELEFONO, **k: Any) -> SimpleNamespace:
+    p = await _comprado(app_client, t, **TRANSFIERE, **k)
+    chat = await _chat(t, telefono)
+    r = await _vincula(t, chat, await _mensaje_del_enlace(app_client, t, p))
+    assert "error" not in r, r
+    return SimpleNamespace(id=p.fila.id, token=p.cuerpo["token"], chat=chat, comprador=p.fila.buyer_customer_id, r=r)
+
+
+async def _pedido(t, order_id) -> Any:
+    [o] = await _sql(t.tid, "select * from pack_commerce_orders where id = :i", i=order_id)
+    return o
+
+
+async def _manda_foto(t, v, foto: bytes | None = None) -> dict[str, Any]:
+    await _escribe(t, v.chat, "[imagen]", foto=foto or _JPEG + uuid.uuid4().bytes)
+    return await _tool(t, v.chat, "comprobar_comprobante", order_id=str(v.id))
+
+
+async def _resolver_pago(t, order_id, accion: str) -> None:
+    from pack_commerce.pagos_pedido import resolver_pago
+    from pack_commerce.vivos import pedido_vivo
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(t.tid), get_session() as s:
+        await resolver_pago(s, await pedido_vivo(s, order_id, t.tid, bloquear=True), accion, nota="x", actor=uuid.uuid4())
+
+
+def _leido(monto: int = 20_000) -> dict[str, Any]:
+    return {**LEIDO, "monto": monto, "fecha": AHORA().strftime("%Y-%m-%d"), "referencia": uuid.uuid4().hex[:12]}
+
+
+def _minutos(o) -> float:
+    return (o.expires_at - AHORA()).total_seconds() / 60
+
+
+# ------------------------------------------------------------------ ofrecer y pedir el enlace
+async def test_se_compra_y_el_enlace_solo_sale_por_su_ruta(app_client) -> None:
+    from pack_commerce.tienda.transferencia import codigo_de, huella_del_codigo
+
+    t = await _atendida()
+    compra = (await app_client.get(f"{URL}/resolver", params={"host": t.slug})).json()
+    assert "transferencia" in compra["compra"]["metodos_pago"] and t.numero not in str(compra)
+    p = await _comprado(app_client, t, **TRANSFIERE)
+    assert 59 < _minutos(p.fila) <= 60 and p.fila.link_code_hash is None
+    v = (await _ver(app_client, t, p.cuerpo["token"])).json()
+    assert v["situacion"] == "por_transferir" and v["transferencia"] == {"puede_escribir": True, "vinculado": False}
+    codigo = codigo_de(p.fila.id)
+    assert t.numero not in str(v) and codigo not in str(v) + str(p.cuerpo)
+
+    r = await _enlace(app_client, t, p.cuerpo["token"])
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    assert r.json()["url"].startswith(f"https://wa.me/{t.numero}?text=") and codigo in r.json()["url"]
+    assert (await _enlace(app_client, t, p.cuerpo["token"])).json() == r.json()
+    o = await _pedido(t, p.fila.id)
+    assert o.link_code_hash == huella_del_codigo(codigo) and codigo not in str(o)
+    [aviso] = await _sql(t.tid, "select body from notifications where dedupe_key = :d", d=f"pedido_nuevo:{o.id}")
+    assert "no lo despaches" in aviso.body
+    assert _codigo(await _enlace(app_client, t, "0" * 64)) == (404, "pedido_no_encontrado")
+
+
+@pytest.mark.parametrize(
+    "corte",
+    [
+        "update app_settings set bot_paused = true",
+        "update channel_connections set active = false where type_id = 'whatsapp_waweb'",
+        "update channel_connections set acceso = 'restringido' where type_id = 'whatsapp_waweb'",
+        "update waweb_sessions set status = 'disconnected'",
+        "update agents set paused_at = now() where key = 'ventas_wa'",
+        "update payment_types set enabled = false where kind = 'transferencia'",
+        "update app_settings set escalation_config = '{\"keywords\": [\"transferencia\"]}'",
+        "update app_settings set escalation_config = jsonb_build_object('business_hours', jsonb_build_object('tz', 'America/Bogota', "
+        "'ranges', jsonb_build_array(jsonb_build_object('day', (extract(isodow from now() at time zone 'America/Bogota')::int + 2) % 7, "
+        "'from', '00:00', 'to', '00:01'))))",
+    ],
+)
+async def test_si_nadie_va_a_contestar_no_se_ofrece(app_client, corte) -> None:
+    t = await _atendida()
+    p = await _comprado(app_client, t, **TRANSFIERE)
+    cuerpo = await _cuerpo(app_client, t, **TRANSFIERE)
+    assert await _sql(t.tid, corte) >= 1
+    # Lo que decide algo no usa la caché; lo que solo se mira, puede tardar un minuto.
+    assert _codigo(await _enlace(app_client, t, p.cuerpo["token"])) == (409, "whatsapp_no_disponible")
+    assert _codigo(await _pedir(app_client, t, cuerpo)) == (409, "metodo_no_disponible")
+    await _limpiar_cache(t)
+    compra = (await app_client.get(f"{URL}/resolver", params={"host": t.slug})).json()["compra"]
+    assert "transferencia" not in compra["metodos_pago"]
+    assert (await _ver(app_client, t, p.cuerpo["token"])).json()["transferencia"] == {"puede_escribir": False, "vinculado": False}
+
+
+async def test_un_horario_informativo_no_apaga_la_transferencia_y_sin_la_accion_si() -> None:
+    from pack_commerce.tienda.transferencia import quien_atiende
+
+    from core.kernel.whatsapp_atiende import whatsapp_que_atiende
+    from core.shared.tenant import tenant_scope
+
+    t = await _atendida()
+    otro = await _tienda()
+    cerrado = '{"business_hours_mode": "informativo", "business_hours": {"tz": "America/Bogota", "ranges": []}}'
+    await _sql(t.tid, "update app_settings set escalation_config = cast(:c as jsonb)", c=cerrado)
+    async with tenant_scope(t.tid):
+        conexion = await quien_atiende(t.tid)
+        assert conexion and conexion.numero == t.numero and conexion.agentes == (t.agente,)
+        assert await whatsapp_que_atiende(t.tid, accion="crear_pedido") == []
+        with pytest.raises(PermissionError):
+            await whatsapp_que_atiende(otro.tid, accion="crear_pedido")
+    async with tenant_scope(otro.tid):
+        assert await quien_atiende(otro.tid) is None
+
+
+# ------------------------------------------------------------------ vincular
+async def test_vincular_une_el_pedido_sin_mostrar_datos_del_comprador(app_client) -> None:
+    t = await _atendida()
+    v = await _vinculado(app_client, t)
+    o = await _pedido(t, v.id)
+    assert (o.customer_id, o.conversation_id, o.buyer_customer_id) == (v.chat.cliente, v.chat.conv, v.comprador)
+    assert 59 < _minutos(o) <= 60  # le quedaba más de media hora: no se suma
+    assert (v.r["entrega"], v.r["ciudad"], v.r["total"]) == ("domicilio", "Manizales", 20_000)
+    assert "order_id" not in v.r and "3001112233" in v.r["_safe_append"]  # la cuenta de Nequi, por el sistema
+    visible = str({k: x for k, x in v.r.items() if k != "_safe_append"})
+    assert not re.search(r"Ana|Calle|3001112233|PAGO-", visible)
+    consulta = await _tool(t, v.chat, "consultar_estado_pedido", public_order_number=v.r["public_order_number"])
+    assert consulta["found"] and consulta["order_id"] == str(v.id)
+    pagina = (await _ver(app_client, t, v.token)).json()
+    assert pagina["transferencia"] == {"puede_escribir": True, "vinculado": True}
+
+
+async def test_el_plazo_al_vincular_es_al_menos_media_hora_y_una_sola_vez(app_client) -> None:
+    t = await _atendida()
+    p = await _comprado(app_client, t, **TRANSFIERE)
+    texto, chat = await _mensaje_del_enlace(app_client, t, p), await _chat(t)
+    await _sql(t.tid, "update pack_commerce_orders set expires_at = now() + interval '2 minutes'")
+    assert "error" not in await _vincula(t, chat, texto)
+    assert 29 < _minutos(await _pedido(t, p.fila.id)) <= 30
+    await _sql(t.tid, "update pack_commerce_orders set expires_at = now() + interval '2 minutes'")
+    r = await _vincula(t, chat, texto)
+    assert r["repetido"] and "_safe_append" in r and _minutos(await _pedido(t, p.fila.id)) < 3
+    # Con otro mensaje después, las cuentas ya se mandaron.
+    await _escribe(t, chat, "ya voy")
+    r = await _tool(t, chat, "vincular_pedido_de_tienda")
+    assert r["repetido"] and "_safe_append" not in r
+
+
+async def test_un_codigo_que_no_sirve_no_dice_por_que_y_solo_los_fallos_gastan_cupo(app_client) -> None:
+    t, otro = await _atendida(), await _atendida()
+    p = await _comprado(app_client, t, **TRANSFIERE)
+    texto = await _mensaje_del_enlace(app_client, t, p)
+    ajeno = await _mensaje_del_enlace(app_client, otro, await _comprado(app_client, otro, **TRANSFIERE))
+    primero, segundo = await _chat(t), await _chat(t, "whatsapp:+573009998877")
+    for _ in range(8):
+        assert "error" not in await _vincula(t, primero, texto)
+    usado = await _vincula(t, segundo, texto)
+    assert usado["error"] == "codigo_no_sirve"
+    await _sql(t.tid, "update pack_commerce_orders set expires_at = now() - interval '1 minute'")  # ni vencido se delata
+    for x in (texto, ajeno, "PAGO-AAAA-BBBB-CCCC-DDDD"):
+        assert await _vincula(t, segundo, x) == usado
+    assert (await _vincula(t, primero, texto))["error"] == "pedido_no_disponible"
+    assert (await _vincula(t, segundo, texto)) == usado
+    assert (await _vincula(t, segundo, texto))["error"] == "demasiados_intentos"
+    assert (await _vincula(t, primero, texto))["error"] == "pedido_no_disponible"
+    assert (await _tool(t, primero, "vincular_pedido_de_tienda", canal="web"))["error"] == "solo_por_whatsapp"
+
+
+async def test_una_conversacion_tiene_un_solo_pedido_por_pagar(app_client) -> None:
+    t = await _atendida()
+    pedidos = [await _comprado(app_client, t, **TRANSFIERE) for _ in range(2)]
+    textos = [await _mensaje_del_enlace(app_client, t, p) for p in pedidos]
+    chat = await _chat(t)
+    a = await _vincula(t, chat, textos[0])
+    assert (await _vincula(t, chat, textos[1]))["error"] == "otro_pedido_por_pagar"
+    await _sql(t.tid, "update pack_commerce_orders set status = 'expirado' where id = :i", i=pedidos[0].fila.id)
+    b = await _vincula(t, chat, textos[1])
+    assert b["public_order_number"] != a["public_order_number"]
+
+    from pack_commerce.estados_pedido import EstadoNoPermitido, cambiar_estado
+    from pack_commerce.vivos import pedido_vivo
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(t.tid), get_session() as s:
+        with pytest.raises(EstadoNoPermitido) as exc:
+            await cambiar_estado(s, await pedido_vivo(s, pedidos[0].fila.id, t.tid, bloquear=True), "abierto")
+        assert exc.value.code == "conversation_busy"
+
+
+async def test_dos_chats_a_la_vez_con_el_mismo_codigo_solo_uno_lo_une(app_client) -> None:
+    t = await _atendida()
+    p = await _comprado(app_client, t, **TRANSFIERE)
+    texto = await _mensaje_del_enlace(app_client, t, p)
+    chats = [await _chat(t), await _chat(t, "whatsapp:+573009998877")]
+    for c in chats:
+        await _escribe(t, c, texto)
+    rs = await asyncio.gather(*[_tool(t, c, "vincular_pedido_de_tienda") for c in chats])
+    assert sorted(r.get("error", "") for r in rs) == ["", "codigo_no_sirve"]
+
+
+# ------------------------------------------------------------------ comprobantes y plazos
+async def test_la_foto_paga_avisa_y_la_anterior_al_vinculo_no_vale(app_client, vision) -> None:  # noqa: F811
+    t = await _atendida()
+    p = await _comprado(app_client, t, **TRANSFIERE)
+    texto, chat = await _mensaje_del_enlace(app_client, t, p), await _chat(t)
+    await _escribe(t, chat, "[imagen]", foto=_JPEG + uuid.uuid4().bytes)
+    await _vincula(t, chat, texto)
+    v = SimpleNamespace(id=p.fila.id, chat=chat)
+    vision["leido"] = _leido()
+    assert (await _tool(t, chat, "comprobar_comprobante", order_id=str(v.id)))["error"] == "sin_comprobante"
+    r = await _manda_foto(t, v)
+    assert r["resultado"] == "pagado", r
+    o = await _pedido(t, v.id)
+    assert (o.payment_status, o.expires_at) == ("pagado", None)
+    [aviso] = await _sql(t.tid, "select body from notifications where dedupe_key = :d", d=f"pedido_pagado:{v.id}")
+    assert "Verifica en tu banco" in aviso.body
+    # Quien compró ya es cliente, y no suma: ya suma quien escribió.
+    [c] = await _sql(t.tid, "select provisional, cuenta_en_cuota from customers where id = :i", i=o.buyer_customer_id)
+    assert (c.provisional, c.cuenta_en_cuota) == (False, False)
+    assert (await _ver(app_client, t, p.cuerpo["token"])).json()["situacion"] == "pagado"
+
+
+async def test_mientras_se_lee_no_vence_y_hasta_cinco_fotos(app_client, vision, monkeypatch) -> None:  # noqa: F811
+    from pack_commerce import comprobantes as cp
+
+    t = await _atendida()
+    v = await _vinculado(app_client, t)
+    durante: list[float] = []
+    leer = cp.leer_comprobante
+
+    async def _mirando(*a: Any, **k: Any) -> Any:
+        durante.append(_minutos(await _pedido(t, v.id)))  # desde otra sesión: ya está confirmado
+        return await leer(*a, **k)
+
+    monkeypatch.setattr(cp, "leer_comprobante", _mirando)
+    for _ in range(5):
+        await _sql(t.tid, "update pack_commerce_orders set expires_at = now() + interval '1 minute', payment_status = 'pendiente'")
+        vision["leido"] = {**_leido(), "estado": "rechazado"}
+        await _manda_foto(t, v)
+    assert len(durante) == 5 and all(9 < m <= 10 for m in durante)
+    await _sql(t.tid, "update pack_commerce_orders set expires_at = now() + interval '1 minute', payment_status = 'pendiente'")
+    r = await _manda_foto(t, v)
+    assert len(durante) == 5 and r["resultado"] == "en_revision" and r["escalate"]
+    assert _minutos(await _pedido(t, v.id)) < 1
+    [n] = await _sql(t.tid, "select count(*) from pack_commerce_payment_proofs where order_id = :i", i=v.id)
+    assert n[0] == 6
+
+
+async def test_24_horas_para_corregir_una_sola_vez(app_client, vision) -> None:  # noqa: F811
+    t = await _atendida()
+    v = await _vinculado(app_client, t)
+    vision["leido"] = {**_leido(), "estado": "rechazado"}  # cualquier foto rechazada no da plazo
+    await _manda_foto(t, v)
+    o = await _pedido(t, v.id)
+    assert o.transfer_rejected_at is None and _minutos(o) <= 60
+    await _sql(t.tid, "delete from pack_commerce_payment_proofs")
+    await _sql(t.tid, "update pack_commerce_orders set payment_status = 'pendiente'")
+    vision["leido"] = _leido(15_000)
+    r = await _manda_foto(t, v)
+    assert r["resultado"] == "rechazado" and "faltan $5.000" in r["_safe_append"]
+    o = await _pedido(t, v.id)
+    assert o.transfer_rejected_at is not None and 23.9 * 60 < _minutos(o) <= 24 * 60
+    assert (await _ver(app_client, t, v.token)).json()["situacion"] == "comprobante_rechazado"
+    # Una persona rechaza después: no hay otras 24 horas.
+    await _sql(t.tid, "update pack_commerce_orders set expires_at = now() + interval '5 minutes', payment_status = 'en_revision'")
+    await _resolver_pago(t, v.id, "rechazar")
+    assert _minutos(await _pedido(t, v.id)) <= 5
+
+
+async def test_una_persona_da_el_plazo_y_no_llego_lo_quita(app_client, vision) -> None:  # noqa: F811
+    from pack_commerce.vencimiento import vencer_pedidos
+
+    t = await _atendida()
+    v = await _vinculado(app_client, t)
+    vision["error"] = "vision_no_disponible"
+    assert (await _manda_foto(t, v))["resultado"] == "en_revision"
+    await _sql(t.tid, "update pack_commerce_orders set expires_at = now() - interval '1 hour'")
+    await vencer_pedidos()
+    assert (await _pedido(t, v.id)).status == "abierto"  # en revisión no vence
+    await _resolver_pago(t, v.id, "rechazar")
+    assert _minutos(await _pedido(t, v.id)) > 23.9 * 60
+    await _sql(t.tid, "update pack_commerce_orders set payment_status = 'en_revision'")
+    await _resolver_pago(t, v.id, "no_llego")
+    o = await _pedido(t, v.id)
+    assert _minutos(o) <= 0 and o.pago_consulta == "no_llego"
+    assert _codigo(await _enlace(app_client, t, v.token)) == (409, "no_se_puede_transferir")
+    await vencer_pedidos()
+    assert (await _pedido(t, v.id)).status == "expirado"
+
+
+async def test_un_comprobante_en_duda_avisa_al_negocio(app_client, vision) -> None:  # noqa: F811
+    t = await _atendida()
+    v = await _vinculado(app_client, t)
+    vision["leido"] = {**_leido(), "monto": 25_000}
+    assert (await _manda_foto(t, v))["resultado"] == "en_revision"
+    [f] = await _sql(t.tid, "select count(*) from notifications where dedupe_key like 'pago_por_revisar:comprobante_por_revisar:%'")
+    assert f[0] == 1
+
+
+# ------------------------------------------------------------------ factura y supresión
+@pytest.mark.parametrize(("telefono", "al_chat"), [(TELEFONO, True), ("whatsapp:+573009998877", False), ("whatsapp:573001112233@lid", False)])
+async def test_la_factura_va_al_chat_solo_si_es_el_mismo_numero(app_client, vision, telefono, al_chat) -> None:  # noqa: F811
+    t = await _atendida()
+    v = await _vinculado(app_client, t, telefono)
+    vision["leido"] = _leido()
+    await _manda_foto(t, v)
+    [e] = await _sql(t.tid, "select payload from domain_events where topic = 'order.paid'")
+    assert (e.payload["channel"], e.payload["fiscal_customer_id"]) == ("tienda", str(v.comprador))
+    assert e.payload["conversation_id"] == (str(v.chat.conv) if al_chat else "")
+    assert e.payload["customer_id"] == str(v.chat.cliente if al_chat else v.comprador)
+
+
+async def _suprimir(t, cliente) -> Any:
+    from pack_commerce.suprimir import suprimir_titular
+
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(t.tid):
+        return await suprimir_titular(t.tid, cliente)
+
+
+async def test_suprimir_a_quien_pago_no_borra_al_comprador(app_client, vision) -> None:  # noqa: F811
+    t = await _atendida()
+    v = await _vinculado(app_client, t)
+    vision["leido"] = _leido()
+    foto = _JPEG + uuid.uuid4().bytes
+    await _manda_foto(t, v, foto)
+    assert (await _suprimir(t, v.chat.cliente)).conservado and (await _pedido(t, v.id)).linked_at  # en curso: se conserva
+    await _sql(t.tid, "update pack_commerce_orders set status = 'entregado'")
+    [antes] = await _sql(t.tid, "select image_key, image_sha256, extracted from pack_commerce_payment_proofs")
+    r = await _suprimir(t, v.chat.cliente)
+    assert r.tablas == {"pack_commerce_orders": 1, "pack_commerce_payment_proofs": 1}
+    o = await _pedido(t, v.id)
+    assert (o.customer_id, o.conversation_id, o.linked_at, o.link_code_hash) == (v.comprador, None, None, None)
+    assert (o.buyer_phone, o.delivery_full_name) == ("+573001112233", "Ana Ruiz") and o.public_token_hash
+    await _sin_foto(t, antes)
+    assert (await _suprimir(t, v.chat.cliente)).tablas == {}
+
+
+async def _sin_foto(t, antes) -> None:
+    from core import almacenamiento
+
+    [c] = await _sql(t.tid, "select * from pack_commerce_payment_proofs")
+    assert (c.image_key, c.conversation_id, c.message_id, c.image_sha256) == ("", None, None, antes.image_sha256)
+    assert c.extracted == {"referencia": antes.extracted["referencia"]} and c.deleted_at is None
+    assert almacenamiento.abrir(antes.image_key) is None
+
+
+async def test_suprimir_al_comprador_borra_sus_comprobantes_y_la_foto_no_paga_otro(app_client, vision) -> None:  # noqa: F811
+    t = await _atendida()
+    v = await _vinculado(app_client, t)
+    vision["leido"] = _leido()
+    foto = _JPEG + uuid.uuid4().bytes
+    await _manda_foto(t, v, foto)
+    await _sql(t.tid, "update pack_commerce_orders set status = 'entregado'")
+    [antes] = await _sql(t.tid, "select image_key, image_sha256, extracted from pack_commerce_payment_proofs")
+    await _suprimir(t, v.comprador)
+    o = await _pedido(t, v.id)
+    assert (o.buyer_phone, o.delivery_full_name, o.link_code_hash, o.public_token_hash) == (None, None, None, None)
+    await _sin_foto(t, antes)
+    otro = await _vinculado(app_client, t, "whatsapp:+573009998877")
+    assert (await _manda_foto(t, otro, foto))["resultado"] == "en_revision"
+
+
+# ------------------------------------------------------------------ el motor
+async def test_con_el_motor_el_mensaje_escrito_vincula_y_cambia_de_pedido(app_client, monkeypatch) -> None:
+    t = await _atendida()
+    a = await _comprado(app_client, t, **TRANSFIERE)
+    b = await _comprado(app_client, t, **TRANSFIERE)
+    ta, tb = [await _mensaje_del_enlace(app_client, t, p) for p in (a, b)]
+    chat = await _chat(t)
+
+    async def _hilo(p, texto: str) -> Any:
+        await _escribe(t, chat, texto)
+        pasos = [
+            ("iniciar_procedimiento", {"procedure_id": PROC}),
+            ("vincular_pedido_de_tienda", {}),
+            ("consultar_estado_pedido", {"public_order_number": p.cuerpo["numero"]}),
+            "¿Es tu pedido? Transfiere y mándame la foto.",
+        ]
+        if p is b:
+            pasos = pasos[1:]
+        return await _turno(t.tid, chat.conv, monkeypatch, pasos, texto=texto)
+
+    async def _tarea() -> Any:
+        [f] = await _sql(
+            t.tid,
+            "select stage, slots::text as datos from conversation_tasks where conversation_id = :c and status = 'active'",
+            c=chat.conv,
+        )
+        return f
+
+    g = await _hilo(a, ta)
+    assert "vincular_pedido_de_tienda" in str(g.tools), g.resultados
+    f = await _tarea()
+    assert f.stage == "pedir_comprobante" and str(a.fila.id) in f.datos, g.resultados
+    await _sql(t.tid, "update pack_commerce_orders set status = 'cancelado' where id = :i", i=a.fila.id)
+    g = await _hilo(b, tb)
+    f = await _tarea()
+    assert str(b.fila.id) in f.datos and str(a.fila.id) not in f.datos and f.stage == "pedir_comprobante", g.resultados
+
+
+async def test_el_mensaje_escrito_arranca_comprobar_transferencia() -> None:
+    from pack_commerce.tienda.transferencia import codigo_de, mensaje_de
+
+    from core.kernel.disparadores import Indice, exponentes_de
+    from core.kernel.procedures import de_pack
+
+    indice = Indice(exponentes_de({p.id: p for p in de_pack.cargar("pack_commerce")}))
+    primero, segundo = indice.puntuar(mensaje_de(codigo_de(uuid.uuid4())))[:2]
+    assert PROC in str(primero) and PROC not in str(segundo), (primero, segundo)

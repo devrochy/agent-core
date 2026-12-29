@@ -16,6 +16,9 @@ Lee el comprobante de transferencia que el cliente mandó y decide con la regla 
 7. La misma foto o la misma referencia bancaria en otro pedido va a revisión, y también otra captura de una
    transferencia que una persona ya rechazó.
 
+En un pedido de la tienda (ADR-0235 §10) solo valen las fotos enviadas después de vincularlo, y el plazo no vence mientras
+se lee una.
+
 Al modelo le vuelve solo el resultado y el total del servidor: nunca el texto que leyó la visión
 ni las cuentas. Si solo falta dinero, cuánto falta lo escribe el servidor en `_safe_append`. Sin imagen
 es un error de negocio (el agente la pide); nunca una excepción.
@@ -26,10 +29,11 @@ from __future__ import annotations
 import hashlib
 import re
 import uuid
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from core.shared.logger import get_logger
@@ -39,7 +43,10 @@ log = get_logger(__name__)
 
 MAX_BYTES = 8 * 1024 * 1024
 _MIN_REFERENCIA = 6
-_SIN_LEER = {"sin_cuota", "vision_no_disponible", "vision_no_respondio"}
+# En un pedido de la tienda: después no se paga más lectura ni se alarga el plazo. El comprobante se guarda igual.
+_MAX_LECTURAS = 5
+_PLAZO_DE_LECTURA = timedelta(minutes=10)
+_SIN_LEER = {"muchas_fotos", "sin_cuota", "vision_no_disponible", "vision_no_respondio"}
 _RESUMEN = {
     "pagado": "El comprobante coincide con el pedido: el pago quedó confirmado.",
     "en_revision": "El comprobante quedó en revisión: una persona del negocio lo confirma.",
@@ -226,6 +233,31 @@ def _transferencia_incompleta(match: dict[str, Any]) -> bool:
     )
 
 
+async def _se_puede_leer(tenant_id: uuid.UUID, order_id: uuid.UUID) -> bool:
+    """Antes de leer una foto nueva de un pedido de la tienda: que no venza mientras se lee, y no más de unas pocas
+    lecturas por pedido. En su propia transacción: el cron tiene que ver el plazo nuevo durante la lectura."""
+    from core.db.session import get_session
+    from pack_commerce.estados_pedido import por_transferir
+    from pack_commerce.models import PaymentProof
+    from pack_commerce.vivos import pedido_vivo
+
+    async with get_session() as session:
+        order = await pedido_vivo(session, order_id, tenant_id, bloquear=True)
+        if order is None or order.origin != "tienda":
+            return True
+        fotos = await session.execute(
+            select(func.count()).where(
+                PaymentProof.tenant_id == tenant_id, PaymentProof.order_id == order_id, PaymentProof.deleted_at.is_(None)
+            )
+        )
+        if fotos.scalar_one() >= _MAX_LECTURAS:
+            return False
+        ahora = datetime.now(UTC)
+        if por_transferir(order, ahora):
+            order.expires_at = max(order.expires_at, ahora + _PLAZO_DE_LECTURA)
+        return True
+
+
 async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
     from core.db.session import get_session
     from pack_commerce.comprobantes import (
@@ -238,7 +270,7 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
     )
     from pack_commerce.formas_de_pago import config_del_agente
     from pack_commerce.models import Order, PaymentProof
-    from pack_commerce.pagos_pedido import COMPROBANTE, aplicar_pago, monto_cuadra
+    from pack_commerce.pagos_pedido import COMPROBANTE, aplicar_pago, avisar, monto_cuadra
 
     tenant_id = get_current_tenant_id()
     try:
@@ -260,6 +292,8 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
         ).scalar_one_or_none()
         if order is None:
             return {"error": "pedido_no_encontrado", "detail": "Pedido no encontrado."}
+        if order.origin == "tienda" and order.linked_at is None:
+            return {"error": "pedido_no_encontrado", "detail": "Pedido no encontrado."}
         if order.payment_method != "transferencia":
             return {"error": "no_es_transferencia", "detail": "Ese pedido no se paga por transferencia."}
         if order.payment_status == "pagado":
@@ -268,7 +302,7 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
             from pack_commerce.skills import _PAGO_SIN_COBRO
 
             return dict(_PAGO_SIN_COBRO["devuelto"])
-        mensaje = await _ultima_imagen(session, tenant_id, context.conversation_id, order.created_at)
+        mensaje = await _ultima_imagen(session, tenant_id, context.conversation_id, order.linked_at or order.created_at)
         if mensaje is None:
             return {
                 "error": "sin_comprobante",
@@ -324,6 +358,8 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
     referencia, sin_leer = "", False
     if await leer_comprobante_del_agente(context.agent_id):
         try:
+            if not await _se_puede_leer(tenant_id, order_uuid):
+                raise ComprobanteNoLeido("muchas_fotos")
             extraido = await leer_comprobante(
                 tenant_id,
                 contenido,
@@ -426,7 +462,16 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
                 )
             ).scalar_one()
             return _salida(order, previo.status, repetido=True, match=previo.match)
-        quedo = await aplicar_pago(session, order, "aprobado" if status == "pagado" else status, pago=f"{COMPROBANTE}{sha}")
+        antes = order.payment_status
+        quedo = await aplicar_pago(
+            session,
+            order,
+            "aprobado" if status == "pagado" else status,
+            pago=f"{COMPROBANTE}{sha}",
+            da_plazo=motivos == ["monto_menor"],
+        )
+        if order.origin == "tienda" and quedo == "en_revision" != antes and not sin_leer:
+            await avisar(session, order, "comprobante_por_revisar", clave=f"{order.id}:{order.payment_status_changed_at.isoformat()}")
         if status == "pagado" and quedo != "pagado":
             # El comprobante coincide, pero el pedido ya no está abierto: lo decide una persona (ADR-0235 §7).
             status = "en_revision"
