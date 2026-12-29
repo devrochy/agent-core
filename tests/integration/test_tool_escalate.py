@@ -163,6 +163,20 @@ async def test_una_tool_que_pide_escalar_escala_y_pausa_el_bot(monkeypatch) -> N
     assert [(e.reason, e.summary) for e in escalaciones] == [("plugin:crear_pedido", ERROR_MONTO)]
 
 
+async def test_una_tool_que_escala_sin_error_deja_su_detalle_en_el_resumen(monkeypatch) -> None:
+    # Un comprobante sin leer quedó recibido: no es un error, pero el equipo tiene que saber de qué pedido es.
+    t1 = await _negocio()
+    conversation_id = await _conversacion(t1)
+    detalle = "Comprobante del pedido OC-0001 sin leer: revisa el pago."
+    _tools_falsas(monkeypatch, {"crear_pedido": {"resultado": "en_revision", "detail": detalle, "escalate": True}})
+
+    result = await _turno(t1, conversation_id, monkeypatch, _Proveedor(["crear_pedido"]))
+
+    assert result is not None and result.escalated
+    _conv, escalaciones = await _estado(t1, conversation_id)
+    assert [e.summary for e in escalaciones] == [detalle]
+
+
 async def test_un_business_error_con_escalate_tambien_escala(monkeypatch) -> None:
     from core.shared.exceptions import BusinessError
 

@@ -66,6 +66,11 @@ class Evaluacion:
     coincidencias: dict[str, bool]
     motivos: list[str] = field(default_factory=list)
 
+    @property
+    def solo_falta_dinero(self) -> bool:
+        """La transferencia es buena y llegó a la cuenta del negocio, pero por menos del total."""
+        return self.motivos == ["monto_menor"]
+
     def como_json(self) -> dict[str, Any]:
         return {"resultado": self.status, "coincidencias": self.coincidencias, "motivos": self.motivos}
 
