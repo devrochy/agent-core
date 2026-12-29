@@ -16,7 +16,7 @@ from typing import Any
 
 from core.mcp.types import DatoDeResumen, ToolContext
 from core.shared.tiempo_negocio import hoy_del_negocio, zona_del_negocio
-from pack_personal import avisado, reglas
+from pack_personal import avisado, reglas, sandbox
 
 ROTULO_RECURRENCIA = {
     "ninguna": "Una sola vez",
@@ -42,7 +42,7 @@ async def resumen_de_crear(args: dict[str, Any], ctx: ToolContext) -> list[DatoD
 
 
 async def resumen_de_cambiar(args: dict[str, Any], ctx: ToolContext) -> list[DatoDeResumen] | None:
-    """Qué recordatorio se cambia y los cambios, leídos de la base y de las reglas (no del texto del modelo): la
+    """Qué recordatorio se cambia y los cambios, leídos de la base (o del sandbox) y de las reglas (no del texto del modelo): la
     persona confirma «Pagar la tarjeta» y la fecha nueva, no una fecha suelta."""
     from pack_personal.skills import PersonalSkill
 
@@ -72,7 +72,8 @@ async def resumen_de_cambiar(args: dict[str, Any], ctx: ToolContext) -> list[Dat
 
 
 async def _recordatorio_vigente(args: dict[str, Any], ctx: ToolContext) -> Any:
-    """El recordatorio vigente de ESTE asistente que pide `args["recordatorio_id"]`, o None."""
+    """El recordatorio vigente de ESTE asistente que pide `args["recordatorio_id"]`, o None. En la prueba del panel
+    los recordatorios viven en el sandbox (el mismo del que los simuladores leen): la tabla real no se consulta."""
     from sqlalchemy import select
 
     from core.db.session import get_session
@@ -80,6 +81,8 @@ async def _recordatorio_vigente(args: dict[str, Any], ctx: ToolContext) -> Any:
     from pack_personal.models import Recordatorio
     from pack_personal.skills import _id
 
+    if ctx.sandbox is not None:
+        return await sandbox.vigente(ctx, str(args.get("recordatorio_id") or ""))
     rid, tenant_id = _id(args.get("recordatorio_id")), get_current_tenant_id()
     if rid is None or tenant_id is None or ctx.agent_id is None:
         return None
@@ -97,7 +100,7 @@ async def _recordatorio_vigente(args: dict[str, Any], ctx: ToolContext) -> Any:
 
 
 async def resumen_de_cancelar(args: dict[str, Any], ctx: ToolContext) -> list[DatoDeResumen] | None:
-    """Qué recordatorio se cancela, leído de la base (no del texto del modelo). None si no es un recordatorio vigente
+    """Qué recordatorio se cancela, leído de la base o del sandbox (no del texto del modelo). None si no es un recordatorio vigente
     de este asistente: el kernel manda el texto fijo, sin botón."""
     fila = await _recordatorio_vigente(args, ctx)
     if fila is None:
