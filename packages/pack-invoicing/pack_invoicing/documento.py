@@ -12,6 +12,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from core.shared.tiempo_negocio import ZONA_POR_DEFECTO
+
 # Tipos de documento (ADR-0221 §7): el valor de la columna `document_type`.
 FACTURA_ELECTRONICA = "factura_electronica"
 COMPROBANTE_INTERNO = "comprobante_interno"
@@ -71,6 +73,8 @@ class Documento:
     prefix: str | None = None
     # Solo lo trae un documento que ya tiene número (el interno o el simulado lo numera el servicio al emitir).
     number: str | None = None
+    # Zona del negocio, para escribir la fecha en el PDF; `issued_at` sigue siendo el instante exacto.
+    zona: str = ZONA_POR_DEFECTO
 
     @property
     def llave(self) -> str:

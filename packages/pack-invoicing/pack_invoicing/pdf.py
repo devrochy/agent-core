@@ -8,8 +8,11 @@ recursos externos, enlaces, scripts ni acciones.
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 
+from core.shared.tiempo_negocio import a_local, zona
+from pack_invoicing.datos_cliente import CONSUMIDOR_FINAL
 from pack_invoicing.documento import (
     COMPROBANTE_INTERNO,
     LEYENDA_INTERNO,
@@ -34,7 +37,19 @@ def _cadena(texto: str) -> bytes:
 
 
 def _dinero(valor: Decimal, moneda: str) -> str:
-    return f"{valor:,.2f} {limpio(moneda)}"
+    """`$ 21.000`; con centavos si los hay (`$ 21.000,50`). Otra moneda lleva su código al final."""
+    centavos = 2 if moneda != "COP" or valor % 1 else 0
+    cifra = f"{valor:,.{centavos}f}".translate(str.maketrans(",.", ".,"))
+    return f"$ {cifra}" if moneda == "COP" else f"{cifra} {limpio(moneda)}"
+
+
+def _fecha(doc: Documento) -> str:
+    """`28/12/2026 19:29` en la zona del negocio: en UTC, una venta de la noche saldría con el día siguiente."""
+    try:
+        instante = datetime.fromisoformat(doc.issued_at)
+    except ValueError:
+        return limpio(doc.issued_at)
+    return a_local(instante, zona(doc.zona)).strftime("%d/%m/%Y %H:%M")
 
 
 def _partir(texto: str) -> list[str]:
@@ -65,7 +80,8 @@ def _partir(texto: str) -> list[str]:
 def _parte(titulo: str, p: Parte) -> list[str]:
     documento = " ".join(x for x in (limpio(p.tax_id_type).upper(), limpio(p.tax_id)) if x)
     lineas = [titulo, f"  {limpio(p.name)}"]
-    for etiqueta, valor in (("Documento", documento), ("Régimen", p.tax_regime), ("Dirección", p.address), ("Correo", p.email)):
+    regimen = None if p.tax_regime == CONSUMIDOR_FINAL["tax_regime"] else p.tax_regime  # un código interno: el nombre ya lo dice
+    for etiqueta, valor in (("Documento", documento), ("Régimen", regimen), ("Dirección", p.address), ("Correo", p.email)):
         if limpio(valor):
             lineas.append(f"  {etiqueta}: {limpio(valor)}")
     return lineas
@@ -81,7 +97,7 @@ def lineas_del_documento(doc: Documento) -> list[str]:
         lineas += [MARCA_SIMULADO, "Documento de prueba", ""]
     else:
         lineas += ["Factura de venta", ""]
-    lineas += [f"Número: {etiqueta}", f"Fecha: {limpio(doc.issued_at)}", ""]
+    lineas += [f"Número: {etiqueta}", f"Fecha: {_fecha(doc)}", ""]
     lineas += [*_parte("Emisor", doc.emisor), "", *_parte("Cliente", doc.cliente), ""]
     lineas.append("Detalle")
     for r in doc.renglones:
