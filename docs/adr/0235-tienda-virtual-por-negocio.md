@@ -401,7 +401,7 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 
 ## Adenda 2026-12-29 — transferencia con el agente por WhatsApp (HU-TDA-15)
 
-- **Estado de la adenda:** propuesta (2026-12-29). Precisa §2, §5, §7, §8, §10 y §11.
+- **Estado de la adenda:** aceptada por el dueño (2026-12-29). Precisa §2, §5, §7, §8, §10 y §11.
 
 **Problema.** §10 deja abierto lo que pasa en los bordes. Leer una foto tarda y el pedido puede vencer mientras tanto. Un comprobante en revisión aparta stock sin límite, así que unas fotos cualquiera podrían vaciar la tienda. Quien robe el mensaje recibiría la factura de otro. Y ofrecer transferencia con un agente que no va a contestar deja al comprador sin salida.
 

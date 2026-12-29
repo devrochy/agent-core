@@ -41,7 +41,7 @@ comprobante de una transferencia: el pedido queda `pendiente` hasta que una pers
 
 ## Adenda 2026-12-29 — comprobante sin lectura y dinero que falta (HU-TDA-15)
 
-- **Estado de la adenda:** propuesta (2026-12-29). Aplica ADR-0235 §10 y cambia el punto 5.
+- **Estado de la adenda:** aceptada por el dueño (2026-12-29). Aplica ADR-0235 §10 y cambia el punto 5.
 
 **Problema.** Sin cuota, o con la visión caída, el comprobante no se guarda: el cliente ya pagó y el pedido no lo muestra. Y ante un pago incompleto el agente solo puede decir que no coincide, porque el modelo no recibe lo que leyó la visión.
 
