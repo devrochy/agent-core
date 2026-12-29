@@ -34,6 +34,7 @@ from core.db.session import get_session
 from core.shared.facturacion_simulada import simulado_permitido
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id, tenant_scope
+from core.shared.tiempo_negocio import ZONA_POR_DEFECTO, zona_del_negocio
 from pack_invoicing import archivos, avisos, facturas
 from pack_invoicing import emisor as emisor_
 from pack_invoicing.destino import CANAL_TIENDA, EN_PAGINA
@@ -222,7 +223,13 @@ def _parte_de(datos: dict[str, Any]) -> Parte:
 
 
 def documento_de(
-    fila: Factura, *, emisor: dict[str, Any], prefijo: str | None, numero: str | None = None, emitido_en: datetime | None = None
+    fila: Factura,
+    *,
+    emisor: dict[str, Any],
+    prefijo: str | None,
+    numero: str | None = None,
+    emitido_en: datetime | None = None,
+    zona: str = ZONA_POR_DEFECTO,
 ) -> Documento:
     """El documento a emitir, armado SOLO con lo congelado en la fila (nada se recalcula)."""
     return Documento(
@@ -248,6 +255,7 @@ def documento_de(
         total=Decimal(fila.total),
         prefix=prefijo,
         number=numero,
+        zona=zona,
     )
 
 
@@ -351,7 +359,7 @@ async def _fallo(fila: Factura, codigo: str, *, provider_document_id: str | None
 
 async def _emitir_interno(fila: Factura, emisor: dict[str, Any], prefijo: str) -> bytes:
     emitido_en = utcnow()
-    doc = documento_de(fila, emisor=emisor, prefijo=prefijo, emitido_en=emitido_en)
+    doc = documento_de(fila, emisor=emisor, prefijo=prefijo, emitido_en=emitido_en, zona=(await zona_del_negocio()).key)
     async with get_session() as session:
         emitido = await emitir_interno(doc, session=session)
         await _marcar_emitida(
@@ -380,7 +388,7 @@ async def _emitir_simulado(fila: Factura, emisor: dict[str, Any], vista: emisor_
     if not simulado_permitido():
         raise ErrorProveedor(PROVEEDOR_NO_DISPONIBLE)  # el ambiente dejó de permitirlo: no sale un documento de prueba
     emitido_en = utcnow()
-    doc = documento_de(fila, emisor=emisor, prefijo=PREFIJO_SIMULADO, emitido_en=emitido_en)
+    doc = documento_de(fila, emisor=emisor, prefijo=PREFIJO_SIMULADO, emitido_en=emitido_en, zona=(await zona_del_negocio()).key)
     async with get_session() as session:
         adaptador = ProveedorSimulado(await _credenciales_del_simulado(vista), session=session)
         resultado = await adaptador.emitir(doc)
@@ -561,7 +569,13 @@ async def barrer_archivos() -> int:
             pdf: bytes | None = None
             xml: bytes | None = None
             if fila.document_type in (SIMULADO, COMPROBANTE_INTERNO):
-                doc = documento_de(fila, emisor=fila.issuer or {}, prefijo=fila.prefix, numero=str(fila.number or ""))
+                doc = documento_de(
+                    fila,
+                    emisor=fila.issuer or {},
+                    prefijo=fila.prefix,
+                    numero=str(fila.number or ""),
+                    zona=(await zona_del_negocio()).key,
+                )
                 pdf = generar_pdf(doc)
                 xml = generar_xml(doc) if fila.document_type == SIMULADO else None
             else:
