@@ -856,7 +856,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                     await escalate(
                         conversation_id,
                         reason=f"plugin:{tool_call.name}",
-                        summary=str(result.get("error") or "")[:200],
+                        summary=str(result.get("error") or result.get("detail") or "")[:200],
                     )
                     usage.escalated = True
                     await _write_usage_ledger(conversation_id, spec, usage, turn_span)

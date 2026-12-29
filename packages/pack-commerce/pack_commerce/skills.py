@@ -1306,6 +1306,8 @@ class OrderSkill(BaseSkill):
                     "required": ["order_id"],
                 },
                 handler=self.comprobar_comprobante,
+                # Lo que se leyó de la foto no se copia a la auditoría: ya está en el comprobante.
+                resumen_de_auditoria=lambda r: {k: v for k, v in r.items() if k != "_safe_append"},
                 side_effects=True,
                 simular=sandbox_prueba.simular_comprobar_comprobante,
                 connection_predicate=solo_con_motor_activo(),
