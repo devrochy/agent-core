@@ -244,6 +244,8 @@ LECTORES: dict[str, set[str]] = {
     # HU-AOS-82: el horario propio del agente reemplaza `business_hours` (el resto es del negocio).
     "core/agents/horario_agente.py": {"escalation_cfg"},
     "core/api/routers/agent_editor.py": {"escalation_cfg"},
+    # HU-TDA-15: la tienda ofrece transferencia solo si el agente va a contestar (palabras de escalamiento y horario).
+    "core/kernel/whatsapp_atiende.py": {"escalation_cfg"},
 }
 RECORTADORES = {"_clamped_int", "_clamped_bool", "leer_entero"}
 
