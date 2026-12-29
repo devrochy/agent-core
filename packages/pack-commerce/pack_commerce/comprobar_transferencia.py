@@ -395,6 +395,8 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
     if nota:
         match["nota_del_cliente"] = nota
 
+    from core.db.models import Message
+
     async with get_session() as session:
         order = (
             await session.execute(
@@ -403,7 +405,15 @@ async def comprobar(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
                 .with_for_update()
             )
         ).scalar_one_or_none()
-        if order is None:  # se ocultó entre la validación y aquí (HU-AOS-71)
+        foto_viva = message_id is None or (
+            await session.execute(
+                select(Message.id).where(
+                    Message.id == message_id, Message.tenant_id == tenant_id, Message.media_url == image_key
+                )
+            )
+        ).first() is not None
+        # Se ocultó entre la validación y aquí (HU-AOS-71), o suprimieron a la persona mientras se leía su foto.
+        if order is None or order.customer_id != context.customer_id or not foto_viva:
             return {"error": "pedido_no_encontrado", "detail": "Pedido no encontrado."}
         if status == "pagado" and not monto_cuadra(total, order.total):
             # El pedido cambió mientras se leía la foto: el comprobante cuadraba con el total anterior.

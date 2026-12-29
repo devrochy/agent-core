@@ -154,7 +154,8 @@ async def otro_vinculado(
 
 async def vencer_ya(session: Any, order: Any, ahora: datetime) -> bool:
     """Cierra un pedido por transferencia al que se le pasó el plazo, sin esperar el cron. `False` si no está vencido o si
-    alguien lo tiene bloqueado: quien llama ya bloqueó otro pedido y no debe esperar."""
+    alguien lo tiene bloqueado: quien llama ya bloqueó otro pedido y no debe esperar. `True` también si entre tanto otro lo
+    cerró o quedó pagado: ya no ocupa la conversación."""
     libre = (
         await session.execute(
             select(Order)
@@ -163,9 +164,10 @@ async def vencer_ya(session: Any, order: Any, ahora: datetime) -> bool:
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
+    if libre is not None and (libre.status != "abierto" or libre.payment_status == "pagado"):
+        return True
     if (
         libre is None
-        or libre.status != "abierto"
         or libre.payment_method != TRANSFERENCIA
         or libre.payment_status not in ("pendiente", "rechazado")
         or libre.expires_at is None
@@ -230,6 +232,7 @@ async def _quedo_incompleta(session: Any, order: Any) -> bool:
             PaymentProof.tenant_id == order.tenant_id,
             PaymentProof.order_id == order.id,
             PaymentProof.status == "rechazado",
+            PaymentProof.reviewed_at.is_(None),  # si alguien ya lo miró, ya sabe qué pasó con esa plata
             PaymentProof.deleted_at.is_(None),
         )
     )

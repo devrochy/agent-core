@@ -1070,6 +1070,7 @@ async def order_update_status(request: Request, order_id: uuid.UUID, status: str
             try:
                 await cambiar_estado(session, order, status, actor=getattr(admin, "id", None))
             except EstadoNoPermitido as exc:
+                await session.rollback()  # pudo apartar stock antes de saber que no se podía
                 return RedirectResponse(f"/crm/pedidos?flash={quote_plus(exc.mensaje)}&flash_type=danger", status_code=303)
     return RedirectResponse("/crm/pedidos?flash=Estado actualizado", status_code=303)
 

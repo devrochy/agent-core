@@ -40,7 +40,7 @@ LEIDO = {"monto": 20_000, "estado": "exitoso", "cuenta_destino": "****2233", "ba
 AHORA = lambda: datetime.now(UTC)  # noqa: E731
 
 
-async def _atendida(**k: Any) -> SimpleNamespace:
+async def _atendida(procs: list[str] | None = None, **k: Any) -> SimpleNamespace:
     """Una tienda con un WhatsApp conectado, cuyo agente recibe transferencias."""
     from core.agents.instalaciones_agente import instalar_en_agente
     from core.payments import tipos_servicio
@@ -59,11 +59,29 @@ async def _atendida(**k: Any) -> SimpleNamespace:
         i=uuid.uuid4(), c=t.cid, n=t.numero,
     )
     t.agente = await _especialista(t.tid, t.cid, "ventas_wa", PROC, ACCIONES, defecto=True)
+    if procs:
+        await _con_procedimientos(t, procs)
     async with tenant_scope(t.tid):
         await instalar_en_agente(t.tid, t.agente, "pack_commerce")
     await _publicar_release(t.tid, t.cid)
     await _limpiar_cache(t)
     return t
+
+
+async def _con_procedimientos(t, procs: list[str]) -> None:
+    from core.agents import versiones
+    from core.kernel.procedures import catalogo_de_acciones, de_pack
+    from core.plugin_manager import plugin_manager
+    from core.shared.tenant import tenant_scope
+
+    catalogo = catalogo_de_acciones(plugin_manager.list_modules())
+    async with tenant_scope(t.tid):
+        [[contenido]] = await _sql(
+            t.tid, "select content from agent_versions where agent_id = :a order by version desc limit 1", a=t.agente
+        )
+        version = {p.id: p.version for p in de_pack.cargar("pack_commerce")}
+        nuevo = {**contenido, "procedures": [{"id": p, "version": f"^{version[p].split('.')[0]}.0"} for p in procs]}
+        await versiones.publicar(t.tid, t.agente, catalogo=catalogo, contenido=nuevo)
 
 
 async def _limpiar_cache(t) -> None:
@@ -582,6 +600,27 @@ async def test_suprimir_con_un_pago_por_revisar_lo_conserva_todo(app_client, vis
     assert len(filas) == 1 and "apartados" not in filas[0].body
 
 
+async def test_la_misma_foto_en_otro_pedido_en_curso_no_se_borra(app_client, vision) -> None:  # noqa: F811
+    from core import almacenamiento
+
+    t = await _atendida()
+    a = await _vinculado(app_client, t)
+    vision["leido"] = _leido()
+    foto = _JPEG + uuid.uuid4().bytes
+    await _manda_foto(t, a, foto)
+    await _sql(t.tid, "update pack_commerce_orders set status = 'entregado'")
+    p = await _comprado(app_client, t, **TRANSFIERE)
+    assert "error" not in await _vincula(t, a.chat, await _mensaje_del_enlace(app_client, t, p))
+    b = SimpleNamespace(id=p.fila.id, chat=a.chat)
+    assert (await _manda_foto(t, b, foto))["resultado"] == "en_revision"
+    await _suprimir(t, a.chat.cliente)
+    [c] = await _sql(t.tid, "select image_key from pack_commerce_payment_proofs where order_id = :i", i=b.id)
+    assert c.image_key and almacenamiento.abrir(c.image_key) is not None
+    assert await _sql(t.tid, "select id from messages where media_url = :k", k=c.image_key)
+    [c] = await _sql(t.tid, "select image_key from pack_commerce_payment_proofs where order_id = :i", i=a.id)
+    assert c.image_key == ""
+
+
 async def test_si_un_archivo_no_se_borra_se_puede_repetir(app_client, vision, monkeypatch) -> None:  # noqa: F811
     from core import almacenamiento
 
@@ -602,6 +641,100 @@ async def test_si_un_archivo_no_se_borra_se_puede_repetir(app_client, vision, mo
     assert (await _pedido(t, v.id)).linked_at
     await _suprimir(t, v.chat.cliente)
     await _sin_foto(t, antes)
+
+
+async def test_un_borrado_a_medias_se_completa_al_repetirlo(app_client, vision, monkeypatch) -> None:  # noqa: F811
+    """Se borra una copia y falla la siguiente: el original es el último, y con él la repetición encuentra lo que falta."""
+    from core import almacenamiento
+
+    t = await _atendida()
+    v = await _vinculado(app_client, t)
+    vision["leido"] = _leido()
+    foto = _JPEG + uuid.uuid4().bytes
+    for _ in range(3):
+        await _manda_foto(t, v, foto)
+    await _sql(t.tid, "update messages set media_transcription = 'Comprobante de Ana Ruiz' where media_url is not null")
+    await _sql(t.tid, "update pack_commerce_orders set status = 'entregado', payment_status_reason = 'Pagó Ana Ruiz'")
+    [antes] = await _sql(t.tid, "select image_key, image_sha256, extracted from pack_commerce_payment_proofs")
+    claves = [f.media_url for f in await _sql(t.tid, "select media_url from messages where media_url is not null")]
+    assert len(set(claves)) == 3
+    borrar, hechos = almacenamiento.borrar, []
+
+    def _solo_uno(clave: str, **k: Any) -> None:
+        if hechos:
+            raise PermissionError("disco")
+        hechos.append(clave)
+        borrar(clave, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr(almacenamiento, "borrar", _solo_uno)
+        with pytest.raises(RuntimeError):
+            await _suprimir(t, v.chat.cliente)
+    assert hechos != [antes.image_key] and almacenamiento.abrir(antes.image_key) is not None
+    assert await _sql(t.tid, "select id from messages where media_transcription is not null") == []
+    await _suprimir(t, v.chat.cliente)
+    await _sin_foto(t, antes)
+    assert [c for c in claves if almacenamiento.abrir(c) is not None] == []
+    assert (await _pedido(t, v.id)).payment_status_reason is None
+
+
+async def test_suprimir_mientras_se_lee_la_foto_no_deja_comprobante(app_client, vision, monkeypatch) -> None:  # noqa: F811
+    from pack_commerce import comprobar_transferencia as ct
+
+    t = await _atendida()
+    v = await _vinculado(app_client, t)
+    await _sql(t.tid, "update pack_commerce_orders set status = 'entregado'")
+    vision["leido"] = _leido()
+    leer = ct._leer_archivo
+
+    async def _y_suprimen(clave: str) -> Any:
+        contenido = await leer(clave)
+        await _suprimir(t, v.chat.cliente)
+        return contenido
+
+    monkeypatch.setattr(ct, "_leer_archivo", _y_suprimen)
+    assert (await _manda_foto(t, v))["error"] == "pedido_no_encontrado"
+    assert await _sql(t.tid, "select id from pack_commerce_payment_proofs") == []
+
+
+async def test_reabrir_por_el_panel_viejo_no_pierde_unidades(app_client, monkeypatch) -> None:
+    """Esa ruta atrapa el error dentro de la sesión: sin deshacer, confirmaría el stock que ya había apartado."""
+    from pack_commerce import module
+
+    t = await _atendida()
+    v = await _vinculado(app_client, t)
+    await _sql(t.tid, "update pack_commerce_orders set status = 'cancelado'")
+
+    async def _choca(session: Any, order: Any, *_a: Any, **_k: Any) -> None:
+        order.payment_status_reason = "a medias"
+        await session.flush()
+        raise module.EstadoNoPermitido("conversation_busy", "ocupada")
+
+    async def _admin(_r: Any) -> Any:
+        return SimpleNamespace(id=None)
+
+    monkeypatch.setattr(module, "cambiar_estado", _choca)
+    monkeypatch.setattr(module, "_require_admin", _admin)
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(t.tid):
+        r = await module.order_update_status(None, v.id, status="abierto")  # type: ignore[arg-type]
+    assert "flash_type=danger" in r.headers["location"]
+    assert (await _pedido(t, v.id)).payment_status_reason is None
+
+
+async def test_un_comprobante_incompleto_que_alguien_rechazo_no_avisa_al_vencer(app_client, vision) -> None:  # noqa: F811
+    from pack_commerce.vencimiento import vencer_pedidos
+
+    t = await _atendida()
+    v = await _vinculado(app_client, t)
+    vision["leido"] = _leido(15_000)
+    await _manda_foto(t, v)
+    await _sql(t.tid, "update pack_commerce_payment_proofs set reviewed_at = now()")
+    await _sql(t.tid, "update pack_commerce_orders set expires_at = now() - interval '1 minute'")
+    await vencer_pedidos()
+    assert (await _pedido(t, v.id)).status == "expirado"
+    assert await _sql(t.tid, "select id from notifications where dedupe_key like '%transferencia_incompleta:%'") == []
 
 
 async def test_un_pago_tardio_no_reabre_un_pedido_sin_datos_del_comprador(app_client, vision) -> None:  # noqa: F811
@@ -672,6 +805,24 @@ async def test_con_el_motor_el_mensaje_escrito_vincula_y_cambia_de_pedido(app_cl
     g = await _hilo(b, tb)
     f = await _tarea()
     assert str(b.fila.id) in f.datos and str(a.fila.id) not in f.datos and f.stage == "pedir_comprobante", g.resultados
+
+
+async def test_el_codigo_que_llega_en_medio_de_otro_pedido_tambien_vincula(app_client, monkeypatch) -> None:
+    """Quien ya conversaba tiene otra tarea en foco, y el motor solo ofrece las acciones de su etapa. El agente puede cerrarla,
+    abrir la del pago y vincular en el mismo turno. Que el modelo lo haga lo comprueba un journey."""
+    pedir = "pack_commerce.tomar_pedido"
+    t = await _atendida(procs=[PROC, pedir])
+    p = await _comprado(app_client, t, **TRANSFIERE)
+    texto, chat = await _mensaje_del_enlace(app_client, t, p), await _chat(t)
+    await _escribe(t, chat, "quiero pedir algo")
+    await _turno(t.tid, chat.conv, monkeypatch, [("iniciar_procedimiento", {"procedure_id": pedir}), "¿Qué deseas?"], texto="quiero pedir")
+    [foco] = await _sql(t.tid, "select procedure_id from conversation_tasks where conversation_id = :c and status = 'active'", c=chat.conv)
+    assert foco.procedure_id == pedir
+    await _escribe(t, chat, texto)
+    pasos = [("cancelar_tarea", {}), ("iniciar_procedimiento", {"procedure_id": PROC}), ("vincular_pedido_de_tienda", {}), "Listo."]
+    g = await _turno(t.tid, chat.conv, monkeypatch, pasos, texto=texto)
+    assert "vincular_pedido_de_tienda" not in g.tools[0]
+    assert (await _pedido(t, p.fila.id)).linked_at, g.resultados
 
 
 async def test_el_mensaje_escrito_arranca_comprobar_transferencia() -> None:

@@ -9,12 +9,13 @@ Repetirlo no cambia nada; al cerrarse el pedido se vuelve a pedir.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import uuid
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
-from sqlalchemy import and_, exists, func, or_, select, text, update
+from sqlalchemy import and_, case, exists, func, or_, select, text, update
 
 from core.db.models import Customer
 from core.db.session import get_session
@@ -36,6 +37,12 @@ _QUEDA_DE_LO_LEIDO = ("referencia", "monto", "moneda", "fecha")
 _QUEDA_DE_LA_DECISION = ("resultado", "motivos", "coincidencias", "leido")
 
 
+class _Foto(NamedTuple):
+    fila: Any
+    mensajes: list[Any]
+    claves: list[str]
+
+
 async def suprimir_titular(tenant_id: uuid.UUID, customer_id: uuid.UUID) -> ResumenSupresion:
     compro = or_(
         Order.buyer_customer_id == customer_id, and_(Order.buyer_customer_id.is_(None), Order.customer_id == customer_id)
@@ -49,11 +56,12 @@ async def suprimir_titular(tenant_id: uuid.UUID, customer_id: uuid.UUID) -> Resu
     )
     de_ambos = (Order.tenant_id == tenant_id, or_(compro, Order.customer_id == customer_id))
     en_curso = or_(Order.status.in_(EN_CURSO), Order.payment_status == "en_revision")
+    bloquear = select(Order.id).where(*de_ambos, ~en_curso).order_by(Order.id).with_for_update()
+    async with get_session() as session:
+        await _quitar_descripciones(session, tenant_id, list((await session.execute(bloquear)).scalars()))
     async with get_session() as session:
         # Bloqueados hasta confirmar: nadie los reabre mientras se borran sus fotos.
-        cerrados = (
-            await session.execute(select(Order.id).where(*de_ambos, ~en_curso).order_by(Order.id).with_for_update())
-        ).scalars().all()
+        cerrados = (await session.execute(bloquear)).scalars().all()
         comprobantes, sin_borrar = await _limpiar_comprobantes(session, tenant_id, list(cerrados))
         es_quien_compro = await _compro_con_su_numero(session, tenant_id, customer_id, pago_por_otro)
         # Los que tienen una foto sin borrar siguen unidos: así el reintento los encuentra.
@@ -75,6 +83,15 @@ async def suprimir_titular(tenant_id: uuid.UUID, customer_id: uuid.UUID) -> Resu
                 buyer_email=None,
                 public_token_hash=None,
                 link_code_hash=None,
+            )
+        )
+        # Lo que alguien escribió sobre el pago o la cancelación puede nombrar a la persona.
+        await session.execute(
+            update(Order)
+            .where(Order.tenant_id == tenant_id, Order.id.in_(cerrados))
+            .values(
+                payment_status_reason=None,
+                status_reason=case((Order.status == "cancelado", None), else_=Order.status_reason),
             )
         )
         # `custom` no está en el modelo: ahí queda la huella de la IP desde la que compró.
@@ -110,13 +127,10 @@ async def _compro_con_su_numero(session: Any, tenant_id: uuid.UUID, customer_id:
     return (await session.execute(select(Order.id).where(*pago_por_otro, Order.buyer_phone == telefono).limit(1))).first() is not None
 
 
-async def _limpiar_comprobantes(session: Any, tenant_id: uuid.UUID, pedidos: list[uuid.UUID]) -> tuple[int, list[uuid.UUID]]:
-    """Borra cada foto y lo que identifica a alguien. Quedan la huella del archivo, la referencia y la decisión, que impiden
-    usarla otra vez, y el monto y la fecha: el negocio puede tener esa plata sin resolver. Devuelve cuántos limpió y los
-    pedidos con una foto que no se pudo borrar, que se quedan como estaban."""
-    from core import almacenamiento
+async def _fotos(session: Any, tenant_id: uuid.UUID, pedidos: list[uuid.UUID], carpeta: str | None) -> list[_Foto]:
+    """Cada comprobante sin limpiar de esos pedidos, con los mensajes que traen su foto: el suyo y los que la repiten en la
+    misma conversación, porque cada envío guarda su propio archivo."""
     from core.db.models import Message
-    from core.shared.tenant import current_tenant_slug
 
     filas = (
         await session.execute(
@@ -125,40 +139,105 @@ async def _limpiar_comprobantes(session: Any, tenant_id: uuid.UUID, pedidos: lis
             )
         )
     ).scalars().all()
-    if not filas:
-        return 0, []
-    slug = await current_tenant_slug()
-    carpeta = almacenamiento.carpeta_de("media", slug) if slug else None
-    limpios, sin_borrar = 0, set()
-    for fila in filas:
-        mensajes = await _mensajes_con_esa_foto(session, tenant_id, fila, carpeta)
-        en_uso = (
-            await session.execute(
-                select(PaymentProof.id)
-                .where(
-                    PaymentProof.tenant_id == tenant_id,
-                    PaymentProof.image_key == fila.image_key,
-                    PaymentProof.order_id.not_in(pedidos),
-                )
-                .limit(1)
+    conversaciones = {f.conversation_id for f in filas if f.conversation_id is not None}
+    if not conversaciones:
+        return [_Foto(f, [], [f.image_key]) for f in filas]
+    candidatos = (
+        await session.execute(
+            select(Message.id, Message.conversation_id, Message.media_url).where(
+                Message.tenant_id == tenant_id,
+                Message.conversation_id.in_(conversaciones),
+                Message.direction == "inbound",
+                Message.media_type.like("image/%"),
+                Message.media_url.is_not(None),
             )
-        ).first()
-        if en_uso is None:
-            try:
-                if carpeta is None:
-                    raise OSError("el negocio no tiene carpeta de archivos")
-                for clave in {fila.image_key, *(m.media_url for m in mensajes)}:
-                    almacenamiento.borrar(clave, dentro_de=carpeta)
-            except OSError as exc:
-                log.warning("comprobante_sin_borrar", order_id=str(fila.order_id), error=type(exc).__name__)
-                sin_borrar.add(fila.order_id)
-                continue
-            if mensajes:  # la descripción automática de la foto puede traer el nombre y el banco
-                await session.execute(
-                    update(Message)
-                    .where(Message.tenant_id == tenant_id, Message.id.in_([m.id for m in mensajes]))
-                    .values(media_url=None, media_transcription=None)
+        )
+    ).all()
+    huellas = await asyncio.to_thread(_huellas, [f.image_key for f in filas], [m.media_url for m in candidatos], carpeta)
+    # La misma foto pudo servir de comprobante a otro pedido que no se está limpiando: esos archivos se quedan.
+    en_uso = set(
+        (
+            await session.execute(
+                select(PaymentProof.image_key).where(
+                    PaymentProof.tenant_id == tenant_id, PaymentProof.order_id.not_in(pedidos), PaymentProof.image_key != "",
+                    PaymentProof.conversation_id.in_(conversaciones),
                 )
+            )
+        ).scalars()
+    )
+    fotos = []
+    for f in filas:
+        mensajes = [
+            m
+            for m in candidatos
+            if m.conversation_id == f.conversation_id
+            and m.media_url not in en_uso
+            and (m.id == f.message_id or m.media_url == f.image_key or huellas.get(m.media_url) == f.image_sha256)
+        ]
+        # La del comprobante va de última: mientras exista, repetir la supresión encuentra las copias que falten.
+        copias = sorted({m.media_url for m in mensajes} - {f.image_key})
+        fotos.append(_Foto(f, mensajes, copias + ([] if f.image_key in en_uso else [f.image_key])))
+    return fotos
+
+
+def _huellas(originales: list[str], claves: list[str], carpeta: str | None) -> dict[str, str]:
+    """La huella de los archivos que pueden repetir uno de los originales. El peso descarta casi todos sin leerlos."""
+    from core import almacenamiento
+
+    if carpeta is None:
+        return {}
+    rutas = [almacenamiento.abrir(c, dentro_de=carpeta) for c in originales]
+    pesos = {r.stat().st_size for r in rutas if r is not None} if all(rutas) else None
+    salida = {}
+    for clave in claves:
+        ruta = almacenamiento.abrir(clave, dentro_de=carpeta)
+        if ruta is not None and (pesos is None or ruta.stat().st_size in pesos):
+            salida[clave] = hashlib.sha256(ruta.read_bytes()).hexdigest()
+    return salida
+
+
+async def _carpeta_de_fotos() -> str | None:
+    from core import almacenamiento
+    from core.shared.tenant import current_tenant_slug
+
+    slug = await current_tenant_slug()
+    return almacenamiento.carpeta_de("media", slug) if slug else None
+
+
+async def _quitar_descripciones(session: Any, tenant_id: uuid.UUID, pedidos: list[uuid.UUID]) -> None:
+    """La descripción automática de la foto puede traer el nombre y el banco. Se confirma antes de tocar el disco: si el
+    proceso muere a mitad del borrado, ya no queda lo que la foto decía."""
+    from core.db.models import Message
+
+    ids = [m.id for f in await _fotos(session, tenant_id, pedidos, await _carpeta_de_fotos()) for m in f.mensajes]
+    if ids:
+        await session.execute(
+            update(Message).where(Message.tenant_id == tenant_id, Message.id.in_(ids)).values(media_transcription=None)
+        )
+
+
+async def _limpiar_comprobantes(session: Any, tenant_id: uuid.UUID, pedidos: list[uuid.UUID]) -> tuple[int, list[uuid.UUID]]:
+    """Borra cada foto y lo que identifica a alguien. Quedan la huella del archivo, la referencia y la decisión, que impiden
+    usarla otra vez, y el monto y la fecha: el negocio puede tener esa plata sin resolver. Devuelve cuántos limpió y los
+    pedidos con una foto que no se pudo borrar, que se quedan como estaban."""
+    from core.db.models import Message
+
+    carpeta = await _carpeta_de_fotos()
+    limpios, sin_borrar = 0, set()
+    for foto in await _fotos(session, tenant_id, pedidos, carpeta):
+        fila = foto.fila
+        borradas, error = await asyncio.to_thread(_borrar_archivos, foto.claves, carpeta)
+        ids = [m.id for m in foto.mensajes if m.media_url in borradas]
+        if ids:
+            await session.execute(
+                update(Message)
+                .where(Message.tenant_id == tenant_id, Message.id.in_(ids))
+                .values(media_url=None, media_transcription=None)
+            )
+        if error is not None:
+            log.warning("comprobante_sin_borrar", order_id=str(fila.order_id), error=error)
+            sin_borrar.add(fila.order_id)
+            continue
         fila.extracted = {k: v for k, v in (fila.extracted or {}).items() if k in _QUEDA_DE_LO_LEIDO}
         fila.match = {k: v for k, v in (fila.match or {}).items() if k in _QUEDA_DE_LA_DECISION}
         fila.image_key, fila.message_id, fila.conversation_id, fila.review_note = "", None, None, None
@@ -167,32 +246,20 @@ async def _limpiar_comprobantes(session: Any, tenant_id: uuid.UUID, pedidos: lis
     return limpios, sorted(sin_borrar)
 
 
-async def _mensajes_con_esa_foto(session: Any, tenant_id: uuid.UUID, fila: Any, carpeta: str | None) -> list[Any]:
-    """El mensaje del comprobante y los de la misma conversación que repiten la foto: cada envío guarda su propio archivo."""
+def _borrar_archivos(claves: list[str], carpeta: str | None) -> tuple[set[str], str | None]:
+    """Los que borró, en orden, y el error que lo detuvo."""
     from core import almacenamiento
-    from core.db.models import Message
 
-    if fila.conversation_id is None:
-        return []
-    candidatos = (
-        await session.execute(
-            select(Message.id, Message.media_url).where(
-                Message.tenant_id == tenant_id,
-                Message.conversation_id == fila.conversation_id,
-                Message.direction == "inbound",
-                Message.media_type.like("image/%"),
-                Message.media_url.is_not(None),
-            )
-        )
-    ).all()
-    iguales = []
-    for m in candidatos:
-        ruta = almacenamiento.abrir(m.media_url, dentro_de=carpeta) if carpeta else None
-        if m.id == fila.message_id or m.media_url == fila.image_key:
-            iguales.append(m)
-        elif ruta is not None and hashlib.sha256(ruta.read_bytes()).hexdigest() == fila.image_sha256:
-            iguales.append(m)
-    return iguales
+    borradas: set[str] = set()
+    if carpeta is None:
+        return borradas, "sin_carpeta" if claves else None
+    for clave in claves:
+        try:
+            almacenamiento.borrar(clave, dentro_de=carpeta)
+        except OSError as exc:
+            return borradas, type(exc).__name__
+        borradas.add(clave)
+    return borradas, None
 
 
 async def olvidar_provisionales(tenant_id: uuid.UUID, *, ahora: datetime) -> int:
