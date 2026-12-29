@@ -7,7 +7,7 @@ conexión activa, pública y conectada; y el agente por defecto de sus releases,
 **Si cambia lo que frena un entrante, cambia aquí.**
 
 No se puede prever lo que depende de la conversación: escalada, en pausa o con otro agente. Tampoco las palabras de
-escalation_cfg, que dependen del mensaje: por eso se devuelven.
+escalamiento, que dependen del mensaje: por eso se devuelven.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ class WhatsAppQueAtiende:
     connection_id: uuid.UUID
     numero: str  # con indicativo y solo dígitos, como lo pide wa.me
     agentes: tuple[uuid.UUID, ...]  # el de la release activa y, si es otro, el de la canary
-    palabras: tuple[str, ...]  # las de escalation_cfg del negocio; vacío: rigen las de siempre
+    palabras: tuple[str, ...]  # las de escalamiento del negocio; vacío: rigen las de siempre
 
     def escala(self, mensaje: str) -> bool:
         """¿Ese mensaje pasaría directo a una persona, sin llegar al agente?"""
