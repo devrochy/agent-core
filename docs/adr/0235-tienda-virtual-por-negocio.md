@@ -443,9 +443,9 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 
 *Cuándo se ofrece*
 
-- **Una función del core responde si el WhatsApp del negocio atiende ahora,** y devuelve número y agente. Refleja lo que frena un mensaje entrante: suscripción, interruptor global, bot del negocio, conexión activa, pública, conectada y sin pausa (en Meta, la de la cuenta), horario del agente si bloquea, créditos y cupo de clientes. El agente por defecto de la release, y el de la canary si hay, deben estar sin pausa y tener la tool. Un número de prueba de Twilio no sirve.
+- **Una función del core responde si el WhatsApp del negocio atiende ahora,** y devuelve número y agente. Refleja lo que frena un mensaje entrante: suscripción, interruptor global, bot del negocio, conexión activa, pública, conectada y sin pausa (en Meta, la de la cuenta), horario del agente si bloquea, créditos y cupo de clientes. Mira al agente que el router elegiría para el mensaje escrito, que puede no ser el de por defecto, en la release y en la canary si hay: debe estar sin pausa y tener la tool. Un número de prueba de Twilio no sirve.
 - Comercio agrega dos condiciones: que ese agente tenga una cuenta de transferencia, y que el mensaje escrito no contenga una palabra de escalamiento del negocio.
-- **Con varias conexiones, la principal si atiende; si no, la primera que atienda.**
+- **Con varias conexiones, la principal si atiende; si no, la primera que atienda.** Un pedido ya vinculado sigue solo en la suya.
 - `/resolver` la consulta con una caché de un minuto y sin candados. Crear el pedido y pedir el código la revisan sin caché. Ante un error, no se ofrece.
 - Si deja de atender después de crear el pedido, la página lo dice y conserva el contacto del negocio.
 

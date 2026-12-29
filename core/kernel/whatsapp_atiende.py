@@ -66,9 +66,9 @@ _CONEXIONES = text(
 
 
 async def whatsapp_que_atiende(
-    tenant_id: uuid.UUID, *, accion: str, ahora: datetime | None = None
+    tenant_id: uuid.UUID, *, accion: str, mensaje: str, ahora: datetime | None = None
 ) -> list[WhatsAppQueAtiende]:
-    """Las conexiones de WhatsApp cuyo agente contestaría ahora y puede usar `accion`; la principal primero. Dentro del
+    """Las conexiones de WhatsApp cuyo agente contestaría `mensaje` ahora y puede usar `accion`; la principal primero. Dentro del
     `tenant_scope` del negocio. Un error al revisar una conexión la descarta."""
     if get_current_tenant_id() != tenant_id:
         raise PermissionError("whatsapp_que_atiende: fuera del tenant_scope del negocio")
@@ -94,7 +94,7 @@ async def whatsapp_que_atiende(
         if not numero:
             continue
         try:
-            agentes = await _agentes(tenant_id, conexion, accion, escalation_cfg, ahora)
+            agentes = await _agentes(tenant_id, conexion, accion, mensaje, escalation_cfg, ahora)
         except Exception as exc:
             log.warning("whatsapp_atiende_fallo", connection_id=str(conexion.id), error=type(exc).__name__)
             continue
@@ -118,7 +118,12 @@ async def _negocio_contesta(tenant_id: uuid.UUID) -> bool:
 
 
 async def _agentes(
-    tenant_id: uuid.UUID, conexion: Any, accion: str, escalation_cfg: Mapping[str, Any], ahora: datetime | None
+    tenant_id: uuid.UUID,
+    conexion: Any,
+    accion: str,
+    mensaje: str,
+    escalation_cfg: Mapping[str, Any],
+    ahora: datetime | None,
 ) -> tuple[uuid.UUID, ...]:
     """El agente que recibiría a un cliente nuevo en cada release en uso. Vacío si alguna no podría atenderlo: no se sabe
     cuál de las dos le toca."""
@@ -135,16 +140,30 @@ async def _agentes(
             release = await cargar_release(session, tenant_id, release_id)
             if release is None:
                 return ()
-            agente = release.foco(None)
+            por_defecto = release.foco(None)
+            agente = _a_quien_le_toca(release, por_defecto, mensaje)
+            if agente.agent_id in pausados:
+                agente = por_defecto  # como el turno: un especialista en pausa le deja el paso
             if (
                 agente.agent_id is None
                 or agente.agent_id in pausados
                 or not _puede(release, agente, accion)
-                or not _en_horario(escalation_cfg, agente.schedule, ahora)
+                or not _en_horario(escalation_cfg, por_defecto.schedule, ahora)  # se mira antes de elegir agente
             ):
                 return ()
             agentes.append(agente.agent_id)
     return tuple(dict.fromkeys(agentes))
+
+
+def _a_quien_le_toca(release: Any, por_defecto: Any, mensaje: str) -> Any:
+    """El agente al que el router le daría ese mensaje en una conversación nueva. Sin lo que solo se sabe en el turno:
+    los datos del cliente y la hora, si una regla los usa."""
+    from core.kernel import router
+
+    routing = release.ruteo()
+    if router.modo_efectivo(routing) != "active":
+        return por_defecto
+    return router.decidir(release, routing, router.Entrada(texto=mensaje, channel="whatsapp"), por_defecto).agente
 
 
 def _puede(release: Any, agente: Any, accion: str) -> bool:
