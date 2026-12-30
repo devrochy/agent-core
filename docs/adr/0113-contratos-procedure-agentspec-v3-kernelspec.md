@@ -1335,3 +1335,16 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Medición** con `deepseek-flash` (2026-12-29, negocio de prueba, 40 conversaciones): sin el aviso guardó los datos en 12 de 15; con el aviso, en 15 de 15, y bastó un «sí». Con una pregunta en el mismo mensaje guardó en 10 de 10 y la respondió. El aviso salió en 15 conversaciones y en las 15 guardó después.
 - **Costo:** una llamada más al modelo en esos turnos (dos si guarda), en cada uno mientras falten datos y el cliente no conteste con un «sí».
 - No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-29, b): la fecha de una cita se confirma en español, no en ISO
+
+**Estado:** propuesta. La aprueba el dueño al aceptar el PR.
+
+**Caso.** La confirmación de una cita decía «Fecha y hora: 2026-11-23T15:00:00-05:00» (chat web de Estudio Aurora, 2026-11-19).
+
+- **Un dato de tipo `datetime` del procedimiento** se muestra como «lunes 23 de noviembre de 2026, 3:00 p. m.», en la zona del negocio (`app_settings.timezone`). Un valor sin zona ya es hora del negocio y no se mueve.
+- **Solo cambia lo que se lee.** Los argumentos que se firman y se ejecutan, su hash y los datos guardados siguen en ISO.
+- **Nunca frena la confirmación:** si no se pudo leer la zona, la hora sale en la del propio valor; si el valor no es una fecha, sale tal cual.
+- **Alternativas descartadas:** un resumen propio de la agenda (`register_resumen`), que además cambia qué se confirma, ata la huella y puede caer en `sin_resumen` por una fecha; y detectar ISO en cualquier texto, que reescribiría valores de otras habilidades.
+- **Límites:** solo se usa en procedimientos con un dato `datetime` (hoy, `agendar_cita`). Una agenda con zona propia distinta de la del negocio se confirma en la hora del negocio: es el mismo instante. Las opciones directas (ADR-0172) y los resúmenes de las habilidades quedan igual. Sale en español, como el resto del mensaje.
+- No cambia ningún contrato, el esquema, ningún prompt ni la versión de ningún procedimiento.

@@ -22,6 +22,11 @@ from core.db.session import get_session
 from core.shared.tenant import get_current_tenant_id
 
 ZONA_POR_DEFECTO = "America/Bogota"
+_DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+_MESES = (
+    "enero", "febrero", "marzo", "abril", "mayo", "junio",
+    "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+)
 
 
 def zona(nombre: str | None) -> ZoneInfo:
@@ -62,6 +67,16 @@ async def hoy_del_negocio(tenant_id: uuid.UUID | None = None) -> date:
 def a_local(instante: datetime, zona_horaria: ZoneInfo) -> datetime:
     """UTC (o cualquier aware) → hora de pared del negocio."""
     return instante.astimezone(zona_horaria)
+
+
+def fecha_y_hora_legible(instante: datetime, zona_horaria: ZoneInfo | None) -> str:
+    """«lunes 23 de noviembre de 2026, 3:00 p. m.», en la hora de pared del negocio.
+
+    Un naive ya es hora de pared: no se mueve. Sin zona, un aware se muestra en la suya."""
+    if instante.tzinfo is not None and zona_horaria is not None:
+        instante = instante.astimezone(zona_horaria)
+    fecha = f"{_DIAS[instante.weekday()]} {instante.day} de {_MESES[instante.month - 1]} de {instante.year}"
+    return f"{fecha}, {instante.hour % 12 or 12}:{instante:%M} {'a. m.' if instante.hour < 12 else 'p. m.'}"
 
 
 def a_utc(instante: datetime, zona_horaria: ZoneInfo) -> datetime:

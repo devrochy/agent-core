@@ -31,8 +31,9 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from agentcore_contracts import Procedure, Slot, Stage
 from sqlalchemy import or_, select, text
@@ -2611,23 +2612,41 @@ class ContextoMotor:
                 await self._anular_peticion(foco.fila.id, seq, pendiente)
                 return ConfirmacionDelTurno(confirmacion=sin_resumen(), modo="explicit")
             boton = payload_de_confirmacion(self.tenant_id, foco.fila.id, seq, args_hash)
+            zona = await self._zona_para_mostrar(datos)
             if pendiente.get("kind") == "slot":
                 # Un dato sale siempre como texto, y basta un sí (adenda 2026-10-12 de ADR-0113).
                 return ConfirmacionDelTurno(
-                    confirmacion=armar(foco.proc.title, datos, boton, es_dato=True, rotulos=rotulos_de(foco.proc)),
+                    confirmacion=armar(
+                        foco.proc.title, datos, boton, es_dato=True, rotulos=rotulos_de(foco.proc), zona=zona
+                    ),
                     modo="explicit",
                 )
             modo = "interactive_button" if foco.stage.confirmation == "interactive_button" else "explicit"
             # El resumen único (con los datos del cliente) no se recorta (adenda 2026-10-13).
             completo = pendiente.get("kind") == "action" and self._resumen_registrado(str(pendiente.get("name") or "")) is not None
             return ConfirmacionDelTurno(
-                confirmacion=armar(foco.proc.title, datos, boton, rotulos=rotulos_de(foco.proc), completo=completo),
+                confirmacion=armar(
+                    foco.proc.title, datos, boton, rotulos=rotulos_de(foco.proc), completo=completo, zona=zona
+                ),
                 modo=modo,
             )
         except Exception as exc:
             log.warning("motor_confirmacion_del_turno_fallo", error=type(exc).__name__)
             await self._anular_peticion(foco.fila.id, seq, pendiente)
             return ConfirmacionDelTurno(confirmacion=sin_resumen(), modo="explicit")
+
+    async def _zona_para_mostrar(self, datos: Sequence[Any]) -> ZoneInfo | None:
+        """La zona del negocio si el resumen trae un `datetime`. Solo cambia cómo se lee la hora: si no se pudo
+        leer, None (la hora sale en la zona del propio valor) y la confirmación sigue."""
+        if not any(d.tipo == "datetime" for d in datos):
+            return None
+        from core.shared.tiempo_negocio import zona_del_negocio
+
+        try:
+            return await zona_del_negocio(self.tenant_id)
+        except Exception as exc:
+            log.warning("motor_zona_del_negocio_fallo", error=type(exc).__name__)
+            return None
 
     async def _repedir_dato_sin_contestar(self) -> tuple[uuid.UUID, int, dict[str, Any]] | None:
         """El kernel pidió confirmar un dato y el cliente contestó dando OTROS datos (adenda
@@ -2641,8 +2660,6 @@ class ContextoMotor:
         - confirmar ese dato sigue siendo lo único que falta para salir de la etapa.
 
         Devuelve (tarea, seq, pendiente) de la petición, para anularla si después no se puede enviar."""
-        from dataclasses import replace
-
         from core.kernel.procedures.clasificador import pregunta_o_niega
 
         previa = self._foco.tarea.pending_confirmation if self._foco is not None else None
@@ -2919,8 +2936,12 @@ class ContextoMotor:
         vals = motor.valores(foco.tarea)
         de_pago = frozenset(n for n, slot in proc.slots.items() if slot.dataClass == "payment")
 
+        def tipo(nombre_dato: str) -> str:
+            slot = proc.slots.get(nombre_dato)
+            return str(slot.type) if slot is not None else ""
+
         def de_la_tarea(nombres: Sequence[str]) -> list[Dato]:
-            return [Dato(n, vals.get(n)) for n in nombres if n in proc.slots and n not in de_pago and vals.get(n) is not None]
+            return [Dato(n, vals.get(n), tipo=tipo(n)) for n in nombres if n in proc.slots and n not in de_pago and vals.get(n) is not None]
 
         args: dict[str, Any] = {}
         if kind == "action":
@@ -2930,7 +2951,8 @@ class ContextoMotor:
             accion, args = pedida
             herramienta = mcp_host.get_tool(accion)
             propiedades = ((herramienta.parameters if herramienta is not None else {}) or {}).get("properties") or {}
-            datos = datos_de_args(args, list(propiedades), de_pago)
+            # Los argumentos se llaman como los datos: el tipo del dato dice cómo se muestra.
+            datos = [replace(d, tipo=tipo(d.nombre)) for d in datos_de_args(args, list(propiedades), de_pago)]
         elif kind == "stage":
             salida = foco.stage.exitWhen
             datos = de_la_tarea([*(salida.slots if salida else []), *(salida.confirmed if salida else [])])
