@@ -88,6 +88,7 @@ async def get_dashboard(
                 select(func.count(Conversation.id)).where(
                     Conversation.tenant_id == tenant_id,
                     Conversation.started_at >= week_ago,
+                    Conversation.deleted_at.is_(None),
                     Conversation.channel != TEST_CHANNEL,
                 )
             )

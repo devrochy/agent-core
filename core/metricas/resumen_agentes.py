@@ -131,6 +131,7 @@ async def _conversaciones(
                     Conversation.tenant_id == tenant_id,
                     Conversation.started_at >= desde,
                     Conversation.started_at < hasta,
+                    Conversation.deleted_at.is_(None),
                     Conversation.channel != TEST_CHANNEL,
                 )
             )

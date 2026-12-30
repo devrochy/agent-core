@@ -1154,6 +1154,7 @@ async def dashboard(request: Request):
                 select(func.count(Conversation.id)).where(
                     Conversation.tenant_id == my_tenant,
                     Conversation.started_at >= week_ago,
+                    Conversation.deleted_at.is_(None),
                     Conversation.channel != TEST_CHANNEL,
                 )
             )
