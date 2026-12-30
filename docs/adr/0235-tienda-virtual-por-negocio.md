@@ -454,3 +454,30 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - `situacion` gana `por_transferir` y `comprobante_rechazado`. `PedidoPublico` gana `transferencia`, que dice si se puede escribir y si ya se vinculó.
 
 **Consecuencias.** `/resolver` deja ver si el negocio ofrece transferencia en ese momento, no por qué dejó de hacerlo. Un comprador cuyo código usó otra persona no puede recuperarlo: hace otro pedido, y el negocio cancela el primero. Una conversación ya escalada, en pausa o con otro especialista no se puede prever: la atiende una persona. Queda por comprobar con un journey que el agente vincule cuando estaba en medio de otra tarea, como tomar un pedido; si no lo hace, se ajusta antes de encender la forma de pago. Los agentes actuales no la ofrecen hasta republicarse.
+
+## Adenda 2026-12-30 — vista previa de una versión (HU-TDA-11)
+
+- **Estado de la adenda:** aceptada por el dueño (2026-12-30). Precisa §3 y §4.8.
+
+Precisa el §4.8. El editor del panel guarda, muestra y publica.
+
+- **La vista previa es la tienda real, no una copia en el panel.** Así no hay dos formas de pintar la misma configuración.
+- **Muestra una versión guardada.** Las versiones no se editan y publicar exige el `version_id`, así que se puede publicar justo la que se vio. El servidor no registra que alguien la haya abierto: exigirlo, si hace falta para lo que genere la IA, se decide en HU-TDA-14, y pedir el enlace seguirá sin escribir nada.
+- **Va por una dirección reservada, `vista-previa`,** porque una tienda sin publicar no tiene dirección. El enlace es `<TIENDA_URL con vista-previa>/<token>`. Desde ahora ningún negocio puede tomar ese nombre.
+- **El token firma propósito, negocio, tienda, versión y vencimiento (una hora)** con la firma de `core.almacenamiento`. Todo uso nuevo de esa firma lleva un prefijo de propósito, para que un token no sirva en lugar de otro. No se guarda ni se revoca. En cada visita se vuelve a comprobar que la tienda esté encendida en la plataforma, que el negocio esté activo y con Comercio, y que la versión siga siendo suya.
+- **Abre también una tienda pausada o retirada.** Es una excepción al §3: sirve para revisar antes de reanudar. Un negocio sin plan puede mostrar así su catálogo, de a una hora por enlace y sin vender.
+- **No hay rutas públicas nuevas.** Las cinco de lectura aceptan la cabecera `X-Vista-Previa`, que manda sobre la dirección. Las de compra y de pedidos no la leen.
+- **Solo lectura:** sin compra ni chat, y todo con `no-store`. Un token alterado, vencido o de una versión que ya no está da el 404 único y suma al cupo de fallos de la IP.
+- **Dónde queda el token:** no en los registros de la API, y Sentry lo tapa. Sí en la dirección, así que puede quedar en el historial del navegador y en los registros de la tienda y de Cloudflare. Por eso dura poco.
+- **Quien puede leer la tienda en el panel puede pedir el enlace** (`POST …/tienda/versiones/{id}/vista-previa`). No exige plan ni suscripción al día: guardar un borrador tampoco.
+- **Se abre en otra pestaña.** Incrustarla en el panel obligaría a relajar `frame-ancestors 'none'` en la aplicación donde se paga.
+
+*Lo que debe cumplir la aplicación de la tienda*
+
+- Es la única excepción a «la aplicación no interpreta dominios»: reconoce el host **exacto** que sale de `TIENDA_URL`, o el primer segmento en los hosts por ruta. Nunca por prefijo, para no romper un dominio propio.
+- Toma el token solo de la ruta, nunca de una cabecera del visitante, y revisa su forma antes de llamar a la API: pedir `/favicon.ico` no debe gastar el cupo de fallos.
+- Sirve esas páginas con `Referrer-Policy: no-referrer` y `noindex`.
+
+*Despliegue:* backend, tienda y panel, en ese orden; si el panel sale antes, su botón abre un enlace muerto. En producción necesita el comodín `*.solvershub.site`.
+
+`TiendaVersionDetalleOut` gana `logo_url`, un enlace firmado de vida corta, y `GET …/versiones` gana `publicadas`.
