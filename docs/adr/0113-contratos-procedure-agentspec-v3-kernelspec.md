@@ -1348,3 +1348,19 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Alternativas descartadas:** un resumen propio de la agenda (`register_resumen`), que además cambia qué se confirma, ata la huella y puede caer en `sin_resumen` por una fecha; y detectar ISO en cualquier texto, que reescribiría valores de otras habilidades.
 - **Límites:** solo se usa en procedimientos con un dato `datetime` (hoy, `agendar_cita`). Una agenda con zona propia distinta de la del negocio se confirma en la hora del negocio: es el mismo instante. Las opciones directas (ADR-0172) y los resúmenes de las habilidades quedan igual. Sale en español, como el resto del mensaje.
 - No cambia ningún contrato, el esquema, ningún prompt ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-29, c): si el cliente además pregunta algo, sale la respuesta y la pregunta del kernel
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-29). La aprueba al aceptar el PR. Cambia el punto «Queda igual» de la adenda del 2026-12-28 (d) y el punto «Si guarda» de la anterior.
+
+**Caso.** Con la dirección esperando el «sí», el cliente dio sus datos y preguntó cuánto se demora el domicilio. El modelo contestó y repreguntó la dirección con sus palabras; el «sí» a ese texto no vale, así que el kernel volvió a preguntar: dos «sí».
+
+- **Un solo mensaje:** la respuesta del modelo, ya verificada, y al final la pregunta del kernel por ese dato. El primer «sí» confirma lo que armó el servidor.
+- **La repregunta del modelo se quita** (`sin_la_repregunta`) solo si es su única pregunta, es lo último que dice y está hecha solo de palabras de una lista cerrada (`repregunta`, en el playbook) y del propio dato: «¿Confirmas la dirección…?», «¿Confirmas el pedido?». Mientras falte el dato, ese «sí» tampoco vale. Con cualquier otra palabra se respeta su pregunta. Todo lo demás que dijo sale. El pedido se confirma después, con el resumen del kernel, como siempre.
+- **Cuándo:** el cliente preguntó algo, con o sin datos nuevos y aunque haya corrido una acción, y confirmar ese dato sigue siendo lo único que falta en la etapa. También si dio el dato en el mismo mensaje en que pregunta: antes la pregunta del kernel tapaba la respuesta.
+- **No se juntan** si el cliente niega o corrige algo («No, está mal», «¿la cambias a la calle 50?»), si el modelo hace otra pregunta («¿Quieres otra?»: no se sabría a cuál contesta el «sí») o si el cliente o el modelo traen números de otro valor que nadie guardó («¿puede quedar en la calle 50?»), si solo repregunta, si la respuesta lleva imagen o no cabe en Instagram, si el dato no es personal (`pii`) o si otra acción pidió confirmación en el turno. Ahí rige lo de antes y pueden hacer falta dos «sí».
+- **Si el mensaje del kernel no se puede armar,** la petición se anula y sale la respuesta del modelo.
+- **No cambia qué vale como «sí»** («sí. ¿cuánto se demora?» sigue sin confirmar), ningún contrato, el esquema ni la versión de ningún procedimiento. No hay llamadas nuevas al modelo.
+- **Costo aceptado:** ese mensaje sale como texto aunque el negocio responda con voz, el aviso de tratamiento de datos espera al turno siguiente y, si el cliente hace varias preguntas, la del kernel se repite en cada una.
+- **Límite:** una corrección dicha como pregunta, sin números ni palabras de corrección («¿la envías a Torre Norte?»), que el modelo tampoco guarde, no se detecta. El cliente ve el valor guardado en la pregunta y otra vez en el resumen del pedido.
+- **Fuera de alcance:** si el negocio parte sus respuestas en varios mensajes, también se parte la pregunta del kernel y el «sí» no vale. Pasaba antes de este cambio.

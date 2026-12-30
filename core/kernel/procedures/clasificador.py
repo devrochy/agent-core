@@ -49,6 +49,7 @@ Se mide con `tests/fixtures/confirmacion/etiquetado.jsonl`, sin LLM: el test exi
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from dataclasses import dataclass
 from functools import cache
@@ -79,7 +80,7 @@ def _solo_lo_legible(crudo: str) -> bool:
                 return False
     return True
 _SECCIONES = ("si", "nucleo", "prefijos", "cortesia", "negaciones", "asiente_dato", "objetos_de_dato",
-              "si_directo", "acompana_si_directo")
+              "si_directo", "acompana_si_directo", "repregunta", "corrige_dato", "pide_precio")
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,12 @@ class Lexico:
     # Solo para un «sí» que contesta directo el resumen del kernel (`es_si_directo`).
     si_directo: frozenset[str] = frozenset()
     acompana_si_directo: frozenset[str] = frozenset()
+    # Las únicas palabras, con el dato, de una pregunta del asistente que se puede cambiar por la del
+    # kernel (`sin_la_repregunta`). Con su tilde: «que» sí, «qué» no.
+    repregunta: frozenset[str] = frozenset()
+    # Con una de estas, aun dentro de una pregunta, el cliente corrige el dato (`pregunta_sin_negar`).
+    corrige_dato: frozenset[str] = frozenset()
+    pide_precio: frozenset[str] = frozenset()
 
     @property
     def permitidas(self) -> frozenset[str]:
@@ -126,6 +133,8 @@ def parsear_lexico(contenido: str) -> Lexico:
         cortesia=valores["cortesia"], negaciones=valores["negaciones"],
         asiente_dato=valores["asiente_dato"], objetos_de_dato=valores["objetos_de_dato"],
         si_directo=valores["si_directo"], acompana_si_directo=valores["acompana_si_directo"],
+        repregunta=frozenset(p.strip().lower() for p in crudas["repregunta"]),
+        corrige_dato=valores["corrige_dato"], pide_precio=valores["pide_precio"],
     )
     permitidas = lexico.permitidas_dato | lexico.si_directo | lexico.acompana_si_directo
     choque = permitidas & lexico.negaciones
@@ -267,4 +276,100 @@ def pregunta_o_niega(texto: str, lex: Lexico | None = None) -> bool:
     return any(f" {n} " in norm for n in lx.negaciones)
 
 
-__all__ = ["MAX_PALABRAS", "Lexico", "es_asentimiento", "es_confirmacion", "es_si_directo", "lexico", "parsear_lexico", "pregunta_o_niega"]
+_ENTRE_SIGNOS = re.compile(r"¿[^?]*\?")
+_PRECIO = re.compile(r"\$\s?\d[\d.,]*")
+_ENLACE = re.compile(r"https?://\S+")
+# Seguida de mayúscula: «Cra. 5» no termina una oración.
+_FIN_DE_ORACION = re.compile(r"(?<=[.!?…])\s+(?=[¿¡A-ZÁÉÍÓÚÑ])")
+
+
+def _hay_pregunta(texto: str) -> bool:
+    """Un signo de pregunta de verdad: ni el `;` ni los de un enlace (`?id=1`)."""
+    return any(c in _PREGUNTA and c != ";" for c in _ENLACE.sub(" ", texto))
+
+
+def pregunta_sin_negar(texto: str, lex: Lexico | None = None) -> bool:
+    """¿El cliente pregunta algo sin negar ni corregir nada? «¿Llega mañana?» sí; «No, está mal. ¿Cuál
+    tienen?» y «¿La cambias a la calle 50?» no: ahí el dato no es el que hay que volver a preguntar
+    (adenda 2026-12-29, c, de ADR-0113)."""
+    from core.kernel.procedures.textos import normalizar
+
+    lx = lex if lex is not None else lexico()
+    crudo = unicodedata.normalize("NFKC", texto or "")
+    if not _hay_pregunta(crudo):
+        return False
+    todo, resto = f" {normalizar(crudo)} ", f" {normalizar(_ENTRE_SIGNOS.sub(' . ', crudo))} "
+    return not any(f" {n} " in resto for n in lx.negaciones) and not any(f" {n} " in todo for n in lx.corrige_dato)
+
+
+def _numeros(texto: str) -> list[str]:
+    return re.findall(r"\d+", _PRECIO.sub(" ", _ENLACE.sub(" ", texto)))
+
+
+def _seguidos(parte: list[str], todo: list[str]) -> bool:
+    return any(todo[i:i + len(parte)] == parte for i in range(len(todo) - len(parte) + 1))
+
+
+def _de_otro_valor(texto: str, valor: str, guardados: tuple[str, ...]) -> bool:
+    """¿Trae números que no son del dato (`valor`, en su orden) ni de otro ya guardado? «calle 50 # 10-20»
+    con la calle 10 guardada: una corrección que nadie guardó."""
+    del_dato = _numeros(valor)
+    otros = {n for g in guardados for n in _numeros(g)}
+    # Un teléfono se guarda con indicativo: vale por el final.
+    ajenos = [n for n in _numeros(texto) if n in del_dato or not (
+        n in otros or (len(n) >= 7 and any(o.endswith(n) for o in otros)))]
+    return not _seguidos(ajenos, del_dato)
+
+
+def sin_la_repregunta(
+    respuesta: str, rotulo: str, valor: str, *, cliente: str = "", guardados: tuple[str, ...] = (), lex: Lexico | None = None
+) -> str | None:
+    """La respuesta del modelo lista para llevar al final la pregunta del kernel por un dato (`rotulo`,
+    `valor`), o None si no se pueden juntar (adenda 2026-12-29, c, de ADR-0113).
+
+    Sin preguntas, la respuesta va entera. Si su única pregunta es lo último que dice y está hecha solo de
+    palabras de `repregunta` y del dato («¿Confirmas la dirección…?», «¿Confirmas el pedido?»), se quita esa
+    pregunta y nada más. None si pregunta otra cosa (el «sí» no se sabría a cuál contesta), si no dice nada
+    más o si el cliente (`cliente`) o la respuesta traen otro valor que nadie guardó. `guardados`: los demás
+    datos de la tarea."""
+    from core.kernel.procedures.textos import normalizar
+
+    lx = lex if lex is not None else lexico()
+    texto = (respuesta or "").strip()
+    if not texto or _de_otro_valor(cliente, valor, guardados):
+        return None
+    nombre = normalizar(rotulo)
+    # Lo que sigue al nombre del dato, hasta la coma: «dirección: calle 50 # 10-20, con pago…».
+    for parte in (p for o in _FIN_DE_ORACION.split(texto) for p in re.split(r"[,\n]", o)):
+        if nombre and f" {nombre} " in f" {normalizar(parte)} " and _de_otro_valor(parte, valor, guardados):
+            return None
+    if not _hay_pregunta(texto):
+        return texto
+    if not texto.endswith("?"):
+        return None
+    inicio = texto.rfind("\n") + 1
+    abre = texto.rfind("¿")
+    if abre >= inicio:
+        pregunta, antes = texto[abre:], texto[:abre].rstrip()
+        if antes and antes[-1] in ",;":  # «Para seguir, ¿…?», «Llega en dos días, ¿…?»
+            antes = antes[:-1] + ("." if len(antes) - max(antes.rfind(c) for c in "\n.!") > 25 else ":")
+    else:
+        pregunta = _FIN_DE_ORACION.split(texto[inicio:])[-1]
+        antes = texto[: len(texto) - len(pregunta)].rstrip()
+        if re.search(r"[,;:]", pregunta):
+            return None  # sin «¿» no se sabe dónde empieza la pregunta: podría perderse la respuesta
+    if not antes or _hay_pregunta(antes) or _de_otro_valor(pregunta, valor, ()):
+        return None
+    if set(_PRECIO.findall(pregunta)) - set(_PRECIO.findall(antes)) and set(normalizar(cliente).split()) & lx.pide_precio:
+        return None  # el cliente preguntó el precio y solo iba en la pregunta: se perdería
+    del_dato = {*nombre.split(), *normalizar(valor).split()}
+    sin_tilde = {normalizar(p) for p in lx.repregunta}
+    for palabra in re.findall(r"\w+", _PRECIO.sub(" ", pregunta).lower()):
+        plana = normalizar(palabra)
+        if palabra not in lx.repregunta and plana not in del_dato and not (palabra == plana and plana in sin_tilde):
+            return None
+    return antes
+
+
+__all__ = ["MAX_PALABRAS", "Lexico", "es_asentimiento", "es_confirmacion", "es_si_directo", "lexico", "parsear_lexico",
+           "pregunta_o_niega", "pregunta_sin_negar", "sin_la_repregunta"]

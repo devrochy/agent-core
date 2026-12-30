@@ -526,8 +526,6 @@ async def test_dar_otros_datos_en_vez_del_si_no_obliga_a_confirmar_dos_veces(neg
 
 
 @pytest.mark.parametrize(("mensaje", "pasos"), [
-    ("¿Cuánto se demora?", []),
-    ("Ana Gómez. ¿Cuánto se demora?", [("actualizar_tarea", {"slots": {"full_name": "Ana Gómez"}})]),
     ("Gracias, ya te digo", []),
     ("No, está mal. Soy Ana Gómez", [("actualizar_tarea", {"slots": {"full_name": "Ana Gómez"}})]),
     ("Soy Ana Gómez, dime qué más tienen", [
@@ -540,6 +538,50 @@ async def test_la_respuesta_del_modelo_no_se_tapa_con_la_direccion(negocio, monk
     resultado, _ = await _turno(ctx, monkeypatch, mensaje, [*pasos, "Con gusto te cuento."])
     assert resultado.confirmacion is None and "Con gusto te cuento" in resultado.text
     assert await _peticiones_de_direccion(ctx) == 1
+
+
+_REPREGUNTA = "Se demora dos días.\n\nPara seguir falta la dirección: Calle 1 # 2-3. ¿Está correcta?"
+
+
+@pytest.mark.parametrize(("mensaje", "pasos"), [
+    ("¿Cuánto se demora?", [_REPREGUNTA, _REPREGUNTA]),
+    ("Soy Ana Gómez. ¿Cuánto se demora?", [("actualizar_tarea", {"slots": {"full_name": "Ana Gómez"}}), _REPREGUNTA]),
+    ("¿Cuánto se demora?", ["Se demora dos días.\n\n¿Confirmas el pedido con estos datos?"] * 2),
+    ("Soy Ana Gómez. ¿Qué más tienen?", [
+        ("actualizar_tarea", {"slots": {"full_name": "Ana Gómez"}}), ("consultar_inventario", {"query": "hamburguesa"}), _REPREGUNTA,
+    ]),
+])
+async def test_si_ademas_pregunta_sale_la_respuesta_y_basta_un_si(negocio, monkeypatch, mensaje, pasos) -> None:  # type: ignore[no-untyped-def]
+    """Visto en test (2026-12-29): Laura respondía y repreguntaba la dirección; el «sí» siguiente no valía."""
+    ctx = await _esperando_la_direccion(negocio, monkeypatch)
+    resultado, _ = await _turno(ctx, monkeypatch, mensaje, pasos)
+    assert resultado.text.startswith("Se demora dos días.") and "¿Está correcta?" not in resultado.text
+    assert "¿Confirmas" not in resultado.text and resultado.text.count("¿Está bien este dato?") == 1 and "• Dirección: Calle 1 # 2-3" in resultado.text
+    assert await _peticiones_de_direccion(ctx) == 2
+
+    await _turno(ctx, monkeypatch, "si", [("confirmar_cotizacion", {}), "Listo."])
+    assert (await _tarea(ctx)).slots["address"]["confirmed"] and await _peticiones_de_direccion(ctx) == 2
+
+
+async def test_dar_la_direccion_y_preguntar_no_pierde_la_respuesta(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    ctx = await _esperando_la_direccion(negocio, monkeypatch)
+    resultado, _ = await _turno(ctx, monkeypatch, "Es la Calle 9 # 8-7. ¿Cuánto se demora?", [
+        ("actualizar_tarea", {"slots": {"address": "Calle 9 # 8-7"}}), "Dos días. ¿Confirmas la dirección Calle 9 # 8-7?",
+    ])
+    assert resultado.text.startswith("Dos días.\n\n¿Está bien este dato?") and "• Dirección: Calle 9 # 8-7" in resultado.text
+
+
+@pytest.mark.parametrize(("mensaje", "respuesta"), [
+    ("Es la Calle 50. ¿Cuánto se demora?", "Dos días. ¿Confirmas la dirección Calle 50?"),
+    ("¿Puede quedar en la calle 50 # 10-20?", "Claro, la enviamos a la calle 50 # 10-20."),
+    ("¿Tienen más?", "Sí hay. ¿Quieres otra?"),
+    ("No, está mal. ¿Cuál tienen?", "Tengo la Calle 1 # 2-3."),
+    ("¿Puedo cambiarla?", "Claro. ¿Cuál es la nueva dirección?"),
+])
+async def test_con_otra_pregunta_o_una_negacion_sale_solo_la_respuesta(negocio, monkeypatch, mensaje, respuesta) -> None:  # type: ignore[no-untyped-def]
+    ctx = await _esperando_la_direccion(negocio, monkeypatch)
+    resultado, _ = await _turno(ctx, monkeypatch, mensaje, [respuesta, respuesta])
+    assert resultado.text == respuesta and resultado.confirmacion is None and await _peticiones_de_direccion(ctx) == 1
 
 
 _CORRECTOS = "Te anoto estos datos: Ana Gómez, 1020304050, 3001234567. ¿Me confirmas que están correctos?"
@@ -614,7 +656,7 @@ async def test_dato_con_pregunta_se_guarda_y_se_responde(negocio, monkeypatch) -
     resultado, guion = await _turno(ctx, monkeypatch, "Soy Ana Gómez. ¿Cuánto se demora?", [
         "Gracias por el dato.", ("actualizar_tarea", {"slots": {"full_name": "Ana Gómez"}}), "No tengo el tiempo exacto.",
     ])
-    assert len(guion.avisos) == 1 and "No tengo el tiempo exacto" in resultado.text and resultado.confirmacion is None
+    assert len(guion.avisos) == 1 and resultado.text.startswith("No tengo el tiempo exacto.\n\n¿Está bien este dato?")
     assert _valor(await _tarea(ctx), "full_name") == "Ana Gómez"
 
 
@@ -645,6 +687,8 @@ async def test_si_el_mensaje_del_kernel_no_sale_el_si_no_confirma(negocio, monke
             ("actualizar_tarea", {"slots": {"full_name": "Ana Gómez"}}), "¿Está correcta?",
         ])
         assert "Calle 1 # 2-3" not in resultado.text
+        resultado, _ = await _turno(ctx, monkeypatch, "¿Cuánto se demora?", ["Dos días.", "Dos días."])
+        assert resultado.text == "Dos días."  # la respuesta no se pierde
     resultado, _ = await _turno(ctx, monkeypatch, "sí", ["Listo."])
     assert (await _tarea(ctx)).stage == "entrega" and "• Dirección: Calle 1 # 2-3" in resultado.text
     await _turno(ctx, monkeypatch, "sí", ["Listo."])
