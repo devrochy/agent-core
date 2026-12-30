@@ -265,6 +265,58 @@ def test_pregunta_o_niega(texto: str, tapa: bool) -> None:
     assert pregunta_o_niega(texto) is tapa
 
 
+@pytest.mark.parametrize(("texto", "va"), [
+    ("Soy Ana. ¿Cuánto se demora el domicilio?", True),
+    ("cuánto vale?", True),
+    ("¿Llega mañana?", True),  # la negación del léxico está dentro de la pregunta
+    ("No, está mal. ¿Cuál tienen?", False),
+    ("¿La puedes cambiar a la calle 50 # 10-20?", False),  # corrige preguntando
+    ("¿Está mal la dirección?", False),
+    ("Es la calle 50 # 10; casa azul", False),
+    ("Soy Ana Gómez", False),
+    ("", False),
+])
+def test_pregunta_sin_negar(texto: str, va: bool) -> None:
+    from core.kernel.procedures.clasificador import pregunta_sin_negar
+
+    assert pregunta_sin_negar(texto) is va
+
+
+_DIR = ("Dirección", "calle 10 # 20-30, Manizales")
+
+
+@pytest.mark.parametrize(("respuesta", "queda"), [
+    # Respuestas reales de deepseek-flash (medición del 2026-12-29).
+    ("No tengo ese dato.\n\nPara seguir solo falta que confirmes la dirección: calle 10 # 20-30, Manizales. ¿Está correcta?",
+     "No tengo ese dato.\n\nPara seguir solo falta que confirmes la dirección: calle 10 # 20-30, Manizales."),
+    ("No tengo ese dato.\n\n¿Confirmas la dirección calle 10 # 20-30, Manizales, para seguir con tu pedido?", "No tengo ese dato."),
+    ("No tengo ese dato.\n\nPara seguir, ¿me confirmas la dirección calle 10 # 20-30, Manizales?", "No tengo ese dato.\n\nPara seguir:"),
+    ("No tengo ese dato.\n\nCuando confirmes la dirección, seguimos con tu pedido.",
+     "No tengo ese dato.\n\nCuando confirmes la dirección, seguimos con tu pedido."),
+    # La respuesta va en la misma oración: no se pierde.
+    ("Llega en dos días hábiles a tu ciudad, ¿confirmas la dirección?", "Llega en dos días hábiles a tu ciudad."),
+    ("Llega en dos días. Confirmas la dirección calle 10 # 20-30?", "Llega en dos días."),
+    ("¡Claro, Ana! Son $8.000, ¿me confirmas la dirección?", "¡Claro, Ana! Son $8.000:"),
+    ("Costos:\n- Domicilio: $8.000 ¿Confirmas la dirección?", "Costos:\n- Domicilio: $8.000"),
+    ("Claro. Llega en dos días hábiles, confirmas la dirección?", None),  # sin «¿» podría perderse la respuesta
+    ("Míralo en https://a.co/?id=1. ¿Confirmas la dirección?", "Míralo en https://a.co/?id=1."),
+    # Una corrección que el modelo no guardó: no se tapa con el valor viejo.
+    ("Claro que sí. ¿Confirmas la nueva dirección calle 50 # 10-20?", None),
+    ("Listo. Falta la dirección: calle 50 # 10-20. ¿Está bien?", None),
+    ("¿Me confirmas que la dirección está bien?", None),  # no contestó nada
+    ("Claro. ¿Cuál es la nueva dirección?", None),  # pide un dato
+    ("Claro. ¿A qué dirección lo envío?", None),
+    ("Sí hay. ¿Quieres otra unidad?", None),  # el «sí» contestaría a otra cosa
+    ("¿Quieres otra? También falta la dirección. ¿Está correcta?", None),
+    ("¿Está bien la dirección? Avísame.", None),
+    ("", None),
+])
+def test_sin_la_repregunta(respuesta: str, queda: str | None) -> None:
+    from core.kernel.procedures.clasificador import sin_la_repregunta
+
+    assert sin_la_repregunta(respuesta, *_DIR) == queda
+
+
 def test_dio_un_dato_nuevo() -> None:
     from types import SimpleNamespace
 

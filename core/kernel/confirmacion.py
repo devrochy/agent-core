@@ -184,7 +184,7 @@ def _valor(dato: Dato, r: Rotulos) -> str | None:
     return None  # listas, objetos y None no se muestran
 
 
-def _rotulo(nombre: str, rotulos: Mapping[str, str] | None = None) -> str | None:
+def rotulo_visible(nombre: str, rotulos: Mapping[str, str] | None = None) -> str | None:
     """El rótulo que publicó la habilidad (`MCPHost.register_rotulos`, ya saneado) o el nombre con
     espacios: `metodo_entrega` → "Metodo entrega". Los ids no se muestran."""
     if nombre == "id" or nombre.endswith("_id") or nombre.endswith("_ids"):
@@ -238,7 +238,7 @@ def armar(
             continue
         if dato.nombre in vistos and not completo:
             continue
-        rotulo = _rotulo(dato.nombre, rotulos)
+        rotulo = rotulo_visible(dato.nombre, rotulos)
         if rotulo is None:
             continue  # un id (`variant_id`): nunca se muestra
         valor = _valor_completo(dato, rot) if completo else _valor(dato, rot)
@@ -308,7 +308,7 @@ def pregunta(datos: Sequence[str], rotulos: Mapping[str, str] | None = None, r: 
     habilidad (o el nombre con espacios), numerada, y el cierre. Los nombres sin rótulo mostrable se omiten; sin ninguno,
     lanza `ResumenInvalido` (quien llama escala como antes)."""
     rot = r if r is not None else rotulos_del_playbook()
-    visibles = [x for n in datos if (x := _rotulo(n, rotulos)) is not None]
+    visibles = [x for n in datos if (x := rotulo_visible(n, rotulos)) is not None]
     if not visibles:
         raise ResumenInvalido("nada que preguntar")
     lineas = [rot.textos["vineta"].format(numero=i, rotulo=x) for i, x in enumerate(visibles, start=1)]

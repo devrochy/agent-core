@@ -1335,3 +1335,18 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Medición** con `deepseek-flash` (2026-12-29, negocio de prueba, 40 conversaciones): sin el aviso guardó los datos en 12 de 15; con el aviso, en 15 de 15, y bastó un «sí». Con una pregunta en el mismo mensaje guardó en 10 de 10 y la respondió. El aviso salió en 15 conversaciones y en las 15 guardó después.
 - **Costo:** una llamada más al modelo en esos turnos (dos si guarda), en cada uno mientras falten datos y el cliente no conteste con un «sí».
 - No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-29, b): si el cliente además pregunta algo, sale la respuesta y la pregunta del kernel
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-29). La aprueba al aceptar el PR. Cambia el punto «Queda igual» de la adenda del 2026-12-28 (d) y el punto «Si guarda» de la anterior.
+
+**Caso.** Con la dirección esperando el «sí», el cliente dio sus datos y preguntó cuánto se demora el domicilio. El modelo contestó y repreguntó la dirección con sus palabras; el «sí» a ese texto no vale, así que el kernel volvió a preguntar: dos «sí».
+
+- **Un solo mensaje:** la respuesta del modelo, ya verificada, y al final la pregunta del kernel por ese dato. El primer «sí» confirma lo que armó el servidor.
+- **La repregunta del modelo se quita** (`sin_la_repregunta`) solo si es su única pregunta, es lo último que dice, se contesta con «sí» o «no» y nombra el dato o su valor. Todo lo demás que dijo sale.
+- **Cuándo:** el cliente preguntó algo, con o sin datos nuevos y aunque haya corrido una acción, y confirmar ese dato sigue siendo lo único que falta en la etapa. También si dio el dato en el mismo mensaje en que pregunta: antes la pregunta del kernel tapaba la respuesta.
+- **No se juntan** si el cliente niega o corrige algo («No, está mal», «¿la cambias a la calle 50?»), si el modelo hace otra pregunta («¿Quieres otra?»: no se sabría a cuál contesta el «sí») o repregunta por otro valor (una corrección que no guardó), si solo repregunta, si la respuesta lleva imagen o no cabe en Instagram, si el dato no es personal (`pii`) o si otra acción pidió confirmación en el turno. Ahí rige lo de antes y pueden hacer falta dos «sí».
+- **Si el mensaje del kernel no se puede armar,** la petición se anula y sale la respuesta del modelo.
+- **No cambia qué vale como «sí»** («sí. ¿cuánto se demora?» sigue sin confirmar), ningún contrato, el esquema ni la versión de ningún procedimiento. No hay llamadas nuevas al modelo.
+- **Costo aceptado:** ese mensaje sale como texto aunque el negocio responda con voz, el aviso de tratamiento de datos espera al turno siguiente y, si el cliente hace varias preguntas, la del kernel se repite en cada una.
+- **Fuera de alcance:** si el negocio parte sus respuestas en varios mensajes, también se parte la pregunta del kernel y el «sí» no vale. Pasaba antes de este cambio.

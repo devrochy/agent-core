@@ -334,6 +334,8 @@ async def _contesta_el_mensaje_del_kernel(
 
 
 _MAX_ECO = 2000  # caracteres del mensaje del kernel que se leen
+# Instagram rechaza un texto de más de 1000 bytes: la respuesta deja lugar a la pregunta del kernel.
+_MAX_ANTES_INSTAGRAM = 600
 
 
 async def _texto_del_mensaje_del_kernel(
@@ -2555,7 +2557,9 @@ class ContextoMotor:
         """La etapa en foco declara `risk: high` (con la proyección del inicio del turno)."""
         return self.en_foco and self._foco is not None and self._foco.stage.risk == "high"
 
-    async def confirmacion_del_turno(self, *, hubo_acciones: bool = False) -> ConfirmacionDelTurno | None:
+    async def confirmacion_del_turno(
+        self, *, hubo_acciones: bool = False, respuesta: str = ""
+    ) -> ConfirmacionDelTurno | None:
         """El mensaje de confirmación que reemplaza el texto del turno, o None.
 
         Solo si la tarea en foco quedó esperando una confirmación pedida EN ESTE turno. El cuerpo
@@ -2567,13 +2571,16 @@ class ContextoMotor:
         texto fijo `sin_resumen`, sin datos ni botón. Solo si no se pudo leer la tarea, None.
 
         `hubo_acciones`: en el turno corrió alguna acción; su respuesta no se tapa repitiendo la
-        pregunta por un dato (`_repedir_dato_sin_contestar`)."""
+        pregunta por un dato (`_repedir_dato_sin_contestar`).
+        `respuesta`: el texto del modelo, ya verificado. Si el cliente preguntó algo, sale antes de la
+        pregunta por el dato (`ConfirmacionDelTurno.antes`)."""
         pedida: tuple[uuid.UUID, int, dict[str, Any]] | None = None
-        if not hubo_acciones:
-            try:
-                pedida = await self._repedir_dato_sin_contestar()
-            except Exception as exc:  # best-effort: el turno sigue con el texto del modelo
-                log.warning("motor_repedir_dato_fallo", error=type(exc).__name__)
+        antes = ""
+        try:
+            if (repedida := await self._repedir_dato_sin_contestar(hubo_acciones, respuesta)) is not None:
+                pedida, antes = repedida
+        except Exception as exc:  # best-effort: el turno sigue con el texto del modelo
+            log.warning("motor_repedir_dato_fallo", error=type(exc).__name__)
         try:
             pedida = pedida or await self._pedir_accion_debida()
         except Exception as exc:  # best-effort: el turno sigue con el texto del modelo
@@ -2609,13 +2616,17 @@ class ContextoMotor:
             if datos is None:
                 log.info("motor_confirmacion_sin_resumen", task_id=str(foco.fila.id))
                 await self._anular_peticion(foco.fila.id, seq, pendiente)
-                return ConfirmacionDelTurno(confirmacion=sin_resumen(), modo="explicit")
+                # Con una respuesta del modelo que entregar, sale esa: el cliente preguntó algo.
+                return None if antes else ConfirmacionDelTurno(confirmacion=sin_resumen(), modo="explicit")
             boton = payload_de_confirmacion(self.tenant_id, foco.fila.id, seq, args_hash)
             if pendiente.get("kind") == "slot":
+                if pedida is None:  # el dato se dio en este turno: la respuesta a su pregunta tampoco se pierde
+                    antes = self._respuesta_antes_del_dato(foco, str(pendiente.get("name") or ""), respuesta) or ""
                 # Un dato sale siempre como texto, y basta un sí (adenda 2026-10-12 de ADR-0113).
                 return ConfirmacionDelTurno(
                     confirmacion=armar(foco.proc.title, datos, boton, es_dato=True, rotulos=rotulos_de(foco.proc)),
                     modo="explicit",
+                    antes=antes,
                 )
             modo = "interactive_button" if foco.stage.confirmation == "interactive_button" else "explicit"
             # El resumen único (con los datos del cliente) no se recorta (adenda 2026-10-13).
@@ -2627,26 +2638,35 @@ class ContextoMotor:
         except Exception as exc:
             log.warning("motor_confirmacion_del_turno_fallo", error=type(exc).__name__)
             await self._anular_peticion(foco.fila.id, seq, pendiente)
-            return ConfirmacionDelTurno(confirmacion=sin_resumen(), modo="explicit")
+            return None if antes else ConfirmacionDelTurno(confirmacion=sin_resumen(), modo="explicit")
 
-    async def _repedir_dato_sin_contestar(self) -> tuple[uuid.UUID, int, dict[str, Any]] | None:
+    async def _repedir_dato_sin_contestar(
+        self, hubo_acciones: bool, respuesta: str
+    ) -> tuple[tuple[uuid.UUID, int, dict[str, Any]], str] | None:
         """El kernel pidió confirmar un dato y el cliente contestó dando OTROS datos (adenda
-        2026-12-28, d, de ADR-0113). Sin esto el modelo lo repreguntaba con sus palabras y el «sí»
-        a ese texto no valía (`_contesta_el_mensaje_del_kernel`): el cliente confirmaba dos veces.
+        2026-12-28, d, de ADR-0113) o preguntando algo (adenda 2026-12-29, b).
+        Sin esto el modelo lo repreguntaba con sus palabras y el «sí» a ese texto no valía
+        (`_contesta_el_mensaje_del_kernel`): el cliente confirmaba dos veces.
         Se vuelve a registrar la misma petición y sale el mensaje del kernel, si:
 
         - es de un dato y de un turno anterior (la de este turno ya sale);
-        - el cliente dio en este turno un dato nuevo o distinto;
-        - no preguntó ni negó nada: ahí lo que hace falta es la respuesta del modelo;
+        - el cliente dio en este turno un dato nuevo o distinto, no preguntó ni negó nada y no corrió
+          ninguna acción: sale solo la pregunta del kernel; o
+        - preguntó algo sin negar: sale la respuesta del modelo y, al final, la pregunta del kernel en
+          lugar de la repregunta del modelo, si se pueden juntar (`sin_la_repregunta`);
         - confirmar ese dato sigue siendo lo único que falta para salir de la etapa.
 
-        Devuelve (tarea, seq, pendiente) de la petición, para anularla si después no se puede enviar."""
+        Devuelve (tarea, seq, pendiente) de la petición, para anularla si después no se puede enviar, y
+        el texto del modelo que va antes ("" si no va)."""
         from dataclasses import replace
 
-        from core.kernel.procedures.clasificador import pregunta_o_niega
+        from core.kernel.procedures.clasificador import pregunta_o_niega, pregunta_sin_negar
 
         previa = self._foco.tarea.pending_confirmation if self._foco is not None else None
-        if previa is None or previa.get("kind") != "slot" or pregunta_o_niega(self.texto_cliente):
+        if previa is None or previa.get("kind") != "slot":
+            return None
+        pregunto = bool(respuesta) and pregunta_sin_negar(self.texto_cliente)
+        if not pregunto and (hubo_acciones or pregunta_o_niega(self.texto_cliente)):
             return None
         async with _con_lock(self.tenant_id, self.conversation_id) as s:
             foco = await _foco(s, self.tenant_id, self.conversation_id, self._permitidos)
@@ -2657,16 +2677,35 @@ class ContextoMotor:
             if int(pendiente.get("seq") or 0) > al_empezar:
                 return None
             eventos = await _eventos(s, foco)
-            if not _dio_un_dato_nuevo(eventos, al_empezar):
+            if not pregunto and not _dio_un_dato_nuevo(eventos, al_empezar):
                 return None
             debido = motor.dato_por_confirmar(foco.proc, foco.stage, replace(foco.tarea, pending_confirmation=None))
             if debido is None or debido != pendiente.get("name"):
                 return None
+            antes = self._respuesta_antes_del_dato(foco, debido, respuesta) if pregunto else ""
+            if antes is None:
+                return None
             peticion = _evento_por_seq(eventos, pendiente.get("seq"))
             fila = await _registrar(s, foco.fila, "confirmation_requested", _datos_de_peticion(peticion, pendiente), "kernel")
             pedida = (fila.id, int(fila.last_seq), {"kind": "slot", "name": debido})
-        log.info("motor_dato_sin_contestar_repedido", procedure_id=foco.proc.id, etapa=foco.stage.id)
-        return pedida
+        log.info("motor_dato_sin_contestar_repedido", procedure_id=foco.proc.id, etapa=foco.stage.id, con_respuesta=pregunto)
+        return pedida, antes
+
+    def _respuesta_antes_del_dato(self, foco: _Foco, nombre: str, respuesta: str) -> str | None:
+        """Lo que contestó el modelo, para llevarlo antes de la pregunta del kernel por el dato `nombre`,
+        o None si el cliente no preguntó o no se pueden juntar (adenda 2026-12-29, b, de ADR-0113)."""
+        from core.kernel.confirmacion import rotulo_visible
+        from core.kernel.procedures.clasificador import pregunta_sin_negar, sin_la_repregunta
+
+        slot = foco.proc.slots.get(nombre)
+        # Solo un dato personal: en los demás el mensaje del kernel sirve de eco para confirmar
+        # (`_texto_del_mensaje_del_kernel`) y no puede llevar palabras del modelo.
+        if not respuesta or slot is None or slot.dataClass != "pii" or not pregunta_sin_negar(self.texto_cliente):
+            return None
+        if self.channel == "instagram" and len(respuesta.encode()) > _MAX_ANTES_INSTAGRAM:
+            return None
+        valor = str(motor.valores(foco.tarea).get(nombre) or "")
+        return sin_la_repregunta(respuesta, rotulo_visible(nombre, rotulos_de(foco.proc)) or "", valor)
 
     async def _pedir_accion_debida(self) -> tuple[uuid.UUID, int, dict[str, Any]] | None:
         """Punto de reposo de la ACCIÓN de salida (smoke de test 2026-10-20, hermano de
@@ -2991,6 +3030,12 @@ class ConfirmacionDelTurno:
 
     confirmacion: Any  # core.kernel.confirmacion.Confirmacion
     modo: str
+    # Lo que contestó el modelo a la pregunta del cliente: va antes, en el MISMO mensaje (solo un dato).
+    antes: str = ""
+
+    @property
+    def texto(self) -> str:
+        return f"{self.antes}\n\n{self.confirmacion.texto}" if self.antes else str(self.confirmacion.texto)
 
 
 def payload_de_confirmacion(tenant_id: uuid.UUID, task_id: uuid.UUID, seq: int, args_hash: str = "") -> str:

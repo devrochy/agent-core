@@ -1112,15 +1112,22 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
         # HU-AOS-09: si el turno pidió una confirmación, el cliente confirma lo que armó el
         # servidor (args firmados y datos de la tarea), no el texto del modelo.
         confirmacion = (
-            await motor.confirmacion_del_turno(hubo_acciones=bool(all_tool_results)) if motor is not None else None
+            await motor.confirmacion_del_turno(
+                hubo_acciones=bool(all_tool_results),
+                # Una imagen o la confirmación de otra acción no caben en el mensaje del dato.
+                respuesta="" if extras.image_url or hubo_confirmacion_pedida else final_text,
+            )
+            if motor is not None
+            else None
         )
         pregunta = (
             await pregunta_del_sistema.redactada(conversation.tenant_id, active_tools, contexto_pregunta)
             if confirmacion is None and hubo_confirmacion_pedida and libre
             else None
         )
+        del_modelo = final_text
         if confirmacion is not None:
-            final_text = confirmacion.confirmacion.texto
+            final_text = confirmacion.texto
         elif pregunta is not None:
             final_text = apply_safe_extras(pregunta, extras, por_enlace=motor is not None)
         elif final_text.strip():
@@ -1141,7 +1148,10 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             final_text,
             resolved=bool(all_tool_results) or hubo_comando_ok,
             count_unresolved=not _turno_avanza_sin_tools(
-                latest_message, final_text, bool(all_tool_results) or hubo_comando_ok or hubo_confirmacion_pedida
+                latest_message,
+                # La pregunta del kernel no hace avanzar un turno en que el modelo no supo responder.
+                del_modelo if confirmacion is not None and confirmacion.antes else final_text,
+                bool(all_tool_results) or hubo_comando_ok or hubo_confirmacion_pedida,
             ),
             image_url=extras.image_url if confirmacion is None else None,
         )
