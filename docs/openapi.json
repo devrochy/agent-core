@@ -6429,6 +6429,74 @@
           }
         }
       },
+      "delete": {
+        "tags": [
+          "api",
+          "admin · leads"
+        ],
+        "summary": "Delete Lead",
+        "description": "Elimina (lógico) un cliente con su lead, sus conversaciones y sus escalaciones (ADR-0236).\n\nSolo el propietario del negocio o un admin de plataforma. Responde 409 `cliente_con_datos_activos` si un módulo\ntiene algo vivo con él (suscripción, pedido sin entregar, cita agendada…). Si la persona vuelve a escribir, entra\ncomo un cliente nuevo.",
+        "operationId": "delete_lead_api_v1_admin_leads__lead_id__delete",
+        "parameters": [
+          {
+            "name": "lead_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lead Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "tags": [
           "api",

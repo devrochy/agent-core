@@ -1154,6 +1154,7 @@ async def dashboard(request: Request):
                 select(func.count(Conversation.id)).where(
                     Conversation.tenant_id == my_tenant,
                     Conversation.started_at >= week_ago,
+                    Conversation.deleted_at.is_(None),
                     Conversation.channel != TEST_CHANNEL,
                 )
             )
@@ -1177,6 +1178,7 @@ async def dashboard(request: Request):
                 select(func.count(Escalation.id)).where(
                     Escalation.tenant_id == my_tenant,
                     Escalation.status == "pendiente",
+                    Escalation.deleted_at.is_(None),
                 )
             )
         ).scalar() or 0
@@ -1204,6 +1206,7 @@ async def dashboard(request: Request):
                 .where(
                     Conversation.tenant_id == my_tenant,
                     Conversation.channel != TEST_CHANNEL,
+                    Conversation.deleted_at.is_(None),
                 )
                 .order_by(Conversation.started_at.desc())
                 .limit(8)
@@ -1252,7 +1255,7 @@ async def conversations_list(request: Request):
             await session.execute(
                 select(Conversation, Customer)
                 .join(Customer, Customer.id == Conversation.customer_id)
-                .where(Conversation.channel != TEST_CHANNEL)
+                .where(Conversation.channel != TEST_CHANNEL, Conversation.deleted_at.is_(None))
                 .order_by(Conversation.started_at.desc())
                 .limit(100)
             )
@@ -1368,6 +1371,7 @@ async def escalations_list(request: Request):
                 select(Escalation, Conversation, Customer)
                 .join(Conversation, Conversation.id == Escalation.conversation_id)
                 .join(Customer, Customer.id == Conversation.customer_id)
+                .where(Escalation.deleted_at.is_(None))
                 .order_by(Escalation.created_at.desc())
                 .limit(100)
             )
