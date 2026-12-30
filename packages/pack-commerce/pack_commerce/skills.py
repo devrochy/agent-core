@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from core.datos_cliente.evaluar import conocidos_canonicos
 from core.datos_cliente.guardar import guardar as guardar_datos
@@ -336,11 +336,12 @@ async def referencias_vigentes(conversation_id: uuid.UUID, customer_id: uuid.UUI
                     Order.conversation_id == conversation_id,
                     Order.deleted_at.is_(None),
                 )
-                .order_by(Order.created_at.desc())
+                # Uno de la tienda llega a la conversación cuando se vincula, no cuando se hizo.
+                .order_by(func.coalesce(Order.linked_at, Order.created_at).desc())
                 .limit(1)
             )
         ).scalar_one_or_none()
-    if quote is not None and order is not None and order.created_at >= quote.created_at:
+    if quote is not None and order is not None and (order.linked_at or order.created_at) >= quote.created_at:
         quote = None
     referencias: list[Referencia] = []
     if quote is not None:
@@ -807,6 +808,8 @@ async def _avisar_pedido_nuevo(session, order) -> None:  # type: ignore[no-untyp
             cuerpo += " Confírmalo o recházalo antes de 24 horas: si no, vence."
         elif order.payment_method == "pago_en_linea":
             cuerpo += " Falta que lo pague en línea: no lo despaches todavía. Si no paga a tiempo, vence solo."
+        elif order.payment_method == "transferencia":
+            cuerpo += " Falta que transfiera: no lo despaches todavía. Tu agente le recibe el comprobante por WhatsApp."
     await notify(
         session,
         tenant_id,
@@ -1310,6 +1313,22 @@ class OrderSkill(BaseSkill):
                 resumen_de_auditoria=lambda r: {k: v for k, v in r.items() if k != "_safe_append"},
                 side_effects=True,
                 simular=sandbox_prueba.simular_comprobar_comprobante,
+                connection_predicate=solo_con_motor_activo(),
+                side_effect="write",
+            ),
+            # ADR-0235 §2, HU-TDA-15: solo la ofrece el motor, en `pack_commerce.comprobar_transferencia`.
+            MCPTool(
+                name="vincular_pedido_de_tienda",
+                description=(
+                    "Une a esta conversación el pedido que el cliente hizo en la tienda virtual, para pagarlo por "
+                    "transferencia. Úsala cuando su mensaje traiga un código que empieza por PAGO-. El sistema lee el "
+                    "código del mensaje: no lo escribas."
+                ),
+                parameters={"type": "object", "properties": {}},
+                handler=self.vincular_pedido_de_tienda,
+                resumen_de_auditoria=lambda r: {k: v for k, v in r.items() if k not in ("_safe_append", "_image_url")},
+                side_effects=True,
+                simular=sandbox_prueba.simular_vincular_pedido_de_tienda,
                 connection_predicate=solo_con_motor_activo(),
                 side_effect="write",
             ),
@@ -2070,6 +2089,12 @@ class OrderSkill(BaseSkill):
         from pack_commerce.comprobar_transferencia import comprobar
 
         return await comprobar(arguments, context)
+
+    async def vincular_pedido_de_tienda(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+        """El pedido de la tienda que esta persona va a pagar por transferencia (HU-TDA-15)."""
+        from pack_commerce.tienda.transferencia import vincular
+
+        return await vincular(context)
 
     async def verificar_pago_pedido(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
         """Estado del pago en línea del pedido del cliente (HU-AOS-07), solo lectura.

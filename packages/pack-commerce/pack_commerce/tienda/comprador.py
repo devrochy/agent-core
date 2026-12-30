@@ -56,7 +56,8 @@ async def contar(session: Any, order: Any) -> None:
             text("select pg_advisory_xact_lock(hashtextextended(cast(:c as text), 0))"),
             {"c": f"tienda:comprador:{order.tenant_id}:{order.buyer_phone}"},
         )
-    ya_cuenta = bool(order.buyer_phone) and (await session.execute(_YA_CUENTA, {**datos, **_formas(order.buyer_phone)})).scalar()
+    # Vinculado a WhatsApp: ya suma quien escribió, aunque sea de otro número.
+    ya_cuenta = order.linked_at is not None or (bool(order.buyer_phone) and (await session.execute(_YA_CUENTA, {**datos, **_formas(order.buyer_phone)})).scalar())
     await session.execute(
         text(
             # Es cliente desde ahora: con la fecha de la compra, la sincronización de la app ya lo habría pasado de largo.

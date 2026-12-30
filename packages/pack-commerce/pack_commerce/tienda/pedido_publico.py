@@ -27,14 +27,19 @@ from core.datos_cliente.documento import TipoDeDocumento, documento_del_pedido
 from core.db.session import get_session
 from core.shared.exceptions import PluginError
 from core.shared.logger import get_logger
-from pack_commerce.estados_pedido import MARGEN_DEL_LINK, vencimiento_del_link
+from pack_commerce.estados_pedido import (
+    MARGEN_DEL_LINK,
+    TRANSFERENCIA,
+    por_transferir,
+    vencimiento_del_link,
+)
 from pack_commerce.formas_de_pago import PAGO_EN_LINEA
 from pack_commerce.foto_pedido import moneda_del_negocio
 from pack_commerce.models import Order, OrderItem
 from pack_commerce.pagos_pedido import aplicar_pago, nuevo_intento
 from pack_commerce.vivos import pedido_vivo
 
-from . import direccion
+from . import direccion, transferencia
 from .checkout import huella_del_token
 
 log = get_logger(__name__)
@@ -46,7 +51,7 @@ _TOPE_PASARELA_S = 30
 _TOKEN = re.compile(r"[0-9a-f]{64}")
 
 Situacion = Literal[
-    "por_pagar", "pago_rechazado", "por_confirmar", "confirmado", "pagado", "en_revision", "devuelto",
+    "por_pagar", "pago_rechazado", "por_transferir", "comprobante_rechazado", "por_confirmar", "confirmado", "pagado", "en_revision", "devuelto",
     "despachado", "entregado", "cancelado", "vencido",
 ]
 
@@ -63,11 +68,18 @@ class DocumentoPublico(BaseModel):
     listo: bool = Field(description="Ya se puede descargar con `POST …/pedidos/documento`. Si no, el negocio la prepara.")
 
 
+class TransferenciaPublica(BaseModel):
+    puede_escribir: bool = Field(
+        description="Hoy se puede pedir el enlace de WhatsApp con `POST …/pedidos/codigo`. `false` si el negocio no está atendiendo."
+    )
+    vinculado: bool = Field(description="El comprador ya escribió: el pedido sigue por WhatsApp.")
+
+
 class PedidoPublico(BaseModel):
     numero: str
     situacion: Situacion = Field(
         description="`por_pagar` también mientras la pasarela confirma: volver de pagar no es un pago. `en_revision`: el "
-        "negocio está mirando un pago."
+        "negocio está mirando un pago. `comprobante_rechazado`: la transferencia no coincidió y se puede corregir."
     )
     pagado: bool = Field(description="El pago está confirmado, aunque el pedido se haya cancelado después.")
     moneda: str
@@ -77,6 +89,7 @@ class PedidoPublico(BaseModel):
     vence_en: datetime | None = Field(description="Hasta cuándo se apartan los productos. Nulo: ya no vence.")
     paga_hasta: datetime | None = Field(description="Hasta cuándo se puede pagar en línea.")
     puede_pagar: bool = Field(description="Hoy se puede pedir la página de pago con `POST …/pedidos/pago`.")
+    transferencia: TransferenciaPublica | None = Field(description="Solo si espera una transferencia. Nulo en los demás casos.")
     documento: DocumentoPublico | None = Field(description="La factura del pedido. Nulo: no hay, o todavía no se empezó.")
     renglones: list[RenglonDelPedido]
 
@@ -100,6 +113,8 @@ def _situacion(order: Any) -> Situacion:
         return "pagado"
     if order.payment_method == PAGO_EN_LINEA:
         return "pago_rechazado" if order.payment_status == "rechazado" else "por_pagar"
+    if order.payment_method == TRANSFERENCIA:
+        return "comprobante_rechazado" if order.payment_status == "rechazado" else "por_transferir"
     return "confirmado" if order.confirmed_at is not None else "por_confirmar"
 
 
@@ -147,6 +162,12 @@ async def ver(tenant_id: uuid.UUID, token: str) -> PedidoPublico:
     cobra = await capacidad_de_pagos() is not None  # con el pago en línea apagado no se entregan links
     async with get_session() as session:
         order = await _por_token(session, tenant_id, token)
+    transferible = None
+    if por_transferir(order, datetime.now(UTC)):
+        transferible = TransferenciaPublica(
+            puede_escribir=await transferencia.disponible(tenant_id, fresca=False, order=order),
+            vinculado=order.linked_at is not None,
+        )
     documento = await documento_del_pedido(order.id)
     if documento and not documento.listo and _situacion(order) in ("cancelado", "devuelto", "vencido"):
         documento = None  # no se promete la factura de una venta que se deshizo; la ya emitida sí se descarga
@@ -170,6 +191,7 @@ async def ver(tenant_id: uuid.UUID, token: str) -> PedidoPublico:
             vence_en=order.expires_at if espera else None,
             paga_hasta=_paga_hasta(order),
             puede_pagar=cobra and _se_puede_pagar(order, datetime.now(UTC)),
+            transferencia=transferible,
             documento=DocumentoPublico(tipo=documento.tipo, listo=documento.listo) if documento else None,
             renglones=[
                 RenglonDelPedido(

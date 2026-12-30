@@ -7,8 +7,8 @@
   deshace entera y se dice qué renglones se agotaron, sin decir cuántas quedan.
 - **Repetir no duplica.** La misma `Idempotency-Key` con el mismo contenido devuelve el pedido ya creado. El token de
   Turnstile no hace parte del contenido: sirve una sola vez y un reintento trae otro.
-- **Crear no cobra.** Un pedido con pago en línea nace por pagar; el link se pide después, con `pedido_publico`. La
-  transferencia llega con HU-TDA-15.
+- **Crear no cobra.** Un pedido con pago en línea nace por pagar; el link se pide después, con `pedido_publico`, y la
+  transferencia sigue por WhatsApp, con `transferencia`.
 """
 
 from __future__ import annotations
@@ -43,11 +43,11 @@ from core.security import turnstile
 from core.shared.logger import get_logger
 from core.shared.telefono import normalizar_telefono
 from pack_commerce import stock
-from pack_commerce.estados_pedido import CONTRAENTREGA, TIENDA, vence_en
+from pack_commerce.estados_pedido import CONTRAENTREGA, TIENDA, TRANSFERENCIA, vence_en
 from pack_commerce.foto_pedido import moneda_del_negocio, texto_descripcion
 from pack_commerce.models import Inventory, Order, OrderItem, Product, ProductVariant
 
-from . import catalogo, comprador, direccion
+from . import catalogo, comprador, direccion, transferencia
 from .configuracion import CompraTienda, ConfigTienda, _limpio, _texto_seguro, _una_linea
 
 log = get_logger(__name__)
@@ -110,7 +110,7 @@ _CorreoFacturable = Annotated[
 ]
 
 
-MetodoPago = Literal["efectivo_contraentrega", "pago_en_linea"]
+MetodoPago = Literal["efectivo_contraentrega", "pago_en_linea", "transferencia"]
 
 
 class CompradorIn(_Cerrado):
@@ -180,9 +180,10 @@ class PedidoCreado(BaseModel):
 
 
 # ------------------------------------------------------------------ ¿se puede comprar?
-async def compra(tenant_id: uuid.UUID, config: ConfigTienda) -> CompraPublica | None:
+async def compra(tenant_id: uuid.UUID, config: ConfigTienda, *, fresca: bool = True) -> CompraPublica | None:
     """Cómo se compra en esta tienda, o `None` si hoy es solo vitrina. La misma respuesta decide lo que se muestra y si se
-    acepta un pedido enviado directo. Dentro del `tenant_scope` del negocio."""
+    acepta un pedido enviado directo. Con `fresca=False`, si el WhatsApp atiende puede ser de hace un minuto. Dentro del
+    `tenant_scope` del negocio."""
     from core.billing.enforcement import is_tenant_operational
     from core.billing.features_del_plan import tienda_del_negocio
     from core.payments.tipos_servicio import listar
@@ -204,6 +205,8 @@ async def compra(tenant_id: uuid.UUID, config: ConfigTienda) -> CompraPublica | 
     minimo = await _minimo_en_linea(pack) if PAGO_EN_LINEA in activos else None
     if minimo is not None:
         metodos.append("pago_en_linea")
+    if TRANSFERENCIA in activos and await transferencia.disponible(tenant_id, fresca=fresca):
+        metodos.append("transferencia")
     if not metodos:
         return None
     return CompraPublica(

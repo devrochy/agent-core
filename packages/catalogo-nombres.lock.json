@@ -86,7 +86,8 @@
     "sub_verificar_correo",
     "update_calendar_event",
     "update_customer_profile",
-    "verificar_pago_pedido"
+    "verificar_pago_pedido",
+    "vincular_pedido_de_tienda"
   ],
   "procedimientos": [
     "pack_calendar.agendar_cita",
