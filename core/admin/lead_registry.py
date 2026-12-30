@@ -49,6 +49,10 @@ conocer las tablas del pack. Los clientes sin fila cuentan como «sin valor».
 Sumas por opción (HU-CRM-24): un pack puede aportar `medida_query(medida)`, un `SELECT customer_id, monto`
 con la cifra que cada cliente aporta a una suma (a lo sumo una fila por cliente). Con `resumen=<medida>` el
 core la une a `facet_query` y devuelve cuánto suma cada opción, con las mismas reglas de los contadores.
+
+Eliminar un cliente (ADR-0236): un pack puede aportar `impide_eliminar(customer_id)`, que devuelve un motivo corto
+en español si el cliente tiene algo vivo en el módulo (una suscripción, una cita agendada…) o `None`. El core rechaza
+el borrado con ese motivo. Se consulta a todos los packs registrados, también a los apagados: sus crons siguen vivos.
 """
 
 from __future__ import annotations
@@ -66,6 +70,8 @@ LeadFilterQuery = Callable[[str, str], Awaitable[Any]]  # (clave, valor) -> Sele
 LeadFacetQuery = Callable[[str], Awaitable[Any]]  # (clave) -> Select[customer_id, valor]
 LeadSortQuery = Callable[[str], Awaitable[Any]]  # (orden) -> Select[customer_id, valor] o None si no es suyo
 LeadMedidaQuery = Callable[[str], Awaitable[Any]]  # (medida) -> Select[customer_id, monto] o None si no es suya
+
+LeadImpideEliminar = Callable[[uuid.UUID], Awaitable[str | None]]  # (customer_id) -> motivo o None
 
 Cursor = tuple[datetime, str, str]  # (at, source, id) del último evento de la página anterior
 
@@ -170,6 +176,8 @@ class LeadProvider:
     sort_query: LeadSortQuery | None = None
     # Cifras que el pack sabe sumar por opción de un filtro (p. ej. `valor`, HU-CRM-24).
     medida_query: LeadMedidaQuery | None = None
+    # Motivo por el que el cliente no se puede eliminar todavía (ADR-0236).
+    impide_eliminar: LeadImpideEliminar | None = None
 
 
 # Providers del core que no son un pack y se muestran siempre (ADR-0193: el lead es del core).
@@ -197,6 +205,7 @@ class LeadRegistry:
         facet_query: LeadFacetQuery | None = None,
         sort_query: LeadSortQuery | None = None,
         medida_query: LeadMedidaQuery | None = None,
+        impide_eliminar: LeadImpideEliminar | None = None,
     ) -> None:
         """Idempotente: registrar dos veces el mismo pack reemplaza la entrada."""
         self._providers[plugin_id] = LeadProvider(
@@ -214,6 +223,7 @@ class LeadRegistry:
             facet_query,
             sort_query,
             medida_query,
+            impide_eliminar,
         )
 
     def providers_for(self, enabled: set[str] | None) -> list[LeadProvider]:

@@ -486,8 +486,8 @@ async def monitoreo(request: Request) -> HTMLResponse:
         return RedirectResponse("/admin?flash=sin_pack&flash_type=danger", status_code=303)
     tid = get_current_tenant_id()
     async with get_session() as session:
-        conversaciones = (await session.execute(select(func.count()).select_from(Conversation).where(Conversation.tenant_id == tid))).scalar_one()
-        escalaciones = (await session.execute(select(func.count()).select_from(Escalation).where(Escalation.tenant_id == tid))).scalar_one()
+        conversaciones = (await session.execute(select(func.count()).select_from(Conversation).where(Conversation.tenant_id == tid, Conversation.deleted_at.is_(None)))).scalar_one()
+        escalaciones = (await session.execute(select(func.count()).select_from(Escalation).where(Escalation.tenant_id == tid, Escalation.deleted_at.is_(None)))).scalar_one()
         promesas = (await session.execute(select(Promesa).where(Promesa.tenant_id == tid, Promesa.deleted_at.is_(None)).order_by(Promesa.created_at.desc()).limit(20))).scalars().all()
         clientes = {c.id: f"{c.nombre} {c.apellido or ''}".strip() for c in (await session.execute(select(Cliente).where(Cliente.tenant_id == tid))).scalars().all()}
         pendientes = sum(1 for p in promesas if p.estado == "pendiente")

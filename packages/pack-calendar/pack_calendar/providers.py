@@ -142,6 +142,25 @@ async def _timeline(customer_id: uuid.UUID, cursor: Cursor | None, limit: int) -
     ]
 
 
+async def _impide_eliminar(customer_id: uuid.UUID) -> str | None:
+    """Una cita agendada por venir seguiría enviando recordatorios (ADR-0236)."""
+    async with get_session() as session:
+        fila = (
+            await session.execute(
+                select(Appointment.id)
+                .where(
+                    Appointment.tenant_id == get_current_tenant_id(),
+                    Appointment.customer_id == customer_id,
+                    Appointment.deleted_at.is_(None),
+                    Appointment.status == "scheduled",
+                    Appointment.start_at >= datetime.now(UTC),
+                )
+                .limit(1)
+            )
+        ).first()
+    return "tiene una cita agendada" if fila else None
+
+
 lead_registry.register(
     PLUGIN_ID,
     columns=[
@@ -157,6 +176,7 @@ lead_registry.register(
     agent_key="agenda",
     agent_name="Agenda",
     icon="calendar",
+    impide_eliminar=_impide_eliminar,
     relacion=LeadRelacion(con_datos=_con_datos, ficha=_ficha.ficha, detalle=_ficha.detalle),
 )
 

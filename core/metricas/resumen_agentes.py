@@ -177,7 +177,9 @@ async def _general(
         pendientes = (
             await session.execute(
                 select(func.count(Escalation.id)).where(
-                    Escalation.tenant_id == tenant_id, Escalation.status == "pendiente"
+                    Escalation.tenant_id == tenant_id,
+                    Escalation.status == "pendiente",
+                    Escalation.deleted_at.is_(None),
                 )
             )
         ).scalar() or 0
