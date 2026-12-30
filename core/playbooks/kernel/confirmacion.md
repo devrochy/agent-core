@@ -1,6 +1,6 @@
 ---
 name: confirmacion
-description: Léxico del clasificador de confirmación escrita del motor (HU-AOS-05 y HU-AOS-09, core/kernel/procedures/clasificador.py). Confirma una frase exacta de `si` o, sin signos de pregunta y con 8 palabras o menos, una frase hecha SOLO de `nucleo`, `prefijos` y `cortesia`, con al menos una de `nucleo` y ninguna de `negaciones`. Lo ambiguo ("sí", "dale", "ok", "listo" solos, "todo bien" sin una marca de confirmación) no confirma; "bien" solo acompaña a una de `nucleo` ("confirmo, todo bien"). También confirma una frase exacta de `si` con `cortesia` intercalada; con el mensaje que el cliente contesta (eco), sus palabras acompañan a la marca como cortesía («confirmo, todo bien con el anual» ante un resumen del anual), nunca la reemplazan. Para confirmar un DATO (no una acción ni una etapa) basta un asentimiento: `prefijos`, `nucleo` o `asiente_dato`, con `objetos_de_dato` y `cortesia` alrededor, sin negaciones; esas dos secciones nunca cuentan para una acción. Una acción o una etapa acepta además un «sí» a secas SOLO si contesta directo el resumen del kernel (adenda 2026-12-22 de ADR-0113): `si_directo`, con `prefijos` y `acompana_si_directo` alrededor; «ok», «dale» o «listo» solos no. `pregunta_abierta` no clasifica al cliente: son las palabras (con su tilde) por las que una pregunta del asistente pide un dato y no un «sí»; `corrige_dato`, las que muestran que el cliente cambia el dato aunque lo diga preguntando. Se compara sin tildes, mayúsculas ni signos. Cambiar este léxico exige correr el set etiquetado (tests/fixtures/confirmacion/etiquetado.jsonl) con precisión 1.0.
+description: Léxico del clasificador de confirmación escrita del motor (HU-AOS-05 y HU-AOS-09, core/kernel/procedures/clasificador.py). Confirma una frase exacta de `si` o, sin signos de pregunta y con 8 palabras o menos, una frase hecha SOLO de `nucleo`, `prefijos` y `cortesia`, con al menos una de `nucleo` y ninguna de `negaciones`. Lo ambiguo ("sí", "dale", "ok", "listo" solos, "todo bien" sin una marca de confirmación) no confirma; "bien" solo acompaña a una de `nucleo` ("confirmo, todo bien"). También confirma una frase exacta de `si` con `cortesia` intercalada; con el mensaje que el cliente contesta (eco), sus palabras acompañan a la marca como cortesía («confirmo, todo bien con el anual» ante un resumen del anual), nunca la reemplazan. Para confirmar un DATO (no una acción ni una etapa) basta un asentimiento: `prefijos`, `nucleo` o `asiente_dato`, con `objetos_de_dato` y `cortesia` alrededor, sin negaciones; esas dos secciones nunca cuentan para una acción. Una acción o una etapa acepta además un «sí» a secas SOLO si contesta directo el resumen del kernel (adenda 2026-12-22 de ADR-0113): `si_directo`, con `prefijos` y `acompana_si_directo` alrededor; «ok», «dale» o «listo» solos no. `pregunta_abierta` no clasifica al cliente: son las palabras (con su tilde) por las que una pregunta del asistente pide un dato y no un «sí»; `corrige_dato`, las que muestran que el cliente cambia el dato aunque lo diga preguntando; `pide_confirmar` con `confirma_el_conjunto`, las de una pregunta del asistente que pide confirmar todo («¿Confirmas el pedido?») cuando lo que falta es un dato. Se compara sin tildes, mayúsculas ni signos. Cambiar este léxico exige correr el set etiquetado (tests/fixtures/confirmacion/etiquetado.jsonl) con precisión 1.0.
 ---
 ## si
 si confirmo
@@ -188,6 +188,20 @@ cuántos
 cuántas
 cómo
 cuándo
+## pide_confirmar
+confirma
+confirmas
+confirmo
+confirmamos
+confirme
+confirmes
+## confirma_el_conjunto
+pedido
+compra
+orden
+datos
+resumen
+asi
 ## corrige_dato
 cambia
 cambias

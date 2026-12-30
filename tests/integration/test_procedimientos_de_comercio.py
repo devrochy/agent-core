@@ -546,6 +546,7 @@ _REPREGUNTA = "Se demora dos días.\n\nPara seguir falta la dirección: Calle 1 
 @pytest.mark.parametrize(("mensaje", "pasos"), [
     ("¿Cuánto se demora?", [_REPREGUNTA, _REPREGUNTA]),
     ("Soy Ana Gómez. ¿Cuánto se demora?", [("actualizar_tarea", {"slots": {"full_name": "Ana Gómez"}}), _REPREGUNTA]),
+    ("¿Cuánto se demora?", ["Se demora dos días.\n\n¿Confirmas el pedido con estos datos?"] * 2),
     ("Soy Ana Gómez. ¿Qué más tienen?", [
         ("actualizar_tarea", {"slots": {"full_name": "Ana Gómez"}}), ("consultar_inventario", {"query": "hamburguesa"}), _REPREGUNTA,
     ]),
@@ -555,7 +556,7 @@ async def test_si_ademas_pregunta_sale_la_respuesta_y_basta_un_si(negocio, monke
     ctx = await _esperando_la_direccion(negocio, monkeypatch)
     resultado, _ = await _turno(ctx, monkeypatch, mensaje, pasos)
     assert resultado.text.startswith("Se demora dos días.") and "¿Está correcta?" not in resultado.text
-    assert resultado.text.count("¿Está bien este dato?") == 1 and "• Dirección: Calle 1 # 2-3" in resultado.text
+    assert "¿Confirmas" not in resultado.text and resultado.text.count("¿Está bien este dato?") == 1 and "• Dirección: Calle 1 # 2-3" in resultado.text
     assert await _peticiones_de_direccion(ctx) == 2
 
     await _turno(ctx, monkeypatch, "si", [("confirmar_cotizacion", {}), "Listo."])

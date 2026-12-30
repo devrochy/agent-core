@@ -300,6 +300,16 @@ _DIR = ("Dirección", "calle 10 # 20-30, Manizales")
     ("Costos:\n- Domicilio: $8.000 ¿Confirmas la dirección?", "Costos:\n- Domicilio: $8.000"),
     ("Claro. Llega en dos días hábiles, confirmas la dirección?", None),  # sin «¿» podría perderse la respuesta
     ("Míralo en https://a.co/?id=1. ¿Confirmas la dirección?", "Míralo en https://a.co/?id=1."),
+    # Pide confirmar todo cuando falta la dirección (medición del 2026-12-30): ese «sí» no vale.
+    ("No tengo ese dato.\n\n¿Te confirmo el pedido así?", "No tengo ese dato."),
+    ("No tengo ese dato.\n\n¿Confirmas que cerramos el pedido del arnés talla S por $65.000?", "No tengo ese dato."),
+    ("Va a la calle 10 # 20-30, Manizales.\nTotal: $65.000\n\n¿Confirmas el pedido con estos datos?",
+     "Va a la calle 10 # 20-30, Manizales.\nTotal: $65.000"),
+    ("Sí hay. ¿Confirmas que quieres el bozal?", None),  # otra cosa: no se tapa
+    ("Sí hay. ¿Confirmas otra unidad en el pedido?", None),
+    ("Sí hay. ¿Confirmas 2 unidades en el pedido?", None),
+    ("Claro. ¿Confirmas el pedido a la calle 50 # 10-20?", None),  # una dirección que no guardó
+    ("Claro. ¿Cómo confirmo tu pedido?", None),
     # Una corrección que el modelo no guardó: no se tapa con el valor viejo.
     ("Claro que sí. ¿Confirmas la nueva dirección calle 50 # 10-20?", None),
     ("Listo. Falta la dirección: calle 50 # 10-20. ¿Está bien?", None),

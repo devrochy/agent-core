@@ -80,7 +80,8 @@ def _solo_lo_legible(crudo: str) -> bool:
                 return False
     return True
 _SECCIONES = ("si", "nucleo", "prefijos", "cortesia", "negaciones", "asiente_dato", "objetos_de_dato",
-              "si_directo", "acompana_si_directo", "pregunta_abierta", "corrige_dato")
+              "si_directo", "acompana_si_directo", "pregunta_abierta", "corrige_dato",
+              "pide_confirmar", "confirma_el_conjunto")
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,9 @@ class Lexico:
     pregunta_abierta: frozenset[str] = frozenset()
     # Con una de estas, aun dentro de una pregunta, el cliente corrige el dato (`pregunta_sin_negar`).
     corrige_dato: frozenset[str] = frozenset()
+    # Una de cada una: el asistente pide confirmar todo («¿Confirmas el pedido?») y no el dato que falta.
+    pide_confirmar: frozenset[str] = frozenset()
+    confirma_el_conjunto: frozenset[str] = frozenset()
 
     @property
     def permitidas(self) -> frozenset[str]:
@@ -134,6 +138,7 @@ def parsear_lexico(contenido: str) -> Lexico:
         # Con tilde: «qué» pregunta, «que» no («¿confirmas que está bien?»).
         pregunta_abierta=frozenset(p.strip().lower() for p in crudas["pregunta_abierta"]),
         corrige_dato=valores["corrige_dato"],
+        pide_confirmar=valores["pide_confirmar"], confirma_el_conjunto=valores["confirma_el_conjunto"],
     )
     permitidas = lexico.permitidas_dato | lexico.si_directo | lexico.acompana_si_directo
     choque = permitidas & lexico.negaciones
@@ -276,6 +281,7 @@ def pregunta_o_niega(texto: str, lex: Lexico | None = None) -> bool:
 
 
 _ENTRE_SIGNOS = re.compile(r"¿[^?]*\?")
+_PRECIO = re.compile(r"\$\s?\d[\d.,]*")
 _ENLACE = re.compile(r"https?://\S+")
 # Seguida de mayúscula: «Cra. 5» no termina una oración.
 _FIN_DE_ORACION = re.compile(r"(?<=[.!?…])\s+(?=[¿¡A-ZÁÉÍÓÚÑ])")
@@ -305,7 +311,8 @@ def sin_la_repregunta(respuesta: str, rotulo: str, valor: str, lex: Lexico | Non
     `valor`), o None si no se pueden juntar (adenda 2026-12-29, b, de ADR-0113).
 
     Sin preguntas, la respuesta va entera. Si su única pregunta es lo último que dice, es de «sí» o «no»
-    y nombra el dato, se quita esa pregunta y nada más. None si hace otra pregunta (el «sí» no se sabría
+    y nombra el dato, o pide confirmar todo («¿Confirmas el pedido?») cuando falta el dato, se quita esa
+    pregunta y nada más. None si hace otra pregunta (el «sí» no se sabría
     a cuál contesta), si no dice nada más o si repregunta por otro valor (una corrección sin guardar)."""
     from core.kernel.procedures.textos import normalizar
 
@@ -335,11 +342,14 @@ def sin_la_repregunta(respuesta: str, rotulo: str, valor: str, lex: Lexico | Non
 
     # La pregunta («¿Confirmas la dirección…?») o lo que va justo antes («falta la dirección: … ¿Está bien?»).
     del_dato = [o for o in (*oraciones[:-1], pregunta) if nombra(o)]
-    if not del_dato or (abre < inicio and not nombra(pregunta)):
+    palabras = set(normalizar(pregunta).split())
+    if palabras & lx.pide_confirmar and palabras & lx.confirma_el_conjunto and not palabras & lx.corrige_dato:
+        del_dato.append(pregunta)  # «¿Confirmas el pedido?»: ese «sí» no vale mientras falte el dato
+    elif not del_dato or (abre < inicio and not nombra(pregunta)):
         return None
     if set(re.findall(r"\w+", pregunta.lower())) & lx.pregunta_abierta:
         return None
-    if set(re.findall(r"\d+", " ".join(del_dato))) - set(re.findall(r"\d+", valor)):
+    if set(re.findall(r"\d+", _PRECIO.sub(" ", " ".join(del_dato)))) - set(re.findall(r"\d+", valor)):
         return None
     return antes
 
