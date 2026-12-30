@@ -138,6 +138,7 @@ class _Guion:
         self.pasos = list(pasos)
         self.tools: list[list[str]] = []
         self.resultados: list[str] = []
+        self.avisos: list[str] = []
 
     def estimate_cost_usd(self, input_tokens: int, output_tokens: int) -> float:
         return 0.0
@@ -149,7 +150,11 @@ class _Guion:
         mensajes = kwargs.get("messages") or []
         if mensajes and mensajes[-1].role == "tool":
             self.resultados.append(str(mensajes[-1].content))
+        elif mensajes and str(mensajes[-1].content).startswith("[SISTEMA]"):
+            self.avisos.append(str(mensajes[-1].content))
         paso = self.pasos.pop(0) if self.pasos else "Listo."
+        if isinstance(paso, Exception):
+            raise paso
         uso = types.SimpleNamespace(input_tokens=5, output_tokens=5)
         if isinstance(paso, tuple):
             nombre, args = paso
@@ -535,6 +540,95 @@ async def test_la_respuesta_del_modelo_no_se_tapa_con_la_direccion(negocio, monk
     resultado, _ = await _turno(ctx, monkeypatch, mensaje, [*pasos, "Con gusto te cuento."])
     assert resultado.confirmacion is None and "Con gusto te cuento" in resultado.text
     assert await _peticiones_de_direccion(ctx) == 1
+
+
+_CORRECTOS = "Te anoto estos datos: Ana Gómez, 1020304050, 3001234567. ¿Me confirmas que están correctos?"
+
+
+async def test_si_el_modelo_no_guarda_los_datos_se_le_avisa_y_basta_un_si(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Visto en test (2026-12-29, dos de dos): «Te anoto estos datos… ¿están correctos?» sin guardar nada."""
+    ctx = await _esperando_la_direccion(negocio, monkeypatch)
+    resultado, guion = await _turno(ctx, monkeypatch, "Ana Gómez, documento 1020304050, celular 3001234567", [
+        _CORRECTOS,
+        ("actualizar_tarea", {"slots": {"full_name": "Ana Gómez", "id_document": "1020304050", "phone": "3001234567"}}),
+        "Guardados.",
+    ])
+    assert len(guion.avisos) == 1 and "(full_name)" in guion.avisos[0] and "(phone)" in guion.avisos[0]
+    assert resultado.confirmacion is not None and "• Dirección: Calle 1 # 2-3" in resultado.text
+    assert "correctos" not in resultado.text and _valor(await _tarea(ctx), "phone") == "3001234567"
+
+    await _turno(ctx, monkeypatch, "si", [("confirmar_cotizacion", {}), "Te muestro el total."])
+    assert (await _tarea(ctx)).stage == "confirmar" and await _peticiones_de_direccion(ctx) == 2
+
+
+async def test_si_tras_el_aviso_no_guarda_sale_su_primera_respuesta(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    ctx = await _esperando_la_direccion(negocio, monkeypatch)
+    resultado, guion = await _turno(ctx, monkeypatch, "Espera un momento", ["Claro, aquí te espero.", "No hay datos nuevos."])
+    assert resultado.text == "Claro, aquí te espero." and len(guion.avisos) == 1 and not guion.pasos
+
+
+async def test_si_falla_la_vuelta_del_aviso_sale_la_respuesta_que_ya_habia(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from core.shared.exceptions import LLMProviderError
+
+    ctx = await _esperando_la_direccion(negocio, monkeypatch)
+    for error in (LLMProviderError("caído"), TimeoutError(), ValueError("no es JSON")):
+        resultado, _ = await _turno(ctx, monkeypatch, "Espera un momento", ["Claro, aquí te espero.", error])
+        assert resultado.text == "Claro, aquí te espero." and not resultado.escalated
+
+
+async def test_si_el_proveedor_falla_despues_de_guardar_no_se_pierde_el_turno(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from core.shared.exceptions import LLMProviderError
+
+    ctx = await _esperando_la_direccion(negocio, monkeypatch)
+    resultado, _ = await _turno(ctx, monkeypatch, "Ana Gómez", [
+        _CORRECTOS, ("actualizar_tarea", {"slots": {"full_name": "Ana Gómez"}}), LLMProviderError("caído"),
+    ])
+    assert not resultado.escalated and "• Dirección: Calle 1 # 2-3" in resultado.text
+    assert _valor(await _tarea(ctx), "full_name") == "Ana Gómez"
+
+
+async def test_la_respuesta_recuperada_pasa_por_el_verificador_y_se_cobra_una_vez(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(_Guion, "estimate_cost_usd", lambda self, i, o: 0.001)
+    cobrado: list[int] = []
+    from core.orchestrator import loop
+
+    original = loop._write_usage_ledger
+
+    async def _ledger(conv: Any, spec: Any, usage: Any, span: Any) -> None:
+        cobrado.append(usage.input_tokens)
+        await original(conv, spec, usage, span)
+
+    monkeypatch.setattr(loop, "_write_usage_ledger", _ledger)
+    ctx = await _esperando_la_direccion(negocio, monkeypatch)
+    cobrado.clear()
+    resultado, _ = await _turno(ctx, monkeypatch, "Espera un momento", ["Claro, aquí te espero.", "Nada nuevo."])
+    assert resultado.text == "Claro, aquí te espero." and cobrado == [10]  # dos llamadas de 5
+    resultado, guion = await _turno(ctx, monkeypatch, "Espera un momento", [
+        "Te queda en $999.999.", "Nada nuevo.", "Claro, te espero.",
+    ])
+    assert "999" not in resultado.text and not guion.pasos
+
+
+async def test_dato_con_pregunta_se_guarda_y_se_responde(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    ctx = await _esperando_la_direccion(negocio, monkeypatch)
+    resultado, guion = await _turno(ctx, monkeypatch, "Soy Ana Gómez. ¿Cuánto se demora?", [
+        "Gracias por el dato.", ("actualizar_tarea", {"slots": {"full_name": "Ana Gómez"}}), "No tengo el tiempo exacto.",
+    ])
+    assert len(guion.avisos) == 1 and "No tengo el tiempo exacto" in resultado.text and resultado.confirmacion is None
+    assert _valor(await _tarea(ctx), "full_name") == "Ana Gómez"
+
+
+async def test_con_los_datos_completos_o_un_si_no_hay_vuelta_de_mas(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    ctx = await _esperando_la_direccion(negocio, monkeypatch)
+    _, guion = await _turno(ctx, monkeypatch, "Ana Gómez, documento 1020304050, celular 3001234567", [
+        ("actualizar_tarea", {"slots": {"full_name": "Ana Gómez", "id_document": "1020304050", "phone": "3001234567"}}),
+        "Guardados.",
+    ])
+    assert guion.avisos == []
+    _, guion = await _turno(ctx, monkeypatch, "Espera un momento", ["Claro."])
+    assert guion.avisos == []
+    _, guion = await _turno(ctx, monkeypatch, "sí", ["Listo."])
+    assert guion.avisos == []
 
 
 async def test_si_el_mensaje_del_kernel_no_sale_el_si_no_confirma(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
