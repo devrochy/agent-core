@@ -56,6 +56,8 @@ El dato {dato} no se guardó al iniciar el recorrido. Si el cliente ya lo dijo, 
 No hay un recorrido abierto. Si en cualquiera de sus mensajes el cliente ya pidió lo que se hace en uno de estos ({procedimientos}), ábrelo ahora con iniciar_procedimiento, antes de responderle, y guarda lo que ya eligió: no le preguntes si quiere que lo hagas ni si lo quiere así, porque ya lo dijo. Si solo preguntó (un precio, si hay, cómo funciona), responde su pregunta sin abrir nada.
 ## dato_dentro_de_otro
 Guardaste {guardado} como {valor} y todavía falta {rotulo}. Si el cliente lo dijo ahí mismo, guárdalo también ahora en {dato} con actualizar_tarea, antes de responderle, y no se lo preguntes: ya lo dijo. Si ahí no está, sigue igual y pídeselo cuando toque; nunca lo adivines.
+## datos_sin_guardar
+Todavía no le envíes esa respuesta: en este turno no guardaste nada y al pedido le faltan estos datos: {datos}. Si el cliente ya dio alguno en cualquiera de sus mensajes, guárdalos ahora todos en una sola llamada a actualizar_tarea y después respóndele. No le preguntes si esos datos están bien: el sistema se los muestra completos antes de cerrar el pedido. Si no ha dado ninguno, responde lo mismo que ibas a responder; nunca los adivines.
 ## correo_dudoso
 El correo de {dato} parece tener el dominio mal escrito. Antes de seguir, pregúntale al cliente si quiso decir @{sugerido}. Si dice que sí, guarda el correo con @{sugerido}; si confirma que está bien como lo escribió, vuelve a guardarlo tal cual.
 ## accion_con_lo_confirmado

@@ -1320,3 +1320,18 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Riesgo aceptado:** un pedido sin signo de pregunta y sin acción («soy Juan, cuánto vale el domicilio») queda tapado por la pregunta.
 - **Si el mensaje del kernel no se puede armar**, la petición queda anulada, también la de un dato: el «sí» a otro texto no confirma y se vuelve a pedir.
 - No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-29): si el modelo no guarda los datos que dio el cliente, se le avisa una vez
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-29). La aprueba al aceptar el PR. Completa la adenda del 2026-12-28 (d).
+
+**Caso.** Con la dirección esperando el «sí», el cliente dio nombre, documento y teléfono, y el modelo contestó «Te anoto estos datos… ¿están correctos?» sin llamar `actualizar_tarea` (dos de dos en test). Sin un dato guardado la adenda (d) no repite la pregunta del kernel, y el dato queda sin registrar. Dos causas: mientras un dato espera confirmación, la tarjeta ya no pide los que exige la etapa siguiente; y las reglas de Captar leads piden repetir el dato antes de guardarlo.
+
+- **Una vuelta más, dentro del turno** (`ContextoMotor.aviso_sin_guardar`, `loop.py`): antes de entregar la respuesta, el modelo lee qué datos exige el pedido y todavía no están, y se le pide guardarlos si el cliente ya los dio.
+- **Solo si** el modelo no llamó ninguna acción ni comando en el turno, un dato espera confirmación desde un turno anterior, el cliente no contestó con un «sí» ni con un botón, y a la acción por confirmar le faltan datos que el modelo puede guardar (`register_requisitos`). Como mucho una vez por turno, y no si el presupuesto de la conversación no alcanza, por lo que costó la llamada anterior, para las dos que siguen.
+- **Si guarda**, rige la adenda (d): sale la pregunta del kernel y basta un «sí». Si el cliente además preguntó algo, sale la respuesta del modelo.
+- **Si tampoco guarda, o esa vuelta falla o pasa de 30 s,** sale la primera respuesta, sin cambios. También si el proveedor falla después de guardar (con la pregunta del kernel encima, si toca), salvo que ya haya corrido una acción.
+- **Alternativas descartadas:** repetir la pregunta del kernel aunque no se haya guardado nada (los datos se perderían sin que nadie lo note, y taparía una corrección de la dirección que el modelo no guardó); que el servidor extraiga los datos del texto (adivinaría cuál número es cuál); solo cambiar la tarjeta (las indicaciones previas no bastaron: adendas del 2026-12-27 y 2026-12-28).
+- **Medición** con `deepseek-flash` (2026-12-29, negocio de prueba, 40 conversaciones): sin el aviso guardó los datos en 12 de 15; con el aviso, en 15 de 15, y bastó un «sí». Con una pregunta en el mismo mensaje guardó en 10 de 10 y la respondió. El aviso salió en 15 conversaciones y en las 15 guardó después.
+- **Costo:** una llamada más al modelo en esos turnos (dos si guarda), en cada uno mientras falten datos y el cliente no conteste con un «sí».
+- No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
