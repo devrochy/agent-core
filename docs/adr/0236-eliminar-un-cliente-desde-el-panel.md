@@ -1,6 +1,6 @@
 # ADR-0236 — Eliminar un cliente desde el panel
 
-- **Estado:** propuesto
+- **Estado:** aceptado por el dueño (2026-12-30)
 - **Fecha:** 2026-12-30
 - **Enmienda:** ADR-0056 (el `LeadProvider` suma `impide_eliminar`).
 - **Contexto:** SPEC-33 «CRM». Lo pidió el dueño al limpiar los clientes de prueba de su negocio.
