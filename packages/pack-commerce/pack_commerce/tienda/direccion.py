@@ -33,7 +33,7 @@ RESERVADOS = frozenset(
     facturacion ftp google grafana help imap img ingreso instagram kibana landing legal login loki mail marketing media
     meta mx n8n nequi ns1 ns2 oauth pago pagar pagos panel pay payments pop privacidad prod prometheus pse qa referidos
     secure security seguridad smtp soporte sso staging static status structurizr studio support terminos test tienda
-    tiendas verificacion verificar web webhook webhooks webmail whatsapp wiki wompi www
+    tiendas verificacion verificar vista-previa web webhook webhooks webmail whatsapp wiki wompi www
     """.split()
 )
 

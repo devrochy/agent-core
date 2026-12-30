@@ -24,6 +24,24 @@
               "maxLength": 260,
               "title": "Host"
             }
+          },
+          {
+            "name": "X-Vista-Previa",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Token de una vista previa: abre esa versión sin publicarla.",
+              "title": "X-Vista-Previa"
+            },
+            "description": "Token de una vista previa: abre esa versión sin publicarla."
           }
         ],
         "responses": {
@@ -165,6 +183,24 @@
               ],
               "title": "Cursor"
             }
+          },
+          {
+            "name": "X-Vista-Previa",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Token de una vista previa: abre esa versión sin publicarla.",
+              "title": "X-Vista-Previa"
+            },
+            "description": "Token de una vista previa: abre esa versión sin publicarla."
           }
         ],
         "responses": {
@@ -221,6 +257,24 @@
               "type": "string",
               "title": "Subdominio"
             }
+          },
+          {
+            "name": "X-Vista-Previa",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Token de una vista previa: abre esa versión sin publicarla.",
+              "title": "X-Vista-Previa"
+            },
+            "description": "Token de una vista previa: abre esa versión sin publicarla."
           }
         ],
         "responses": {
@@ -277,6 +331,24 @@
               "type": "string",
               "title": "Subdominio"
             }
+          },
+          {
+            "name": "X-Vista-Previa",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Token de una vista previa: abre esa versión sin publicarla.",
+              "title": "X-Vista-Previa"
+            },
+            "description": "Token de una vista previa: abre esa versión sin publicarla."
           }
         ],
         "responses": {
@@ -316,6 +388,24 @@
               "type": "string",
               "title": "Subdominio"
             }
+          },
+          {
+            "name": "X-Vista-Previa",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Token de una vista previa: abre esa versión sin publicarla.",
+              "title": "X-Vista-Previa"
+            },
+            "description": "Token de una vista previa: abre esa versión sin publicarla."
           }
         ],
         "responses": {
