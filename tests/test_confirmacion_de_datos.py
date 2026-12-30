@@ -272,6 +272,7 @@ def test_pregunta_o_niega(texto: str, tapa: bool) -> None:
     ("No, está mal. ¿Cuál tienen?", False),
     ("¿La puedes cambiar a la calle 50 # 10-20?", False),  # corrige preguntando
     ("¿Está mal la dirección?", False),
+    ("¿No era en Torre Norte?", False),
     ("Es la calle 50 # 10; casa azul", False),
     ("Soy Ana Gómez", False),
     ("", False),
@@ -294,6 +295,7 @@ _DIR = ("Dirección", "calle 10 # 20-30, Manizales")
     ("No tengo ese dato.\n\nCuando confirmes la dirección, seguimos con tu pedido.",
      "No tengo ese dato.\n\nCuando confirmes la dirección, seguimos con tu pedido."),
     # La respuesta va en la misma oración: no se pierde.
+    ("Llega en 2 días. ¿Confirmas la dirección?", "Llega en 2 días."),
     ("Llega en dos días hábiles a tu ciudad, ¿confirmas la dirección?", "Llega en dos días hábiles a tu ciudad."),
     ("Llega en dos días. Confirmas la dirección calle 10 # 20-30?", "Llega en dos días."),
     ("¡Claro, Ana! Son $8.000, ¿me confirmas la dirección?", "¡Claro, Ana! Son $8.000:"),
@@ -302,7 +304,10 @@ _DIR = ("Dirección", "calle 10 # 20-30, Manizales")
     ("Míralo en https://a.co/?id=1. ¿Confirmas la dirección?", "Míralo en https://a.co/?id=1."),
     # Pide confirmar todo cuando falta la dirección (medición del 2026-12-30): ese «sí» no vale.
     ("No tengo ese dato.\n\n¿Te confirmo el pedido así?", "No tengo ese dato."),
-    ("No tengo ese dato.\n\n¿Confirmas que cerramos el pedido del arnés talla S por $65.000?", "No tengo ese dato."),
+    ("Arnés negro talla S: $65.000.\n\n¿Confirmas que cerramos el pedido del arnés talla S por $65.000?", None),  # nombra productos: se respeta
+    ("No tengo ese dato.\n\n¿Te confirmo el pedido con el total de $65.000?", "No tengo ese dato."),
+    ("Pedido: 1 unidad, talla 38.\n\nCuando confirmes la dirección, seguimos con el pedido: 1 unidad.",
+     "Pedido: 1 unidad, talla 38.\n\nCuando confirmes la dirección, seguimos con el pedido: 1 unidad."),
     ("Va a la calle 10 # 20-30, Manizales.\nTotal: $65.000\n\n¿Confirmas el pedido con estos datos?",
      "Va a la calle 10 # 20-30, Manizales.\nTotal: $65.000"),
     ("Sí hay. ¿Confirmas que quieres el bozal?", None),  # otra cosa: no se tapa
@@ -310,6 +315,15 @@ _DIR = ("Dirección", "calle 10 # 20-30, Manizales")
     ("Sí hay. ¿Confirmas 2 unidades en el pedido?", None),
     ("Claro. ¿Confirmas el pedido a la calle 50 # 10-20?", None),  # una dirección que no guardó
     ("Claro. ¿Cómo confirmo tu pedido?", None),
+    ("Sí hay. ¿Confirmas que agrego el collar al pedido?", None),
+    ("Hay collar rojo. ¿Confirmas el pedido con el collar?", None),
+    ("Claro. ¿Confirmas que autorizas el tratamiento de tus datos?", None),
+    ("Claro, Ana. ¿Confirmas el pedido con el domicilio de $8.000?", None),
+    ("Sí, hoy llega a tu dirección. ¿Quieres agregar una bebida?", None),
+    ("Sí. ¿La dirección es casa o apartamento?", None),
+    ("Claro. ¿Confirmas la dirección Edificio Torre Norte?", None),
+    ("Claro. ¿Confirmas la dirección calle 20 # 10-30?", None),  # los mismos números en otro orden
+    ("Cuando confirmes la dirección calle 50 # 10-20, seguimos.", None),
     # Una corrección que el modelo no guardó: no se tapa con el valor viejo.
     ("Claro que sí. ¿Confirmas la nueva dirección calle 50 # 10-20?", None),
     ("Listo. Falta la dirección: calle 50 # 10-20. ¿Está bien?", None),
@@ -325,6 +339,26 @@ def test_sin_la_repregunta(respuesta: str, queda: str | None) -> None:
     from core.kernel.procedures.clasificador import sin_la_repregunta
 
     assert sin_la_repregunta(respuesta, *_DIR) == queda
+
+
+@pytest.mark.parametrize(("cliente", "junta"), [
+    ("Documento 1000000001, celular 3000000001. ¿Cuánto se demora?", True),
+    ("Es la calle 10 # 20-30. ¿Cuánto se demora?", True),
+    ("¿Puede quedar en la calle 50 # 10-20?", False),  # otra dirección que nadie guardó
+    ("¿Y a la calle 20 # 10-30?", False),
+    ("Celular 3110000000. ¿Cuánto se demora?", False),  # un dato que tampoco se guardó
+])
+def test_no_se_junta_si_el_cliente_dio_otro_valor(cliente: str, junta: bool) -> None:
+    from core.kernel.procedures.clasificador import sin_la_repregunta
+
+    queda = sin_la_repregunta("Claro que sí.", *_DIR, cliente=cliente, guardados=("1000000001", "+573000000001"))
+    assert queda == ("Claro que sí." if junta else None)
+
+
+def test_no_se_pierde_el_precio_que_pregunto_el_cliente() -> None:
+    from core.kernel.procedures.clasificador import sin_la_repregunta
+
+    assert sin_la_repregunta("Claro. ¿Confirmas el pedido con el total de $65.000?", *_DIR, cliente="¿Cuánto es el total?") is None
 
 
 def test_dio_un_dato_nuevo() -> None:

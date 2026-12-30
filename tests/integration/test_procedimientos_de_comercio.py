@@ -573,6 +573,7 @@ async def test_dar_la_direccion_y_preguntar_no_pierde_la_respuesta(negocio, monk
 
 @pytest.mark.parametrize(("mensaje", "respuesta"), [
     ("Es la Calle 50. ¿Cuánto se demora?", "Dos días. ¿Confirmas la dirección Calle 50?"),
+    ("¿Puede quedar en la calle 50 # 10-20?", "Claro, la enviamos a la calle 50 # 10-20."),
     ("¿Tienen más?", "Sí hay. ¿Quieres otra?"),
     ("No, está mal. ¿Cuál tienen?", "Tengo la Calle 1 # 2-3."),
     ("¿Puedo cambiarla?", "Claro. ¿Cuál es la nueva dirección?"),

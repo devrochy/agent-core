@@ -2721,8 +2721,10 @@ class ContextoMotor:
             return None
         if self.channel == "instagram" and len(respuesta.encode()) > _MAX_ANTES_INSTAGRAM:
             return None
-        valor = str(motor.valores(foco.tarea).get(nombre) or "")
-        return sin_la_repregunta(respuesta, rotulo_visible(nombre, rotulos_de(foco.proc)) or "", valor)
+        valores = {n: str(v) for n, v in motor.valores(foco.tarea).items() if v}
+        valor = valores.pop(nombre, "")
+        rotulo = rotulo_visible(nombre, rotulos_de(foco.proc)) or ""
+        return sin_la_repregunta(respuesta, rotulo, valor, cliente=self.texto_cliente, guardados=tuple(valores.values()))
 
     async def _pedir_accion_debida(self) -> tuple[uuid.UUID, int, dict[str, Any]] | None:
         """Punto de reposo de la ACCIÓN de salida (smoke de test 2026-10-20, hermano de

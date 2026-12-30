@@ -1149,7 +1149,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             resolved=bool(all_tool_results) or hubo_comando_ok,
             count_unresolved=not _turno_avanza_sin_tools(
                 latest_message,
-                # La pregunta del kernel no hace avanzar un turno en que el modelo no supo responder.
+                # Cuenta lo que dijo el modelo, como siempre: la pregunta que agrega el kernel no hace avanzar.
                 del_modelo if confirmacion is not None and confirmacion.antes else final_text,
                 bool(all_tool_results) or hubo_comando_ok or hubo_confirmacion_pedida,
             ),
