@@ -295,7 +295,7 @@ def _hay_pregunta(texto: str) -> bool:
 def pregunta_sin_negar(texto: str, lex: Lexico | None = None) -> bool:
     """¿El cliente pregunta algo sin negar ni corregir nada? «¿Llega mañana?» sí; «No, está mal. ¿Cuál
     tienen?» y «¿La cambias a la calle 50?» no: ahí el dato no es el que hay que volver a preguntar
-    (adenda 2026-12-29, b, de ADR-0113)."""
+    (adenda 2026-12-29, c, de ADR-0113)."""
     from core.kernel.procedures.textos import normalizar
 
     lx = lex if lex is not None else lexico()
@@ -308,7 +308,7 @@ def pregunta_sin_negar(texto: str, lex: Lexico | None = None) -> bool:
 
 def sin_la_repregunta(respuesta: str, rotulo: str, valor: str, lex: Lexico | None = None) -> str | None:
     """La respuesta del modelo lista para llevar al final la pregunta del kernel por un dato (`rotulo`,
-    `valor`), o None si no se pueden juntar (adenda 2026-12-29, b, de ADR-0113).
+    `valor`), o None si no se pueden juntar (adenda 2026-12-29, c, de ADR-0113).
 
     Sin preguntas, la respuesta va entera. Si su única pregunta es lo último que dice, es de «sí» o «no»
     y nombra el dato, o pide confirmar todo («¿Confirmas el pedido?») cuando falta el dato, se quita esa

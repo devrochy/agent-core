@@ -17,10 +17,13 @@ import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from functools import cache
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from core.kernel.tarjeta import RotulosInvalidos
+from core.shared.tiempo_negocio import fecha_y_hora_legible
 
 MAX_CUERPO = 1024           # cuerpo de un mensaje interactivo de WhatsApp
 MAX_TITULO_BOTON = 20       # título de un botón de respuesta
@@ -54,6 +57,8 @@ class Dato:
     es_monto: bool = False
     # Enlace de un documento que el cliente acepta al confirmar (adenda 2026-10-13).
     documento_aceptado: bool = False
+    # Tipo del dato en el procedimiento: un `datetime` se muestra legible (adenda 2026-12-29).
+    tipo: str = ""
 
 
 class ResumenInvalido(ValueError):
@@ -169,8 +174,18 @@ def _valor_completo(dato: Dato, r: Rotulos) -> str | None:
     return None
 
 
-def _valor(dato: Dato, r: Rotulos) -> str | None:
+def _instante_legible(valor: str, zona: ZoneInfo | None) -> str:
+    """El instante ISO como lo lee el cliente; un valor que no es ISO (o fuera de rango) sale tal cual."""
+    try:
+        return fecha_y_hora_legible(datetime.fromisoformat(valor.strip()), zona)
+    except (ValueError, OverflowError):
+        return valor
+
+
+def _valor(dato: Dato, r: Rotulos, zona: ZoneInfo | None = None) -> str | None:
     v = dato.valor
+    if dato.tipo == "datetime" and isinstance(v, str):
+        v = _instante_legible(v, zona)
     if isinstance(v, bool):
         return r.textos["verdadero"] if v else r.textos["falso"]
     if isinstance(v, int | float):
@@ -205,6 +220,7 @@ def armar(
     rotulos: Mapping[str, str] | None = None,
     completo: bool = False,
     instrucciones: tuple[str, str] | None = None,
+    zona: ZoneInfo | None = None,
 ) -> Confirmacion:
     """El mensaje de confirmación de UNA petición. `payload` es el id firmado del botón.
 
@@ -221,7 +237,8 @@ def armar(
     cliente confirma TODO lo que ve, así que nada se recorta; si no cabe en el botón, sale como
     texto, y si tampoco cabe ahí, `ResumenInvalido`. El orden es el de `datos`.
     `instrucciones`: `(con botón, como texto)` en lugar de las del playbook (las opciones directas,
-    ADR-0172, confirman con «Confirmar» o «Cancelar» y no admiten pedir cambios por escrito)."""
+    ADR-0172, confirman con «Confirmar» o «Cancelar» y no admiten pedir cambios por escrito).
+    `zona`: la del negocio, para mostrar los datos de tipo `datetime` (nunca cambia lo que se firma)."""
     rot = r if r is not None else rotulos_del_playbook()
     vistos: set[str] = set()
     normales: list[str] = []
@@ -241,7 +258,7 @@ def armar(
         rotulo = rotulo_visible(dato.nombre, rotulos)
         if rotulo is None:
             continue  # un id (`variant_id`): nunca se muestra
-        valor = _valor_completo(dato, rot) if completo else _valor(dato, rot)
+        valor = _valor_completo(dato, rot) if completo else _valor(dato, rot, zona)
         # Un valor de una lista (`pago_en_linea`) con rótulo de la habilidad (`payment_method.pago_en_linea`).
         propio = (rotulos or {}).get(f"{dato.nombre}.{dato.valor}") if isinstance(dato.valor, str) else None
         if propio and valor is not None:

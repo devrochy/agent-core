@@ -268,6 +268,8 @@ async def test_agendar_rechaza_un_horario_no_ofrecido_y_ofrece_los_disponibles(p
     async with _scope(tid) as s:
         assert (await s.execute(select(Appointment).where(Appointment.tenant_id == tid))).first() is None
     assert resultado is not None and "ana@example.com" in resultado.text
+    # El cliente lee la hora del negocio, no el ISO que se firma (chat web de Estudio Aurora, 2026-11-19).
+    assert f" de {dia[:4]}, 10:00 a. m." in resultado.text and f"{dia}T" not in resultado.text
 
     await _tocar_boton(conv, resultado)
     guion = _Guion([("create_calendar_event", args), "Listo, quedó agendada."])
@@ -275,6 +277,8 @@ async def test_agendar_rechaza_un_horario_no_ofrecido_y_ofrece_los_disponibles(p
     async with _scope(tid) as s:
         citas = (await s.execute(select(Appointment).where(Appointment.tenant_id == tid))).scalars().all()
     assert len(citas) == 1
+    # Se ejecuta el instante exacto que dio la tarea: el formato solo cambió lo que se lee.
+    assert citas[0].start_at == datetime.fromisoformat(f"{dia}T10:00:00-05:00")
     _tarea_final, estado = await _tarea(conv, proc)
     assert estado == "completed"
 
