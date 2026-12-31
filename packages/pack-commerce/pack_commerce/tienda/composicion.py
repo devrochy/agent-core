@@ -19,6 +19,7 @@ from typing import Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter, ValidationError
 
+from .colores import neutro, parecidos
 from .configuracion import (
     MAX_BLOQUES,
     BloqueCategorias,
@@ -293,6 +294,11 @@ def _de_lista(valor: str | None, opciones: Sequence[str], defecto: str) -> Any:
     return valor.lower() if valor and valor.lower() in opciones else defecto
 
 
+def se_nota(color: str, fondo: str) -> bool:
+    """Si `paleta` lo deja como color de la portada y los botones, en vez de buscar otro."""
+    return paleta(fondo, color, color, [color]).primario == color
+
+
 def _componer(d: DireccionIA, c: Contexto, numero: int, usados: set[tuple[str, str]]) -> ParteIA:
     textos = _Textos(c.nombre)
     colores, productos = c.colores(), c.por_alias()
@@ -300,6 +306,14 @@ def _componer(d: DireccionIA, c: Contexto, numero: int, usados: set[tuple[str, s
     principal = colores.get(d.color_principal or "", todos[0])
     acento = colores.get(d.color_acento or "", todos[-1])
     fondo = _de_lista(d.fondo, _FONDOS, "claro")
+    # La portada va del color principal: con el mismo, las dos se parecen a primera vista. Si la marca tiene otro, se usa.
+    vistos = [p for _, p in usados]
+    if any(parecidos(principal, v) for v in vistos):
+        otro = next(
+            (o for o in todos if not neutro(o) and se_nota(o, fondo) and not any(parecidos(o, v) for v in vistos)), None
+        )
+        if otro:
+            principal, acento = otro, principal
     while (fondo, principal) in usados:  # dos propuestas con los mismos colores no son dos propuestas
         fondo = _FONDOS[(_FONDOS.index(fondo) + 1) % len(_FONDOS)]
     usados.add((fondo, principal))

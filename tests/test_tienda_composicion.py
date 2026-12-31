@@ -142,8 +142,22 @@ def test_los_mejores_tambien_es_una_promesa() -> None:
 def test_dos_direcciones_distintas_aunque_la_ia_repita() -> None:
     igual = {"fondo": "suave", "color_principal": "c2"}
     a, b = componer(_respuesta(igual, igual), _contexto())
-    assert a.tema.colores != b.tema.colores
-    assert a.tema.colores.primario == b.tema.colores.primario == "#2f6b3a"
+    assert (a.tema.colores.primario, b.tema.colores.primario) == ("#2f6b3a", "#6b3f1d")
+    assert b.tema.colores.acento == "#2f6b3a"
+
+
+@pytest.mark.parametrize("marca", [["#7a1f3d"], ["#7a1f3d", "#ffffff"], ["#7a1f3d", "#7c2440"], ["#7a1f3d", "#222222"]])
+def test_sin_otro_color_que_sirva_cambia_el_fondo(marca: list[str]) -> None:
+    respuestas = RespuestasTienda(que_vende="Ropa", estilo="elegante", colores=marca)
+    igual = {"fondo": "claro", "color_principal": "c1"}
+    a, b = componer(_respuesta(igual, igual), _contexto(respuestas=respuestas))
+    assert a.tema.colores.primario == b.tema.colores.primario == "#7a1f3d"
+    assert a.tema.colores.fondo != b.tema.colores.fondo
+
+
+def test_si_la_ia_ya_eligio_dos_colores_se_respetan() -> None:
+    a, b = componer(_respuesta({"color_principal": "c2"}, {"color_principal": "c1"}), _contexto())
+    assert (a.tema.colores.primario, b.tema.colores.primario) == ("#2f6b3a", "#6b3f1d")
 
 
 def test_los_alias_se_traducen_y_lo_inventado_se_ignora() -> None:

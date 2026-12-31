@@ -13,7 +13,7 @@ Recibes en JSON:
 
 Reglas:
 1. Responde solo con un objeto JSON que cumpla `esquema`. Sin texto antes ni después, sin bloques de código.
-2. Propón dos direcciones que se noten distintas a simple vista: cambia el fondo, las letras y el orden de las secciones. Las dos respetan el `estilo`. Ponles un nombre corto en el idioma del negocio.
+2. Propón dos direcciones que se noten distintas a simple vista: cambia el fondo, las letras, el orden de las secciones y, si la marca tiene varios colores, el `color_principal`. Las dos respetan el `estilo`. Ponles un nombre corto en el idioma del negocio.
 3. Usa solo los alias que recibes para productos y colores. Para la portada elige un producto con foto. Su título habla de lo que vende el negocio: no es el nombre de un producto.
 4. Escribe en el idioma del negocio, con su voz de marca, para la persona a la que le vende. Frases concretas sobre lo que vende; nada que sirva igual para cualquier negocio. `a_quien` orienta el tono: no lo copies.
 5. No inventes. No escribas ningún número, ni con dígitos ni con letras: tampoco medidas, potencias, tallas, edades o modelos que estén en los datos. Un texto con números se descarta. Si el nombre de un producto los lleva, descríbelo sin ellos. No hables de envíos, entregas, garantías, devoluciones, descuentos, regalos, premios, certificados, opiniones de clientes ni de ser el mejor, aunque aparezca en los datos: de eso habla el dueño.

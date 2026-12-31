@@ -30,6 +30,19 @@ def _neutro(rgb: tuple[int, int, int]) -> bool:
     return saturacion < 0.15 or valor < 0.12
 
 
+def _rgb(color: str) -> tuple[int, int, int]:
+    return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
+
+
+def neutro(color: str) -> bool:
+    return _neutro(_rgb(color))
+
+
+def parecidos(a: str, b: str) -> bool:
+    """Si dos portadas de estos colores se confunden a primera vista."""
+    return _distancia(_rgb(a), _rgb(b)) <= 2 * _PASO
+
+
 _de_a_uno = threading.Lock()
 
 
