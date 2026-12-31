@@ -86,6 +86,14 @@ async def moneda_del_negocio() -> str:
         return MONEDA_POR_DEFECTO
 
 
+def _metodo_para_facturar(order: Order) -> str:
+    """Con qué se pagó, si alguien lo registró; si no, lo acordado (adenda de ADR-0231). Una contraentrega conserva el suyo
+    aunque se cobre antes: su factura sale una sola vez, de `order.delivered`."""
+    if order.payment_method == "efectivo_contraentrega":
+        return order.payment_method
+    return order.paid_method or order.payment_method
+
+
 async def construir_foto(session, order: Order) -> dict[str, Any]:  # type: ignore[no-untyped-def]
     """Payload `order/1`. Se arma en la misma transacción que el cambio de estado o de pago."""
     items = (
@@ -150,7 +158,7 @@ async def construir_foto(session, order: Order) -> dict[str, Any]:  # type: igno
         "fiscal_customer_id": str(order.buyer_customer_id) if order.buyer_customer_id else None,
         "conversation_id": str(conversacion) if conversacion is not None else "",
         "channel": canal or "",
-        "payment_method": order.payment_method,
+        "payment_method": _metodo_para_facturar(order),
         "currency": await moneda_del_negocio(),
         "subtotal": str(subtotal),
         "discount": str(descuento),

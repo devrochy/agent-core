@@ -47471,7 +47471,7 @@
           "pack · comercio"
         ],
         "summary": "Cambiar Estado De Pago",
-        "description": "Revisión manual del pago. Queda quién, cuándo y la nota. Un pedido pagado no se vuelve a\nrechazar desde aquí (un reembolso no es un rechazo); rechazar un comprobante deja el pedido\n`rechazado` y el agente deja de presentarlo como pagado. Un pago en revisión se acepta, se registra\ncomo devuelto o se marca que no llegó (ADR-0235 §7). 409 si el pedido no admite la acción.",
+        "description": "Revisión manual del pago. Queda quién, cuándo y la nota. Un pedido pagado no se vuelve a\nrechazar desde aquí (un reembolso no es un rechazo); rechazar un comprobante deja el pedido\n`rechazado` y el agente deja de presentarlo como pagado. Un pago en revisión se acepta, se registra\ncomo devuelto o se marca que no llegó (ADR-0235 §7). 409 si el pedido no admite la acción.\n\n`marcar_pagado` con `metodo` registra cómo pagó el cliente (HU-MOS-02): en efectivo el servidor calcula el cambio.\nRepetirlo con la misma `Idempotency-Key` devuelve el pedido sin cobrarlo otra vez.",
         "operationId": "cambiar_estado_de_pago_api_v1_pack_commerce_orders__order_id__payment_status_post",
         "parameters": [
           {
@@ -47482,6 +47482,24 @@
               "type": "string",
               "format": "uuid",
               "title": "Order Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 8,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           },
           {
@@ -47537,6 +47555,12 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Faltan datos o sobran (`missing_reason`, `missing_reference`, `missing_cash`, `insufficient_cash`…)."
+          },
+          "409": {
+            "description": "El pedido no admite la acción (`already_paid`, `payment_in_review`, `proof_pending`, `order_closed`, `idempotency_key_en_uso`…)."
           },
           "422": {
             "description": "Validation Error",
@@ -69194,6 +69218,65 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "paid_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Method",
+            "description": "Con qué se pagó, si se registró a mano; `payment_method` es lo acordado."
+          },
+          "paid_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Reference"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "cash_received": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Received",
+            "description": "Efectivo que entregó el cliente."
+          },
+          "cash_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Change",
+            "description": "Cambio que se le devolvió. Lo calcula el servidor."
           }
         },
         "type": "object",
@@ -75311,6 +75394,47 @@
             "maxLength": 300,
             "title": "Nota",
             "default": ""
+          },
+          "metodo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "efectivo",
+                  "datafono",
+                  "transferencia"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metodo",
+            "description": "Cómo pagó el cliente. Solo con `marcar_pagado`, sin `proof_id` y con la cabecera `Idempotency-Key`."
+          },
+          "referencia": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Referencia",
+            "description": "Número del recibo o de la transferencia. Obligatoria si no es efectivo.",
+            "default": ""
+          },
+          "recibido": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recibido",
+            "description": "Lo que entregó el cliente. Obligatorio en efectivo."
           }
         },
         "type": "object",
@@ -86816,6 +86940,65 @@
             ],
             "title": "Status Reason",
             "description": "Por qué se canceló o venció."
+          },
+          "paid_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Method",
+            "description": "Con qué se pagó, si se registró a mano; `payment_method` es lo acordado."
+          },
+          "paid_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Reference"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "cash_received": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Received",
+            "description": "Efectivo que entregó el cliente."
+          },
+          "cash_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Change",
+            "description": "Cambio que se le devolvió. Lo calcula el servidor."
           }
         },
         "type": "object",
@@ -106173,6 +106356,65 @@
             ],
             "title": "Status Reason",
             "description": "Por qué se canceló o venció."
+          },
+          "paid_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Method",
+            "description": "Con qué se pagó, si se registró a mano; `payment_method` es lo acordado."
+          },
+          "paid_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Reference"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "cash_received": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Received",
+            "description": "Efectivo que entregó el cliente."
+          },
+          "cash_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Change",
+            "description": "Cambio que se le devolvió. Lo calcula el servidor."
           },
           "buyer_phone": {
             "anyOf": [

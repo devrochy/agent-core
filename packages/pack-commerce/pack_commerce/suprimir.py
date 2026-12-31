@@ -91,6 +91,7 @@ async def suprimir_titular(tenant_id: uuid.UUID, customer_id: uuid.UUID) -> Resu
             .where(Order.tenant_id == tenant_id, Order.id.in_(cerrados))
             .values(
                 payment_status_reason=None,
+                paid_reference=None,
                 status_reason=case((Order.status == "cancelado", None), else_=Order.status_reason),
             )
         )
