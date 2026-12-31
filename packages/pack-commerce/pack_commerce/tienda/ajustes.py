@@ -57,7 +57,7 @@ MENSAJES: dict[Motivo, str] = {
     "direccion": "La dirección web se cambia en Ajustes, dentro de esta página.",
     "preguntas": "Las preguntas frecuentes se escriben en Secciones, dentro de esta página.",
     "publicar": "Publicar y pausar se hacen con sus botones.",
-    "no_visto": "No encontramos ese producto o esa categoría. Elígelo a mano en Secciones.",
+    "no_visto": "No encontramos ese producto o esa categoría. Escribe su nombre como está en el catálogo.",
     "no_existe": "La tienda no tiene esa función.",
     "limite": "La tienda no admite otra sección como esa.",
     "no_entendido": "Una parte del cambio no se pudo hacer. Pídela con otras palabras.",
@@ -491,24 +491,23 @@ class TiendaDiferencia(BaseModel):
         "`quitada` y `orden`."
     )
     seccion: TiendaSeccionRef | None = Field(default=None, description="Vacía: es de toda la página.")
-    antes: list[str] = Field(description="Vacía: no había. Productos y categorías van por su nombre.")
-    despues: list[str] = Field(description="Vacía: se quita.")
+    antes: list[str | None] = Field(
+        description="Vacía: no había. Productos y categorías van por su nombre; `null` si ya no se muestran."
+    )
+    despues: list[str | None] = Field(description="Vacía: se quita.")
     orden_antes: list[TiendaSeccionRef] = Field(default_factory=list, description="Solo en `orden`.")
     orden_despues: list[TiendaSeccionRef] = Field(default_factory=list, description="Solo en `orden`.")
     dictado: bool = Field(default=False, description="Es una cita del pedido: el dueño debe confirmar que es cierto.")
 
 
-_NO_DISPONIBLE = "Ya no se muestra"
-
-
-def _decir(valor: Any, nombres: Mapping[str, str]) -> list[str]:
+def _decir(valor: Any, nombres: Mapping[str, str]) -> list[str | None]:
     if valor is None:
         return []
     if isinstance(valor, dict):  # el botón
         return [valor["texto"]]
     if isinstance(valor, bool):
         return ["si" if valor else "no"]
-    return [nombres.get(str(v), _NO_DISPONIBLE) if isinstance(v, uuid.UUID) else str(v) for v in (valor if isinstance(valor, list) else [valor])]
+    return [nombres.get(str(v)) if isinstance(v, uuid.UUID) else str(v) for v in (valor if isinstance(valor, list) else [valor])]
 
 
 def _ref(b: Any) -> TiendaSeccionRef:

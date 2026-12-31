@@ -15,8 +15,10 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
+from sqlalchemy import func, literal, select
+
 from core.db.session import get_session
-from pack_commerce.models import Storefront, StorefrontGeneration
+from pack_commerce.models import Product, Storefront, StorefrontGeneration
 
 from . import ajustes, catalogo, servicio
 from . import generaciones as gen
@@ -38,15 +40,39 @@ class AjusteVisto:
 
 
 # ------------------------------------------------------------------ el worker
+_MAX_NOMBRADOS = 12
+
+
+async def _nombrados(tenant_id: uuid.UUID, pedido: str) -> list[uuid.UUID]:
+    """Los productos que el pedido llama por su nombre: la IA los recibe aunque no entren en la muestra del catálogo."""
+    nombre = func.lower(func.btrim(Product.name))
+    async with get_session() as session:
+        filas = await session.execute(
+            select(Product.id)
+            .where(
+                Product.tenant_id == tenant_id,
+                Product.deleted_at.is_(None),
+                func.length(nombre) >= 3,
+                func.strpos(func.lower(literal(pedido)), nombre) > 0,
+            )
+            .order_by(func.length(nombre).desc(), Product.id)
+            .limit(_MAX_NOMBRADOS)
+        )
+        return list(filas.scalars())
+
+
 async def contexto(tenant_id: uuid.UUID, g: StorefrontGeneration, config: ConfigTienda) -> ContextoAjuste:
     _, voz, idioma = await gen._negocio(tenant_id)
     visibles = await catalogo.categorias(tenant_id)
     en_productos, en_categorias = ajustes.ids_en_pagina(config)
+    pedido = g.input["pedido"]
     primeras = {c.id for c in visibles[:gen.composicion.MAX_PRODUCTOS]} | set(en_categorias)
+    primeras |= {c.id for c in visibles if c.nombre.lower() in pedido.lower()}
+    ademas = list(dict.fromkeys([*en_productos, *await _nombrados(tenant_id, pedido)]))
     return ContextoAjuste(
-        pedido=g.input["pedido"],
+        pedido=pedido,
         config=config,
-        productos=await gen._productos(tenant_id, visibles, en_productos),
+        productos=await gen._productos(tenant_id, visibles, ademas),
         categorias=[(c.id, c.nombre, c.padre_id is None) for c in visibles if c.id in primeras],
         colores=await gen.colores_del_logo(tenant_id, config.marca.logo),
         voz=voz,

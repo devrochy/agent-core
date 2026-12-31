@@ -319,6 +319,19 @@ async def test_los_productos_van_por_su_nombre(app_client, cola, ia) -> None:  #
     assert pan not in ia.llamadas[-1] and torta not in ia.llamadas[-1] and "1000" not in ia.llamadas[-1]
 
 
+async def test_el_producto_que_se_nombra_llega_aunque_no_quepa(app_client, cola, ia, monkeypatch) -> None:  # noqa: F811
+    from pack_commerce.tienda import composicion
+
+    monkeypatch.setattr(composicion, "MAX_PRODUCTOS", 1)
+    tid = await _negocio()
+    h = await api_headers(app_client, tid)
+    for nombre in ("Torta de Zapote", "100% cacao", "Pan"):
+        await _producto(app_client, tid, h, nombre)
+    await _guardar(app_client, h, 0)
+    await _ajustado(app_client, h, cola, ia, OCULTAR, "destaca la torta de zapote")
+    assert "Torta de Zapote" in ia.llamadas[-1] and "cacao" not in ia.llamadas[-1]
+
+
 async def test_no_cruza_negocios(app_client, cola, ia) -> None:  # noqa: F811
     ha, hb = [await api_headers(app_client, await _negocio()) for _ in range(2)]
     for h in (ha, hb):

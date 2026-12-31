@@ -112001,15 +112001,29 @@
           },
           "antes": {
             "items": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "type": "array",
             "title": "Antes",
-            "description": "Vacía: no había. Productos y categorías van por su nombre."
+            "description": "Vacía: no había. Productos y categorías van por su nombre; `null` si ya no se muestran."
           },
           "despues": {
             "items": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "type": "array",
             "title": "Despues",

@@ -284,6 +284,13 @@ def test_si_la_seccion_cambio_no_se_adivina() -> None:
     aplicar(cambiada, base, _ajuste({"hacer": "ocultar", "seccion": "s3"}))  # las demás sí
 
 
+def test_un_producto_que_ya_no_esta_va_sin_nombre() -> None:
+    t = _tienda()
+    r = aplicar(t, t, _ajuste({"hacer": "lista", "seccion": "s4", "sacar": ["p2"]}))
+    [d] = diferencia(t, r, {str(P[0]): "Torta 1"})
+    assert (d.antes, d.despues) == (["Torta 1", None, None], ["Torta 1", None])
+
+
 def test_la_huella_cambia_con_la_diferencia() -> None:
     uno = _hacer({"hacer": "ocultar", "seccion": "s1"})[1]
     assert huella(uno) == huella(_hacer({"hacer": "ocultar", "seccion": "s1"})[1]) != huella(_hacer({"hacer": "ocultar", "seccion": "s3"})[1])
