@@ -193,7 +193,6 @@ async def _pila(session: Any, tenant_id: uuid.UUID, tienda: Storefront) -> list[
             *([StorefrontGeneration.chosen_at > tienda.published_at] if tienda.published_at else []),
         )
         .order_by(StorefrontGeneration.chosen_at.desc())
-        .limit(100)
     )
     return [g for g in filas.scalars() if _se_puede_volver(tienda, g)]
 
@@ -352,7 +351,7 @@ async def pedir(
     except IntegrityError as exc:
         # La clave es única por negocio aunque la fila esté borrada; lo demás ya lo serializa la tienda bloqueada.
         if "uq_pack_commerce_storefront_generations" in str(exc.orig):
-            raise TiendaError(409, "generacion_en_curso", "Ya hay una propuesta en marcha. Actualiza la página.") from exc
+            raise TiendaError(409, "generacion_en_curso", "La IA todavía está trabajando en tu tienda. Espera a que termine.") from exc
         raise
     return nueva, True
 

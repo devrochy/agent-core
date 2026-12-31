@@ -52,7 +52,7 @@ def _tienda(**extra) -> ConfigTienda:
 
 def _ajuste(*cambios: dict, pedido: str = "cámbialo", no: tuple[str, ...] = ()) -> Ajuste:
     datos = RespuestaAjuste.model_validate({"cambios": list(cambios), "no_se_puede": list(no)})
-    return Ajuste(pedido, datos, ALIAS, [str(i) for i in K])
+    return Ajuste(pedido, datos, ALIAS, [str(i) for i in K], [str(P[5])])
 
 
 def _hacer(*cambios: dict, tienda: ConfigTienda | None = None, **kw):
@@ -213,6 +213,31 @@ def test_dos_secciones_iguales_no_se_confunden() -> None:
     r, d = _hacer({"hacer": "texto", "seccion": "s6", "campo": "titulo", "valor": "Todo el pan"})
     assert [b.titulo for b in r.config.bloques if b.tipo == "cuadricula"] == ["Bebidas", "Todo el pan"]
     assert d[0].seccion.titulo == "Todo"
+
+
+def test_agregar_quitar_y_agregar_deja_las_dos() -> None:
+    r, _ = _hacer(
+        {"hacer": "agregar", "tipo": "cuadricula", "titulo": "Uno"}, {"hacer": "quitar", "seccion": "s1"},
+        {"hacer": "agregar", "tipo": "cuadricula", "titulo": "Dos"},
+    )
+    assert r.motivos == [] and {"Uno", "Dos"} <= {getattr(b, "titulo", None) for b in r.config.bloques}
+
+
+def test_la_foto_es_de_un_producto_que_la_tenga() -> None:
+    r, d = _hacer({"hacer": "opcion", "seccion": "s2", "campo": "foto", "valor": "p6"})
+    assert d == [] and r.motivos == ["sin_foto"]
+    r, d = _hacer({"hacer": "opcion", "seccion": "s2", "campo": "foto", "valor": "p1"})
+    assert _campos(d) == ["producto_id"] and d[0].despues == ["Torta 1"]
+
+
+def test_la_diferencia_distingue_dos_secciones_sin_titulo() -> None:
+    t = _tienda()
+    dos = t.model_copy(update={"bloques": [b.model_copy(update={"titulo": None}) if b.tipo == "cuadricula" else b for b in t.bloques]})
+    _, d = _hacer(
+        {"hacer": "opcion", "seccion": "s5", "campo": "columnas", "valor": 2}, {"hacer": "quitar", "seccion": "s6"},
+        {"hacer": "agregar", "tipo": "cuadricula"}, tienda=dos,
+    )
+    assert [(x.campo, x.seccion.lugar) for x in d if x.seccion] == [("agregada", None), ("columnas", None), ("columnas", 5), ("quitada", 6)]
 
 
 def test_quitar_lo_del_dueno_solo_lo_oculta() -> None:

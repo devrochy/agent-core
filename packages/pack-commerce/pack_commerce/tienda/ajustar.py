@@ -83,13 +83,16 @@ async def contexto(tenant_id: uuid.UUID, g: StorefrontGeneration, config: Config
 async def guardar(
     tenant_id: uuid.UUID, generacion_id: uuid.UUID, base: ConfigTienda, c: ContextoAjuste, datos: RespuestaAjuste, creditos: Decimal | None
 ) -> None:
-    ajuste = Ajuste(c.pedido, datos, c.alias(), c.principales())
+    ajuste = Ajuste(c.pedido, datos, c.alias(), c.principales(), c.sin_foto())
     ajustes.aplicar(base, base, ajuste)  # si algo no se puede calcular, que falle aquí y no al consultarlo
     async with get_session() as session:
         g = await gen._una(session, tenant_id, StorefrontGeneration.id == generacion_id, bloquear=True)
         if g is None or g.status != "corriendo":
             return gen._tarde(tenant_id, g, creditos)
-        g.result = {"respuesta": datos.model_dump(mode="json"), "alias": dict(ajuste.alias), "principales": list(ajuste.principales)}
+        g.result = {
+            "respuesta": datos.model_dump(mode="json"), "alias": dict(ajuste.alias), "principales": list(ajuste.principales),
+            "sin_foto": list(ajuste.sin_foto),
+        }
         g.status = "lista"
         g.credits = creditos
         g.finished_at = datetime.now(UTC)
@@ -113,7 +116,7 @@ async def _nombres(tenant_id: uuid.UUID, *configs: ConfigTienda) -> dict[str, st
 
 def _ajuste(g: StorefrontGeneration) -> Ajuste:
     r: Mapping[str, Any] = g.result or {}
-    return Ajuste(g.input["pedido"], RespuestaAjuste.model_validate(r["respuesta"]), r["alias"], r["principales"])
+    return Ajuste(g.input["pedido"], RespuestaAjuste.model_validate(r["respuesta"]), r["alias"], r["principales"], r["sin_foto"])
 
 
 async def _configs(session: Any, tenant_id: uuid.UUID, g: StorefrontGeneration, sobre: uuid.UUID | None) -> tuple[ConfigTienda, ConfigTienda]:

@@ -111789,7 +111789,8 @@
               "no_visto",
               "no_existe",
               "limite",
-              "no_entendido"
+              "no_entendido",
+              "sin_foto"
             ],
             "title": "Codigo"
           },
@@ -112076,6 +112077,18 @@
               }
             ],
             "title": "Titulo"
+          },
+          "lugar": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lugar",
+            "description": "Su puesto en la página antes del cambio, desde 1: distingue dos iguales. Vacío: es nueva."
           }
         },
         "type": "object",

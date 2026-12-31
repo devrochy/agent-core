@@ -41,9 +41,9 @@ _HEX = re.compile(r"#[0-9a-f]{6}")
 
 Motivo = Literal[
     "precios", "existencias", "productos", "politicas", "contacto", "entregas", "asistente", "nombre", "logo", "direccion",
-    "preguntas", "publicar", "no_visto", "no_existe", "limite", "no_entendido",
+    "preguntas", "publicar", "no_visto", "no_existe", "limite", "no_entendido", "sin_foto",
 ]
-# Lo que lee el dueño. Los tres últimos los pone también el servidor.
+# Lo que lee el dueño. Los tres últimos solo los pone el servidor.
 MENSAJES: dict[Motivo, str] = {
     "precios": "Los precios se cambian en el catálogo.",
     "existencias": "Las existencias se cambian en el inventario.",
@@ -61,6 +61,7 @@ MENSAJES: dict[Motivo, str] = {
     "no_existe": "La tienda no tiene esa función.",
     "limite": "La tienda no admite otra sección como esa.",
     "no_entendido": "Una parte del cambio no se pudo hacer. Pídela con otras palabras.",
+    "sin_foto": "Ese producto no tiene foto. Súbela en el catálogo.",
 }
 
 _Tipo = Literal["anuncio", "portada", "categorias", "destacados", "cuadricula", "texto_imagen"]
@@ -145,6 +146,9 @@ class ContextoAjuste:
             **{f"k{i}": str(c[0]) for i, c in enumerate(self.categorias, 1)},
         }
 
+    def sin_foto(self) -> list[str]:
+        return [str(p.id) for p in self.productos if not p.con_foto]
+
     def principales(self) -> list[str]:
         """Lo que muestra una sección de categorías cuando no se eligió ninguna."""
         return [str(c[0]) for c in self.categorias if c[2]]
@@ -228,6 +232,7 @@ class Ajuste:
     respuesta: RespuestaAjuste = field(repr=False)
     alias: Mapping[str, str]
     principales: Sequence[str] = ()
+    sin_foto: Sequence[str] = ()  # productos que no la tenían al pedirlo
 
 
 @dataclass
@@ -285,6 +290,7 @@ class _Obra:
         ]  # (alias, de dónde sale, sección)
         self.salida = Resultado(actual, [])
         self._dictados: set[tuple[str | None, str]] = set()
+        self._agregadas = 0
         usados = {a for c in ajuste.respuesta.cambios for a in (c.seccion, c.de) if a}
         igual = actual.bloques == base.bloques
         for i, b in enumerate(base.bloques):
@@ -372,7 +378,10 @@ class _Obra:
         n = self._pos(c.seccion)
         b = self.bloques[n][2]
         if c.campo == "foto" and hasattr(b, "producto_id"):
-            self._cambiar(n, producto_id=self._ids([c.valor], "p")[0] if c.valor else None)
+            producto = self._ids([c.valor], "p")[0] if c.valor else None
+            if producto in self.a.sin_foto:  # se aplicaría y no se vería nada
+                raise _NoSePuede("sin_foto")
+            self._cambiar(n, producto_id=producto)
         elif c.campo == "categoria" and b.tipo == "cuadricula":
             todo = c.valor in (None, "todas")
             self._cambiar(n, categoria_id=None if todo else self._ids([c.valor or ""], "k")[0])
@@ -431,7 +440,8 @@ class _Obra:
             datos["categoria_id"] = self._ids([c.categoria], "k")[0]
         textos = {k: v for k in _TEXTOS[c.tipo or ""] if (v := getattr(c, k, None))}
         clase.model_validate({**datos, **textos})
-        alias = c.seccion or f"+{len(self.bloques)}"
+        self._agregadas += 1
+        alias = c.seccion or f"+{self._agregadas}"
         if any(a == alias for a, _, _b in self.bloques):
             raise _NoSePuede
         datos |= {k: v for k, v in textos.items() if self._revisar(alias, c.tipo or "", k, v)}
@@ -484,6 +494,9 @@ def aplicar(actual: ConfigTienda, base: ConfigTienda, ajuste: Ajuste) -> Resulta
 class TiendaSeccionRef(BaseModel):
     tipo: str
     titulo: str | None = None
+    lugar: int | None = Field(
+        default=None, description="Su puesto en la página antes del cambio, desde 1: distingue dos iguales. Vacío: es nueva."
+    )
 
 
 class TiendaDiferencia(BaseModel):
@@ -513,8 +526,8 @@ def _decir(valor: Any, nombres: Mapping[str, str]) -> list[str | None]:
     return [nombres.get(str(v)) if isinstance(v, uuid.UUID) else str(v) for v in (valor if isinstance(valor, list) else [valor])]
 
 
-def _ref(b: Any) -> TiendaSeccionRef:
-    return TiendaSeccionRef(tipo=b.tipo, titulo=getattr(b, "titulo", None))
+def _ref(b: Any, origen: int | None) -> TiendaSeccionRef:
+    return TiendaSeccionRef(tipo=b.tipo, titulo=getattr(b, "titulo", None), lugar=None if origen is None else origen + 1)
 
 
 def _hojas(datos: Mapping[str, Any], prefijo: str) -> dict[str, Any]:
@@ -544,26 +557,27 @@ def diferencia(antes: ConfigTienda, r: Resultado, nombres: Mapping[str, str]) ->
     for n, (origen, b) in enumerate(zip(r.origen, r.config.bloques, strict=True)):
         previo = antes.bloques[origen].model_dump() if origen is not None else {}
         if origen is None:
-            salida.append(TiendaDiferencia(campo="agregada", seccion=_ref(b), antes=[], despues=[]))
+            salida.append(TiendaDiferencia(campo="agregada", seccion=_ref(b, None), antes=[], despues=[]))
         for campo, valor in b.model_dump().items():
             vacio = origen is None and (valor in (None, []) or campo in ("tipo", "visible", "imagen_a_la"))
             if vacio or (origen is not None and previo[campo] == valor):
                 continue
             salida.append(
                 TiendaDiferencia(
-                    campo=campo, seccion=_ref(antes.bloques[origen] if origen is not None else b),
+                    campo=campo, seccion=_ref(antes.bloques[origen] if origen is not None else b, origen),
                     antes=_decir(previo.get(campo), nombres), despues=_decir(valor, nombres), dictado=(n, campo) in r.dictados,
                 )
             )
     quedan = [o for o in r.origen if o is not None]
     salida += [
-        TiendaDiferencia(campo="quitada", seccion=_ref(b), antes=[], despues=[]) for i, b in enumerate(antes.bloques) if i not in quedan
+        TiendaDiferencia(campo="quitada", seccion=_ref(b, i), antes=[], despues=[]) for i, b in enumerate(antes.bloques) if i not in quedan
     ]
     if quedan != sorted(quedan) or None in r.origen:
         salida.append(
             TiendaDiferencia(
                 campo="orden", antes=[], despues=[],
-                orden_antes=[_ref(b) for b in antes.bloques], orden_despues=[_ref(b) for b in r.config.bloques],
+                orden_antes=[_ref(b, i) for i, b in enumerate(antes.bloques)],
+                orden_despues=[_ref(b, o) for o, b in zip(r.origen, r.config.bloques, strict=True)],
             )
         )
     return salida

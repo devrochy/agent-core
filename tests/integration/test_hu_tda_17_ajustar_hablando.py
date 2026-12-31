@@ -212,6 +212,23 @@ async def test_se_deshace_de_a_uno_propuesta_y_ajustes(app_client, cola, ia) -> 
     assert (await app_client.get(GEN, headers=h)).json()["deshacer"] is None
 
 
+async def test_con_muchos_ajustes_encima_tampoco_se_cambia_de_propuesta(app_client, cola, ia) -> None:  # noqa: F811
+    tid = await _negocio()
+    h = await api_headers(app_client, tid)
+    await _guardar(app_client, h, 0)
+    g = await _generada(app_client, h, cola)
+    d = (await _elegir(app_client, h, g, 0, 1)).json()
+    copiar = (
+        f"insert into {TABLA} (id, tenant_id, storefront_id, kind, status, idempotency_key, input, result, base_version_id, "
+        "estimated_credits, chosen_version_id, replaced_version_id, chosen_at) select gen_random_uuid(), tenant_id, storefront_id, "
+        "'ajustar', 'lista', gen_random_uuid(), '{}', '{}', base_version_id, 1, chosen_version_id, chosen_version_id, "
+        f"now() + n * interval '1 second' from {TABLA}, generate_series(1, 110) n where id = :id"
+    )
+    await _sql(tid, copiar, id=g["id"])
+    assert (await app_client.get(GEN, headers=h)).json()["en_uso"]["id"] == g["id"]
+    assert _codigo(await _elegir(app_client, h, g, 1, d["lock_version"])) == "ajustes_encima"
+
+
 async def test_proponer_despues_de_ajustar_conserva_lo_del_dueno(app_client, cola, ia) -> None:  # noqa: F811
     h = await api_headers(app_client, await _negocio())
     await _guardar(app_client, h, 0, {"tipo": "anuncio", "texto": "Abrimos hoy"}, {"tipo": "portada", "titulo": "La mía"})
