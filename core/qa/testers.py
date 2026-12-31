@@ -46,7 +46,7 @@ def _firma(invitation_id: uuid.UUID, nonce: str) -> str:
 
 def enlace(invitation_id: uuid.UUID, nonce: str) -> str:
     """El token va en el fragmento: el navegador no lo manda al servidor ni queda en logs."""
-    return f"{url_del_panel()}/invitacion-tester#{invitation_id}.{_firma(invitation_id, nonce)}"
+    return f"{url_del_panel()}/tester-invitation#{invitation_id}.{_firma(invitation_id, nonce)}"
 
 
 def _exigir_habilitado() -> None:
