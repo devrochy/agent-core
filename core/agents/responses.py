@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 async def load_response(spec: TienePlaybooks, key: str) -> str | None:
     """Devuelve el texto de la sección `## <key>` del playbook respuestas."""
-    from core.agents.playbooks import load_playbook
+    from core.shared.playbooks import load_playbook
 
     content = await load_playbook(spec, "respuestas")
     if content is None:

@@ -53,12 +53,12 @@ from core.gateway.event_notices import (
     load_templates_map,
     template_placeholders,
 )
-from core.kernel.mensajes import variables_de
 from core.kernel.opciones import bandera
 from core.kernel.opciones.definicion import Definicion
 from core.plugin_manager import plugin_manager
 from core.shared.exceptions import PluginConfigError
 from core.shared.logger import get_logger
+from core.shared.mensajes import variables_de
 from core.shared.tenant import get_current_tenant_id
 
 log = get_logger(__name__)

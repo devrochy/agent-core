@@ -92,7 +92,7 @@ def test_condicion_sql_por_codigo() -> None:
 
 
 async def test_tool_guarda_codigo_y_detalle(monkeypatch: pytest.MonkeyPatch) -> None:
-    import core.tools.core_skill as cs
+    import core.composicion.core_skill as cs
 
     llamadas: list[dict[str, Any]] = []
 
@@ -113,7 +113,7 @@ async def test_tool_guarda_codigo_y_detalle(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_schema_de_la_tool_tiene_el_catalogo() -> None:
-    from core.tools.core_skill import CoreSkill
+    from core.composicion.core_skill import CoreSkill
 
     tool = next(t for t in CoreSkill().get_tools() if t.name == "escalate_to_human")
     props = tool.parameters["properties"]

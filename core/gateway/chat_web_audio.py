@@ -28,6 +28,7 @@ from core.db.models import AppSettings, Message
 from core.db.session import get_session
 from core.media.config import MediaConfigError, resolve_audio_config
 from core.media.duracion import duracion_ogg_opus
+from core.media.waweb_media import PREFIJO_CHAT_WEB
 from core.memory.working import get_redis
 from core.security import rate_limit
 from core.shared.logger import get_logger
@@ -39,7 +40,7 @@ MAX_SEGUNDOS = 60
 MAX_BYTES = 2 * 1024 * 1024
 _MIN_SEGUNDOS = 0.4
 MIME_SALIDA = "audio/ogg"
-MEDIA_PREFIX = "webchat:media:"
+MEDIA_PREFIX = PREFIJO_CHAT_WEB
 _MEDIA_TTL_S = 3600
 
 # Cupos propios, además de los del chat: un audio cuesta más que un texto. Por visitante y por widget; no por IP,

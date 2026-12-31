@@ -105,7 +105,7 @@ def test_los_aad_del_registro_son_los_de_cada_modulo():
     from pack_invoicing.emisor import _aad as aad_fact
     from pack_payments.cuentas import _aad as aad_pago
 
-    from core.agents.secretos import aad_instalacion
+    from core.security.secretos import aad_instalacion
 
     t, i = uuid.uuid4(), uuid.uuid4()
     por_tabla = {c.tabla: c for c in _script().columnas_completas()}

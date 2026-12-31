@@ -16,7 +16,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from core.gateway.aviso_registry import (
+from core.events.aviso_registry import (
     CATEGORIA_MARKETING,
     DESTINO_RESTRINGIDO_DEL_AGENTE,
     AvisoDeclarado,
@@ -118,8 +118,8 @@ async def _diferir_a_la_apertura(
 async def avisar(evento: str, payload: dict[str, Any]) -> None:
     """Avisa al cliente de un evento de pack: plantilla o texto según la ventana (ADR-0108)."""
     from core.agents.instalaciones_agente import packs_del_negocio
-    from core.events.core_handlers import _whatsapp_conversation_for
     from core.gateway import destino_restringido
+    from core.gateway.avisos_canal import conversacion_de_whatsapp
     from core.gateway.event_notices import FUERA_DE_HORARIO, clean_param, send_event_notice
     from core.plugin_manager import plugin_manager
 
@@ -160,7 +160,7 @@ async def avisar(evento: str, payload: dict[str, Any]) -> None:
         if conversation is None:
             await destino_restringido.registrar_sin_destino(tenant_id, evento, notice_key, destino.motivo)
     else:
-        conversation = await _whatsapp_conversation_for(customer_id)
+        conversation = await conversacion_de_whatsapp(customer_id)
     if conversation is None:
         log.info("event_notice_sin_conversacion", topic=evento, customer_id=str(customer_id))
         return

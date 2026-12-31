@@ -20,10 +20,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.admin import crons_negocio_service as negocio_svc
 from core.admin import crons_service as svc
-from core.admin.roles import es_master
 from core.api.deps import Principal, get_principal
 from core.api.errors import ApiError
 from core.api.pagination import Page, PageParams, build_page, page_params
+from core.security.roles import es_master
 
 router = APIRouter(prefix="/admin/platform/crons", tags=["admin · crons"])
 

@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from agentcore_contracts import KernelSpec
 
+from core.billing import nivel_ia
 from core.billing.plans import get_plan
 from core.kernel.politica_modelo import decidir
 from core.llm import niveles
@@ -109,8 +110,8 @@ async def test_el_techo_se_cierra_en_estandar_si_no_se_puede_leer(monkeypatch: p
     async def _falla(*_a: Any, **_k: Any) -> Any:
         raise RuntimeError("sin base")
 
-    monkeypatch.setattr(niveles, "plan_del_negocio", _falla)
-    assert await niveles.techo_del_negocio(None) == "estandar"  # type: ignore[arg-type]
+    monkeypatch.setattr(nivel_ia, "plan_del_negocio", _falla)
+    assert await nivel_ia.techo_del_negocio(None) == "estandar"  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(("techo", "esperado"), [("avanzado", PRO), ("estandar", FLASH), (None, PRO)])

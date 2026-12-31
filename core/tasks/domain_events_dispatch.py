@@ -143,7 +143,7 @@ async def dispatch_due_events(limit: int = BATCH) -> int:
 
 
 async def _run_dispatch() -> None:
-    from core.events.core_handlers import ensure_core_handlers
+    from core.composicion.core_handlers import ensure_core_handlers
     from core.plugin_manager import plugin_manager
 
     # Sin esto, el worker no tiene suscriptores (solo la API activaba packs).

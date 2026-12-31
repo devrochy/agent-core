@@ -28,9 +28,10 @@ declare -A UUID=(
   [conector]=yqd5gq5j1r1wrgqtjedom16m [panel]=eyfamlms7ipmba4h6cct2i4a [landing]=gc4h8s4jlv2t0umvuzyclgnu
   [p-api]=ggzjdyc7zsemt6kzafx5rg7m [p-worker]=wv6kycjeae0lmfj11dprkasq [p-beat]=hwh7s5gscnn1k3yqf88xceja
   [p-panel]=5tunkm0hek7kjn7zzgggqc5b [p-landing]=fupeqdguanrrt61pncihbwzf
+  [p-conector]=g89hlzoxtt3tpioezrmono22
 )
 TEST_ALIASES=(api worker beat conector panel landing)
-PROD_ALIASES=(p-api p-worker p-beat p-panel p-landing)
+PROD_ALIASES=(p-api p-worker p-beat p-conector p-panel p-landing)
 
 sql() { docker exec coolify-db psql -U coolify -d coolify -tA -F '|' -c "$1"; }
 resolver() { echo "${UUID[$1]:-$1}"; }
@@ -155,7 +156,7 @@ cmd_verificar_test() {
 
 cmd_verificar_prod() {
   echo "== PRODUCCIÓN (solo lectura)"
-  verificar_entorno "$PG_PROD" agent_core_prod production main p-api p-worker p-beat p-panel p-landing
+  verificar_entorno "$PG_PROD" agent_core_prod production main p-api p-worker p-beat p-conector p-panel p-landing
   echo "-- HTTP"
   for u in https://app.solvershub.site/healthz https://www.solvershub.site/; do
     echo "     $(curl -s -o /dev/null -m 10 -w '%{http_code}' "$u") $u"

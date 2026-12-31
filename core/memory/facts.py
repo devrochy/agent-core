@@ -142,7 +142,7 @@ def _validar_escritura_del_agente(namespace: str, valores: Mapping[str, Any], da
             raise HechoInvalido("dato sensible: no se guarda en la memoria del cliente")
 
 
-# Recuerdos libres de `remember_fact` (HU-ARCH-35): el mismo tope con que `tarjeta.escapar` los lleva al
+# Recuerdos libres de `remember_fact` (HU-ARCH-35): el mismo tope con que `texto_seguro.escapar` los lleva al
 # prompt, así lo guardado nunca se corta en silencio.
 MAX_RECUERDO_CHARS = 200
 # Raíces sensibles en texto libre: las de las claves sin las ambiguas en una frase («tener en cuenta»,

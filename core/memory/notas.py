@@ -2,7 +2,7 @@
 
 Las últimas notas vivas del cliente entran al bloque dinámico, después de lo que sabemos de él.
 Los rótulos viven en el playbook del kernel `notas-del-equipo` (invariante 3); aquí solo se
-serializa, con cada texto escapado y delimitado como dato (invariante 7, `tarjeta.escapar`).
+serializa, con cada texto escapado y delimitado como dato (invariante 7, `texto_seguro.escapar`).
 Sin notas no hay bloque: el prompt queda igual que antes.
 """
 
@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from core.db.models import CustomerNote
 from core.db.session import get_session
-from core.kernel.tarjeta import escapar
+from core.shared.texto_seguro import escapar
 
 PLAYBOOK = "notas-del-equipo"
 MAX_NOTAS = 5
@@ -57,7 +57,7 @@ def parsear_rotulos(contenido: str) -> dict[str, str]:
 @cache
 def rotulos() -> dict[str, str]:
     """Rótulos del playbook del kernel (fail-closed: si el archivo está roto, lanza)."""
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_rotulos(load_core_playbook(PLAYBOOK))
 

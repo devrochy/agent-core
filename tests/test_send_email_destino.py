@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.composicion.core_skill import CoreSkill
 from core.mcp.types import ToolContext
 from core.tools import destino_correo
-from core.tools.core_skill import CoreSkill
 
 
 @pytest.mark.parametrize(

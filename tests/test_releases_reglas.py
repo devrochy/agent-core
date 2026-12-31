@@ -263,9 +263,9 @@ def test_prompt_con_los_campos_congelados() -> None:
 
 
 def test_playbook_y_flujo_salen_de_la_release(tmp_path: Any, monkeypatch: Any) -> None:
-    from core.agents import playbooks
     from core.agents.flow import resolve_flow
     from core.agents.turno import agente_desde_defaults
+    from core.shared import playbooks
 
     spec = agente_desde_defaults(
         {"playbooks": [{"name": "tono", "description": ""}, {"name": "identidad", "description": ""}]}

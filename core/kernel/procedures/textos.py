@@ -98,7 +98,7 @@ def parsear_mensajes(contenido: str) -> dict[str, str]:
 
 @cache
 def mensajes() -> dict[str, str]:
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_mensajes(load_core_playbook("motor"))
 
@@ -161,7 +161,7 @@ def parsear_lexico(contenido: str) -> frozenset[str]:
 
 @cache
 def lexico_si() -> frozenset[str]:
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_lexico(load_core_playbook("confirmacion"))
 

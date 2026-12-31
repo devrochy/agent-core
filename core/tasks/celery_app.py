@@ -523,7 +523,9 @@ def _load_plugins() -> None:
     configure_sentry()  # no-op sin SENTRY_ENABLED/SENTRY_DSN -- el worker también reporta
     plugin_manager.scan()
     # Importa los módulos de jobs para que los decoradores corran
-    import core.tasks.decorators  # noqa: F401
+    from core.tasks.decorators import registrar_tareas_de_packs
+
+    registrar_tareas_de_packs()
 
 
 @setup_logging.connect

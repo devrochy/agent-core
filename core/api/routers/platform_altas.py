@@ -23,13 +23,13 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from core.admin.roles import actua_como_master
 from core.api.deps import Principal, get_principal
 from core.api.errors import ApiError
 from core.db.models import ProvisioningRequest, Tenant
 from core.db.session import get_session
 from core.provisioning import interruptor, legal, revision
 from core.provisioning.vendedores import vendedores_configurados
+from core.security.roles import actua_como_master
 from core.shared.tenant import tenant_scope
 
 router = APIRouter(prefix="/admin/platform/altas-automaticas", tags=["admin · plataforma"])

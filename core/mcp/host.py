@@ -126,7 +126,7 @@ class MCPHost:
             raise PluginError(self._active_plugin, f"Guardrail duplicado: {name}")
         # Los interruptores del verificador del core (y los nombres viejos que traducen)
         # son reservados: apagar uno de un pack apagaría el verificador (ADR-0119).
-        from core.orchestrator.verificador.verificador import ALIAS, TOGGLES
+        from core.shared.interruptores import ALIAS, TOGGLES
 
         if name in TOGGLES or name in ALIAS:
             raise PluginError(self._active_plugin, f"Nombre de guardrail reservado: {name}")
@@ -290,12 +290,12 @@ class MCPHost:
         apaga la voz al instante. Sin agente no hay voz."""
         if agent_id is None or not self._voice_policies:
             return None
-        from core.agents.instalaciones_agente import instaladas_en_agente
+        from core.shared.puertos import puertos
         from core.shared.tenant import get_current_tenant_id
 
         tenant_id = get_current_tenant_id()
         try:
-            instalados = await instaladas_en_agente(tenant_id, agent_id) if tenant_id is not None else []
+            instalados = await puertos().packs_del_agente(tenant_id, agent_id) if tenant_id is not None else []
         except Exception:
             log.exception("voice_installations_failed", agent_id=str(agent_id))
             return None
@@ -336,7 +336,7 @@ class MCPHost:
         muestra sus argumentos: `title`, `duration_minutes`); el texto se sanea a una línea de
         hasta 40 caracteres. Son datos de la habilidad: sin override por negocio y fuera de la
         release (ver la adenda)."""
-        from core.kernel.confirmacion import limpiar
+        from core.shared.texto_seguro import limpiar
 
         plugin_id = self._active_plugin
         datos: set[str] = set()
@@ -371,9 +371,9 @@ class MCPHost:
 
     async def trigger_escalation(self, context: ToolContext, reason: str, summary: str = "") -> None:
         """API para que un plugin dispare el handoff nativo del core."""
-        from core.orchestrator.escalation import escalate
+        from core.shared.puertos import puertos
 
-        await escalate(context.conversation_id, reason=f"plugin:{reason}", summary=summary)
+        await puertos().escalar(context.conversation_id, reason=f"plugin:{reason}", summary=summary)
 
     # ------------------------------------------------------------ desregistro
     def remove_plugin(self, plugin_id: str) -> None:

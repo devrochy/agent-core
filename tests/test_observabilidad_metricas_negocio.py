@@ -20,8 +20,8 @@ from typing import Any
 
 import pytest
 
+import core.composicion.sondas as sondas
 import core.observability.metricas_negocio as mn
-import core.observability.sondas as sondas
 from core.config import get_settings
 from core.llm.types import LLMResponse, LLMUsageInfo
 
@@ -211,6 +211,7 @@ def test_middleware_http_por_grupo_y_clase(registros):
 def valores(monkeypatch):
     v: dict[str, Any] = {"dlq": None, "inbound": None, "latido": None, "deps": {}, "crons": {}, "feedback": {}}
     monkeypatch.setattr(sondas, "_valores", v)
+    monkeypatch.setattr("core.observability.gauges._valores", v)
     return v
 
 
@@ -326,7 +327,7 @@ def test_con_el_sdk_real_salen_los_nombres_y_etiquetas():
         from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
         import core.observability.metricas_negocio as mn
-        import core.observability.sondas as sondas
+        import core.composicion.sondas as sondas
 
         lector = InMemoryMetricReader()
         metrics.set_meter_provider(MeterProvider(metric_readers=[lector]))

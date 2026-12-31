@@ -44,10 +44,10 @@ from sqlalchemy import select
 from core.db.models import ChannelConnection, Conversation
 from core.db.session import get_session
 from core.gateway.connection_types import capacidades_de, tipo_de_conexion
-from core.kernel.mensajes import (
+from core.shared.logger import get_logger
+from core.shared.mensajes import (
     COBRANZA,  # el conjunto vive en el kernel desde ADR-0178 D3; este módulo lo reexporta
 )
-from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 
 log = get_logger(__name__)
@@ -177,6 +177,24 @@ async def waweb_bloqueo(tenant_id: uuid.UUID) -> str:
     if not await limits.allow_send(tenant_id, politica):
         return TOPE_O_PAUSA
     return ""
+
+
+async def conversacion_de_whatsapp(customer_id: uuid.UUID) -> Conversation | None:
+    """Conversación de WhatsApp más reciente del cliente (la de su número)."""
+    async with get_session() as session:
+        return (
+            await session.execute(
+                select(Conversation)
+                .where(
+                    Conversation.tenant_id == get_current_tenant_id(),
+                    Conversation.customer_id == customer_id,
+                    Conversation.channel == "whatsapp",
+                    Conversation.deleted_at.is_(None),
+                )
+                .order_by(Conversation.started_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
 
 
 async def conversacion_de_texto_para(customer_id: uuid.UUID, evento: str) -> Conversation | None:

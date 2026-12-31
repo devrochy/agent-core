@@ -28,8 +28,6 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import Select, exists, func, or_, select, update
 
-from core.admin.lead_registry import LeadProvider, lead_registry
-from core.admin.roles import actua_como_master
 from core.agents.instalaciones_agente import packs_del_negocio
 from core.almacenamiento import (
     StorageInvalido,
@@ -60,9 +58,11 @@ from core.geocoding import disponible as geocoding_disponible
 from core.geocoding import geocodificar as geocodificar_direccion
 from core.memory import facts
 from core.memory import perfil as perfil_cliente
+from core.security.roles import actua_como_master
 from core.shared.cliente_mostrador import CLIENTE_MOSTRADOR_EXTERNAL_ID
 from core.shared.csv_seguro import celda as _celda
 from core.shared.identificador_cliente import coincide_identificador, identificador_visible
+from core.shared.lead_registry import LeadProvider, lead_registry
 from core.shared.logger import get_logger
 from core.shared.telefono import normalizar_telefono
 from core.shared.tenant import tenant_slug

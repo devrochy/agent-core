@@ -9,9 +9,8 @@ from __future__ import annotations
 import uuid
 from typing import ClassVar
 
+from agentcore_sdk.avisos import DESTINO_RESTRINGIDO_DEL_AGENTE, AvisoDeclarado
 from pydantic import BaseModel, Field
-
-from core.gateway.aviso_registry import DESTINO_RESTRINGIDO_DEL_AGENTE, AvisoDeclarado
 
 EVENTO = "personal.recordatorio"
 

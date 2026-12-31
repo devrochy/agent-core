@@ -9,12 +9,6 @@ from typing import Any
 import pytest
 from agentcore_contracts.procedure import Procedure
 
-from core.agents.playbooks import (
-    CORE_KERNEL_PLAYBOOKS,
-    MAX_SIZE_BYTES,
-    load_core_playbook,
-    playbook_roots,
-)
 from core.agents.turno import AgenteDelTurno, agente_desde_defaults
 from core.kernel.state import Proyeccion
 from core.kernel.tarjeta import (
@@ -27,6 +21,12 @@ from core.kernel.tarjeta import (
     rotulos,
 )
 from core.llm.prompt_builder import CURRENT_DATETIME_HEADER, PromptContext, build_system_blocks
+from core.shared.playbooks import (
+    CORE_KERNEL_PLAYBOOKS,
+    MAX_SIZE_BYTES,
+    load_core_playbook,
+    playbook_roots,
+)
 
 T0 = datetime(2026, 10, 10, 12, 0, tzinfo=UTC)
 

@@ -33,12 +33,14 @@ from core.agents.flow import confirmed_actions_v2, render_flow, resolve_flow
 from core.agents.horario_agente import con_horario_del_agente
 from core.agents.responses import load_response
 from core.agents.turno import del_turno, enabled_packs, pack_de_la_tool, packs_que_gobiernan
+from core.billing.nivel_ia import techo_del_negocio
 from core.config import get_settings
 from core.config_limites import leer_entero
 from core.datos_cliente.ajustes import herramientas_activas as datos_del_cliente_activos
 from core.datos_cliente.aviso_chat import texto_a_anexar as aviso_en_el_chat
 from core.db.models import AppSettings, AuditLog, Conversation, Customer, Message, UsageLedger
 from core.db.session import get_owned, get_session
+from core.ia.gasto import conversation_spent
 from core.kernel import confirmacion_pendiente, horario_de_servicio, pregunta_del_sistema
 from core.kernel.decisions import (
     anotar_foco,
@@ -65,7 +67,7 @@ from core.llm.difficulty_router import (
     TURNOS_SIN_RESOLVER_THRESHOLD,
     route_model,
 )
-from core.llm.niveles import recortar, techo_del_negocio
+from core.llm.niveles import recortar
 from core.llm.prompt_builder import (
     DEFAULT_TIMEZONE,
     PromptContext,
@@ -114,7 +116,6 @@ from core.shared.logger import get_logger
 from core.shared.release_vigente import AgenteCongelado, con_valores_de_release
 from core.shared.tenant import get_current_tenant_id
 from core.shared.test_mode import consumir_simulado, is_panel_test, is_test_channel, reset_simulado
-from core.tools.core_skill import conversation_spent
 
 log = get_logger(__name__)
 # La vuelta que avisa de datos sin guardar no puede agotar el tiempo del turno: ya hay una respuesta lista.
@@ -230,7 +231,7 @@ def _creditos_del_turno(usage: _TurnUsage) -> dict[str, Any]:
     0 créditos. Si el cálculo falla, las columnas quedan en NULL y la fila se escribe igual: la
     fila (con su `cost_usd`) es la fuente de la facturación y nunca se pierde por esto."""
     try:
-        from core.billing.tarifario import creditos_congelados
+        from core.ia.tarifario import creditos_congelados
 
         return creditos_congelados(
             round(usage.cost_usd, 6), "llm_turn", usage.key_mode, hubo_gasto=usage.llamadas > 0  # type: ignore[arg-type]

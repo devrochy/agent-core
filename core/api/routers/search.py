@@ -14,10 +14,10 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from core.admin.permissions import effective_access
+from core.api.busqueda import buscar_conversaciones, buscar_leads
 from core.api.deps import Principal, get_principal
 from core.api.errors import ApiError
 from core.search import register_search, search_providers
-from core.search.providers import buscar_conversaciones, buscar_leads
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)

@@ -16,11 +16,17 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
+from agentcore_sdk import manifiesto
 from celery.schedules import crontab
 
-# Orden de los módulos en la pantalla.
-MODULOS: tuple[str, ...] = (
+# Los packs que usan el SDK declaran sus tareas en `pack_<x>/pack.json` (ADR-0238); se leen sin importar su código.
+_PACKAGES = Path(__file__).resolve().parent.parent.parent / "packages"
+_MANIFIESTOS = [manifiesto.leer(r) for r in sorted(_PACKAGES.glob(f"pack-*/pack_*/{manifiesto.ARCHIVO}"))]
+
+# Orden de los módulos en la pantalla. Los que declaran los packs van entre los dos bloques.
+_MODULOS_ANTES: tuple[str, ...] = (
     "Canales y Meta",
     "Facturación de la plataforma",
     "Suscripciones",
@@ -28,13 +34,21 @@ MODULOS: tuple[str, ...] = (
     "Inmobiliaria",
     "Comercio y CRM",
     "Calendario",
-    "Asistente personal",
+)
+_MODULOS_DESPUES: tuple[str, ...] = (
     "Memoria e IA",
     "Releases y canary",
     "Agent OS",
     "Notificaciones",
     "Acceso y altas",
     "Plataforma",
+)
+MODULOS: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (*_MODULOS_ANTES, *(
+            t.modulo for m in _MANIFIESTOS for t in m.tareas_programadas if t.modulo not in _MODULOS_DESPUES
+        ), *_MODULOS_DESPUES)
+    )
 )
 SIN_CLASIFICAR = "Sin clasificar"
 
@@ -322,9 +336,6 @@ CATALOGO: dict[str, CronMeta] = dict(
            "Envía el recordatorio de las citas próximas.", "*/15 * * * *", sensitive=True,
            writes_to_customers=True, ambito="negocio", configurable=True, pack="pack_calendar",
            ventana=True, parametros=("recordatorios_horas",)),
-        _m("pack_personal.avisos_de_recordatorios", "Asistente personal", "Recordatorios de pago",
-           "Avisa a la persona sus recordatorios de pago a la hora que eligió.", "*/15 * * * *", sensitive=True,
-           writes_to_customers=True, ambito="negocio", configurable=True, pack="pack_personal"),
         _m("pack_calendar.citas_sin_marcar", "Calendario", "Citas sin marcar",
            "Avisa al equipo de las citas que ya pasaron sin marcar la asistencia y, a los 3 días, las deja como «sin marcar».",
            "0 * * * *", ambito="negocio", configurable=True, pack="pack_calendar"),
@@ -375,6 +386,12 @@ CATALOGO: dict[str, CronMeta] = dict(
         _m("core.cron_runs_retention", "Plataforma", "Mantenimiento del historial de crons",
            "Borra el historial de ejecuciones de más de 30 días y cierra las que quedaron colgadas.",
            "20 4 * * *"),
+        *(
+            _m(f"{m.id}.{t.nombre}", t.modulo, t.etiqueta, t.descripcion, t.horario, sensitive=t.sensible,
+               writes_to_customers=t.escribe_a_clientes, ambito="negocio", configurable=t.configurable, pack=m.id)
+            for m in _MANIFIESTOS
+            for t in m.tareas_programadas
+        ),
     ]
 )
 

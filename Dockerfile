@@ -29,6 +29,7 @@ COPY sdd/templates ./sdd/templates
 # instalado: el entrypoint se salta esos packs y solo instala los que cambien
 # en un bind-mount (scripts/entrypoint.sh, install_plugins).
 RUN pip install --no-cache-dir -e packages/contracts \
+    && pip install --no-cache-dir -e packages/sdk \
     && pip install --no-cache-dir -e ".[waweb]" \
     && for d in packages/pack-*/ packages/channel-*/ plugins/*/; do \
          if [ -f "${d}pyproject.toml" ]; then \

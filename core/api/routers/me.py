@@ -28,7 +28,6 @@ from sqlalchemy import select
 
 from core.admin.auth import hash_password, verify_password
 from core.admin.invitations_service import contar_pendientes
-from core.admin.roles import testers_habilitados
 from core.almacenamiento import PERFILES, StorageInvalido, abrir, borrar, guardar, resolver_avatar
 from core.api.deps import Principal, get_principal
 from core.api.errors import ApiError
@@ -37,6 +36,7 @@ from core.billing.enforcement import plan_summary
 from core.db.models import Admin, AppSettings
 from core.db.session import get_session
 from core.llm.prompt_builder import DEFAULT_TIMEZONE
+from core.security.roles import testers_habilitados
 
 router = APIRouter(prefix="/admin", tags=["admin · sesión"])
 

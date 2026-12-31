@@ -475,7 +475,7 @@ async def vista_previa(
     variables: dict[str, dict[str, str]],
 ) -> VistaPrevia:
     from core.billing.campanas_del_plan import COMPLETAS, exigir_campana
-    from core.billing.tarifario import TARIFARIO_VIGENTE
+    from core.ia.tarifario import TARIFARIO_VIGENTE
 
     # Campañas completas (Premium y Empresarial, HU-BILL-26): sin ellas no se arma un borrador que no se podrá
     # confirmar. 409 `plan_feature_not_included` antes de leer o escribir nada.

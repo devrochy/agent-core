@@ -45,7 +45,7 @@ def _aad_vacio(_fila: dict[str, Any]) -> bytes:
 
 
 def _aad_instalacion(fila: dict[str, Any]) -> bytes:
-    from core.agents.secretos import aad_instalacion
+    from core.security.secretos import aad_instalacion
 
     return aad_instalacion(fila["tenant_id"], fila["id"])
 
@@ -179,14 +179,14 @@ async def recifrar_negocio(
     tenant_id: uuid.UUID, *, aplicar: bool, columnas: Sequence[ColumnaCifrada] = COLUMNAS_CORE
 ) -> list[Conteo]:
     """Todas las columnas y los tokens de Meta de un negocio."""
-    from core.gateway.meta_token_store import recifrar_tokens
+    from core.shared.puertos import puertos
     from core.shared.tenant import tenant_scope
 
     resultados: list[Conteo] = []
     async with tenant_scope(tenant_id):
         for col in columnas:
             resultados.append(await recifrar_columna(col, tenant_id, aplicar=aplicar))
-        resultados.append(await recifrar_tokens(tenant_id, aplicar=aplicar))
+        resultados.append(await puertos().recifrar_tokens(tenant_id, aplicar=aplicar))
     return resultados
 
 

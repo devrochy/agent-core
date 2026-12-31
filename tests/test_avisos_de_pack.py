@@ -13,12 +13,12 @@ from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel
 
-import core.events.avisos_de_pack as handler_mod
+import core.composicion.avisos_de_pack as handler_mod
 import core.gateway.event_notices as notices
-from core.gateway import aviso_registry as reg
-from core.gateway.aviso_registry import AvisoDeclarado, AvisoInvalido, aviso_registry
-from core.kernel.mensajes import EVENTOS
+from core.events import aviso_registry as reg
+from core.events.aviso_registry import AvisoDeclarado, AvisoInvalido, aviso_registry
 from core.mcp.host import MCPHost
+from core.shared.mensajes import EVENTOS
 from core.shared.tenant import tenant_scope
 
 TENANT = uuid.UUID("11111111-1111-1111-1111-111111111111")
@@ -238,7 +238,7 @@ def entorno(monkeypatch):
         return None  # el negocio no guardó config: se usa el default del esquema
 
     monkeypatch.setattr(plugin_manager, "load_config", _config)
-    monkeypatch.setattr("core.events.core_handlers._whatsapp_conversation_for", _conv)
+    monkeypatch.setattr("core.gateway.avisos_canal.conversacion_de_whatsapp", _conv)
     monkeypatch.setattr(notices, "send_event_notice", _enviar)
     monkeypatch.setattr("core.db.session.get_session", lambda: _Sesion())
     return estado

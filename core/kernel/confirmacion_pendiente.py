@@ -34,8 +34,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.db.models import Conversation
 from core.db.session import get_session
 from core.kernel.procedures.textos import secciones
-from core.kernel.tarjeta import MAX_VALOR_CHARS, RotulosInvalidos, escapar
+from core.kernel.tarjeta import RotulosInvalidos
 from core.shared.logger import get_logger
+from core.shared.texto_seguro import MAX_VALOR_CHARS, escapar
 
 log = get_logger(__name__)
 
@@ -68,7 +69,7 @@ def parsear(contenido: str) -> dict[str, str]:
 @cache
 def textos() -> dict[str, str]:
     """Textos del playbook del kernel (fail-closed: si el archivo está roto, lanza)."""
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear(load_core_playbook(PLAYBOOK))
 

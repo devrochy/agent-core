@@ -10,17 +10,14 @@ HU-PERS-05 trajo el pack, el tipo y el playbook; HU-PERS-06 le suma los recordat
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, ClassVar
+from typing import ClassVar
 
-import pack_personal.jobs  # noqa: F401  # registra el @register_cron (HU-PERS-07)
-from core.gateway.aviso_registry import AvisoDeclarado
-from core.mcp.types import BaseModule
+from agentcore_sdk import AvisoDeclarado, BaseModule, Host
+
+import pack_personal.jobs  # noqa: F401  # declara la @tarea_programada (HU-PERS-07)
 from pack_personal import procedimientos
 from pack_personal.aviso import AVISOS, PersonalConfig
 from pack_personal.skills import PersonalSkill
-
-if TYPE_CHECKING:
-    from core.mcp.host import MCPHost
 
 PLUGIN_ID = "pack_personal"
 
@@ -53,6 +50,6 @@ class PersonalModule(BaseModule):
     declared_avisos: ClassVar[list[AvisoDeclarado]] = AVISOS  # ADR-0157, ADR-0233
     declared_skills: ClassVar[list[type]] = [PersonalSkill]
 
-    def on_activate(self, host: MCPHost) -> None:
+    def on_activate(self, host: Host) -> None:
         host.register_skill(PersonalSkill())
         procedimientos.registrar(host, PLUGIN_ID)

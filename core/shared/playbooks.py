@@ -18,12 +18,9 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from core.agents.turno import TienePlaybooks
+from typing import Any, Protocol
 
 from core.shared.logger import get_logger
 
@@ -45,6 +42,13 @@ CORE_PLAYBOOKS = Path(__file__).resolve().parent.parent / "playbooks"
 # Playbooks del kernel (ADR-0114 §2): fuera de `playbook_roots()`, ver `load_core_playbook`.
 CORE_KERNEL_PLAYBOOKS = CORE_PLAYBOOKS / "kernel"
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+class TienePlaybooks(Protocol):
+    """Lo que necesita `load_playbook` para la allowlist: el agente del turno o `SoloRespuestas`."""
+
+    @property
+    def playbooks(self) -> Sequence[Any]: ...
 
 
 def playbook_roots() -> list[Path]:

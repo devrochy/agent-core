@@ -28,5 +28,6 @@ runs:
         PIP: uv pip
       run: |
         uv pip install -e packages/contracts
+        uv pip install -e packages/sdk
         uv pip install -e ".[dev]"
         bash scripts/install_plugins.sh

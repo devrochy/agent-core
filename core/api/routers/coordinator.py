@@ -26,6 +26,7 @@ from sqlalchemy import select
 from core.admin.settings_service import validate_business_ranges
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
+from core.billing import nivel_ia
 from core.coordinador import recepcion_config as rc
 from core.db.models import AppSettings, AuditLog
 from core.db.session import get_session
@@ -162,7 +163,7 @@ async def guardar_opciones(
 
         if payload.nivel_ia is not None and payload.nivel_ia != rc.nivel_guardado(fila.behavior_config):
             if payload.nivel_ia != niveles.ESTANDAR:
-                plan = await niveles.plan_del_negocio(tenant_id, session=session)
+                plan = await nivel_ia.plan_del_negocio(tenant_id, session=session)
                 if plan.techo is not None and not niveles.plan_incluye(payload.nivel_ia, {"nivel_ia": plan.techo}):
                     raise ApiError(
                         409,

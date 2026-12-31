@@ -31,9 +31,9 @@ from core.agents.instalaciones import (
     InstalacionVista,
     _exigir_scope,
 )
-from core.agents.secretos import CORE_INSTALLATION_PACK, aad_instalacion
 from core.db.models import AgentRecord, PackInstallationRecord, utcnow
 from core.db.session import get_session
+from core.security.secretos import CORE_INSTALLATION_PACK, aad_instalacion
 from core.shared.crypto import seal, unseal
 from core.shared.logger import get_logger
 

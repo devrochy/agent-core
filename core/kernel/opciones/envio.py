@@ -40,13 +40,13 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from core.gateway.connection_types import capacidades_de
-from core.kernel.mensajes import (
+from core.kernel.opciones.definicion import MAX_TTL_HORAS, Definicion
+from core.kernel.opciones.mapeo import nombre_de_parametro, variables_del_cuerpo
+from core.shared.mensajes import (
     componente,
     placeholders_del_cuerpo,
     tiene_variables_fuera_del_cuerpo,
 )
-from core.kernel.opciones.definicion import MAX_TTL_HORAS, Definicion
-from core.kernel.opciones.mapeo import nombre_de_parametro, variables_del_cuerpo
 
 # Vías (valores del CHECK `ck_option_sends_via`) y su etiqueta en logs y métricas.
 INTERACTIVO = "interactive"

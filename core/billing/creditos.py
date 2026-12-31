@@ -36,7 +36,9 @@ from typing import Literal
 
 from sqlalchemy import and_, case, func, literal, or_, select, text
 
-from core.billing.tarifario import (
+from core.billing.tipos_de_uso import PRUEBA_AGENTE
+from core.db.models import AgentInstanceRecord, AgentRecord, Conversation, Message, UsageLedger
+from core.ia.tarifario import (
     TARIFARIO_V1,
     TARIFARIO_V2,
     Concepto,
@@ -45,8 +47,6 @@ from core.billing.tarifario import (
     creditos_por_evento,
     trm_vigente,
 )
-from core.billing.tipos_de_uso import PRUEBA_AGENTE
-from core.db.models import AgentInstanceRecord, AgentRecord, Conversation, Message, UsageLedger
 from core.shared.logger import get_logger
 from core.shared.test_mode import TEST_CHANNEL
 

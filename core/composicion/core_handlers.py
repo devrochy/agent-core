@@ -8,14 +8,11 @@ from __future__ import annotations
 
 import os
 import uuid
-from decimal import Decimal, InvalidOperation
 from typing import Any
-
-from sqlalchemy import select
 
 from core.billing.canales import on_platform_period_paid, on_subscription_charge_paid
 from core.billing.renovacion import on_platform_renewal_due
-from core.db.models import Conversation, Customer
+from core.db.models import Customer
 from core.db.session import get_session
 from core.notifications.service import on_notification_created
 from core.provisioning.consumer import on_alta_aprobada, on_subscription_activated
@@ -24,6 +21,7 @@ from core.referrals.consumidores import (
     on_plan_payment_applied,
     on_plan_payment_reversed,
 )
+from core.shared.dinero import format_amount
 from core.shared.events import (
     ON_ALTA_APROBADA,
     ON_APPOINTMENT_CONFIRMED,
@@ -53,53 +51,6 @@ log = get_logger(__name__)
 _registered_pid: int | None = None
 
 
-def format_amount(monto: Any, moneda: str | None) -> str:
-    """`200000.00` + COP → `$200.000`; otras monedas con dos decimales y su código."""
-    try:
-        valor = Decimal(str(monto))
-    except (InvalidOperation, ValueError):
-        return str(monto or "")
-    if (moneda or "COP").upper() == "COP":
-        return "$" + f"{int(valor.quantize(Decimal('1'))):,}".replace(",", ".")
-    return f"{valor:,.2f} {(moneda or '').upper()}".strip()
-
-
-async def _whatsapp_conversation_for(customer_id: uuid.UUID) -> Conversation | None:
-    """Conversación de WhatsApp más reciente del cliente (la de su número)."""
-    async with get_session() as session:
-        return (
-            await session.execute(
-                select(Conversation)
-                .where(
-                    Conversation.tenant_id == get_current_tenant_id(),
-                    Conversation.customer_id == customer_id,
-                    Conversation.channel == "whatsapp",
-                    Conversation.deleted_at.is_(None),
-                )
-                .order_by(Conversation.started_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-
-
-def notice_key_for(topic: str, payload: dict[str, Any]) -> str:
-    """Clave estable del aviso: un reintento del evento no lo duplica (ADR-0108)."""
-    cargo = payload.get("charge_id")
-    if topic == ON_SUBSCRIPTION_CHARGE_REMINDER:
-        if payload.get("reenvio"):  # reenvío manual desde el panel (SPEC-35): no se funde con el del cron
-            return f"sub_resend:{cargo}:{payload['reenvio']}"
-        return f"sub_reminder:{cargo}:{payload.get('dias')}"
-    if topic == ON_SUBSCRIPTION_PAUSED:
-        return f"sub_paused:{payload.get('subscription_id')}:{cargo}"
-    if topic == ON_SUBSCRIPTION_TRIAL_ENDING:
-        return f"sub_trial_ending:{payload.get('subscription_id')}"
-    if topic == ON_APPOINTMENT_REMINDER:
-        return f"appt_reminder:{payload.get('appointment_id')}:{payload.get('horas')}"
-    if topic in (ON_APPOINTMENT_NO_SHOW, ON_APPOINTMENT_CONFIRMED):
-        return f"{topic}:{payload.get('appointment_id')}"
-    return f"sub_charge:{cargo}"
-
-
 async def _avisar_suscripcion(topic: str, payload: dict[str, Any]) -> None:
     """Aviso al cliente de un evento de suscripción o de cita (plantilla o texto según la ventana).
 
@@ -107,14 +58,14 @@ async def _avisar_suscripcion(topic: str, payload: dict[str, Any]) -> None:
     por el negocio); las variables salen solo del contexto que arma este handler.
     """
     from core.gateway import avisos_bandera, avisos_canal
-    from core.gateway.event_notices import clean_param, send_event_notice
+    from core.gateway.event_notices import clean_param, notice_key_for, send_event_notice
 
     try:
         customer_id = uuid.UUID(str(payload.get("customer_id")))
     except ValueError:
         log.warning("event_notice_payload_invalido", topic=topic)
         return
-    conversation = await _whatsapp_conversation_for(customer_id)
+    conversation = await avisos_canal.conversacion_de_whatsapp(customer_id)
     # ADR-0178 D2: con la bandera `avisos_por_canal` del negocio, sin conversación de WhatsApp se busca una de web,
     # Messenger o Instagram. Apagada (por defecto) solo cuesta esta lectura: el camino es el de siempre.
     por_canal = await avisos_bandera.habilitada_actual()

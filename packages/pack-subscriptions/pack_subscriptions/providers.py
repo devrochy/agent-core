@@ -14,7 +14,9 @@ from typing import Any
 
 from sqlalchemy import Select, select
 
-from core.admin.lead_registry import (
+from core.db.models import Customer
+from core.db.session import get_session
+from core.shared.lead_registry import (
     Cursor,
     LeadColumn,
     LeadFilter,
@@ -23,8 +25,6 @@ from core.admin.lead_registry import (
     antes_del_cursor,
     lead_registry,
 )
-from core.db.models import Customer
-from core.db.session import get_session
 from core.shared.tenant import get_current_tenant_id
 from pack_subscriptions import datos as _datos  # noqa: F401  (acciones de la política de datos)
 from pack_subscriptions import ficha as _ficha

@@ -63,7 +63,7 @@ PACKS: dict[str, Callable[[MCPHost], None]] = {
 
 @pytest.fixture(scope="module")
 def host() -> MCPHost:
-    from core.tools.core_skill import register_core_skills
+    from core.composicion.core_skill import register_core_skills
 
     h = MCPHost()
     register_core_skills(h)  # como en producción: las del core antes que los packs

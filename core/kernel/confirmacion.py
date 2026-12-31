@@ -14,7 +14,6 @@ respeta los topes de WhatsApp (1024 caracteres el cuerpo, 20 el título del bot�
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -23,11 +22,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from core.kernel.tarjeta import RotulosInvalidos
+from core.shared.texto_seguro import MAX_VALOR, limpiar
 from core.shared.tiempo_negocio import fecha_y_hora_legible
 
 MAX_CUERPO = 1024           # cuerpo de un mensaje interactivo de WhatsApp
 MAX_TITULO_BOTON = 20       # título de un botón de respuesta
-MAX_VALOR = 80
 MAX_LINEAS = 10
 MAX_LINEAS_COMPLETO = 25
 # Con documentos que se aceptan (adenda 2026-10-13): si no caben en el cuerpo del botón, sale como
@@ -108,24 +107,9 @@ def parsear_rotulos(contenido: str) -> Rotulos:
 
 @cache
 def rotulos_del_playbook() -> Rotulos:
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_rotulos(load_core_playbook("confirmacion_boton"))
-
-
-# Marcas de formato de WhatsApp (negrita, cursiva, tachado, monoespaciado): un valor no puede
-# tachar ni resaltar lo que el cliente confirma.
-_MARCAS_WHATSAPP = str.maketrans("", "", "*_~`")
-
-
-def limpiar(valor: Any, limite: int = MAX_VALOR, *, marcas: bool = True) -> str:
-    """Una línea visible y acotada: sin controles ni formato Unicode (saltos, bidi, ancho cero:
-    categorías Cc, Cf, Zl y Zp), sin marcas de formato de WhatsApp (`marcas=False` las deja: un
-    correo `juan_perez@…` se muestra tal cual) y sin espacios repetidos."""
-    crudo = str(valor).translate(_MARCAS_WHATSAPP) if marcas else str(valor)
-    texto = "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c for c in crudo)
-    texto = re.sub(r"\s{2,}", " ", texto).strip()
-    return texto[:limite].rstrip()
 
 
 def _parece_tarjeta(texto: str) -> bool:

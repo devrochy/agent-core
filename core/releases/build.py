@@ -435,8 +435,8 @@ async def _grafo_a2a(tenant_id: uuid.UUID) -> dict[str, Any] | None:
 
 # ------------------------------------------------------------------ 4-5. textos y AppSettings
 def _overrides(slug: str | None, nombres: Iterable[str]) -> dict[str, str]:
-    from core.agents.playbooks import MAX_SIZE_BYTES
     from core.onboarding import tenant_dir
+    from core.shared.playbooks import MAX_SIZE_BYTES
 
     if not slug:
         return {}

@@ -38,7 +38,7 @@ que el módulo registra en `on_activate`. Referencia viva: `packages/pack-subscr
      referencias de pago y `tenant_id` salen del servidor (ver los defectos D1 de commerce y
      13 de cobranza).
    - `requires_connection_types` / `connection_predicate` si la tool solo sirve con una
-     conexión (ej. `["email_smtp"]` en `core/tools/core_skill.py`). `scopes` (ADR-0019) solo
+     conexión (ej. `["email_smtp"]` en `core/composicion/core_skill.py`). `scopes` (ADR-0019) solo
      si el pack ya los usa.
 2. **Handler** en la misma clase:
    ```python

@@ -10,19 +10,21 @@ Los textos que ve la persona viven en el playbook y en el procedimiento, no aqu�
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import UTC, date, datetime
 from typing import Any
 
+from agentcore_sdk import BaseSkill, MCPTool, ToolContext
+from agentcore_sdk.plataforma import (
+    hoy_del_negocio,
+    moneda_del_negocio,
+    negocio_actual,
+    sesion,
+    zona_del_negocio,
+)
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from core.db.models import AppSettings
-from core.db.session import get_session
-from core.mcp.types import BaseSkill, MCPTool, ToolContext
-from core.shared.tenant import get_current_tenant_id
-from core.shared.tiempo_negocio import hoy_del_negocio, zona_del_negocio
 from pack_personal import avisado, reglas, sandbox
 from pack_personal.models import Recordatorio
 
@@ -54,19 +56,6 @@ def ficha(r: Recordatorio) -> dict[str, Any]:
         "aviso_dias_antes": r.aviso_dias_antes,
         "hora": r.hora.strftime("%H:%M"),
     }
-
-
-async def _moneda_del_negocio(session: Any, tenant_id: uuid.UUID) -> str:
-    moneda = (
-        await session.execute(
-            select(AppSettings.currency).where(
-                AppSettings.tenant_id == tenant_id, AppSettings.deleted_at.is_(None)
-            )
-        )
-    ).scalar_one_or_none()
-    # Una moneda mal escrita en la configuración no puede romper el alta (restricción ISO de la tabla).
-    moneda = str(moneda or "").strip().upper()
-    return moneda if re.fullmatch(r"[A-Z]{3}", moneda) else "COP"
 
 
 async def _vivo(
@@ -186,7 +175,7 @@ class PersonalSkill(BaseSkill):
     # ------------------------------------------------------------------ crear
     async def crear(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
         agent_id = _agente(context)
-        tenant_id = get_current_tenant_id()
+        tenant_id = negocio_actual()
         if agent_id is None or tenant_id is None:
             return dict(SIN_AGENTE)
         try:
@@ -194,9 +183,9 @@ class PersonalSkill(BaseSkill):
         except reglas.ReglaError as exc:
             return {"error": str(exc)}
         zona = await zona_del_negocio(tenant_id)
-        async with get_session() as session:
+        async with sesion() as session:
             moneda = (
-                await _moneda_del_negocio(session, tenant_id) if datos.monto is not None else None
+                await moneda_del_negocio(session, tenant_id) if datos.monto is not None else None
             )
             # El mismo pago en la misma fecha, ya vigente, es el mismo recordatorio: un reintento del turno trae otra
             # llamada del modelo (otra clave de idempotencia) y no debe duplicarlo.
@@ -271,10 +260,10 @@ class PersonalSkill(BaseSkill):
     # ------------------------------------------------------------------ listar
     async def listar(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
         agent_id = _agente(context)
-        tenant_id = get_current_tenant_id()
+        tenant_id = negocio_actual()
         if agent_id is None or tenant_id is None:
             return dict(SIN_AGENTE)
-        async with get_session() as session:
+        async with sesion() as session:
             filas = (
                 (
                     await session.execute(
@@ -295,7 +284,7 @@ class PersonalSkill(BaseSkill):
     # ------------------------------------------------------------------ cambiar
     async def cambiar(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
         agent_id = _agente(context)
-        tenant_id = get_current_tenant_id()
+        tenant_id = negocio_actual()
         if agent_id is None or tenant_id is None:
             return dict(SIN_AGENTE)
         rid = _id(arguments.get("recordatorio_id"))
@@ -308,7 +297,7 @@ class PersonalSkill(BaseSkill):
         if not cambios:
             return {"error": "No dijiste qué cambiar."}
         zona = await zona_del_negocio(tenant_id)
-        async with get_session() as session:
+        async with sesion() as session:
             fila = await _vivo(session, tenant_id, agent_id, rid)
             if fila is None:
                 return dict(NO_ENCONTRADO)
@@ -324,7 +313,7 @@ class PersonalSkill(BaseSkill):
                 except reglas.ReglaError as exc:
                     return {"error": str(exc)}
             if "monto" in cambios and cambios["monto"] is not None:
-                fila.moneda = fila.moneda or await _moneda_del_negocio(session, tenant_id)
+                fila.moneda = fila.moneda or await moneda_del_negocio(session, tenant_id)
             for campo, valor in cambios.items():
                 setattr(fila, campo, valor)
             if "fecha" in cambios:
@@ -352,13 +341,13 @@ class PersonalSkill(BaseSkill):
     # ------------------------------------------------------------------ cancelar
     async def cancelar(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
         agent_id = _agente(context)
-        tenant_id = get_current_tenant_id()
+        tenant_id = negocio_actual()
         if agent_id is None or tenant_id is None:
             return dict(SIN_AGENTE)
         rid = _id(arguments.get("recordatorio_id"))
         if rid is None:
             return dict(NO_ENCONTRADO)
-        async with get_session() as session:
+        async with sesion() as session:
             fila = (
                 await session.execute(
                     select(Recordatorio).where(

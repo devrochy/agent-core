@@ -101,8 +101,8 @@ async def test_la_primera_conexion_nace_con_el_coordinador_y_su_release() -> Non
     """ADR-0205 §1–§2: ni el alta con preset ni la primera conexión crean especialistas; el handler del outbox
     construye la release 1 solo con el Coordinador, que atiende hasta que el dueño cree su agente."""
     from core.alta_negocio import onboard_tenant
+    from core.composicion.core_handlers import on_connection_release_1
     from core.db.session import get_session
-    from core.events.core_handlers import on_connection_release_1
     from core.gateway import chat_web_conexion
     from core.shared.tenant import tenant_scope
 

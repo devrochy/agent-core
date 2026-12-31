@@ -6,7 +6,8 @@ confirmación por la del sistema.
 
 Solo se quita una frase que afirma el mismo cierre y no agrega nada: cada palabra, fecha y hora está en la oración de cierre
 del sistema o en el vocabulario cerrado de abajo. Con un dato de más («llega mañana»), una pregunta o un enlace, se queda.
-Las confirmaciones nunca se alteran. Puro, sin red ni base.
+Las confirmaciones nunca se alteran. Puro, sin red ni base: qué cosas puede cerrar una acción («visita», «pedido») lo declara
+cada pack (`BaseModule.objetos_de_cierre`) y llega en `objetos`.
 
 Del resumen que el modelo escribe junto a la confirmación también se quitan el número del pedido y el total que ella ya
 trae («Total: $65.000», «…, por $65.000, …»); lo que la confirmación no dice (producto, entrega, pago) se queda.
@@ -18,6 +19,7 @@ import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import pairwise
 
 # Verbo del cierre → qué clase de cierre es. Raíces sobre el texto sin tildes.
@@ -29,7 +31,6 @@ _CLASES: dict[str, re.Pattern[str]] = {
 }
 _NEGACION = re.compile(r"\b(?:no|sin|aun|todavia|falta|cuando|para que|pendiente)\b")
 _CONDICION = re.compile(r"\bsi\b", re.IGNORECASE)  # sobre el texto con tildes: «sí» afirma, «si» condiciona
-_OBJETO = re.compile(r"\b(visita|cita|pedido|reserva|inscripcion|suscripcion)s?\b")
 # «Sí» y «claro» no están aquí: solos en una frase pueden responder otra pregunta del cliente.
 _INTERJECCIONES = frozenset({"listo", "lista", "perfecto", "excelente", "genial", "hecho", "super", "ya", "buenisimo"})
 _RELLENO = _INTERJECCIONES | frozenset({
@@ -104,7 +105,13 @@ class _Cierre:
     piezas: set[str]
 
 
-def _cierre(confirmacion: str) -> _Cierre | None:
+@lru_cache(maxsize=8)
+def _patron_de(objetos: frozenset[str]) -> re.Pattern[str]:
+    # Sin ninguno, un patrón que no encuentra nada: `(?:)` encontraría la palabra vacía.
+    return re.compile(rf"\b({'|'.join(map(re.escape, sorted(objetos)))})s?\b" if objetos else r"(?!)")
+
+
+def _cierre(confirmacion: str, objeto: re.Pattern[str]) -> _Cierre | None:
     """Lo que afirma la confirmación: hasta su primera oración con un verbo de cierre. Lo que sigue (datos de pago, «puede
     ser cancelada hasta…») no cuenta."""
     hasta = ""
@@ -112,11 +119,11 @@ def _cierre(confirmacion: str) -> _Cierre | None:
         hasta += frase
         if clases := _clases(_plano(frase)):
             plano = _plano(hasta)
-            return _Cierre(clases, set(_OBJETO.findall(plano)), _piezas(plano))
+            return _Cierre(clases, set(objeto.findall(plano)), _piezas(plano))
     return None
 
 
-def _repite(frase: str, cierre: _Cierre) -> bool:
+def _repite(frase: str, cierre: _Cierre, objeto: re.Pattern[str]) -> bool:
     if "?" in frase or "http" in frase or _CONDICION.search(frase):
         return False
     if (saludo := _SALUDO.match(frase)) and _plano(saludo[1]) in _INTERJECCIONES:
@@ -125,7 +132,7 @@ def _repite(frase: str, cierre: _Cierre) -> bool:
         lambda m: m[0][:-2] if m[1] in cierre.piezas - _DIAS else m[0], _plano(frase)
     )
     plano = _PRESENTA_EL_CODIGO.sub("", plano)
-    clases, objetos = _clases(plano), set(_OBJETO.findall(plano))
+    clases, objetos = _clases(plano), set(objeto.findall(plano))
     if not clases or _NEGACION.search(plano) or not objetos <= cierre.objetos:
         return False
     # «Tu visita quedó confirmada» repite «quedó para el…»; nunca una cancelación.
@@ -218,13 +225,21 @@ def _protegidas(texto: str, frases: Sequence[str], intactas: Sequence[str]) -> s
     return fuera
 
 
-def unir(texto: str, confirmaciones: Sequence[str], *, intactas: Sequence[str] = (), al_final: bool = False) -> str:
+def unir(
+    texto: str,
+    confirmaciones: Sequence[str],
+    *,
+    objetos: frozenset[str],
+    intactas: Sequence[str] = (),
+    al_final: bool = False,
+) -> str:
     """El texto con cada confirmación una vez: en el lugar de la frase que la repetía o, si ninguna, al final.
 
     `intactas`: confirmaciones que el texto ya trae literales, que no se tocan. `al_final`: las confirmaciones van siempre
     al final (la imagen, como el QR de pago, sale en la última burbuja y debe quedar junto a sus datos). También va al final
     la que trae un bloque aparte, como los datos de una transferencia: el modelo suele anunciarlos («ahora te los paso»)."""
-    cierres = [_cierre(c) for c in confirmaciones]
+    objeto = _patron_de(objetos)
+    cierres = [_cierre(c, objeto) for c in confirmaciones]
     # Con imagen o con un bloque aparte la confirmación va al final: el resumen del modelo se lee antes y se deja completo.
     if not (al_final or intactas or any("\n\n" in c for c in confirmaciones)):
         texto = _sin_datos_repetidos(texto, confirmaciones)
@@ -238,7 +253,7 @@ def unir(texto: str, confirmaciones: Sequence[str], *, intactas: Sequence[str] =
             continue
         if anterior.endswith(":") and not _solo_interjeccion(anterior):
             continue
-        n = next((n for n, c in enumerate(cierres) if c is not None and _repite(frase, c)), None)
+        n = next((n for n, c in enumerate(cierres) if c is not None and _repite(frase, c, objeto)), None)
         if n is None:
             continue
         repite[i] = n

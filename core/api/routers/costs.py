@@ -20,11 +20,11 @@ from core.admin.meta_costs_service import (
     sync_meta_pricing,
     verify_credits,
 )
-from core.admin.roles import actua_como_master
 from core.api.deps import Principal, require
 from core.billing.tipos_de_uso import EVAL, NO_ES_ACTIVIDAD, NO_SON_TURNOS
 from core.db.models import AgentInstanceRecord, AgentRecord, UsageLedger
 from core.db.session import get_session
+from core.security.roles import actua_como_master
 from core.shared.test_mode import no_es_prueba
 
 router = APIRouter(prefix="/admin/costs", tags=["admin · costos"])

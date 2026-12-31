@@ -29,9 +29,9 @@ def _tools_del_codigo() -> dict[str, Any]:
     from pack_commerce.skills import CatalogSkill, OrderSkill
     from pack_knowledge.skills import KnowledgeSkill
 
+    from core.composicion.core_skill import CoreSkill
     from core.leads.tools import LeadSkill  # Captar leads es del core (ADR-0193)
     from core.subscriptions.tools import SubscriptionSkill
-    from core.tools.core_skill import CoreSkill
 
     tools: dict[str, Any] = {}
     for clase in (CoreSkill, SubscriptionSkill, CalendarSkill, CobranzaSkill, KnowledgeSkill, LeadSkill, CatalogSkill, OrderSkill):

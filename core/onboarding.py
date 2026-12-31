@@ -94,7 +94,7 @@ def _pack_playbook_refs(packs: list[str]) -> list[dict[str, str]]:
     plugins/*/playbooks) entran al índice `AgentSpec.playbooks` — genérico y por
     tenant (antes se hacía con una migración por cliente, ej. 0005).
     """
-    from core.agents.playbooks import playbook_roots
+    from core.shared.playbooks import playbook_roots
 
     refs: list[dict[str, str]] = []
     for root in playbook_roots():

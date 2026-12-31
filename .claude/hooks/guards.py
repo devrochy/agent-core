@@ -43,6 +43,7 @@ PROD_RESOURCES = {
     "gk9bagcojtdrtofcx8tdxkiq": "Redis de producción",
     "hwh7s5gscnn1k3yqf88xceja": "beat de producción",
     "wv6kycjeae0lmfj11dprkasq": "worker de producción",
+    "g89hlzoxtt3tpioezrmono22": "conector de WhatsApp de producción",
     "5tunkm0hek7kjn7zzgggqc5b": "panel de producción",
     "fupeqdguanrrt61pncihbwzf": "landing de producción",
 }

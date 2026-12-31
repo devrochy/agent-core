@@ -409,7 +409,7 @@ async def test_palabra_de_escalamiento_escala_aunque_no_cargue_el_texto(monkeypa
     async def _spec_caido(*_a: Any, **_k: Any) -> Any:
         raise ConnectionError("BD caída")
 
-    monkeypatch.setattr("core.agents.playbooks.load_playbook", _spec_caido)
+    monkeypatch.setattr("core.shared.playbooks.load_playbook", _spec_caido)
 
     conv = await _entrar(tid, uniq("wa-kws"), "quiero un humano")
 

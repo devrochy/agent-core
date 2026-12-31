@@ -31,9 +31,9 @@ from sqlalchemy import select
 
 from core.access.devices import AccesoError, evaluar
 from core.admin.auth import verify_password
-from core.admin.roles import cuenta_habilitada
 from core.db.models import AccountDevice, Admin, Tenant, TenantUser
 from core.db.session import get_owned, get_session
+from core.security.roles import cuenta_habilitada
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
 from pack_cobranza import acceso, checkin, movimientos, rutas

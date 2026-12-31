@@ -25,9 +25,9 @@ from datetime import datetime
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from core.agents.secretos import CORE_INSTALLATION_PACK
 from core.db.models import PackInstallationRecord, utcnow
 from core.db.session import get_session
+from core.security.secretos import CORE_INSTALLATION_PACK
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 

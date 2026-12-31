@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import uuid
 
-from core.admin.lead_registry import LeadColumn, LeadProvider, LeadRelacion
 from core.api.routers.leads import LeadAgentOut, _agentes_de_la_fila
+from core.shared.lead_registry import LeadColumn, LeadProvider, LeadRelacion
 
 CLIENTE = uuid.uuid4()
 OTRO = uuid.uuid4()
