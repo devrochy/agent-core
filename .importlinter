@@ -141,6 +141,7 @@ source_modules =
     pack_subscriptions
     pack_voice
     core.tools
+    core.composicion.core_skill
     core.mcp
     core.subscriptions
     core.orchestrator
@@ -404,6 +405,7 @@ forbidden_modules =
     core.metricas
     core.plataforma
     core.qa
+    core.shared.puertos
     core.tasks
 # Solo imports directos: por dentro, el core todavía llega a `core.tasks` y `core.admin` desde capas bajas.
 allow_indirect_imports = True

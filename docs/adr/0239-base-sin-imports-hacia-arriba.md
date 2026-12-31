@@ -24,7 +24,7 @@ La propuesta pedía además sacar del motor las reglas de dominio. Se revisaron 
    (credenciales de una conexión, escalar, packs de un agente…). Las cumple `core/composicion/puertos.py`, que
    `core/__init__.py` conecta sin cargarlo, igual que la plataforma del SDK.
 4. **El motor no nombra packs.** Lo que las acciones dejan hecho («visita», «pedido») lo declara cada pack en
-   `BaseModule.objetos_de_cierre`. El motor usa la unión de todos los instalados, así que lo que lee el cliente no cambia.
+   `BaseModule.objetos_de_cierre`. El motor usa la unión de todos los de la plataforma (no los plugins propios de un negocio), así que lo que lee el cliente no cambia.
 5. **La lista congelada baja** de 179 a 96 (ninguno sale de la base) y la de packs hacia la entrega, de 20 a 18.
 
 ## Qué se queda en el motor

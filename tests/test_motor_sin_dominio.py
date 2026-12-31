@@ -6,6 +6,7 @@ import ast
 import re
 from pathlib import Path
 
+from core.orchestrator.safe_renderer import objetos_de_cierre
 from core.plugin_manager import plugin_manager
 
 _RAIZ = Path(__file__).resolve().parent.parent
@@ -17,9 +18,19 @@ _EJEMPLOS = {"core/kernel/procedures/linter.py": {"pack_subscriptions", "pack_pa
 def test_los_packs_declaran_lo_que_cierran():
     """La lista que hasta el 2026-12-31 vivía en `cierre_repetido`: quitar una palabra vuelve a repetir la confirmación."""
     plugin_manager.scan()
-    assert plugin_manager.objetos_de_cierre() >= {"visita", "cita", "pedido", "reserva", "inscripcion", "suscripcion"}
+    assert objetos_de_cierre() >= {"visita", "cita", "pedido", "reserva", "inscripcion", "suscripcion"}
     # Se comparan con el texto sin tildes y en minúsculas: con una tilde no coincidirían nunca.
-    assert all(re.fullmatch(r"[a-z]+", o) for o in plugin_manager.objetos_de_cierre())
+    assert all(re.fullmatch(r"[a-z]+", o) for o in objetos_de_cierre())
+
+
+def test_un_plugin_de_un_negocio_no_cambia_las_respuestas_de_los_demas(monkeypatch):
+    class Ajeno:
+        id = "plugin_ajeno"
+        objetos_de_cierre = ("garantia",)
+
+    plugin_manager.scan()
+    monkeypatch.setitem(plugin_manager._modules, "plugin_ajeno", Ajeno())
+    assert "garantia" not in objetos_de_cierre()
 
 
 def test_el_motor_no_nombra_packs():

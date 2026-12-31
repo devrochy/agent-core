@@ -526,10 +526,6 @@ class PluginManager:
     def get(self, plugin_id: str) -> BaseModule | None:
         return self._modules.get(plugin_id)
 
-    def objetos_de_cierre(self) -> frozenset[str]:
-        """Lo que las acciones de todos los packs instalados dejan hecho («visita», «pedido»), los use o no el negocio."""
-        return frozenset(o for m in self._modules.values() for o in m.objetos_de_cierre)
-
     def scoped_http(self, plugin_id: str) -> ScopedHttp:
         """Única salida a red de un pack (ADR-0052): acotada a su `network_allowlist`.
 
