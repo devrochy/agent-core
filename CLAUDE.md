@@ -91,6 +91,13 @@ o `/admin/tenants/nuevo`), nunca código por cliente.
 - Un cambio no está completo si `ruff check` && `pytest` no pasan.
 - Los PR a `develop` se abren con `/abrir-pr`.
 
+## Enlaces al panel y a la landing
+
+Las direcciones del panel y de la landing van en inglés (`/connections`, `/calendar`, `/checkout/confirm`). Los enlaces
+nuevos en correos, avisos y redirecciones usan esas; las de antes en español siguen vivas como 308 en cada frontend.
+Los mensajes de error y los rótulos de catálogos se escriben en español: panel y app los pasan a inglés con su
+`api.json`, así que un texto nuevo o cambiado necesita su fila allá.
+
 ## Herramientas de asistentes IA (OpenCode + Claude Code)
 
 Este repo se trabaja con dos asistentes: OpenCode (`.opencode/`) y Claude Code

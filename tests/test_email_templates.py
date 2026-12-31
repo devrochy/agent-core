@@ -32,7 +32,7 @@ def _acceso(**extra: str) -> str:
         "saludo": "Hola Ana,",
         "mensaje": "Tu negocio «Inmobiliaria Norte» ya está creado en SolversHub.",
         "cta": "Definir mi contraseña",
-        "enlace": "https://panel.solvershub.test/invitacion#token",
+        "enlace": "https://panel.solvershub.test/invitation#token",
         "detalle": "El enlace es de un solo uso y vence el 01/01/2027.",
         "aviso": "Si no fuiste tú, ignora este correo.",
     }
@@ -110,13 +110,13 @@ def test_el_html_escapa_lo_que_viene_de_fuera() -> None:
     html = _acceso(
         saludo="Hola <script>alert(1)</script>,",
         mensaje="Negocio «A & B <img src=x>».",
-        enlace="https://panel.test/invitacion?a=1&b=2",
+        enlace="https://panel.test/invitation?a=1&b=2",
     )
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
     assert "A &amp; B" in html
     assert "<img src=x>" not in html
-    assert "https://panel.test/invitacion?a=1&amp;b=2" in html
+    assert "https://panel.test/invitation?a=1&amp;b=2" in html
 
 
 def test_el_correo_del_asistente_conserva_parrafos_y_saltos() -> None:

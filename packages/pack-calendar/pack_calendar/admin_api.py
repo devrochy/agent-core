@@ -1798,7 +1798,7 @@ async def oauth_start(
             "Configura las credenciales de Google del pack de Calendario antes de conectar.",
             "not_configured",
         )
-    destino = next if next.startswith("/") and not next.startswith("//") else "/calendario"
+    destino = next if next.startswith("/") and not next.startswith("//") else "/calendar"
     pista = ""
     if connection_id is not None:
         previos = await oauth._connection_tokens(connection_id)
@@ -1849,7 +1849,7 @@ async def oauth_callback(
 
     log = get_logger(__name__)
     marcador = request.cookies.get(_OAUTH_NEXT_COOKIE) or ""
-    destino = marcador if marcador.startswith("/") and not marcador.startswith("//") else "/calendario"
+    destino = marcador if marcador.startswith("/") and not marcador.startswith("//") else "/calendar"
 
     def volver(estado: str, **extra: str) -> RedirectResponse:
         respuesta = RedirectResponse(
