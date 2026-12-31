@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.kernel.mensajes.render import PLACEHOLDER_META
+from core.shared.mensajes.render import PLACEHOLDER_META
 
 
 def componente(componentes: Any, tipo: str) -> dict[str, Any] | None:

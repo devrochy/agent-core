@@ -96,7 +96,7 @@ async def _packs(tid: uuid.UUID) -> set[str]:
 async def test_preset_propio_nace_sin_comercio_ni_ventas_con_suscripciones_por_defecto() -> None:
     from core.agents.instancias import especialista_por_defecto
     from core.db.session import get_session
-    from core.leads.tools import es_de_captar_leads
+    from core.shared.captar_leads import es_de_captar_leads
     from core.shared.tenant import tenant_scope
     from core.subscriptions import proveedor_configurado
 

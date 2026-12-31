@@ -63,7 +63,7 @@ def parsear_playbook(contenido: str) -> dict[str, str]:
 @cache
 def textos() -> Mapping[str, str]:
     """Fail-closed: un playbook roto lanza y lo cubre un test de CI."""
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_playbook(load_core_playbook(PLAYBOOK))
 

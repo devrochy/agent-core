@@ -53,8 +53,8 @@ async def _negocio_sin_especialistas() -> tuple[uuid.UUID, uuid.UUID]:
     la release 1 que deja el outbox."""
     from _habilidades import onboard_tenant
 
+    from core.composicion.core_handlers import on_connection_release_1
     from core.db.session import get_session
-    from core.events.core_handlers import on_connection_release_1
     from core.gateway import chat_web_conexion
     from core.shared.tenant import tenant_scope
 

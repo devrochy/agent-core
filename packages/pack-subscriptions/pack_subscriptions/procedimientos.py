@@ -89,7 +89,7 @@ def _normalizar(texto: str) -> str:
 
 def _opcion(plan: Mapping[str, Any]) -> str:
     """Una opción como dato: el nombre y el SKU van entre comillas y escapados (invariante 7)."""
-    from core.kernel.tarjeta import escapar
+    from core.shared.texto_seguro import escapar
 
     return f"{escapar(str(plan.get('nombre') or ''))} (sku {escapar(str(plan.get('plan_code') or ''))}, {escapar(str(plan.get('periodicidad') or ''))})"
 
@@ -211,7 +211,7 @@ def tipo_desde_texto(texto: str, presets: list[tuple[str, str, str, list[str]]])
 async def tipo_de_negocio(valor: Any, ctx: ToolContext, datos: dict[str, Any]) -> ResolverResult:
     """El tipo de negocio es el id de un preset (ADR-0121). Acepta cómo lo dice el cliente ("tienda" → comercio);
     si no lo reconoce, el error trae las opciones (escapadas como dato) para preguntarle con sus palabras."""
-    from core.kernel.tarjeta import escapar
+    from core.shared.texto_seguro import escapar
 
     presets = _presets_con_sinonimos()
     texto = str(valor or "").strip()[:200]

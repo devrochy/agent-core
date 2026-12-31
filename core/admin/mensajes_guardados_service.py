@@ -3,7 +3,7 @@
 Lo usa `core/api/routers/mensajes_guardados.py`; el router solo traduce HTTP. Aquí viven las reglas:
 
 - **Qué es.** Un texto libre con título y clave que el operador reutiliza, con variables del dialecto común de
-  `core/kernel/mensajes` (`{cliente.nombre}`). Hoy es SOLO almacenamiento y API: nada lo envía a un cliente ni lo
+  `core/shared/mensajes` (`{cliente.nombre}`). Hoy es SOLO almacenamiento y API: nada lo envía a un cliente ni lo
   consulta el runtime. Los textos de los packs (`plugin_configs`, cifrados) NO se leen ni se migran aquí.
 - **Texto.** Se conservan los saltos de línea (una respuesta del operador los necesita, a diferencia de un parámetro
   de plantilla de Meta): solo se normalizan (`\\r\\n` → `\\n`), se quitan caracteres de control y se acota el largo.
@@ -32,9 +32,9 @@ from sqlalchemy.exc import IntegrityError
 from core.db.models import MensajeGuardado, utcnow
 from core.db.session import get_session
 from core.gateway.connection_types import connection_types
-from core.kernel.mensajes import PLACEHOLDER_META, render_llaves, variables_de
 from core.kernel.opciones.contexto import VARIABLES_BASE
 from core.shared.audit import record_audit
+from core.shared.mensajes import PLACEHOLDER_META, render_llaves, variables_de
 from core.shared.tenant import get_current_tenant_id
 
 CLAVE = re.compile(r"^[a-z0-9_]{1,40}$")  # misma forma que `ck_mensajes_guardados_clave`

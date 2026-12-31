@@ -32,7 +32,7 @@ from sqlalchemy import select
 
 from core.db.models import PluginConfig, PluginRecord, PluginTenantState, Tenant
 from core.db.session import get_session
-from core.gateway.aviso_registry import aviso_registry
+from core.events.aviso_registry import aviso_registry
 from core.mcp.host import mcp_host
 from core.mcp.types import BaseModule, BasePluginConfig, ScopedHttp, plugin_http
 from core.shared.audit import record_audit
@@ -194,9 +194,9 @@ class PluginManager:
             return None
         values = get_secret_box().decrypt_json(stored.config_encrypted)
         if agent_id is not None and module.config_agente is not None and tenant_id is not None:
-            from core.agents.instalaciones_agente import config_del_agente
+            from core.shared.puertos import puertos
 
-            propios = await config_del_agente(tenant_id, agent_id, plugin_id) or {}
+            propios = await puertos().config_del_agente(tenant_id, agent_id, plugin_id) or {}
             campos = set(module.config_agente.model_fields)
             values = {**values, **{k: v for k, v in propios.items() if k in campos}}
         try:
@@ -266,9 +266,9 @@ class PluginManager:
                     module.on_activate(mcp_host)
                     # HU-INMO-04 (ADR-0157): los avisos por evento que declara el pack, dentro de la activación para
                     # que `remove_plugin` limpie sus suscripciones. Un aviso mal declarado impide activar el pack.
-                    from core.events.avisos_de_pack import suscribir_avisos
+                    from core.shared.puertos import puertos
 
-                    suscribir_avisos(module, mcp_host)
+                    puertos().suscribir_avisos(module, mcp_host)
                 finally:
                     mcp_host.end_activation()
                 self._active.add(plugin_id)

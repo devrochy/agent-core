@@ -22,6 +22,7 @@ from core.shared.logger import get_logger
 
 log = get_logger(__name__)
 
+DEAD_LETTER_STREAM = "agent_core:inbound:dlq"
 _LOTE_DLQ = 500
 _HORA_MS = 3_600_000
 

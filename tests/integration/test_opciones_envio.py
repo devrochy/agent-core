@@ -680,10 +680,10 @@ async def test_la_costura_de_ejecucion_niega_la_tool_con_la_bandera_apagada(nego
     """`_tool_denial` reevalúa el predicado a mitad de turno: un tool_call con la bandera apagada se deniega."""
     from test_core_tools import make_spec
 
+    from core.composicion.core_skill import CoreSkill
     from core.mcp.host import mcp_host
     from core.orchestrator.loop import _tool_denial
     from core.shared.tenant import tenant_scope
-    from core.tools.core_skill import CoreSkill
 
     a, _, apagado = negocios
     tool = next(t for t in CoreSkill().get_tools() if t.name == "enviar_plantilla_opciones")
@@ -729,10 +729,10 @@ async def test_otro_negocio_no_ve_ni_envia_a_la_conversacion_ni_a_la_plantilla_d
 
 # ---------------------------------------------------------------- la tool del agente
 async def test_la_tool_solo_se_ofrece_con_la_bandera_y_envia_a_la_conversacion_del_turno(negocios, cola) -> None:
+    from core.composicion.core_skill import CoreSkill
     from core.mcp.types import ToolContext
     from core.orchestrator.loop import _connections_ok
     from core.shared.tenant import tenant_scope
-    from core.tools.core_skill import CoreSkill
 
     a, _, apagado = negocios
     skill = CoreSkill()

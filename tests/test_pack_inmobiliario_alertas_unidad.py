@@ -15,7 +15,7 @@ from pack_inmobiliario import busqueda, horario
 from pack_inmobiliario.config import InmobiliarioConfig
 from pack_inmobiliario.module import AVISOS, InmobiliarioModule
 
-from core.gateway.aviso_registry import (
+from core.events.aviso_registry import (
     CATEGORIA_MARKETING,
     aviso_registry,
     campos_de_clave,

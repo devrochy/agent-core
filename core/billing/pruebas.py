@@ -31,8 +31,8 @@ from decimal import ROUND_CEILING, ROUND_DOWN, Decimal
 from sqlalchemy import select
 
 from core.billing.creditos import PLAYGROUND_GRATIS_POR_CICLO, _saldo_del_mes, medir_creditos
-from core.billing.tarifario import KeyMode, creditos_por_evento, trm_vigente
 from core.db.models import AgentRecord
+from core.ia.tarifario import KeyMode, creditos_por_evento, trm_vigente
 
 # Turnos del agente por escenario: lo habitual es 6 (techo de 12 que aplica el corredor, HU-AOS-103).
 TURNOS_ESPERADOS = 6

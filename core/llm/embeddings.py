@@ -258,7 +258,7 @@ def creditos_de_ingesta(caracteres: int) -> Decimal:
     """Créditos que costaría embeber `caracteres` de texto con el modelo de producción (~4
     caracteres por token), para verificar el saldo antes de gastar (ADR-0208 §16). Es una cota:
     el costo real lo fija la fila del ledger de cada lote."""
-    from core.billing.tarifario import creditos_por_evento, trm_vigente
+    from core.ia.tarifario import creditos_por_evento, trm_vigente
 
     tokens = max(0, caracteres) // 4 + 1
     creditos = creditos_por_evento(costo_usd(MODELO_OPENAI, tokens), "embedding", "platform", trm_vigente())
@@ -299,9 +299,9 @@ async def embeber_conocimiento(
 
 
 async def _registrar_ingesta(tenant_id: uuid.UUID, embebidos: Embebidos, document_id: uuid.UUID | None) -> None:
-    from core.billing.tarifario import creditos_congelados
     from core.db.models import UsageLedger
     from core.db.session import get_session
+    from core.ia.tarifario import creditos_congelados
 
     try:
         async with get_session() as session:

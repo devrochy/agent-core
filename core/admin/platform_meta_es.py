@@ -23,10 +23,10 @@ from typing import Any
 
 from sqlalchemy import select
 
-from core.admin.roles import rol_actua_como_master
 from core.config import get_settings
 from core.db.models import PlatformMetaAppRequirement, utcnow
 from core.db.session import get_session
+from core.security.roles import rol_actua_como_master
 
 
 class RequisitoError(Exception):

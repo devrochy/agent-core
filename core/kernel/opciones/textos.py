@@ -49,7 +49,7 @@ def parsear(contenido: str) -> dict[str, str]:
 
 @cache
 def textos() -> dict[str, str]:
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear(load_core_playbook("opciones_directas"))
 

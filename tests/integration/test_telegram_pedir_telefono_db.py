@@ -99,9 +99,9 @@ async def _resolver(c: dict[str, Any], campos: dict[str, str]) -> Any:
 
 
 async def _pedir(c: dict[str, Any], conversacion: Any, cliente: Any, clave: str, channel: str = "telegram") -> dict:
+    from core.composicion.core_skill import CoreSkill
     from core.mcp.types import ToolContext
     from core.shared.tenant import tenant_scope
-    from core.tools.core_skill import CoreSkill
 
     ctx = ToolContext(
         conversation_id=conversacion.id,

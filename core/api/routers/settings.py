@@ -24,7 +24,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from core.admin.envios_segmento import PALABRAS_DE_BAJA_POR_DEFECTO, limpiar_palabras_de_baja
-from core.admin.roles import actua_como_master
 from core.admin.settings_service import (
     read_memory,
     save_memory,
@@ -63,6 +62,7 @@ from core.llm.difficulty_router import (
 from core.llm.prompt_builder import DEFAULT_TIMEZONE
 from core.mcp.host import mcp_host
 from core.orchestrator.verificador import normalizar_desactivados
+from core.security.roles import actua_como_master
 from core.shared.logger import get_logger
 from core.waweb.policy import MODE_ALLOW_OUTBOUND, RISK_ACK_VERSION, policy_from_behavior
 
@@ -1104,14 +1104,15 @@ async def save_brain(
 
 async def _exigir_nivel_del_plan(principal: Principal, payload: BrainUpdate) -> None:
     """Gate del nivel por defecto (ADR-0223 §3): solo cuenta si cambia a un nivel que no es Estándar. Bajar a Estándar
-    siempre se puede, y sin suscripción no hay techo (`niveles.plan_del_negocio`). Va antes de guardar: no escribe nada."""
+    siempre se puede, y sin suscripción no hay techo (`nivel_ia.plan_del_negocio`). Va antes de guardar: no escribe nada."""
+    from core.billing import nivel_ia
     from core.llm import niveles
 
     if "nivel_ia" not in payload.model_fields_set or payload.nivel_ia == niveles.ESTANDAR:
         return
     if payload.nivel_ia == (await defaults_negocio.leer(principal.tenant_id)).nivel_ia:
         return
-    plan = await niveles.plan_del_negocio(principal.tenant_id)
+    plan = await nivel_ia.plan_del_negocio(principal.tenant_id)
     if plan.techo is not None and not niveles.plan_incluye(payload.nivel_ia, {"nivel_ia": plan.techo}):
         raise ApiError(
             409,
@@ -1434,7 +1435,7 @@ def _textos_por_canal(evento: str, textos: dict[str, str]) -> tuple[dict[str, st
     caracteres y solo `{ruta}` permitidas para el evento. Devuelve (limpio, error); un texto vacío se descarta."""
     from core.gateway.avisos_canal import COBRANZA, QR, TIPOS_DE_TEXTO
     from core.gateway.event_notices import EVENTOS
-    from core.kernel.mensajes import variables_de
+    from core.shared.mensajes import variables_de
 
     limpio: dict[str, str] = {}
     if evento not in EVENTOS:  # declarado por una habilidad (ADR-0157): solo WhatsApp, sin textos por canal

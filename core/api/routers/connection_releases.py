@@ -43,12 +43,12 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.exc import DBAPIError
 
-from core.admin.roles import es_master
 from core.api.deps import Principal, require, require_owner_or_master
 from core.api.errors import ApiError
 from core.releases import build as svc_build
 from core.releases import manifiesto as svc_manifiesto
 from core.releases import promocion as svc
+from core.security.roles import es_master
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)

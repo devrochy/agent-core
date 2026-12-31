@@ -7,14 +7,14 @@ render de cada dialecto y el conversor entre ellos. Los nombres antiguos siguen 
 módulos los reexportan.
 """
 
-from core.kernel.mensajes.conversor import a_llaves, a_meta, nombre_de_parametro, variables_de
-from core.kernel.mensajes.eventos import COBRANZA, EVENTOS, SIN_OPCIONES
-from core.kernel.mensajes.plantillas_meta import (
+from core.shared.mensajes.conversor import a_llaves, a_meta, nombre_de_parametro, variables_de
+from core.shared.mensajes.eventos import COBRANZA, EVENTOS, SIN_OPCIONES
+from core.shared.mensajes.plantillas_meta import (
     componente,
     placeholders_del_cuerpo,
     tiene_variables_fuera_del_cuerpo,
 )
-from core.kernel.mensajes.render import (
+from core.shared.mensajes.render import (
     LLAVE,
     LLAVE_DE_RUTA,
     PLACEHOLDER_META,
@@ -22,14 +22,14 @@ from core.kernel.mensajes.render import (
     render_llaves,
     render_meta,
 )
-from core.kernel.mensajes.rutas import (
+from core.shared.mensajes.rutas import (
     RUTA_VARIABLE,
     DatoFaltante,
     RutaNoPermitida,
     resolver_ruta,
     valor_de_ruta,
 )
-from core.kernel.mensajes.saneo import MAX_PARAM, clean_param
+from core.shared.mensajes.saneo import MAX_PARAM, clean_param
 
 __all__ = [
     "COBRANZA",

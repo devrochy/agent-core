@@ -20,7 +20,7 @@ Ver [MULTITENANT.md](MULTITENANT.md).
 git clone <url-del-repo> mi-despliegue
 cd mi-despliegue
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e .
+pip install -e packages/contracts -e packages/sdk -e .
 ```
 
 `python3` en vez de `python`: en muchas distribuciones el ejecutable `python`

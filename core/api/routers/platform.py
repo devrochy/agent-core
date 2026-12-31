@@ -16,7 +16,6 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import func, or_, select
 
 from core.admin.plan_view import subscription_overview_or_none
-from core.admin.roles import actua_como_master, es_master, es_tester
 from core.api.deps import Principal, get_principal
 from core.api.errors import ApiError
 from core.api.pagination import Page, PageParams, build_page, page_params
@@ -24,6 +23,7 @@ from core.api.routers.plantillas_opciones import OpcionesErrorOut
 from core.api.schemas import ReadinessRun, readiness_run_out
 from core.db.models import Tenant, TenantSubscription
 from core.db.session import get_session
+from core.security.roles import actua_como_master, es_master, es_tester
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)

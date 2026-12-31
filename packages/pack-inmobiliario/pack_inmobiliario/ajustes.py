@@ -424,7 +424,7 @@ async def notificar(ajuste_id: uuid.UUID, hoy: date | None = None) -> AjusteVist
     tenant_id = _tenant()
     dia = hoy or _hoy()
     config = await config_del_negocio()
-    from core.events.core_handlers import _whatsapp_conversation_for
+    from core.gateway.avisos_canal import conversacion_de_whatsapp
 
     # Un rechazo que además cambia el estado del ajuste se levanta DESPUÉS de cerrar la sesión: salir con excepción la
     # revertiría y el ajuste seguiría `aprobado` y reintentándose cada día.
@@ -457,7 +457,7 @@ async def notificar(ajuste_id: uuid.UUID, hoy: date | None = None) -> AjusteVist
         else:
             contrato, codigo = fila
             rechazo = _recalcular_si_es_tarde(a, contrato, config, dia)
-            if rechazo is None and await _whatsapp_conversation_for(contrato.arrendatario_customer_id) is None:
+            if rechazo is None and await conversacion_de_whatsapp(contrato.arrendatario_customer_id) is None:
                 # Sin conversación el aviso se descartaría y el ajuste quedaría «notificado» sin aviso escrito: se reintenta
                 # cada día y el asesor lo ve en el panel como aprobado sin notificar.
                 rechazo = AjusteError("sin_canal_de_aviso", "El arrendatario no tiene una conversación de WhatsApp para avisarle.")

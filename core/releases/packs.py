@@ -37,7 +37,7 @@ log = get_logger(__name__)
 CONTRATO_PACK = "pack/2"
 # El lock vive junto a los packs: `scripts/pack_versions_lock.py` lo regenera.
 LOCK_PATH = Path(__file__).resolve().parent.parent.parent / "packages" / "pack-versions.lock.json"
-# Tope de un playbook (ADR-0014), igual que `core.agents.playbooks.MAX_SIZE_BYTES`.
+# Tope de un playbook (ADR-0014), igual que `core.shared.playbooks.MAX_SIZE_BYTES`.
 _MAX_PLAYBOOK_BYTES = 8 * 1024
 RESULTADOS = (
     "inserted",

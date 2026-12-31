@@ -196,7 +196,7 @@ async def test_ref16_la_funcion_devuelve_solo_numeros_y_la_ejecuta_la_app_sin_sc
 
 
 async def test_ref16_la_sonda_mide_con_la_base_real_y_la_configuracion_va_aparte() -> None:
-    from core.observability import sondas
+    from core.composicion import sondas
 
     medicion = await sondas._referidos()
     assert set(medicion) == {"overdue", "gift", "inconsistent"}

@@ -11,16 +11,16 @@ from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Any
 
-from core.mcp.sandbox import SandboxPrueba
-from core.mcp.types import ToolContext
-from core.shared.tiempo_negocio import hoy_del_negocio, zona_del_negocio
+from agentcore_sdk import Sandbox, ToolContext
+from agentcore_sdk.plataforma import hoy_del_negocio, zona_del_negocio
+
 from pack_personal import avisado, reglas
 
 ESPACIO = "personal_recordatorios"
 NO_ENCONTRADO = {"error": "No encuentro ese recordatorio entre los tuyos."}
 
 
-def _sandbox(context: ToolContext) -> SandboxPrueba:
+def _sandbox(context: ToolContext) -> Sandbox:
     if context.sandbox is None:
         raise RuntimeError("El simulador del asistente personal requiere sandbox de prueba")
     return context.sandbox

@@ -56,7 +56,7 @@ def parsear_avisos(contenido: str) -> dict[str, str]:
 @cache
 def avisos() -> Mapping[str, str]:
     """Solo lectura: el cache es del proceso y lo comparten todos los negocios."""
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return MappingProxyType(parsear_avisos(load_core_playbook(PLAYBOOK)))
 

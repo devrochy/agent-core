@@ -36,12 +36,12 @@ async def _cleanup(tenant_id: uuid.UUID) -> None:
 
 async def test_send_email_crea_mensaje_cliente_y_conversacion(monkeypatch):
     import core.tasks.outbound_send as outbound
+    from core.composicion.core_skill import CoreSkill
     from core.db.models import Conversation, Customer, Message
     from core.db.session import get_session
     from core.gateway.connections import save_connection
     from core.mcp.types import ToolContext
     from core.shared.tenant import tenant_scope
-    from core.tools.core_skill import CoreSkill
 
     tenant_id = uuid.uuid4()
     suffix = uuid.uuid4().hex[:8]

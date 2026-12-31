@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
+from core.composicion.core_skill import register_core_skills
 from core.mcp.host import MCPHost
 from core.plugin_manager import PluginError
-from core.tools.core_skill import register_core_skills
 
 RAIZ = Path(__file__).resolve().parents[1]
 

@@ -115,9 +115,9 @@ async def negocios_de_cuenta(admin: Any) -> NegociosDeCuenta:
     """
     from sqlalchemy import select
 
-    from core.admin.roles import actua_como_master
     from core.db.models import Tenant
     from core.db.session import get_session
+    from core.security.roles import actua_como_master
 
     tenants = await admin_tenants(admin.id)
     if not tenants or actua_como_master(admin):

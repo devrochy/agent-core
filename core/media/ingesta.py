@@ -528,10 +528,10 @@ async def procesar_media_entrante(
         # credenciales de Meta/Twilio que resolver.
         try:
             if es_chat_web:
-                from core.gateway.chat_web_audio import MEDIA_PREFIX
+                from core.media.waweb_media import PREFIJO_CHAT_WEB
 
                 media = await descargar_media_waweb(
-                    item, tenant_id=tenant_id, prefijo_media=MEDIA_PREFIX, provider="web"
+                    item, tenant_id=tenant_id, prefijo_media=PREFIJO_CHAT_WEB, provider="web"
                 )
             else:
                 media = await descargar_media_waweb(item, tenant_id=tenant_id)
@@ -557,10 +557,10 @@ async def procesar_media_entrante(
     else:
         # Credenciales de la conexión de la conversación (Meta, Twilio o el bot de Telegram): la que el webhook validó,
         # nunca una buscada por número o por bot.
-        from core.gateway.sender import resolve_credentials
+        from core.shared.puertos import puertos
 
         try:
-            provider, creds = await resolve_credentials(
+            provider, creds = await puertos().credenciales(
                 getattr(conversation, "connection_id", None),
                 getattr(conversation, "meta_connection_id", None),
                 tenant_id,
@@ -606,9 +606,7 @@ async def procesar_media_entrante(
 
         try:
             if provider == "telegram":
-                from core.media.telegram_media import descargar_media_telegram
-
-                media = await descargar_media_telegram(
+                media = await puertos().media_de_telegram(
                     media_id, str(creds.get("bot_token") or ""), mime_esperado=mime_type
                 )
             elif provider == "twilio":

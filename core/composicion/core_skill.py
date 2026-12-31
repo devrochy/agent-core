@@ -12,16 +12,15 @@ resultado tipado (no se lanzan al runtime).
 
 from __future__ import annotations
 
-import uuid
 from dataclasses import replace
 from typing import Any, ClassVar
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
-from core.agents.playbooks import load_playbook
 from core.datos_cliente.guardar import guardar as guardar_datos
-from core.db.models import Conversation, Customer, Message, UsageLedger
+from core.db.models import Conversation, Customer, Message
 from core.db.session import get_session
+from core.ia.gasto import conversation_spent
 from core.kernel.opciones.bandera import oferta_habilitada
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
 from core.memory import entity as entity_memory
@@ -35,21 +34,9 @@ from core.memory.facts import (
 )
 from core.orchestrator.escalation import escalate
 from core.orchestrator.motivos_escalacion import MOTIVOS_TOOL, motivo_de_tool
+from core.shared.playbooks import load_playbook
 from core.shared.tenant import get_current_tenant_id
 from core.tools import sandbox as sandbox_prueba
-
-
-async def conversation_spent(conversation_id: uuid.UUID) -> float:
-    """Costo acumulado de la conversación según usage_ledger (RLS lo acota)."""
-    async with get_session() as session:
-        total = (
-            await session.execute(
-                select(func.coalesce(func.sum(UsageLedger.cost_usd), 0)).where(
-                    UsageLedger.conversation_id == conversation_id
-                )
-            )
-        ).scalar()
-        return float(total or 0)
 
 
 async def hay_canal_que_pide_contacto(tipos_de_conexion: set[str]) -> bool:
@@ -579,7 +566,7 @@ def register_core_skills(host) -> None:
 
             host.register_skill(DatosClienteSkill())
         if "historial_cliente" not in registradas:
-            from core.memory.historial_tool import HistorialClienteSkill
+            from core.datos_cliente.historial_tool import HistorialClienteSkill
 
             host.register_skill(HistorialClienteSkill())
         if "aviso_datos" not in registradas:

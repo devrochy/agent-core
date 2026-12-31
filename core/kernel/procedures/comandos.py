@@ -26,7 +26,7 @@ y el motor (`ejecucion.ContextoMotor.aplicar_comando`) los aplica. Este módulo 
   PII en `task_events`, que no se puede redactar. Pausar y retomar quedan para HU-AOS-20.
 - Las descripciones viven en el playbook del kernel `comandos` (invariante 3); los schemas son
   estructura y van aquí. Los títulos y descripciones de los procedimientos son dato de la
-  habilidad: van como cadenas JSON escapadas (`tarjeta.escapar`).
+  habilidad: van como cadenas JSON escapadas (`texto_seguro.escapar`).
 """
 
 from __future__ import annotations
@@ -39,9 +39,10 @@ from typing import Any
 from agentcore_contracts import Procedure, Slot
 
 from core.kernel.state import Proyeccion
-from core.kernel.tarjeta import RotulosInvalidos, escapar
+from core.kernel.tarjeta import RotulosInvalidos
 from core.mcp.types import MCPTool, ToolContext
 from core.shared.logger import get_logger
+from core.shared.texto_seguro import escapar
 
 log = get_logger(__name__)
 
@@ -140,7 +141,7 @@ def parsear_textos(contenido: str) -> dict[str, str]:
 @cache
 def textos() -> dict[str, str]:
     """Textos del playbook del kernel (fail-closed: si el archivo está roto, lanza)."""
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_textos(load_core_playbook(PLAYBOOK))
 

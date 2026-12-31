@@ -16,7 +16,7 @@ seed:          ## Crea tablas base + usuario admin por defecto
 	python scripts/init_db.py
 
 install:       ## Instala el core en modo editable
-	pip install -e ".[dev]"
+	pip install -e packages/contracts -e packages/sdk -e ".[dev]"
 
 install-plugins: ## Instala todos los plugins locales
 	bash scripts/install_plugins.sh

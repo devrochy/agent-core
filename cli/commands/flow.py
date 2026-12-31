@@ -69,7 +69,7 @@ def _available_tool_names(spec, enabled: set[str], provider_ids: frozenset[str] 
             except Exception:
                 log.warning("flow_cli_skill_read_failed", plugin=module.id, exc_info=True)
     try:
-        from core.tools.core_skill import CoreSkill
+        from core.composicion.core_skill import CoreSkill
 
         for tool in CoreSkill().get_tools():
             names.add(tool.name)

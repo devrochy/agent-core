@@ -44,7 +44,7 @@ Antes de instrumentar, decidir con la tabla:
 ## 2. Backend (`solvershub-backend`)
 
 1. **Instrumento** en `core/observability/metricas_negocio.py` (eventos que el código registra) o
-   `core/observability/sondas.py` (gauges que se miden cada 30 s con tope de tiempo `_con_tope`).
+   `core/composicion/sondas.py` (gauges que se miden cada 30 s con tope de tiempo `_con_tope`).
    Copiar el patrón de `error_graph` / `tarea_termino`: función pública corta, `_etiqueta`,
    `_seguro`. Sin `MeterProvider` (OTEL apagado) todo es no-op, no hace falta proteger.
 2. **Enganche** en el punto del flujo donde el evento ocurre (el gateway, la tarea, el servicio),

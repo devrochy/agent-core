@@ -196,9 +196,9 @@ async def test_cambiar_o_quitar_la_foto_no_toca_un_valor_previo_ajeno(app_client
 
 @pytest.mark.parametrize("clave", ["avatar_url", "foto", "avatar"])
 async def test_el_agente_solo_guarda_una_foto_https(clave: str) -> None:
+    from core.composicion.core_skill import CoreSkill
     from core.mcp.types import ToolContext
     from core.shared.tenant import tenant_scope
-    from core.tools.core_skill import CoreSkill
 
     tid, _ = await _negocio()
     cliente = await _cliente(tid)

@@ -104,7 +104,7 @@ El consumidor ya serializa por cliente el get-or-create de la conversación (`pg
 `core/gateway/outbound_email.py:72-100` y `core/admin/playground.py:59-96` siguen buscando y creando sin candado.
 - En el correo, turnos concurrentes de pack-calendar (`pack_calendar/skills.py:978`) hacia el mismo buzón pueden
   dejar dos conversaciones abiertas. La primera alta del cliente puede soltar un `IntegrityError` crudo que
-  `core/tools/core_skill.py:137` no captura, y pack-calendar lo cuenta como `error_envio`.
+  `core/composicion/core_skill.py:137` no captura, y pack-calendar lo cuenta como `error_envio`.
 - En el playground, dos peticiones simultáneas del mismo negocio pueden crear dos conversaciones de prueba o dar
   un 500.
 

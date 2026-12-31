@@ -63,8 +63,8 @@ def _asegurar_resumen() -> None:
     dependa del orden de la corrida."""
     from pack_subscriptions.procedimientos import resumen_de_inscripcion
 
+    from core.composicion.core_skill import register_core_skills
     from core.mcp.host import mcp_host
-    from core.tools.core_skill import register_core_skills
 
     if mcp_host.get_resumen("sub_confirmar_inscripcion") is not None:
         return

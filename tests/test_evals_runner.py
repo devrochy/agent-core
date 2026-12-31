@@ -177,7 +177,7 @@ def test_argumentos_prohibidos_invalidos_fallan():
 def test_spec_captar_leads_trae_los_bindings_y_no_trae_comercio():
     from runner import _load_spec, _spec_del_escenario
 
-    from core.leads.tools import ACCIONES_CAPTAR_LEADS
+    from core.shared.captar_leads import ACCIONES_CAPTAR_LEADS
 
     spec = _spec_del_escenario({"spec": "captar-leads"}, _load_spec(None), None)
     assert "pack_commerce" not in spec.packs
@@ -206,7 +206,7 @@ async def test_predicado_recibe_los_tipos_de_conexion_del_escenario():
 
     from runner import _predicado_ok
 
-    from core.tools.core_skill import hay_canal_que_pide_contacto
+    from core.composicion.core_skill import hay_canal_que_pide_contacto
 
     tool = SimpleNamespace(connection_predicate=hay_canal_que_pide_contacto)
     tid = uuid.uuid4()

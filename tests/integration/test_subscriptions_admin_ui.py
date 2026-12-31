@@ -455,7 +455,7 @@ async def test_reenviar_link_rechaza_lo_que_no_se_puede_cobrar(app_client) -> No
 
 async def test_el_reenvio_manual_tiene_su_propia_clave_de_aviso() -> None:
     """El aviso del panel no se funde con el recordatorio del cron del mismo día (ADR-0108)."""
-    from core.events.core_handlers import notice_key_for
+    from core.gateway.event_notices import notice_key_for
     from core.shared.events import ON_SUBSCRIPTION_CHARGE_REMINDER
 
     cron = {"charge_id": "c1", "dias": 2}

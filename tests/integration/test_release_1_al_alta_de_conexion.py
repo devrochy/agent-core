@@ -40,7 +40,7 @@ async def _releases(tid: uuid.UUID, cid: uuid.UUID) -> list[tuple[int, bool]]:
 
 
 async def test_el_chat_web_nuevo_pide_y_recibe_su_release_1(app_client) -> None:
-    from core.events.core_handlers import on_connection_release_1
+    from core.composicion.core_handlers import on_connection_release_1
     from core.shared.tenant import tenant_scope
 
     tid, _cuenta, _phone, _cid = await _con_agentes()
@@ -68,7 +68,7 @@ async def test_el_chat_web_nuevo_pide_y_recibe_su_release_1(app_client) -> None:
 
 
 async def test_el_handler_fuera_del_negocio_falla_sin_tocar_nada() -> None:
-    from core.events.core_handlers import on_connection_release_1
+    from core.composicion.core_handlers import on_connection_release_1
 
     with pytest.raises(RuntimeError, match="tenant_scope"):
         await on_connection_release_1(connection_id=str(uuid.uuid4()))

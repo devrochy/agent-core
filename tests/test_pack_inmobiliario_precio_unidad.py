@@ -12,7 +12,7 @@ from pack_inmobiliario import precio
 from pack_inmobiliario.config import InmobiliarioConfig
 from pack_inmobiliario.module import AVISOS, InmobiliarioModule
 
-from core.gateway.aviso_registry import CATEGORIA_MARKETING, validar
+from core.events.aviso_registry import CATEGORIA_MARKETING, validar
 
 D = Decimal
 T0 = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)

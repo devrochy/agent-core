@@ -8,7 +8,7 @@ queda inalcanzable en silencio. Este test lo bloquea en CI.
 
 from __future__ import annotations
 
-from core.agents.playbooks import MAX_SIZE_BYTES, playbook_roots
+from core.shared.playbooks import MAX_SIZE_BYTES, playbook_roots
 
 
 def test_nombres_de_playbook_unicos() -> None:

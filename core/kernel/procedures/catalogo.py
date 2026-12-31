@@ -26,6 +26,7 @@ from typing import Any
 
 from core.mcp.types import MCPTool, SkillCatalogItem, ToolCatalogItem
 from core.shared.logger import get_logger
+from core.shared.puertos import puertos
 
 log = get_logger(__name__)
 
@@ -40,9 +41,8 @@ _HABILIDADES_DEL_CORE = Path(__file__).resolve().parent.parent.parent / "agents"
 def _core_skills() -> list[Any]:
     from core.leads.tools import LeadSkill
     from core.subscriptions.tools import SubscriptionSkill
-    from core.tools.core_skill import CoreSkill
 
-    return [CoreSkill(), SubscriptionSkill(), LeadSkill()]
+    return [puertos().skill_del_core(), SubscriptionSkill(), LeadSkill()]
 
 
 def _skills_del_core_fuera_del_linter() -> list[Any]:
@@ -50,8 +50,8 @@ def _skills_del_core_fuera_del_linter() -> list[Any]:
     habilidades (lo que el panel muestra) y NO al `Catalogo` del linter, para no cambiar qué acciones admite
     un procedimiento (revisión del arquitecto de HU-AOS-92)."""
     from core.datos_cliente.aviso_tool import AvisoDatosSkill
+    from core.datos_cliente.historial_tool import HistorialClienteSkill
     from core.datos_cliente.tools import DatosClienteSkill
-    from core.memory.historial_tool import HistorialClienteSkill
 
     return [DatosClienteSkill(), AvisoDatosSkill(), HistorialClienteSkill()]
 
@@ -71,7 +71,7 @@ def _item(tool: MCPTool, owner: str, group: str) -> ToolCatalogItem:
 
 def _grupo_del_core(nombre: str) -> str:
     from core.leads.tools import GRUPO as GRUPO_LEADS
-    from core.leads.tools import es_de_captar_leads
+    from core.shared.captar_leads import es_de_captar_leads
 
     if es_de_captar_leads(nombre):
         return GRUPO_LEADS

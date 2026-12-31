@@ -366,8 +366,8 @@ def test_agente_de_preset_lleva_binding_de_las_del_core(preset_id: str) -> None:
     """HU-ARCH-34: aunque el General no tenga bindings, lo que el turno ofrece siempre queda concedido."""
     from core.kernel.procedures.catalogo import CORE_OWNER, catalogo_de_acciones
     from core.kernel.procedures.de_pack import cargar
-    from core.leads.tools import es_de_captar_leads
     from core.plugin_manager import plugin_manager
+    from core.shared.captar_leads import es_de_captar_leads
     from core.subscriptions.tools import SOLO_PROCEDIMIENTO
 
     catalogo = catalogo_de_acciones(plugin_manager.scan())

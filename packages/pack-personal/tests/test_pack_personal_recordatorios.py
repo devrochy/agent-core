@@ -10,16 +10,15 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from agentcore_sdk import ToolContext, plataforma
+from agentcore_sdk.pruebas import PlataformaDePrueba, contexto
 from pack_personal import reglas
 from pack_personal.module import PersonalModule
 from pack_personal.procedimientos import resumen_de_crear
 from pack_personal.skills import PersonalSkill
 
-from core.mcp.types import ToolContext
-from core.plugin_manager import plugin_manager
-
-RAIZ = Path(__file__).resolve().parents[1]
-MIGRACION = RAIZ / "packages/pack-personal/alembic/versions/pack_personal_0001_recordatorios.py"
+PACK = Path(__file__).resolve().parents[1]
+MIGRACION = PACK / "alembic/versions/pack_personal_0001_recordatorios.py"
 HOY = date(2026, 12, 15)
 
 
@@ -104,13 +103,13 @@ def test_las_tools_que_escriben_confirman_se_simulan_y_declaran_su_efecto(tools)
 
 
 def _ctx(agent_id: uuid.UUID | None) -> ToolContext:
-    return ToolContext(
-        conversation_id=uuid.uuid4(),
-        customer_id=uuid.uuid4(),
-        idempotency_key="k",
-        channel="whatsapp",
-        agent_id=agent_id,
-    )
+    return contexto(agent_id=agent_id)
+
+
+@pytest.fixture(autouse=True)
+def _plataforma():
+    with plataforma.usar(PlataformaDePrueba()) as p:
+        yield p
 
 
 @pytest.mark.parametrize("nombre", ["crear", "listar", "cambiar", "cancelar"])
@@ -138,10 +137,9 @@ def test_el_resumen_de_la_confirmacion_lo_arma_el_pack_con_el_monto_como_dinero(
     )
 
 
-def test_el_modulo_registra_la_skill_y_su_version_sube() -> None:
+def test_el_modulo_declara_la_skill_y_su_version_sube() -> None:
     assert PersonalModule.version == "0.4.0"
     assert PersonalSkill in PersonalModule.declared_skills
-    assert any(m.id == "pack_personal" for m in plugin_manager.scan())
 
 
 # --------------------------------------------------------------------------- migración

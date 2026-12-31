@@ -117,7 +117,8 @@ ignore = [
 # El contrato público de plugins declara `keywords` y `admin_menu` como
 # atributos de clase que las subclases sobrescriben con literales. Convertirlos
 # en ClassVar cambiaría la firma que siguen todos los plugins existentes.
-"core/mcp/types.py" = ["RUF012"]
+"packages/sdk/agentcore_sdk/herramientas.py" = ["RUF012"]
+"packages/sdk/agentcore_sdk/modulo.py" = ["RUF012"]
 "packages/pack-calendar/pack_calendar/module.py" = ["RUF012"]
 "packages/pack-calendar/pack_calendar/skills.py" = ["RUF012"]
 # Paginación genérica: usa `Generic[T]` (no PEP 695) porque mypy 1.11 todavía no
@@ -126,7 +127,8 @@ ignore = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["tests"]
+# Un pack que usa el SDK lleva sus pruebas consigo (ADR-0238); los nombres de archivo no se repiten entre carpetas.
+testpaths = ["tests", "packages/sdk/tests", "packages/pack-personal/tests"]
 # Los tests de integración comparten el engine async (singleton) y el stack real:
 # todas las corrutinas corren en un único loop de SESIÓN, no uno por test/módulo.
 asyncio_default_fixture_loop_scope = "session"

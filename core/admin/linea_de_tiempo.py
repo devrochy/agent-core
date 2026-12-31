@@ -22,7 +22,6 @@ from typing import Any
 
 from sqlalchemy import and_, select
 
-from core.admin.lead_registry import Cursor, LeadProvider, TimelineEvent, antes_del_cursor
 from core.db.models import (
     ChannelConnection,
     Conversation,
@@ -34,6 +33,7 @@ from core.db.models import (
     SegmentSendRecipient,
 )
 from core.db.session import get_session
+from core.shared.lead_registry import Cursor, LeadProvider, TimelineEvent, antes_del_cursor
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)

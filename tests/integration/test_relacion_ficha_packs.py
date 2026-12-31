@@ -69,7 +69,7 @@ async def test_un_cliente_sin_datos_en_los_modulos_no_trae_bloque() -> None:
 
 
 async def test_la_tool_trae_el_detalle_solo_del_cliente_de_la_conversacion() -> None:
-    from core.memory.historial_tool import HistorialClienteSkill
+    from core.datos_cliente.historial_tool import HistorialClienteSkill
     from core.shared.tenant import tenant_scope
 
     tid = await _negocio()
@@ -100,9 +100,9 @@ async def test_cancelar_una_ficha_lenta_a_mitad_de_consulta_no_envenena_el_pool(
     """El timeout cancela la ficha con la consulta en vuelo: la siguiente consulta sigue andando."""
     from sqlalchemy import text
 
-    from core.admin.lead_registry import LeadProvider, LeadRegistry, LeadRelacion
     from core.db.session import get_session
     from core.memory import relacion
+    from core.shared.lead_registry import LeadProvider, LeadRegistry, LeadRelacion
     from core.shared.tenant import tenant_scope
 
     async def lenta(ids):
@@ -135,8 +135,8 @@ async def test_la_tool_de_historial_nace_apagada_y_se_ofrece_al_encender_las_her
     from _api_helpers import api_headers
 
     from core.agents import versiones
-    from core.memory import historial_tool
-    from core.memory.historial_tool import _hay_modulos
+    from core.datos_cliente import historial_tool
+    from core.datos_cliente.historial_tool import _hay_modulos
     from core.shared.tenant import tenant_scope
 
     tid = await _negocio()

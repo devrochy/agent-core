@@ -554,10 +554,10 @@ async def test_de_punta_a_punta_el_cron_emite_y_el_core_manda_la_plantilla_de_ma
     from pack_inmobiliario.module import AVISOS
     from test_aviso_marketing_db import _escenario, _falso_sender
 
+    from core.composicion.avisos_de_pack import avisar
     from core.db.models import AppSettings
     from core.db.session import get_session
-    from core.events.avisos_de_pack import avisar
-    from core.gateway.aviso_registry import aviso_registry
+    from core.events.aviso_registry import aviso_registry
     from core.shared.tenant import tenant_scope
 
     monkeypatch.setattr("core.marketing.lista_permitida", lambda: None)

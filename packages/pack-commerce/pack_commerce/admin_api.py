@@ -794,7 +794,7 @@ async def delete_ally(
 # Plataforma: solo el master enciende o apaga los aliados de un negocio (D-SPEC-33-2,
 # Negocios › Acciones). Vive en el pack para que el core no conozca el dominio.
 def _require_master(principal: Principal) -> None:
-    from core.admin.roles import es_master
+    from core.security.roles import es_master
 
     if not es_master(principal.admin):
         raise ApiError.forbidden("Solo el admin master enciende los aliados de un negocio.")
