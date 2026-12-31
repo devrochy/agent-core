@@ -399,6 +399,7 @@ source_modules =
 forbidden_modules =
     core.admin
     core.api
+    core.composicion
     core.main
     core.metricas
     core.plataforma
