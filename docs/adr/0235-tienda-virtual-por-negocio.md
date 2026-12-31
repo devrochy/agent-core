@@ -484,7 +484,7 @@ Precisa el §4.8. El editor del panel guarda, muestra y publica.
 
 ## Adenda 2026-12-31 — crear la tienda con IA (HU-TDA-14)
 
-- **Estado de la adenda:** propuesta. Precisa §2, §4.8 y §12, y cierra lo que la adenda de HU-TDA-11 dejó para esta historia.
+- **Estado de la adenda:** aceptada (2026-12-31). Precisa §2, §4.8 y §12, y cierra lo que la adenda de HU-TDA-11 dejó para esta historia.
 
 **Decisión.**
 
