@@ -1390,3 +1390,13 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Alternativas descartadas:** que el kernel cancele la tarea (perdería los datos de quien solo quería corregir la hora) y pedirle al modelo en la tarjeta que llame `cancelar_tarea` (no garantiza nada y cambia el prompt).
 - **Límites:** un rechazo dicho sin negación ni frase del léxico y varios turnos después no se detecta. No cubre la confirmación de una etapa (ningún procedimiento la usa hoy) ni la de un dato, que no lleva botón.
 - No cambia ningún contrato, el esquema, ningún texto que lea el modelo ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-31 b): el total dentro de la frase del producto y el formato del monto
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-31). La aprueba al aceptar el PR.
+
+**Caso.** Prueba en vivo en test (OC-0015): debajo de «Total a pagar: $130,000.» el modelo escribió «2 arneses acolchados reflectivos negros talla S, por $130.000, con entrega a domicilio…».
+
+- **Regla.** También se quita «por $130.000» si es el total de la confirmación y cierra su tramo, cuando va tras una coma o tras la cantidad y el producto que abren el renglón. El resto de la frase se queda.
+- **No se toca** si la frase compara precios («antes», «descuento»), si el monto dice algo más («por $65.000 cada uno») o si no viene de una cantidad («te lo dejo por $65.000»).
+- **Formato.** La confirmación en efectivo escribe el total con punto de miles (`$130.000`), igual que el resumen que el cliente acaba de confirmar.

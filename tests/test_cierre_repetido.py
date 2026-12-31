@@ -264,6 +264,11 @@ def test_repetir_muchas_veces_la_confirmacion_no_congela_el_proceso() -> None:
         ("2 arneses a $32.500 cada uno, total $65.000.", "2 arneses a $32.500 cada uno."),
         ("Arnés: $60.000\nCorrea: $5.000\nTotal: $65.000\nPago: efectivo", "Arnés: $60.000\nCorrea: $5.000\nPago: efectivo"),
         ("Resumen:\nPedido: OC-0004\nTotal: $65.000\nArnés talla S", "Resumen:\nArnés talla S"),
+        # Prueba en vivo OC-0015: el total venía dentro de la frase del producto.
+        ("2 arneses negros, por $65.000, con entrega a domicilio.", "2 arneses negros, con entrega a domicilio."),
+        ("2 arneses negros talla S por $65.000, con entrega a domicilio.", "2 arneses negros talla S, con entrega a domicilio."),
+        ("• 2 arneses negros por $65.000 en total.", "• 2 arneses negros."),
+        ("2 arneses a $32.500 cada uno, por $65.000.", "2 arneses a $32.500 cada uno."),
     ],
 )
 def test_el_total_y_el_numero_salen_una_sola_vez(texto: str, queda: str) -> None:
@@ -286,6 +291,12 @@ def test_el_total_y_el_numero_salen_una_sola_vez(texto: str, queda: str) -> None
         "3. Total: $65.000",
         "Resumen:\nTotal: $65.000",
         "Total: 2 unidades",
+        "2 arneses negros, por $56.000, con entrega a domicilio.",
+        "2 arneses negros, por $65.000, antes $80.000.",
+        "2 arneses negros, por $65.000 cada uno.",
+        "¿Te llevo 2 arneses, por $65.000?",
+        "Te lo dejo por $65.000.",
+        "1 arnés por $60.000 y 1 correa por $5.000.",
     ],
 )
 def test_un_total_que_dice_algo_mas_se_conserva(texto: str) -> None:
@@ -303,7 +314,7 @@ def test_con_dos_totales_no_se_adivina_cual_sobra() -> None:
     assert _une("Total: $65.000", PEDIDO_CORTO, otro) == f"Total: $65.000\n\n{PEDIDO_CORTO}\n\n{otro}"
 
 
-@pytest.mark.parametrize("trozo", [", total $65.000", "Total: $65.000\n", "total " * 3, "*" * 9, "6.5,"])
+@pytest.mark.parametrize("trozo", [", total $65.000", ", por $65.000", "2 arneses por ", "Total: $65.000\n", "total " * 3, "*" * 9, "6.5,"])
 def test_un_resumen_enorme_no_congela_el_proceso(trozo: str) -> None:
     antes = time.perf_counter()
     _une(trozo * 8000, PEDIDO_CORTO)
