@@ -129,12 +129,13 @@ class RespuestaAjuste(BaseModel):
 # ------------------------------------------------------------------ lo que se le manda
 @dataclass(frozen=True)
 class ContextoAjuste:
-    pedido: str
-    config: ConfigTienda
+    # Fuera del `repr`: un error que lleve este objeto no arrastra lo que escribió el dueño.
+    pedido: str = field(repr=False)
+    config: ConfigTienda = field(repr=False)
     productos: Sequence[ProductoParaIA] = ()
     categorias: Sequence[tuple[uuid.UUID, str, bool]] = ()  # id, nombre y si es principal
     colores: Sequence[str] = ()  # los del logo
-    voz: str = ""
+    voz: str = field(default="", repr=False)
     idioma: str = "es"
 
     def alias(self) -> dict[str, str]:
@@ -223,20 +224,20 @@ class _NoSePuede(Exception):
 class Ajuste:
     """Lo que se guarda de la respuesta: los cambios y a qué apuntaban sus alias."""
 
-    pedido: str
-    respuesta: RespuestaAjuste
+    pedido: str = field(repr=False)
+    respuesta: RespuestaAjuste = field(repr=False)
     alias: Mapping[str, str]
     principales: Sequence[str] = ()
 
 
 @dataclass
 class Resultado:
-    config: ConfigTienda
+    config: ConfigTienda = field(repr=False)
     origen: list[int | None]  # de qué sección de antes sale cada una; None = nueva
     motivos: list[Motivo] = field(default_factory=list)
     rechazados: list[str] = field(default_factory=list)  # textos que prometían algo: se quedó el que había
     dictados: set[tuple[int | None, str]] = field(default_factory=set)  # promesas del dueño: (sección o None, campo)
-    textos: dict[str, str] = field(default_factory=dict)  # los que escribió la IA, por campo
+    textos: dict[str, str] = field(default_factory=dict, repr=False)  # los que escribió la IA, por campo
 
 
 def _dictado(texto: str, pedido: str) -> bool:
@@ -296,6 +297,8 @@ class _Obra:
 
     # ---- ayudantes
     def _pos(self, alias: str | None) -> int:
+        if not alias or alias[0] in "#+":  # los pone este módulo: la IA no los puede usar
+            raise _NoSePuede
         for n, (a, _, _b) in enumerate(self.bloques):
             if a == alias:
                 return n

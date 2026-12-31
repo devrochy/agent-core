@@ -344,6 +344,17 @@ async def test_no_cruza_negocios(app_client, cola, ia) -> None:  # noqa: F811
     assert (await app_client.get(AJU, headers=hb)).json()["ultimo"] is None
 
 
-async def test_solo_quien_puede_escribir_lo_pide(app_client) -> None:
-    for metodo, ruta in (("GET", AJU), ("POST", AJU), ("POST", f"{AJU}/{uuid.uuid4()}/aplicar"), ("POST", f"{AJU}/{uuid.uuid4()}/descartar")):
-        assert (await app_client.request(metodo, ruta, json={})).status_code == 401
+async def test_solo_quien_puede_escribir_lo_pide(app_client, cola, ia) -> None:  # noqa: F811
+    from test_catalogo_tipos_api import _colaborador
+
+    tid = await _negocio()
+    h = await api_headers(app_client, tid)
+    await _guardar(app_client, h, 0)
+    a = await _ajustado(app_client, h, cola, ia, TITULO)
+    lectura = await _colaborador(app_client, tid, {"pack_commerce": "read"}, rol="member")
+    assert (await _ajustar(app_client, lectura)).status_code == 403
+    assert (await _aplicar(app_client, lectura, a, 1)).status_code == 403
+    assert (await app_client.post(f"{AJU}/{a['id']}/descartar", headers=lectura)).status_code == 403
+    for ruta in (AJU, f"{AJU}/{a['id']}"):
+        assert (await app_client.get(ruta, headers=lectura)).status_code == 200
+        assert (await app_client.get(ruta)).status_code == 401

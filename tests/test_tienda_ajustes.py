@@ -250,6 +250,8 @@ def test_lo_que_no_se_puede_se_dice_y_lo_demas_se_hace() -> None:
         ({"hacer": "texto", "seccion": "s2", "campo": "titulo", "valor": None}, "no_entendido"),
         ({"hacer": "mover", "seccion": "s2", "lugar": "antes", "de": "s2"}, "no_entendido"),
         ({"hacer": "__init__"}, "no_entendido"),
+        ({"hacer": "ocultar", "seccion": "#0"}, "no_entendido"),  # nombres internos
+        ({"hacer": "mover", "seccion": "s2", "lugar": "despues", "de": "#4"}, "no_entendido"),
     ],
 )
 def test_un_cambio_que_no_cabe_no_altera_nada(cambio: dict, motivo: str) -> None:
@@ -289,6 +291,13 @@ def test_un_producto_que_ya_no_esta_va_sin_nombre() -> None:
     r = aplicar(t, t, _ajuste({"hacer": "lista", "seccion": "s4", "sacar": ["p2"]}))
     [d] = diferencia(t, r, {str(P[0]): "Torta 1"})
     assert (d.antes, d.despues) == (["Torta 1", None, None], ["Torta 1", None])
+
+
+def test_el_repr_no_lleva_lo_que_escribio_el_dueno() -> None:
+    t = _tienda()
+    a = _ajuste({"hacer": "ocultar", "seccion": "s1"}, pedido="mi pedido")
+    todo = repr([a, aplicar(t, t, a), ContextoAjuste("mi pedido", t, voz="mi voz")])
+    assert not any(x in todo for x in ("mi pedido", "mi voz", "3001234567"))
 
 
 def test_la_huella_cambia_con_la_diferencia() -> None:

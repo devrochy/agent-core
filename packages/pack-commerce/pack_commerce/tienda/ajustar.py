@@ -33,7 +33,7 @@ Situacion = Literal["en_marcha", "fallido", "pendiente", "sin_cambios", "no_apli
 class AjusteVisto:
     generacion: StorefrontGeneration
     situacion: Situacion
-    diferencia: list[TiendaDiferencia] = field(default_factory=list)
+    diferencia: list[TiendaDiferencia] = field(default_factory=list, repr=False)
     motivos: list[Motivo] = field(default_factory=list)
     rechazados: list[str] = field(default_factory=list)
     huella: str | None = None

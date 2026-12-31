@@ -534,7 +534,7 @@ Precisa el §4.8. El editor del panel guarda, muestra y publica.
 
 - **La IA devuelve una lista cerrada de cambios, no una configuración.** El servidor la aplica sobre el borrador y calcula la diferencia. Lo que la lista no nombra queda idéntico. La única excepción son los colores derivados: al cambiar uno o el fondo se recalcula la paleta para que cumpla el contraste, y salen en la diferencia.
 - **Puede tocar** colores, fondo, letras, bordes, eslogan, portada, anuncio, títulos de sección, texto sobre el negocio, textos para buscadores, y el orden, la visibilidad y el contenido de las secciones de catálogo. Los bloques propios del dueño se pueden mover, mostrar u ocultar. Precios, existencias, políticas, contacto, entregas, asistente, nombre, logo, dirección y preguntas frecuentes no están en su formato de respuesta.
-- **No recibe** precios, existencias, datos de contacto ni políticas. Productos, categorías y secciones van con alias, porque puede haber dos secciones del mismo tipo. Ve hasta 40 productos y, además, los que ya están en la página. Las listas se cambian agregando, quitando o moviendo, nunca enteras.
+- **No recibe** precios, existencias, la sección de contacto, las preguntas, el pie ni las políticas. Sí recibe tal cual el pedido y los textos del anuncio, la portada y los bloques de texto: un teléfono escrito ahí le llega. Productos, categorías y secciones van con alias, porque puede haber dos secciones del mismo tipo. Ve hasta 40 productos y, además, los que ya están en la página. Las listas se cambian agregando, quitando o moviendo, nunca enteras.
 - **Fuera de alcance:** motivos de una lista cerrada; el texto lo escribe el servidor. Un pedido mixto propone lo posible y nombra lo demás.
 
 *Promesas en los textos*
