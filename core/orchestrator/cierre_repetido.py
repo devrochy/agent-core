@@ -55,12 +55,17 @@ _PRESENTA_EL_CODIGO = re.compile(r"\bnumero (?:de (?:pedido|orden) )?(?=[a-z]+-\
 _PIEZA = re.compile(r"\d+(?:[:/.,\-]\d+)*|\w+")
 
 _MONTO = r"(?P<signo>[^\w\s.,:;*]{1,2}|[A-Z]{1,3}\$?)?\s?(?P<monto>\d(?:[\d.,]*\d)?)(?:\s?(?:pesos|COP))?"
-_TOTAL = re.compile(rf"\btotal(?: a pagar| del pedido)?[:*_]*\s?(?:de )?[*_]*{_MONTO}", re.IGNORECASE)
+_TOTAL = re.compile(rf"\btotal(?: a pagar| del pedido)?[:*_]*\s?(?:es )?(?:de )?[*_]*{_MONTO}", re.IGNORECASE)
 _RENGLON_TOTAL = re.compile(rf"[^\w$]*{_TOTAL.pattern}\W*", re.IGNORECASE)
 _TRAMO_TOTAL = re.compile(rf",\s?(?:(?:por|con|para) un )?{_TOTAL.pattern}(?=\s*(?:[,;]|\.?\s*$|\.\s))", re.IGNORECASE)
 # «2 arneses, por $130.000, con entrega…»: tras una coma, o tras la cantidad y el producto que abren el renglón.
 _TRAMO_POR = re.compile(
     rf"(?P<antes>^[^\w¿]*\d+ [^\d,.;:$¿?]{{1,120}}?(?=\spor\s)|,)\s?por {_MONTO}(?: en total)?(?=\s*(?:[,;]|\.?\s*$|\.\s))",
+    re.IGNORECASE,
+)
+# «… quedó confirmado. Total a pagar: $150.000.»: una frase que solo dice el total, al empezar el renglón o tras otra frase.
+_FRASE_TOTAL = re.compile(
+    rf"(?:^|(?<=[.!…✅✨\U0001F300-\U0001FAFF]))\s*+[*_]*(?:el )?{_TOTAL.pattern}[*_]*(?:\s*$|[.!]+[*_]*(?=\s|$)(?!\s+(?:ya |e |y )?inclu))",
     re.IGNORECASE,
 )
 _REBAJA = re.compile(r"\b(?:antes|descuento|ahorr\w+|rebaj\w+|en vez)\b", re.IGNORECASE)  # el monto se compara con otro
@@ -161,6 +166,20 @@ def _valor(monto: str) -> str:
     return re.sub(r"\D", "", m[1]) + (f".{centavos}" if centavos else "")
 
 
+def _abre_una_lista(m: re.Match[str], antes: Sequence[str]) -> bool:
+    """El total es el punto de una lista («3. Total: …») o lo primero bajo «Resumen:»: quitarlo dejaría suelto lo demás."""
+    if re.fullmatch(r"\W*\d+\.", m.string[: m.start()]):
+        return True
+    return not m.string[: m.start()].strip() and next((q for q in reversed(antes) if q.strip()), "").rstrip(" *_").endswith(":")
+
+
+def _hueco(m: re.Match[str]) -> str:
+    """Lo que queda en lugar de la frase del total. «… confirmado. 2 arneses» se leería como una sola frase (`_CORTE` no
+    corta antes de un número), igual que «… confirmado 🎉 Gracias»: ahí queda un salto de línea."""
+    antes, sigue = m.string[: m.start()].rstrip(), m.string[m.end() :].lstrip()
+    return "\n" if antes and sigue and (antes[-1] not in ".!…" or re.match(r"[a-z0-9áéíóúñ(]", sigue)) else ""
+
+
 def _sin_datos_repetidos(texto: str, confirmaciones: Sequence[str]) -> str:
     """El texto sin el total ni el número de pedido que la confirmación ya trae.
 
@@ -183,8 +202,12 @@ def _sin_datos_repetidos(texto: str, confirmaciones: Sequence[str]) -> str:
             presenta = next((q for q in reversed(quedan) if q.strip()), "").rstrip(" *_").endswith(":")
             if not presenta or (n + 1 < len(lineas) and lineas[n + 1].strip()):
                 continue
-        linea = _TRAMO_TOTAL.sub(lambda m: "" if es_el_total(m) else m[0], linea)
+        original, linea = linea, _TRAMO_TOTAL.sub(lambda m: "" if es_el_total(m) else m[0], linea)
         if not _REBAJA.search(linea):
+            linea = _FRASE_TOTAL.sub(lambda m: _hueco(m) if es_el_total(m) and not _abre_una_lista(m, quedan) else m[0], linea)
+            if original.strip() and not linea.strip():
+                continue
+            linea = linea if linea[:1] == original[:1] else linea.lstrip()
             linea = _TRAMO_POR.sub(lambda m: m["antes"].rstrip(",") if es_el_total(m) else m[0], linea)
         quedan.append(linea)
     return re.sub(r"\n{3,}", "\n\n", "\n".join(quedan)) if len(quedan) < len(lineas) else "\n".join(quedan)

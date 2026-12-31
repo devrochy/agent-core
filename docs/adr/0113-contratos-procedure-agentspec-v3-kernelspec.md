@@ -1400,3 +1400,13 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Regla.** También se quita «por $130.000» si es el total de la confirmación y cierra su tramo, cuando va tras una coma o tras la cantidad y el producto que abren el renglón. El resto de la frase se queda.
 - **No se toca** si la frase compara precios («antes», «descuento»), si el monto dice algo más («por $65.000 cada uno») o si no viene de una cantidad («te lo dejo por $65.000»).
 - **Formato.** La confirmación en efectivo escribe el total con punto de miles (`$130.000`), igual que el resumen que el cliente acaba de confirmar.
+
+## Adenda (2026-12-31 c): el total como una frase dentro del renglón
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-31). La aprueba al aceptar el PR.
+
+**Caso.** Prueba en vivo en test (OC-0016): el modelo escribió «quedó confirmado» y «Total a pagar: $150.000.» en el mismo renglón. La primera frase se cambió por la confirmación y la del total quedó debajo: el cliente leyó «Total a pagar: $150.000.» dos veces seguidas. Hasta ahora solo se quitaba el total que ocupaba el renglón entero.
+
+- **Regla.** También se quita una frase que solo dice el total de la confirmación («Total a pagar: $150.000.», «El total es de $150.000.») cuando abre el renglón o va después de otra frase. El resto del renglón se queda.
+- **No se toca** si es otro monto, si agrega algo («Total: $65.000 con domicilio», «Total: $65.000. Incluye el domicilio»), si el renglón compara precios, si contesta una pregunta del mismo renglón, si es el punto de una lista numerada o si es lo primero debajo de un «Resumen:».
+- No cambia ningún contrato ni ningún texto que lea el modelo.
