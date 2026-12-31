@@ -119,7 +119,8 @@ async def aplicar_pago(
     if llega == "monto_distinto":
         if order.origin != "tienda":
             # El pedido no cambia (ADR-0235 §7): el agente puede seguir cobrando el total correcto. Pero se avisa.
-            order.status_reason = "Llegó un pago por un monto distinto al total"
+            if order.status not in CERRADOS:  # ahí está por qué se cerró
+                order.status_reason = "Llegó un pago por un monto distinto al total"
             await avisar(session, order, "monto_distinto", clave=f"{order.id}:{pago}")
             return previo
         if previo == "en_revision" and _otro(order, pago):
@@ -184,7 +185,7 @@ async def resolver_pago(
         if order.status in ("abierto", "despachado"):
             from pack_commerce.estados_pedido import cerrar_y_reponer
 
-            await cerrar_y_reponer(session, order, "cancelado", "Pago devuelto")
+            await cerrar_y_reponer(session, order, "cancelado", "Pago devuelto", actor=actor)
         _poner(order, "devuelto", nota, actor)
     else:
         if previo != "en_revision":
@@ -412,9 +413,13 @@ _AVISOS = {
         "Revisa el inventario de un pedido",
         "El pedido {n} se cerró y no sabemos cuántas unidades había descontado. Ajusta el inventario a mano.",
     ),
+    "devolucion_sin_dato": (
+        "Revisa el inventario de una devolución",
+        "Registraste una devolución del pedido {n} y no sabemos cuántas unidades habían salido. Ajusta el inventario a mano.",
+    ),
     "cancelado_pagado": (
         "Cancelaste un pedido que ya estaba pagado",
-        "Devuelve el dinero del pedido {n} en tu pasarela o tu banco y registra la devolución.",
+        "Devuelve el dinero del pedido {n} por donde te lo pagaron y registra la devolución.",
     ),
     "comprobante_por_revisar": (
         "Revisa un comprobante de tu tienda",

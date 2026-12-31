@@ -21,7 +21,7 @@ from core.db.models import Customer
 from core.db.session import get_session
 from core.mcp.types import ResumenSupresion
 from core.shared.logger import get_logger
-from pack_commerce.models import Order, PaymentProof
+from pack_commerce.models import Order, OrderReturn, PaymentProof
 
 log = get_logger(__name__)
 
@@ -92,8 +92,17 @@ async def suprimir_titular(tenant_id: uuid.UUID, customer_id: uuid.UUID) -> Resu
             .values(
                 payment_status_reason=None,
                 paid_reference=None,
-                status_reason=case((Order.status == "cancelado", None), else_=Order.status_reason),
+                # Uno cancelado puede pasar después a vencido y conservar lo que se escribió.
+                status_reason=case(
+                    (or_(Order.status == "cancelado", Order.cancelled_at.is_not(None)), None), else_=Order.status_reason
+                ),
+                cancel_request_hash=None,  # sale de la nota: con una corta, se podría adivinar
             )
+        )
+        devoluciones = await session.execute(
+            update(OrderReturn)
+            .where(OrderReturn.tenant_id == tenant_id, OrderReturn.order_id.in_(cerrados), OrderReturn.request_hash != "")
+            .values(note=None, request_hash="")
         )
         # `custom` no está en el modelo: ahí queda la huella de la IP desde la que compró.
         await session.execute(
@@ -107,7 +116,7 @@ async def suprimir_titular(tenant_id: uuid.UUID, customer_id: uuid.UUID) -> Resu
     if sin_borrar:  # lo demás ya quedó hecho; quien llama lo anota como fallido y lo repite
         raise RuntimeError(f"comprobantes sin borrar en {len(sin_borrar)} pedidos")
     pedidos = hechos.rowcount + desvinculados.rowcount
-    tablas = {Order.__tablename__: pedidos, PaymentProof.__tablename__: comprobantes}
+    tablas = {Order.__tablename__: pedidos, PaymentProof.__tablename__: comprobantes, OrderReturn.__tablename__: devoluciones.rowcount}
     motivos = [m for m, aplica in ((MOTIVO_EN_CURSO, quedan), (MOTIVO_COMPRADOR, es_quien_compro)) if aplica]
     return ResumenSupresion(
         tablas={tabla: cuantas for tabla, cuantas in tablas.items() if cuantas},
