@@ -1375,3 +1375,18 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **No se toca** si la confirmación no dice un total, si hay más de un total, si el renglón dice algo más o si el monto o el número no coinciden: una contradicción no se esconde.
 - **Con imagen o con un bloque aparte** (los datos de una transferencia) tampoco: la confirmación sale al final y el resumen se lee antes.
 - **Riesgo aceptado:** un total dicho de otra forma («pagas los $65.000 al recibir») se sigue viendo.
+
+## Adenda (2026-12-31, b): si el cliente rechaza lo que se le pidió confirmar, el botón deja de valer
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-31). La aprueba al aceptar el PR.
+
+**Caso.** En el chat web de un negocio de prueba, con el resumen de una cita a la vista, el cliente escribió «No, mejor no la agendes. Cancela». El modelo contestó que no quedaba nada pendiente, pero no llamó a `cancelar_tarea`. La petición siguió vigente y el botón «Confirmar» de ese resumen todavía confirmaba la cita (reproducido en una prueba automática).
+
+- **Regla.** Al empezar el turno, si una ACCIÓN espera confirmación y el cliente la rechaza (`clasificador.rechaza_lo_pedido`), el kernel reemplaza la petición por una anulada (`args_hash: "anulada"`, como la adenda del 2026-10-13). El botón viejo cae por el `seq` y por la firma, y la acción vuelve a pedir la confirmación, con resumen y botón nuevos, si se llama otra vez.
+- **Qué es un rechazo.** Una frase de la sección `rechaza` del léxico («cancela», «ya no», «mejor no») en cualquier turno. Cualquier otra negación («No», «espera», «mejor a las 4») solo si contesta la petición del turno anterior: un «No» a «¿algo más?» no vence el botón. Una pregunta sin negación tampoco.
+- **El criterio es amplio, al revés que el del «sí»:** de más, cuesta un resumen extra; de menos, ejecuta algo que el cliente rechazó.
+- **Sale la respuesta del modelo.** La petición anulada no cuenta como pedida en ese turno.
+- **La tarea sigue abierta.** «No» también puede ser «cambia algo», y eso lo decide el modelo. Cerrarla sigue siendo de `cancelar_tarea`; si no la llama, se cierra con el episodio.
+- **Alternativas descartadas:** que el kernel cancele la tarea (perdería los datos de quien solo quería corregir la hora) y pedirle al modelo en la tarjeta que llame `cancelar_tarea` (no garantiza nada y cambia el prompt).
+- **Límites:** un rechazo dicho sin negación ni frase del léxico y varios turnos después no se detecta. No cubre la confirmación de una etapa (ningún procedimiento la usa hoy) ni la de un dato, que no lleva botón.
+- No cambia ningún contrato, el esquema, ningún texto que lea el modelo ni la versión de ningún procedimiento.
