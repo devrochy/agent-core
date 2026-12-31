@@ -33,7 +33,7 @@ workspace "SolversHub" "Plataforma multi-tenant de agentes de IA para negocios."
             // core/gateway/twilio/, packages/channel-twilio/, ADR-0186
             twilio = softwareSystem "Twilio" "WhatsApp por cuenta Twilio del negocio. Backend listo, sin número conectado." "Externo,Sin activar"
             // core/waweb/backend_neonize.py, ADR-0074
-            whatsappWeb = softwareSystem "WhatsApp Web" "Solo en test. Canal no oficial por QR, con Neonize." "Externo,Solo test"
+            whatsappWeb = softwareSystem "WhatsApp Web" "Canal no oficial por QR, con Neonize." "Externo"
         }
         group "Servicios" {
             // core/billing/providers/wompi.py, packages/pack-payments/
@@ -133,7 +133,7 @@ workspace "SolversHub" "Plataforma multi-tenant de agentes de IA para negocios."
                 celeryBeat = container "celery-beat" "Programa los crons. Instancia única." "Python, Celery Beat"
 
                 // docker-compose.yml:133, core/waweb/connector.py
-                wawebConnector = container "waweb-connector" "Solo en test. Mantiene un socket de WhatsApp Web por tenant." "Python, Neonize" "Solo test"
+                wawebConnector = container "waweb-connector" "Mantiene un socket de WhatsApp Web por tenant." "Python, Neonize"
             }
 
             group "Datos" {
@@ -415,6 +415,7 @@ workspace "SolversHub" "Plataforma multi-tenant de agentes de IA para negocios."
                     containerInstance landing
                     containerInstance celeryWorker
                     containerInstance celeryBeat
+                    containerInstance wawebConnector
                     containerInstance postgres
                     containerInstance redis
                 }
@@ -459,6 +460,7 @@ workspace "SolversHub" "Plataforma multi-tenant de agentes de IA para negocios."
                     containerInstance landing
                     containerInstance celeryWorker
                     containerInstance celeryBeat
+                    containerInstance wawebConnector
                     containerInstance tenantsVolume
                 }
                 deploymentNode "Túnel solvershub-prod" "Sobre systemd. Publica api., app., el dominio raíz y www." "cloudflared" "Objetivo" {
