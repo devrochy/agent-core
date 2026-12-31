@@ -246,13 +246,12 @@ async def test_recorte_periodico_de_stream_y_dlq(monkeypatch) -> None:
 async def test_purga_borra_dlq_solo_del_tenant(monkeypatch) -> None:
     """La limpieza Redis de un negocio purgado borra SUS entradas de la DLQ, no las de otro."""
     from core.memory.working import get_redis
-    from core.orchestrator import consumer as mod
     from core.shared import retencion_streams
     from core.tenants import purge_tenant_redis
 
     r = get_redis()
     dlq = _stream()
-    monkeypatch.setattr(mod, "DEAD_LETTER_STREAM", dlq)
+    monkeypatch.setattr(retencion_streams, "DEAD_LETTER_STREAM", dlq)
     monkeypatch.setattr(retencion_streams, "_LOTE_DLQ", 2)  # ejercita la paginación
     purgado = uuid.uuid4()  # no existe en la base: equivale a un negocio ya purgado
     for _ in range(3):
