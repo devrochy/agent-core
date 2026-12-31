@@ -6,11 +6,13 @@ import uuid
 
 import pytest
 from pack_voice import module as voice_module
-from pack_voice import policy, tts
+from pack_voice import montos, policy, tts
 from pack_voice.config import VoiceConfig
+from pack_voice.montos import montos_hablados
 
 from core.mcp.host import MCPHost
 from core.mcp.types import VoiceSynthesis
+from core.media.errors import MediaProviderError
 from core.media.tts import SpeechResult
 
 
@@ -148,6 +150,65 @@ async def test_sintetizar_guarda_ogg_y_devuelve_url(monkeypatch: pytest.MonkeyPa
     assert sintesis is not None
     assert sintesis.audio_key == "demo/media/salientes/voz.ogg"
     assert sintesis.mimetype == "audio/ogg"
+
+
+@pytest.mark.parametrize(
+    ("texto", "moneda", "dicho"),
+    [
+        # Las dos formas en que hoy sale un precio: la del modelo y la del sistema.
+        ("Choriperro $15,000", "COP", "Choriperro 15 mil pesos"),
+        ("Total: $36.000.", "COP", "Total: 36 mil pesos."),
+        ("total $36,000, pagando", "COP", "total 36 mil pesos, pagando"),
+        ("$1.850.500", "COP", "1 millón 850 mil 500 pesos"),
+        ("$2.000.000", "COP", "2 millones de pesos"),
+        ("$1.000 y $1", "COP", "mil pesos y 1 peso"),
+        ("$1,5 millones", "COP", "1 millón 500 mil pesos"),
+        ("$15 mil pesos", "COP", "15 mil pesos"),
+        ("$15.000 COP", "COP", "15 mil pesos"),
+        ("COP 15.000 o 15.000 COP", "COP", "15 mil pesos o 15 mil pesos"),
+        ("$15,000", "MXN", "15 mil pesos"),
+        ("$15.50", "USD", "15 dólares con 50 centavos"),
+        ("12.50 USD", "USD", "12 dólares con 50 centavos"),
+        ("S/ 20", "PEN", "20 soles"),
+        ("$20", "PEN", "20 soles"),
+        ("$20", "EUR", "20 EUR"),
+        # El texto que nombra otra moneda manda sobre la del negocio.
+        ("US$ 20 o $20 dólares", "COP", "20 dólares o 20 dólares"),
+        ("Brisa 600 ml, Carrera 24 #65-30, OC-0001", "COP", "Brisa 600 ml, Carrera 24 #65-30, OC-0001"),
+    ],
+)
+def test_los_montos_se_dicen_con_la_moneda(texto: str, moneda: str, dicho: str) -> None:
+    assert montos_hablados(texto, moneda) == dicho
+
+
+async def test_sintetizar_dice_la_moneda_del_negocio(monkeypatch: pytest.MonkeyPatch) -> None:
+    enviados: list[str] = []
+
+    async def _cargar(**_: object) -> VoiceConfig:
+        return _config()
+
+    async def _audio(texto: str, **_k) -> SpeechResult:
+        enviados.append(texto)
+        raise MediaProviderError("corta aquí", code="x")
+
+    async def _moneda() -> str:
+        return "PEN"
+
+    monkeypatch.setattr(tts, "cargar_config", _cargar)
+    monkeypatch.setattr(tts, "sintetizar_audio", _audio)
+    monkeypatch.setattr(tts, "get_settings", lambda: type("S", (), {"openai_api_key": "sk-test"})())
+    monkeypatch.setattr(montos, "moneda_del_negocio", _moneda)
+
+    await tts.sintetizar(uuid.uuid4(), "Total: $39,000")
+    assert enviados == ["Total: 39 mil soles"]
+
+
+async def test_sin_poder_leer_la_moneda_se_dicen_pesos(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _sin_base() -> None:
+        raise RuntimeError("sin base")
+
+    monkeypatch.setattr(montos, "get_session", _sin_base)
+    assert await montos.texto_para_voz("$39,000") == "39 mil pesos"
 
 
 async def test_sintetizar_sin_llave_no_llama_a_openai(monkeypatch: pytest.MonkeyPatch) -> None:

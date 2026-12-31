@@ -20,6 +20,7 @@ from core.shared.logger import get_logger
 from core.shared.tenant import current_tenant_slug
 
 from .config import VoiceConfig
+from .montos import texto_para_voz
 from .policy import PLUGIN_ID, cargar_config
 
 log = get_logger(__name__)
@@ -77,7 +78,7 @@ async def sintetizar(conversation_id, texto: str) -> VoiceSynthesis | None:  # t
 
     try:
         resultado = await sintetizar_audio(
-            texto,
+            await texto_para_voz(texto),
             model=config.model,
             voice=config.voice,
             speed=config.speed,
