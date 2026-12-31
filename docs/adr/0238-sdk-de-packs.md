@@ -13,13 +13,15 @@ módulos de Python cargados, 41 del core y Celery entre ellos. Además, agregar 
 ## Decisión
 
 1. **Paquete `packages/sdk` (`agentcore_sdk`).** Un pack migrado importa de la plataforma solo eso. El SDK no importa el core, ni
-   packs, ni canales. Depende de `agentcore_contracts`, pydantic y structlog.
+   packs, ni canales. Usa `agentcore_contracts`, pydantic y structlog. `agentcore-contracts` no se declara en su `pyproject.toml`: no está en
+   PyPI, y quien registre ese nombre podría colar su paquete. Se instala antes, desde `packages/contracts`.
 2. **Las definiciones se mudan, no se copian.** `BaseModule`, `BaseSkill`, `MCPTool`, `ToolContext` y `AvisoDeclarado` viven en el SDK.
    `core.mcp.types` y `core.gateway.aviso_registry` reexportan los mismos objetos, así que los packs sin migrar no cambian. La salida
    HTTP con el filtro anti-SSRF (`ScopedHttp`, ADR-0052) se queda en el core; el SDK solo conoce su forma.
 3. **Plataforma por contrato** (`agentcore_sdk.plataforma`). El pack pide sesión, negocio en curso, zona horaria, moneda, eventos,
    negocios con el pack y permiso de correr una tarea. Lo cumple `core/plataforma.py`, que delega en lo que ya existía.
    `core/__init__.py` lo conecta: API, worker, beat, CLI, scripts y pruebas quedan cubiertos sin un paso de arranque.
+   Ese cable es la única línea nueva en la lista congelada del ADR-0237 (`core -> core.plataforma`); salen cinco y el tope baja de 183 a 179.
 4. **Manifiesto `pack_<x>/pack.json`.** Es lo que el core tiene que saber del pack sin importar su código. Empieza con las tareas
    programadas: el catálogo de crons lo lee y el pack marca la función con `@tarea_programada`. El horario está solo ahí. Los demás
    campos (funciones del plan, perfiles de archivo, permisos, datos de prueba) entran con el primer pack que los use.
