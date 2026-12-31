@@ -88,7 +88,7 @@ Uno por negocio: canal `manual` (ya existe y no envía mensajes), `external_id` 
 *Devolver: `POST /orders/{id}/returns`*
 
 - Tabla propia (`pack_commerce_order_returns` y sus renglones), sin tocar el estado, el pago, el total ni la factura. No es un reembolso.
-- Vale para un pedido entregado o pagado. La contraentrega, solo entregada: su factura sale de `order.delivered` por el pedido completo, y devolver antes facturaría lo devuelto.
+- Vale para un pedido pagado (o con el pago ya devuelto). La contraentrega, solo entregada. El cobro y la factura salen por el pedido completo, al pagarlo o al entregarlo: devolver antes cobraría y facturaría lo devuelto. Es más estricto que «entregado o pagado» de la historia: un pedido entregado y sin pagar, que no es contraentrega, primero se cobra.
 - Repone hasta lo que descontó el renglón y lo resta de `stock_descontado`, sin tocar `stock_repuesto`: cancelar después repone solo el resto, y reabrir no vuelve a tomar lo devuelto.
 - El valor reparte el descuento del pedido entre sus productos y redondea lo acumulado, para que las partes sumen lo pagado.
 

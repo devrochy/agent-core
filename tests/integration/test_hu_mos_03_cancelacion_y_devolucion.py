@@ -205,6 +205,17 @@ async def test_el_del_agente_tambien_repone_y_un_pago_tardio_lo_vuelve_a_tomar(a
     assert (f.status, f.payment_status) == ("abierto", "pagado") and await _stock(tid, v) == 50
 
 
+async def test_un_pago_por_otro_monto_no_borra_por_que_se_cancelo(app_client) -> None:  # type: ignore[no-untyped-def]
+    tid = await _negocio()
+    h = await api_headers(app_client, tid)
+    p = await _pedido(tid, await _catalogo(tid), metodo="pago_en_linea")
+    assert (await _cancelar(app_client, h, p["order_id"], motivo="otro", nota="Se dañó la nevera")).status_code == 200
+    f = await _fila(tid, p["order_id"])
+    await _llega(tid, f.public_order_number, monto=float(f.total) - 1000)
+    f = await _fila(tid, p["order_id"])
+    assert (f.status, f.status_reason) == ("cancelado", "Se dañó la nevera")
+
+
 # ------------------------------------------------------------------ devolver
 async def test_devolver_un_renglon_de_tres_conserva_el_estado_y_guarda_el_valor(app_client) -> None:  # type: ignore[no-untyped-def]
     tid = await _negocio()
@@ -283,13 +294,16 @@ async def test_cancelar_despues_de_devolver_repone_solo_el_resto(app_client) -> 
     assert await _stock(tid, v) == 3  # lo que ya se había devuelto no se vuelve a tomar
 
 
-async def test_solo_uno_entregado_o_pagado_y_con_sus_propios_renglones(app_client) -> None:  # type: ignore[no-untyped-def]
+async def test_solo_uno_pagado_y_con_sus_propios_renglones(app_client) -> None:  # type: ignore[no-untyped-def]
     tid = await _negocio()
     h = await api_headers(app_client, tid)
     v = await _variante(tid, stock=5)
     p, otro = await _venta(app_client, h, (v, 1)), await _venta(app_client, h, (v, 1))
     assert _error(await _devolver(app_client, h, p, (0, 1))) == (409, "not_returnable")
+    # Entregado y sin pagar tampoco: el cobro y la factura saldrían después por el pedido completo.
     assert (await _estado(app_client, h, p["id"], "entregado")).status_code == 204
+    assert _error(await _devolver(app_client, h, p, (0, 1))) == (409, "not_returnable")
+    await _pagar(app_client, h, p)
     r = await _devolver(app_client, h, {**p, "line_items": otro["line_items"]}, (0, 1))
     assert _error(r) == (400, "invalid_item")
     sin_motivo = await _devolver(app_client, h, p, (0, 1), motivo=None)
@@ -385,6 +399,7 @@ async def test_suprimir_al_titular_borra_lo_que_se_escribio(app_client) -> None:
     h = await api_headers(app_client, tid)
     p = await _pedido(tid, await _catalogo(tid))
     oid = p["order_id"]
+    await _pagar(app_client, h, {"id": oid})
     assert (await _estado(app_client, h, oid, "entregado")).status_code == 204
     detalle = (await app_client.get(f"{URL}/{oid}", headers=h)).json()
     assert (await _devolver(app_client, h, detalle, (0, 1), motivo="otro", nota="Ana Pérez se quejó")).status_code == 200

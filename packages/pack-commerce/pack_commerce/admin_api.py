@@ -1842,7 +1842,7 @@ async def cancelar_pedido(
         400: {
             "description": "`missing_reason`, `missing_note`, `invalid_item` o `return_exceeds_quantity`, con el campo o el renglón en `fields`."
         },
-        409: {"description": "`order_closed`, `not_returnable` (falta entregarlo o, si no es contra entrega, pagarlo) o `idempotency_key_en_uso`."},
+        409: {"description": "`order_closed`, `not_returnable` (falta pagarlo o, si es contra entrega, entregarlo) o `idempotency_key_en_uso`."},
     },
 )
 async def devolver_pedido(
@@ -1851,7 +1851,7 @@ async def devolver_pedido(
     principal: Annotated[Principal, Depends(require("pack_commerce", write=True))],
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
 ) -> OrderDetailOut:
-    """Devuelve parte de un pedido entregado o pagado (HU-MOS-03): las unidades vuelven al inventario y la devolución
+    """Devuelve parte de un pedido pagado o, si es contra entrega, entregado (HU-MOS-03): las unidades vuelven al inventario y la devolución
     queda en el pedido con su valor. El pedido conserva su estado, su pago y su factura; no se devuelve dinero. Repetirlo
     con la misma `Idempotency-Key` no cambia nada."""
     from core.shared.audit import record_audit

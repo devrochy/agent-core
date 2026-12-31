@@ -244,6 +244,8 @@ async def test_registrar_la_devolucion_es_final(app_client) -> None:  # type: ig
     tid = await _negocio()
     h = await api_headers(app_client, tid)
     p = await _con(tid, pago="en_revision")
+    # Sin ese dato, cerrarlo avisaría además que hay que revisar el inventario.
+    await _sql(tid, "update pack_commerce_order_items set stock_descontado = 0 where order_id = :i", i=p["order_id"])
     r = await _resolver(app_client, h, p["order_id"], "registrar_devolucion", nota="Devuelto en la pasarela")
     assert r.status_code == 200 and r.json()["payment_status"] == "devuelto"
     assert (await _fila(tid, p["order_id"])).status == "cancelado"

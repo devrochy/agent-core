@@ -119,7 +119,8 @@ async def aplicar_pago(
     if llega == "monto_distinto":
         if order.origin != "tienda":
             # El pedido no cambia (ADR-0235 §7): el agente puede seguir cobrando el total correcto. Pero se avisa.
-            order.status_reason = "Llegó un pago por un monto distinto al total"
+            if order.status not in CERRADOS:  # ahí está por qué se cerró
+                order.status_reason = "Llegó un pago por un monto distinto al total"
             await avisar(session, order, "monto_distinto", clave=f"{order.id}:{pago}")
             return previo
         if previo == "en_revision" and _otro(order, pago):

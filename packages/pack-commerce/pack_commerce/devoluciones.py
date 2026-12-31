@@ -1,4 +1,4 @@
-"""Devolver parte de un pedido entregado o pagado (HU-MOS-03): sube el inventario y queda en su historia.
+"""Devolver parte de un pedido ya cobrado (HU-MOS-03): sube el inventario y queda en su historia.
 
 No cambia el estado, el pago, el total ni la factura del pedido, y no devuelve dinero. Quien llama entrega el pedido
 bloqueado (`FOR UPDATE`): así dos devoluciones a la vez no pasan del límite del renglón.
@@ -76,10 +76,13 @@ async def devolver(
 ) -> OrderReturn:
     if order.status in CERRADOS:
         raise EstadoNoPermitido("order_closed", f"El pedido está {order.status}: sus productos ya volvieron al inventario.")
-    # La contraentrega se factura al entregarla, por el pedido completo: devolver antes facturaría lo devuelto.
-    pagado = order.payment_status == "pagado" and order.payment_method != CONTRAENTREGA
-    if order.status != "entregado" and not pagado:
-        raise EstadoNoPermitido("not_returnable", "Este pedido todavía no se ha entregado. Si no se concretó, cancélalo.")
+    # Se cobra y se factura el pedido completo, la contraentrega al entregarla y los demás al pagarlos: devolver antes
+    # cobraría lo devuelto.
+    if order.payment_method == CONTRAENTREGA:
+        if order.status != "entregado":
+            raise EstadoNoPermitido("not_returnable", "Este pedido todavía no se ha entregado. Si no se concretó, cancélalo.")
+    elif order.payment_status not in ("pagado", "devuelto"):
+        raise EstadoNoPermitido("not_returnable", "Este pedido todavía no se ha pagado. Regístrale el pago o cancélalo.")
     renglones = {
         r.id: r
         for r in (
