@@ -1,10 +1,5 @@
 # Changelog
 
-## Sin versión — Enlaces al panel y a la landing en inglés (2026-12-31)
-
-- Correos, avisos, push y retornos de OAuth apuntan a las direcciones nuevas en inglés. Se despliega **después** del
-  panel y de la landing. `INSTAGRAM_LOGIN_REDIRECT_URI` no cambia: la dirección registrada en Meta sigue y redirige.
-
 ## Sin versión — Un preset no mezcla sus ejemplos con un catálogo real (2026-10-08)
 
 - Al aplicar el preset `suscripciones` al negocio `solvershub` de test (HU-SH-01), `aplicar-preset` sembró los
