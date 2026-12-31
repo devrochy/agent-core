@@ -442,13 +442,14 @@ async def test_saltos_de_un_pedido_de_tienda(de: str, a: str, campos: dict[str, 
     assert (await _fila(tid, p["order_id"])).status == (de if codigo else a)
 
 
-async def test_los_demas_origenes_conservan_sus_saltos_y_no_mueven_stock(app_client) -> None:  # type: ignore[no-untyped-def]
+async def test_los_demas_origenes_conservan_sus_saltos_y_ya_mueven_stock(app_client) -> None:  # type: ignore[no-untyped-def]
     tid = await _negocio()
     h = await api_headers(app_client, tid)
     p = await _de_tienda(tid, origin="agente")
-    for estado in ("cancelado", "abierto", "expirado", "entregado"):
+    # Desde HU-MOS-03: cerrar repone y salir de cerrado vuelve a tomar.
+    for estado, queda in (("cancelado", 12), ("abierto", 10), ("expirado", 12), ("entregado", 10)):
         assert (await _estado(app_client, h, p["order_id"], estado)).status_code == 204
-        assert await _stock(tid, p["variante"]) == 10
+        assert await _stock(tid, p["variante"]) == queda
     assert await _renglon(tid, p["order_id"]) == (2, None)
 
 

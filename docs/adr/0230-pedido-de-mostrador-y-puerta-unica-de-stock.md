@@ -70,3 +70,32 @@ Uno por negocio: canal `manual` (ya existe y no envía mensajes), `external_id` 
 - **Riesgo conocido hasta HU-MOS-09:** `save_product` sigue sobrescribiendo el stock al editar; se cierra con el historial de movimientos.
 - **Notificaciones:** no se avisa al dueño de cada venta de mostrador (se omite `_avisar_pedido_nuevo` con `origin = mostrador`).
 - **Pruebas obligatorias:** concurrencia por la última unidad entre el agente y el mostrador, y un pedido de mostrador pagado cuya factura no cae en `requiere_revision`.
+
+## Adenda 2026-12-31 — cancelación con motivo y devolución (HU-MOS-03)
+
+- **Estado de la adenda:** propuesta con HU-MOS-03. Precisa §3 y cambia ADR-0235 §7 (ver su adenda de la misma fecha).
+
+*Regla única de inventario*
+
+- Pasar a `cancelado` o `expirado` devuelve lo que descontó cada renglón, y salir de ahí lo vuelve a tomar todo o responde 409 `out_of_stock`. Vale para agente, mostrador y tienda. Pasar de `cancelado` a `expirado`, o repetir el mismo estado, no mueve nada.
+- Los pedidos de agente y mostrador cerrados antes de este cambio no devolvieron nada: reabrirlos tampoco descuenta.
+
+*Cancelar: `POST /orders/{id}/cancel`*
+
+- Motivo de un catálogo cerrado: `cliente_desistio`, `sin_stock`, `error_captura`, `otro` (con nota). Guarda quién y cuándo.
+- Un pedido entregado no se cancela aquí: se devuelve. `POST /orders/{id}/status` sigue aceptando `cancelado` sin motivo, también desde `entregado`, porque la app y el panel publicados lo usan; repone igual y guarda el autor. Ese salto se cierra cuando los clientes nuevos estén publicados.
+
+*Devolver: `POST /orders/{id}/returns`*
+
+- Tabla propia (`pack_commerce_order_returns` y sus renglones), sin tocar el estado, el pago, el total ni la factura. No es un reembolso.
+- Vale para un pedido entregado o pagado. La contraentrega, solo entregada: su factura sale de `order.delivered` por el pedido completo, y devolver antes facturaría lo devuelto.
+- Repone hasta lo que descontó el renglón y lo resta de `stock_descontado`, sin tocar `stock_repuesto`: cancelar después repone solo el resto, y reabrir no vuelve a tomar lo devuelto.
+- El valor reparte el descuento del pedido entre sus productos y redondea lo acumulado, para que las partes sumen lo pagado.
+
+*Idempotencia:* `Idempotency-Key` obligatoria en las dos, con huella del contenido. La clave de cancelar sobrevive a la reapertura: un reintento tardío no vuelve a cancelar.
+
+*Límites*
+
+- Cancelar no detiene una factura en preparación. `has_invoice` avisa que la nota crédito se hace por fuera; también es `false` si la consulta falla.
+- «Ventas pagadas» del resumen no baja con una devolución parcial: no hubo reembolso.
+- Un producto dañado también vuelve al inventario vendible, como pide la historia. Separarlo es una decisión pendiente del dueño.

@@ -21,7 +21,7 @@ from core.db.models import Customer
 from core.db.session import get_session
 from core.mcp.types import ResumenSupresion
 from core.shared.logger import get_logger
-from pack_commerce.models import Order, PaymentProof
+from pack_commerce.models import Order, OrderReturn, PaymentProof
 
 log = get_logger(__name__)
 
@@ -94,6 +94,9 @@ async def suprimir_titular(tenant_id: uuid.UUID, customer_id: uuid.UUID) -> Resu
                 paid_reference=None,
                 status_reason=case((Order.status == "cancelado", None), else_=Order.status_reason),
             )
+        )
+        await session.execute(
+            update(OrderReturn).where(OrderReturn.tenant_id == tenant_id, OrderReturn.order_id.in_(cerrados)).values(note=None)
         )
         # `custom` no está en el modelo: ahí queda la huella de la IP desde la que compró.
         await session.execute(

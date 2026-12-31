@@ -1,15 +1,16 @@
 """Estados de un pedido: la única puerta para cambiarlos a mano, desde la API y el SSR (ADR-0235 §7).
 
-Un pedido de la tienda sigue una tabla cerrada, porque aparta stock: cancelarlo lo devuelve y reabrirlo lo vuelve a
-tomar. Los pedidos del agente y del mostrador conservan sus saltos hasta HU-MOS-03. Quien llama entrega el pedido
-bloqueado (`FOR UPDATE`).
+Cerrar un pedido (`cancelado` o `expirado`) devuelve su stock y reabrirlo lo vuelve a tomar, venga de donde venga
+(HU-MOS-03). El de la tienda sigue además una tabla cerrada de cambios; los del agente y del mostrador conservan sus
+saltos, porque la app y el panel publicados los usan. Quien llama entrega el pedido bloqueado (`FOR UPDATE`).
 """
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -22,6 +23,13 @@ from pack_commerce.tienda import comprador
 TIENDA = "tienda"
 CONTRAENTREGA = "efectivo_contraentrega"
 TRANSFERENCIA = "transferencia"
+MotivoCancelacion = Literal["cliente_desistio", "sin_stock", "error_captura", "otro"]
+# Lo que se lee en `status_reason`; con `otro`, lo que escribió la persona.
+_MOTIVOS_DE_CANCELACION = {
+    "cliente_desistio": "El cliente desistió",
+    "sin_stock": "Sin stock",
+    "error_captura": "Error al registrarlo",
+}
 # El link vence antes que la reserva: así un pago hecho al límite todavía encuentra sus unidades.
 MARGEN_DEL_LINK = timedelta(minutes=15)
 _PLAZOS = {
@@ -58,14 +66,24 @@ async def cambiar_estado(
     antes = order.status
     if reabre_devuelto(order, nuevo):
         raise EstadoNoPermitido("already_refunded", "El pago de este pedido ya se devolvió. Haz un pedido nuevo.")
+    if nuevo == antes:
+        return  # repetirlo no cambia quién lo cerró, cuándo ni por qué
     if order.origin == TIENDA:
-        if nuevo == antes:
-            return
         await _de_tienda(session, order, antes, nuevo)
+    elif nuevo in CERRADOS and antes not in CERRADOS:
+        await _devolver_stock(session, order)
+    elif antes in CERRADOS and nuevo not in CERRADOS:
+        # Los cerrados antes de HU-MOS-03 no devolvieron nada: tampoco vuelven a tomar.
+        if not await redescontar(session, order.id):
+            raise EstadoNoPermitido("out_of_stock", "Ya no hay unidades suficientes para reabrir este pedido.")
+    if nuevo == "cancelado":
+        order.cancel_reason, order.cancelled_by, order.cancelled_at = None, actor, datetime.now(UTC)
+        if order.payment_status == "pagado":
+            await avisar(session, order, "cancelado_pagado", clave=f"{order.id}:{datetime.now(UTC).isoformat()}")
     if nuevo == "cancelado" and motivo:
         order.status_reason = motivo
     elif antes in CERRADOS and nuevo not in CERRADOS:
-        order.status_reason = None  # el motivo era del cierre
+        olvidar_cierre(order)
     if order.linked_at is not None and antes in CERRADOS and nuevo == "abierto":
         try:
             async with session.begin_nested():
@@ -80,6 +98,27 @@ async def cambiar_estado(
         await CRMModule._emitir_pedido_entregado(session, order.tenant_id, order, actor)
 
 
+async def cancelar(
+    session: Any, order: Any, motivo: MotivoCancelacion, *, nota: str | None, actor: uuid.UUID | None, clave: str
+) -> bool:
+    """Cancela un pedido sin entregar y deja por qué, quién y cuándo. `False` si es un reintento: no cambia nada, aunque
+    entre tanto lo hayan reabierto."""
+    texto = nota if motivo == "otro" else _MOTIVOS_DE_CANCELACION[motivo] + (f": {nota}" if nota else "")
+    contenido = hashlib.sha256(f"{motivo}:{nota or ''}".encode()).hexdigest()
+    if order.cancel_idempotency_key == clave:
+        if order.cancel_request_hash != contenido:
+            raise EstadoNoPermitido("idempotency_key_en_uso", "Esa clave ya se usó con otro contenido.")
+        return False
+    if order.status in CERRADOS:
+        raise EstadoNoPermitido("order_closed", f"Este pedido ya está {order.status}.")
+    if order.status == "entregado":
+        raise EstadoNoPermitido("order_delivered", "Este pedido ya se entregó. Registra una devolución.")
+    await cambiar_estado(session, order, "cancelado", actor=actor, motivo=texto)
+    order.cancel_reason = motivo
+    order.cancel_idempotency_key, order.cancel_request_hash = clave, contenido
+    return True
+
+
 async def _de_tienda(session: Any, order: Any, antes: str, nuevo: str) -> None:
     if (antes, nuevo) in (("abierto", "despachado"), ("abierto", "entregado"), ("despachado", "entregado")):
         if order.payment_status != "pagado" and order.confirmed_at is None:
@@ -87,8 +126,6 @@ async def _de_tienda(session: Any, order: Any, antes: str, nuevo: str) -> None:
     elif antes in ("abierto", "despachado") and nuevo == "cancelado":
         order.status_reason = None  # el de esta cancelación lo pone quien llama, si lo hay
         await _devolver_stock(session, order)
-        if order.payment_status == "pagado":
-            await avisar(session, order, "cancelado_pagado", clave=f"{order.id}:{datetime.now(UTC).isoformat()}")
     elif antes in CERRADOS and nuevo == "abierto":
         if sin_datos_del_comprador(order):
             raise EstadoNoPermitido("buyer_data_deleted", "Los datos de este comprador ya se borraron. Haz un pedido nuevo.")
@@ -208,17 +245,27 @@ async def tomar_de_nuevo(session: Any, order: Any) -> bool:
     if not await redescontar(session, order.id):
         return False
     order.expires_at = vence_en(order, datetime.now(UTC))
-    order.confirmed_at = order.confirmed_by = order.status_reason = None
+    order.confirmed_at = order.confirmed_by = None
+    olvidar_cierre(order)
     return True
 
 
-async def cerrar_y_reponer(session: Any, order: Any, estado: str, motivo: str) -> None:
-    """Cierra un pedido por decisión del sistema (vencer) o por una devolución. Solo la tienda devuelve stock."""
+def olvidar_cierre(order: Any) -> None:
+    """El pedido se reabrió: el motivo y el autor eran del cierre. La clave se queda, por si llega tarde un reintento."""
+    order.status_reason = order.cancel_reason = order.cancelled_by = order.cancelled_at = None
+
+
+async def cerrar_y_reponer(
+    session: Any, order: Any, estado: str, motivo: str, *, actor: uuid.UUID | None = None
+) -> None:
+    """Cierra un pedido abierto por decisión del sistema (vencer) o por una devolución del pago, y devuelve su stock."""
     order.status = estado
     order.status_reason = motivo
     order.status_changed_at = datetime.now(UTC)
+    if estado == "cancelado":
+        order.cancel_reason, order.cancelled_by, order.cancelled_at = None, actor, order.status_changed_at
+    await _devolver_stock(session, order)
     if order.origin == TIENDA:
-        await _devolver_stock(session, order)
         if estado == "expirado" and order.pago_consulta != "no_llego" and await _quedo_incompleta(session, order):
             await avisar(session, order, "transferencia_incompleta", clave=str(order.id))
 
