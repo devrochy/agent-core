@@ -50,7 +50,7 @@ def _rls(table: str) -> None:
         f"create policy tenant_isolation on {table} "
         f"using (tenant_id = {RLS}) with check (tenant_id = {RLS})"
     )
-    # Una devolución no se borra ni se corrige (`update`, solo para suprimir la nota): se quita lo que da 0003 por defecto.
+    # Una devolución no se borra ni se corrige (`update`, solo para suprimir la nota y su huella): se quita lo que da 0003 por defecto.
     op.execute(f"revoke all on {table} from app_runtime")
     op.execute(f"grant select, insert on {table} to app_runtime")
 
@@ -100,7 +100,7 @@ def upgrade() -> None:
     op.create_index("ix_pack_commerce_order_return_items_item", _RENGLONES, ["tenant_id", "order_item_id"])
     _rls(_DEVOLUCIONES)
     _rls(_RENGLONES)
-    op.execute(f"grant update (note) on {_DEVOLUCIONES} to app_runtime")
+    op.execute(f"grant update (note, request_hash) on {_DEVOLUCIONES} to app_runtime")
 
 
 def downgrade() -> None:

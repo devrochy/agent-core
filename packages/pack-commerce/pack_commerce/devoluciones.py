@@ -47,7 +47,7 @@ async def ya_registrada(session: Any, tenant_id: uuid.UUID, clave: str, contenid
     ).scalar_one_or_none()
     if previa is None:
         return False
-    if previa != contenido:
+    if previa and previa != contenido:  # vacía si se suprimieron los datos del cliente
         raise EstadoNoPermitido("idempotency_key_en_uso", "Esa clave ya se usó con otro contenido.")
     return True
 
@@ -124,9 +124,9 @@ async def devolver(
         session.add(
             OrderReturnItem(return_id=devolucion.id, order_item_id=renglon.id, quantity=cantidad, restocked=repuesto)
         )
+    await session.flush()  # antes de avisar, que se traga los errores: una clave repetida tiene que llegar a quien llama
     if sin_dato:
         await avisar(session, order, "devolucion_sin_dato", clave=str(devolucion.id))
-    await session.flush()
     return devolucion
 
 

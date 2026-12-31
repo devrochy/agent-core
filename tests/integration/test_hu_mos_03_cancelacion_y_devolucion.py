@@ -392,3 +392,22 @@ async def test_suprimir_al_titular_borra_lo_que_se_escribio(app_client) -> None:
         await suprimir_titular(tid, p["customer_id"])
     [d] = (await app_client.get(f"{URL}/{oid}", headers=h)).json()["returns"]
     assert d["note"] is None and d["reason"] == "otro" and d["amount"] > 0
+
+
+async def test_suprimir_borra_la_nota_de_uno_cancelado_que_paso_a_vencido(app_client) -> None:  # type: ignore[no-untyped-def]
+    from pack_commerce.suprimir import suprimir_titular
+
+    from core.shared.tenant import tenant_scope
+
+    tid = await _negocio()
+    h = await api_headers(app_client, tid)
+    p = await _pedido(tid, await _catalogo(tid))
+    oid, clave = p["order_id"], uniq("cancelar")
+    assert (await _cancelar(app_client, h, oid, clave, motivo="otro", nota="Ana Pérez se quejó")).status_code == 200
+    assert (await _estado(app_client, h, oid, "expirado")).status_code == 204
+    async with tenant_scope(tid):
+        await suprimir_titular(tid, p["customer_id"])
+    f = await _fila(tid, oid)
+    assert (f.status, f.status_reason, f.cancel_request_hash, f.cancel_reason) == ("expirado", None, None, "otro")
+    # Un reintento tardío sigue sin cambiar nada.
+    assert (await _cancelar(app_client, h, oid, clave, motivo="otro", nota="Ana Pérez se quejó")).json()["status"] == "expirado"

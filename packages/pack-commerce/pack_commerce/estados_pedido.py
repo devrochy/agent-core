@@ -106,7 +106,7 @@ async def cancelar(
     texto = nota if motivo == "otro" else _MOTIVOS_DE_CANCELACION[motivo] + (f": {nota}" if nota else "")
     contenido = hashlib.sha256(f"{motivo}:{nota or ''}".encode()).hexdigest()
     if order.cancel_idempotency_key == clave:
-        if order.cancel_request_hash != contenido:
+        if order.cancel_request_hash not in (None, contenido):  # nula si se suprimieron los datos del cliente
             raise EstadoNoPermitido("idempotency_key_en_uso", "Esa clave ya se usó con otro contenido.")
         return False
     if order.status in CERRADOS:

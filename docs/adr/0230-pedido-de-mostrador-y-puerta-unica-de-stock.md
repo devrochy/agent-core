@@ -83,7 +83,7 @@ Uno por negocio: canal `manual` (ya existe y no envía mensajes), `external_id` 
 *Cancelar: `POST /orders/{id}/cancel`*
 
 - Motivo de un catálogo cerrado: `cliente_desistio`, `sin_stock`, `error_captura`, `otro` (con nota). Guarda quién y cuándo.
-- Un pedido entregado no se cancela aquí: se devuelve. `POST /orders/{id}/status` sigue aceptando `cancelado` sin motivo, también desde `entregado`, porque la app y el panel publicados lo usan; repone igual y guarda el autor. Ese salto se cierra cuando los clientes nuevos estén publicados.
+- Un pedido entregado no se cancela aquí: se devuelve. `POST /orders/{id}/status` sigue aceptando `cancelado` sin motivo, también desde `entregado`, porque la app y el panel publicados lo usan; repone igual y guarda el autor. Lo mismo vale para pasar de `entregado` a `expirado`: un pedido cerrado ya no admite devolución, así que sin reponer ahí esas unidades no volverían nunca. Los dos saltos se cierran cuando los clientes nuevos estén publicados.
 
 *Devolver: `POST /orders/{id}/returns`*
 
