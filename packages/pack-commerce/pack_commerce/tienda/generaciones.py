@@ -1,4 +1,7 @@
-"""Crear la tienda con IA: pedirla, hacerla en el worker, elegir una propuesta y volver atrás (HU-TDA-14, ADR-0235 §12).
+"""La tienda con IA: pedirla, hacerla en el worker, elegir una propuesta y volver atrás (HU-TDA-14, ADR-0235 §12).
+
+La misma tabla y la misma tarea sirven a los ajustes (`kind = 'ajustar'`, HU-TDA-17), que están en `ajustar.py`. Lo que se
+puede deshacer es una sola pila para los dos.
 
 - **Nada pisa el trabajo del dueño.** Generar deja dos versiones propuestas que no son el borrador ni se pueden publicar.
   Elegir una crea la versión del borrador, sobre lo que haya en ese momento, y guarda cuál reemplazó.
@@ -35,8 +38,12 @@ log = get_logger(__name__)
 
 PACK_ID = "pack_commerce"
 TAREA = "pack_commerce.generar_tienda"
+CREAR = "crear"
+AJUSTAR = "ajustar"
 TOPE_DIA = 5
-MAX_INTENTOS_DIA = 10
+TOPE_AJUSTES = 20
+# Por tipo: cuántas respuestas de la IA y cuántos intentos caben en un día.
+_TOPES = {CREAR: (TOPE_DIA, 10), AJUSTAR: (TOPE_AJUSTES, 30)}
 VENCE = timedelta(minutes=10)
 ACTIVAS = ("en_cola", "corriendo")
 
@@ -67,9 +74,11 @@ class Propuesta:
 class Resumen:
     estimado: Estimado
     ultima: StorefrontGeneration | None
-    elegida: StorefrontGeneration | None  # la que se puede deshacer
+    elegida: StorefrontGeneration | None  # la propuesta puesta, sin publicar
     que_vende: str
     colores: list[str]
+    deshacer: StorefrontGeneration | None  # lo último que se aplicó: una propuesta o un ajuste
+    textos: dict[str, str]  # los que escribió la IA y siguen en el borrador
 
 
 # ------------------------------------------------------------------ consultas
@@ -124,16 +133,17 @@ async def _hoy(tenant_id: uuid.UUID) -> datetime:
     return (await ahora_del_negocio(tenant_id)).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-async def _restantes(session: Any, tenant_id: uuid.UUID, hoy: datetime) -> int:
-    """Cuántas quedan hoy: cuenta las que llegaron a la IA y, aparte, los intentos."""
+async def _restantes(session: Any, tenant_id: uuid.UUID, hoy: datetime, kind: str) -> int:
+    """Cuántas de ese tipo quedan hoy: cuenta las que llegaron a la IA y, aparte, los intentos."""
+    tope, maximo = _TOPES[kind]
     intentos, llamadas = (
         await session.execute(
             select(func.count(), func.count(StorefrontGeneration.called_at)).where(
-                _de(tenant_id), StorefrontGeneration.created_at >= hoy
+                _de(tenant_id), StorefrontGeneration.kind == kind, StorefrontGeneration.created_at >= hoy
             )
         )
     ).one()
-    return max(0, min(TOPE_DIA - llamadas, MAX_INTENTOS_DIA - intentos))
+    return max(0, min(tope - llamadas, maximo - intentos))
 
 
 async def _estimar(tenant_id: uuid.UUID, restantes: int) -> Estimado:
@@ -173,16 +183,35 @@ def _se_puede_volver(tienda: Storefront, g: StorefrontGeneration) -> bool:
     )
 
 
-async def _deshacible(session: Any, tenant_id: uuid.UUID, tienda: Storefront) -> StorefrontGeneration | None:
-    g = (
-        await session.execute(
-            select(StorefrontGeneration)
-            .where(_de(tenant_id), StorefrontGeneration.chosen_at.is_not(None))
-            .order_by(StorefrontGeneration.chosen_at.desc())
-            .limit(1)
+async def _pila(session: Any, tenant_id: uuid.UUID, tienda: Storefront) -> list[StorefrontGeneration]:
+    """Lo aplicado desde la última publicación, de lo más nuevo a lo más viejo."""
+    filas = await session.execute(
+        select(StorefrontGeneration)
+        .where(
+            _de(tenant_id),
+            StorefrontGeneration.chosen_at.is_not(None),
+            *([StorefrontGeneration.chosen_at > tienda.published_at] if tienda.published_at else []),
         )
-    ).scalar_one_or_none()
-    return g if g and _se_puede_volver(tienda, g) else None
+        .order_by(StorefrontGeneration.chosen_at.desc())
+        .limit(100)
+    )
+    return [g for g in filas.scalars() if _se_puede_volver(tienda, g)]
+
+
+def _puesta(pila: Sequence[StorefrontGeneration]) -> StorefrontGeneration | None:
+    """La propuesta que dio el aspecto actual, aunque tenga ajustes encima."""
+    return next((g for g in pila if g.kind == CREAR), None)
+
+
+def _textos(pila: Sequence[StorefrontGeneration]) -> dict[str, str]:
+    """Lo que escribió la IA en el borrador: la propuesta puesta y, encima, los ajustes."""
+    salida: dict[str, str] = {}
+    for g in reversed(pila):
+        if g.kind == CREAR:
+            salida = dict(next((p.textos for v, p in _guardadas(g) if v == elegida(g)), {}))
+        else:
+            salida |= (g.result or {}).get("textos", {})
+    return salida
 
 
 async def resumen(tenant_id: uuid.UUID) -> Resumen:
@@ -191,26 +220,32 @@ async def resumen(tenant_id: uuid.UUID) -> Resumen:
     async with get_session() as session:
         await _vencer(session, tenant_id, datetime.now(UTC))
         tienda = await servicio._tienda(session, tenant_id)
-        ultima = await _una(session, tenant_id)
-        elegida = await _deshacible(session, tenant_id, tienda) if tienda else None
+        ultima = await _una(session, tenant_id, StorefrontGeneration.kind == CREAR)
+        pila = await _pila(session, tenant_id, tienda) if tienda else []
         actual = (
             await servicio._version(session, tenant_id, tienda.id, tienda.draft_version_id or tienda.published_version_id)
             if tienda
             else None
         )
-        restantes = await _restantes(session, tenant_id, hoy)
+        restantes = await _restantes(session, tenant_id, hoy, CREAR)
     estimado = await _estimar(tenant_id, restantes)
     marca = leer(actual.config, actual.schema_version).marca if actual else None
     descripcion, _, _ = await _negocio(tenant_id)
     return Resumen(
-        estimado, ultima, elegida, descripcion.strip()[:500], await colores_del_logo(tenant_id, marca.logo if marca else None)
+        estimado,
+        ultima,
+        _puesta(pila),
+        descripcion.strip()[:500],
+        await colores_del_logo(tenant_id, marca.logo if marca else None),
+        pila[0] if pila else None,
+        _textos(pila),
     )
 
 
-async def ver(tenant_id: uuid.UUID, generacion_id: uuid.UUID) -> StorefrontGeneration | None:
+async def ver(tenant_id: uuid.UUID, generacion_id: uuid.UUID, kind: str = CREAR) -> StorefrontGeneration | None:
     async with get_session() as session:
         await _vencer(session, tenant_id, datetime.now(UTC))
-        return await _una(session, tenant_id, StorefrontGeneration.id == generacion_id)
+        return await _una(session, tenant_id, StorefrontGeneration.id == generacion_id, StorefrontGeneration.kind == kind)
 
 
 def _guardadas(g: StorefrontGeneration) -> list[tuple[uuid.UUID, ParteIA]]:
@@ -244,20 +279,39 @@ async def crear(
     confirmo_creditos: int,
     autor: uuid.UUID | None,
 ) -> tuple[StorefrontGeneration, bool]:
-    """La generación y si es nueva. Repetir la clave, o pedir otra con una en marcha, devuelve la que ya hay."""
-    from core.billing.creditos import alcanza
-
+    """Pide dos propuestas. Devuelve la generación y si es nueva."""
     await servicio._exigir_derecho(tenant_id)
     if respuestas.logo and logo.abrir(await tenant_slug(tenant_id) or "", respuestas.logo) is None:
         raise TiendaError(422, "logo_inexistente", "Ese logo no existe en tu negocio. Súbelo otra vez.")
+    return await pedir(
+        tenant_id, CREAR, respuestas.model_dump(mode="json"), clave=clave, confirmo_creditos=confirmo_creditos, autor=autor
+    )
+
+
+_AL_TOPE = {
+    CREAR: "Ya usaste las propuestas de hoy. Mañana puedes pedir más.",
+    AJUSTAR: "Ya usaste los ajustes de hoy. Mañana puedes pedir más.",
+}
+
+
+async def pedir(
+    tenant_id: uuid.UUID, kind: str, datos: dict[str, Any], *, clave: uuid.UUID, confirmo_creditos: int, autor: uuid.UUID | None
+) -> tuple[StorefrontGeneration, bool]:
+    """Deja el trabajo listo para el worker. Repetir la clave, o pedir otro igual con uno en marcha, devuelve el que ya hay."""
+    from core.billing.creditos import alcanza
+
     ahora = datetime.now(UTC)
     g = StorefrontGeneration
 
     async def _la_que_hay(session: Any) -> StorefrontGeneration | None:
         await _vencer(session, tenant_id, ahora)
-        return await _una(session, tenant_id, g.idempotency_key == clave) or await _una(
+        hay = await _una(session, tenant_id, g.idempotency_key == clave) or await _una(
             session, tenant_id, g.status.in_(ACTIVAS)
         )
+        if hay is not None and (hay.kind != kind or (kind == AJUSTAR and hay.idempotency_key != clave)):
+            # Devolver la otra haría creer que esta quedó pedida.
+            raise TiendaError(409, "generacion_en_curso", "La IA todavía está trabajando en tu tienda. Espera a que termine.")
+        return hay
 
     # Lo que abre otra sesión va antes de bloquear la tienda: con el candado puesto, varias peticiones del mismo negocio
     # dejarían sin conexiones a los demás.
@@ -280,15 +334,14 @@ async def crear(
                 raise TiendaError(409, "sin_tienda", "Primero crea la tienda con la plantilla.")
             if hay := await _la_que_hay(session):
                 return hay, False
-            if await _restantes(session, tenant_id, hoy) == 0:
-                raise TiendaError(
-                    429, "generaciones_al_tope", "Ya usaste las propuestas de hoy. Mañana puedes pedir más."
-                )
+            if await _restantes(session, tenant_id, hoy, kind) == 0:
+                raise TiendaError(429, "generaciones_al_tope", _AL_TOPE[kind])
             nueva = g(
                 tenant_id=tenant_id,
                 storefront_id=tienda.id,
+                kind=kind,
                 idempotency_key=clave,
-                input=respuestas.model_dump(mode="json"),
+                input=datos,
                 base_version_id=tienda.draft_version_id or tienda.published_version_id,
                 estimated_credits=estimado,
                 created_by=autor,
@@ -351,29 +404,41 @@ def _proveedor() -> Any:
     return resolve_provider(thinking=False)
 
 
-async def _contexto(tenant_id: uuid.UUID, g: StorefrontGeneration, nombre: str) -> composicion.Contexto:
-    descripcion, voz, idioma = await _negocio(tenant_id)
-    visibles = await catalogo.categorias(tenant_id)
+async def _productos(
+    tenant_id: uuid.UUID, visibles: Sequence[catalogo.CategoriaPublica], ademas: Sequence[uuid.UUID] = ()
+) -> list[composicion.ProductoParaIA]:
+    """Una parte del catálogo para la IA y, siempre, los de `ademas`."""
     nombres = {c.id: c.nombre for c in visibles}
     productos: list[catalogo.ProductoPublico] = []
+    if ademas:
+        productos, _ = await catalogo.listar(
+            tenant_id, "", orden="recientes", mostrar_agotados=True, limite=len(ademas), visibles=visibles, ids=ademas
+        )
+    limite = composicion.MAX_PRODUCTOS + len(productos)
     for con_agotados in (False, True):  # primero lo que se puede comprar
-        faltan = composicion.MAX_PRODUCTOS - len(productos)
+        faltan = limite - len(productos)
         if faltan <= 0:
             break
         pagina, _ = await catalogo.listar(
-            tenant_id, "", orden="recientes", mostrar_agotados=con_agotados, limite=composicion.MAX_PRODUCTOS, visibles=visibles
+            tenant_id, "", orden="recientes", mostrar_agotados=con_agotados, limite=limite, visibles=visibles
         )
         ya = {p.id for p in productos}
         productos += [p for p in pagina if p.id not in ya][:faltan]
+    return [
+        composicion.ProductoParaIA(
+            p.id, p.nombre, p.descripcion, nombres.get(p.categoria_id, "") if p.categoria_id else "", bool(p.foto_url)
+        )
+        for p in productos
+    ]
+
+
+async def _contexto(tenant_id: uuid.UUID, g: StorefrontGeneration, nombre: str) -> composicion.Contexto:
+    descripcion, voz, idioma = await _negocio(tenant_id)
+    visibles = await catalogo.categorias(tenant_id)
     return composicion.Contexto(
         nombre=nombre,
         respuestas=RespuestasTienda.model_validate(g.input),
-        productos=[
-            composicion.ProductoParaIA(
-                p.id, p.nombre, p.descripcion, nombres.get(p.categoria_id, "") if p.categoria_id else "", bool(p.foto_url)
-            )
-            for p in productos
-        ],
+        productos=await _productos(tenant_id, visibles),
         categorias=[c.nombre for c in visibles if c.padre_id is None],
         descripcion=descripcion,
         voz=voz,
@@ -401,6 +466,8 @@ async def _ejecutar(tenant_id: uuid.UUID, generacion_id: uuid.UUID) -> None:
     from core.billing.enforcement import PlanNoIncluye, QuotaExceeded
     from core.ia.estructurado import ErrorFormato, ErrorProveedor, generar_estructurado
 
+    from . import ajustar, ajustes
+
     async with get_session() as session:
         g = await _una(session, tenant_id, StorefrontGeneration.id == generacion_id)
         assert g is not None
@@ -418,21 +485,29 @@ async def _ejecutar(tenant_id: uuid.UUID, generacion_id: uuid.UUID) -> None:
         return await _fallar(tenant_id, generacion_id, "sin_derecho")
 
     config = leer(base.config, base.schema_version)
-    contexto = await _contexto(tenant_id, g, config.marca.nombre)
+    contexto: Any
+    if ajuste := g.kind == AJUSTAR:
+        contexto = await ajustar.contexto(tenant_id, g, config)
+        llamada: dict[str, Any] = {
+            "playbook": ajustes.PLAYBOOK, "esquema": ajustes.RespuestaAjuste, "entrada": ajustes.entrada(contexto), "temperatura": 0.2
+        }
+    else:
+        contexto = await _contexto(tenant_id, g, config.marca.nombre)
+        llamada = {
+            "playbook": composicion.PLAYBOOK, "esquema": composicion.RespuestaIA, "entrada": composicion.entrada(contexto),
+            "temperatura": _TEMPERATURA,
+        }
     if not await _cambiar(tenant_id, generacion_id, ("corriendo",), called_at=datetime.now(UTC)):
         return None
     try:
         respuesta = await generar_estructurado(
             tenant_id,
-            playbook=composicion.PLAYBOOK,
-            esquema=composicion.RespuestaIA,
-            entrada=composicion.entrada(contexto),
+            **llamada,
             kind="generacion",
-            result={"proposito": "tienda_composicion", "generation_id": str(generacion_id)},
+            result={"proposito": "tienda_ajuste" if ajuste else "tienda_composicion", "generation_id": str(generacion_id)},
             proveedor=_proveedor,
             key_mode="platform",
             max_tokens=_MAX_TOKENS,
-            temperatura=_TEMPERATURA,
             timeout_s=_TIMEOUT_S,
         )
     except ErrorProveedor:
@@ -440,11 +515,19 @@ async def _ejecutar(tenant_id: uuid.UUID, generacion_id: uuid.UUID) -> None:
     except ErrorFormato as exc:
         return await _fallar(tenant_id, generacion_id, "formato", creditos=exc.consumo.credits)
     try:
+        if ajuste:
+            return await ajustar.guardar(tenant_id, generacion_id, config, contexto, respuesta.datos, respuesta.consumo.credits)
         partes = composicion.componer(respuesta.datos, contexto)
         await _guardar(tenant_id, generacion_id, config, partes, respuesta.consumo.credits)
     except Exception as exc:
         log.error("tienda_generacion_sin_guardar", tenant_id=str(tenant_id), error=type(exc).__name__)
         await _fallar(tenant_id, generacion_id, "interno", creditos=respuesta.consumo.credits)
+
+
+def _tarde(tenant_id: uuid.UUID, g: StorefrontGeneration | None, creditos: Decimal | None) -> None:
+    log.warning("tienda_generacion_tarde", tenant_id=str(tenant_id))
+    if g is not None:
+        g.credits = creditos
 
 
 async def _guardar(
@@ -456,10 +539,7 @@ async def _guardar(
         tienda = await servicio._tienda(session, tenant_id, bloquear=True)
         g = await _una(session, tenant_id, StorefrontGeneration.id == generacion_id, bloquear=True)
         if tienda is None or g is None or g.status != "corriendo":
-            log.warning("tienda_generacion_tarde", tenant_id=str(tenant_id))
-            if g is not None:
-                g.credits = creditos
-            return
+            return _tarde(tenant_id, g, creditos)
         guardadas = []
         for parte in partes:
             v = await servicio.nueva_version(
@@ -498,17 +578,24 @@ async def elegir(
     slug = await tenant_slug(tenant_id) or ""
     async with get_session() as session:
         tienda, g = await _para_escribir(session, tenant_id, generacion_id, lock_version)
+        if g.kind != CREAR:
+            raise TiendaError(404, "not_found", "Esa propuesta no existe.")
         partes = dict(_guardadas(g))
         propuesta = await servicio._version(session, tenant_id, tienda.id, version_id)
         if version_id not in partes or propuesta is None:
             raise TiendaError(404, "not_found", "Esa propuesta no existe.")
-        previa = await _deshacible(session, tenant_id, tienda)
+        pila = await _pila(session, tenant_id, tienda)
+        if g in pila and any(a.kind == AJUSTAR for a in pila[: pila.index(g)]):
+            # Elegir otra vez esta generación reescribe el punto al que vuelve: el de los ajustes se perdería.
+            raise TiendaError(409, "ajustes_encima", "Primero deshaz los ajustes que hiciste sobre esta propuesta.")
+        previa = pila[0] if pila and pila[0].kind == CREAR else None
+        puesta = _puesta(pila)
         repetida = previa is not None and previa.id == g.id
         vigente_id = tienda.draft_version_id or tienda.published_version_id
-        # Si el borrador es otra propuesta sin tocar, se parte de lo que había antes de ella.
+        # Si el borrador es otra propuesta sin tocar, se parte de lo que había antes de ella. Un ajuste no: es del dueño.
         sin_tocar = previa is not None and vigente_id == previa.chosen_version_id
         desde_id = previa.replaced_version_id if previa is not None and sin_tocar else vigente_id
-        de_la_ia = [*partes.values(), *(p for _, p in (_guardadas(previa) if previa is not None and not repetida else []))]
+        de_la_ia = [*partes.values(), *(p for _, p in (_guardadas(puesta) if puesta is not None and not repetida else []))]
         desde = await servicio._version(session, tenant_id, tienda.id, desde_id)
         inicial = await servicio._version(session, tenant_id, tienda.id, g.base_version_id)
         assert desde is not None and inicial is not None
@@ -548,14 +635,16 @@ async def volver(tenant_id: uuid.UUID, generacion_id: uuid.UUID, *, lock_version
     """Deja el borrador como estaba antes de elegir. Lo guardado después sigue en las versiones."""
     async with get_session() as session:
         tienda, g = await _para_escribir(session, tenant_id, generacion_id, lock_version)
-        ultima = await _deshacible(session, tenant_id, tienda)
-        if ultima is None or ultima.id != g.id:
+        pila = await _pila(session, tenant_id, tienda)
+        if not pila or pila[0].id != g.id:
             raise TiendaError(409, "estado_invalido", "Ya no hay nada que deshacer.")
         anterior = g.replaced_version_id
         tienda.draft_version_id = None if anterior == tienda.published_version_id else anterior
         tienda.lock_version += 1
         g.chosen_version_id = g.chosen_at = g.replaced_version_id = None
         g.result = {k: v for k, v in (g.result or {}).items() if k != "elegida"}
+        if g.kind == AJUSTAR:
+            g.result = {**g.result, "cierre": "deshecho"}  # no vuelve a quedar pendiente
         await session.flush()
         return await servicio._estado(session, tenant_id, tienda)
 

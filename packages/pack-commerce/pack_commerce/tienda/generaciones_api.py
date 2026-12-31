@@ -74,12 +74,19 @@ class TiendaGeneracionOut(BaseModel):
     elegida: uuid.UUID | None = Field(description="El `version_id` de la propuesta que está en el borrador.")
 
 
+class TiendaDeshacerOut(BaseModel):
+    id: uuid.UUID
+    kind: Literal["crear", "ajustar"]
+
+
 class TiendaGeneracionesOut(BaseModel):
     estimado: TiendaEstimadoOut
     ultima: TiendaGeneracionOut | None
     en_uso: TiendaGeneracionOut | None = Field(
-        description="La que dio el borrador actual y todavía se puede deshacer con `volver`. Puede ser la misma `ultima`."
+        description="La que dio el aspecto del borrador y no se ha publicado, aunque tenga ajustes encima. Puede ser la misma `ultima`."
     )
+    deshacer: TiendaDeshacerOut | None = Field(description="Lo último que se aplicó: lo único que admite `volver`.")
+    textos: dict[str, str] = Field(description="Los que escribió la IA en el borrador, de la propuesta y de los ajustes.")
     que_vende: str = Field(description="Para prellenar la primera pregunta: la descripción del negocio.")
     colores: list[str] = Field(description="Los del logo actual, el principal primero. Vacío sin logo.")
 
@@ -142,6 +149,9 @@ _ERRORES_CREAR: dict[int | str, dict[str, Any]] = {
     },
     429: {"description": "`generaciones_al_tope`: ya se usaron las de hoy."},
 }
+_409_ELEGIR: dict[str, Any] = {
+    "description": _409["description"] + " · `ajustes_encima`: primero hay que deshacer los ajustes hechos sobre ella."
+}
 _422_ELEGIR: dict[str, Any] = {
     "description": _422["description"] + " · `logo_inexistente`: el logo ya no está; hay que subirlo otra vez."
 }
@@ -160,6 +170,8 @@ async def ver_generaciones(principal: _Lector) -> TiendaGeneracionesOut:
         estimado=TiendaEstimadoOut.model_validate(r.estimado, from_attributes=True),
         ultima=ultima,
         en_uso=en_uso,
+        deshacer=TiendaDeshacerOut.model_validate(r.deshacer, from_attributes=True) if r.deshacer else None,
+        textos=r.textos,
         que_vende=r.que_vende,
         colores=r.colores,
     )
@@ -198,7 +210,7 @@ async def ver_generacion(generacion_id: uuid.UUID, principal: _Lector) -> Tienda
     return await _out(tenant_id, g)
 
 
-@router.post("/{generacion_id}/elegir", response_model=TiendaOut, responses={404: _404, 409: _409, 422: _422_ELEGIR})
+@router.post("/{generacion_id}/elegir", response_model=TiendaOut, responses={404: _404, 409: _409_ELEGIR, 422: _422_ELEGIR})
 async def elegir_propuesta(generacion_id: uuid.UUID, payload: TiendaElegirIn, principal: _Editor) -> TiendaOut:
     """Pone una propuesta en el borrador. Conserva lo que es del dueño; lo publicado no cambia."""
     tenant_id = _tenant(principal)
@@ -215,7 +227,7 @@ async def elegir_propuesta(generacion_id: uuid.UUID, payload: TiendaElegirIn, pr
 
 @router.post("/{generacion_id}/volver", response_model=TiendaOut, responses={404: _404, 409: _409})
 async def volver_a_lo_anterior(generacion_id: uuid.UUID, payload: TiendaVolverIn, principal: _Editor) -> TiendaOut:
-    """Deja el borrador como estaba antes de elegir la propuesta."""
+    """Deja el borrador como estaba antes de elegir la propuesta o de aplicar el ajuste. Solo lo último."""
     tenant_id = _tenant(principal)
     async with _errores():
         estado = await svc.volver(tenant_id, generacion_id, lock_version=payload.lock_version)
