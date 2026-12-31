@@ -50,7 +50,7 @@ async def enviar_aviso(tenant_id: uuid.UUID, report_id: uuid.UUID) -> str:
     if fila is None:
         log.warning("feedback.aviso_reporte_no_existe", report_id=str(report_id), tenant_id=str(tenant_id))
         return "no_existe"
-    enlace = f"{settings.panel_base_url.rstrip('/')}/plataforma/feedback/{report_id}" if settings.panel_base_url else ""
+    enlace = f"{settings.panel_base_url.rstrip('/')}/platform/feedback/{report_id}" if settings.panel_base_url else ""
     cuerpo = (
         "Entró un reporte nuevo de un cliente.\n\n"
         f"Negocio: {negocio or tenant_id}\n"

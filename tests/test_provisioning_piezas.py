@@ -207,7 +207,7 @@ def test_el_enlace_lleva_el_token_en_el_fragmento(settings_limpios: pytest.Monke
     from core.admin.invitations_service import enlace_de_invitacion
 
     settings_limpios.setenv("PANEL_BASE_URL", "https://panel.ejemplo.co/")
-    assert enlace_de_invitacion("abc.def") == "https://panel.ejemplo.co/invitacion#abc.def"
+    assert enlace_de_invitacion("abc.def") == "https://panel.ejemplo.co/invitation#abc.def"
 
 
 def test_la_cuenta_sin_contrasena_no_puede_entrar() -> None:
@@ -227,7 +227,7 @@ def _invitacion(con_enlace: bool):  # type: ignore[no-untyped-def]
         admin_id=uuid.uuid4(),
         email="ana@correo.co",
         con_enlace=con_enlace,
-        enlace="https://panel/invitacion#t.k" if con_enlace else "https://panel",
+        enlace="https://panel/invitation#t.k" if con_enlace else "https://panel",
         vence=datetime(2026, 10, 16, tzinfo=UTC) if con_enlace else None,
     )
 
