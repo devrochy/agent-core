@@ -1364,3 +1364,14 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Costo aceptado:** ese mensaje sale como texto aunque el negocio responda con voz, el aviso de tratamiento de datos espera al turno siguiente y, si el cliente hace varias preguntas, la del kernel se repite en cada una.
 - **Límite:** una corrección dicha como pregunta, sin números ni palabras de corrección («¿la envías a Torre Norte?»), que el modelo tampoco guarde, no se detecta. El cliente ve el valor guardado en la pregunta y otra vez en el resumen del pedido.
 - **Fuera de alcance:** si el negocio parte sus respuestas en varios mensajes, también se parte la pregunta del kernel y el «sí» no vale. Pasaba antes de este cambio.
+
+## Adenda (2026-12-31): el resumen del modelo no repite el total ni el número que ya trae la confirmación
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-31). La aprueba al aceptar el PR.
+
+**Caso.** Con la frase de cierre ya unificada (adenda 2026-12-23), debajo de «✅ Tu pedido OC-0012 quedó confirmado. Total a pagar: $65,000.» el modelo seguía escribiendo «Número de pedido: OC-0012» y «Total: $65.000» (pruebas en vivo en test, OC-0003 a OC-0013).
+
+- **Regla.** `cierre_repetido` quita del texto del modelo el renglón o el tramo («…, total $65.000, …») que solo dice el total, y el renglón que solo dice el número del pedido, si son los de la confirmación. `65,000` y `65.000` son el mismo monto. Producto, precio de cada uno, entrega y pago se quedan: la confirmación no los trae.
+- **No se toca** si la confirmación no dice un total, si hay más de un total, si el renglón dice algo más o si el monto o el número no coinciden: una contradicción no se esconde.
+- **Con imagen o con un bloque aparte** (los datos de una transferencia) tampoco: la confirmación sale al final y el resumen se lee antes.
+- **Riesgo aceptado:** un total dicho de otra forma («pagas los $65.000 al recibir») se sigue viendo.

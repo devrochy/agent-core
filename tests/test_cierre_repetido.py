@@ -119,8 +119,7 @@ _CITA_REAL = (
         (
             "Gracias, Camila. Tu pedido quedó confirmado.\n\nPedido: OC-0001\nTotal: $75,000",
             "✅ Tu pedido OC-0001 quedó confirmado. Total a pagar: $75,000.",
-            "Gracias, Camila.\n\n✅ Tu pedido OC-0001 quedó confirmado. Total a pagar: $75,000.\n\n"
-            "Pedido: OC-0001\nTotal: $75,000",
+            "Gracias, Camila.\n\n✅ Tu pedido OC-0001 quedó confirmado. Total a pagar: $75,000.",
         ),
         (
             "Listo, Diego. Tu cita de baño y peluquería quedó agendada para mañana miércoles 23 de diciembre a las "
@@ -216,7 +215,7 @@ def test_solo_se_quita_un_numero_de_pedido_suelto(texto: str, append: str, se_le
         # Prueba en vivo del 2026-12-28 (OC-0007): la palabra «número» hacía que se leyera dos veces.
         (
             "¡Listo! Tu pedido quedó confirmado con el número OC-0004.\n\nArnés talla S — 1 unidad\nTotal: $65.000",
-            f"{PEDIDO_CORTO}\n\nArnés talla S — 1 unidad\nTotal: $65.000",
+            f"{PEDIDO_CORTO}\n\nArnés talla S — 1 unidad",
         ),
         ("Tu pedido quedó registrado con el número de pedido OC-0004. ¡Gracias!", f"{PEDIDO_CORTO}\n\n¡Gracias!"),
         ("Tu pedido número OC-0004 quedó confirmado.", PEDIDO_CORTO),
@@ -243,4 +242,69 @@ def test_un_numero_que_no_es_el_del_pedido_se_conserva(texto: str) -> None:
 def test_repetir_muchas_veces_la_confirmacion_no_congela_el_proceso() -> None:
     antes = time.perf_counter()
     _une("Pedido OC-0004 confirmado. OC-0004. " * 1500, PEDIDO_CORTO)
+    assert time.perf_counter() - antes < 1
+
+
+@pytest.mark.parametrize(
+    ("texto", "queda"),
+    [
+        # Pruebas en vivo OC-0012, OC-0013 y OC-0003: el total se leía dos o tres veces.
+        (
+            "Número de pedido: OC-0004\nArnés talla S — 1 unidad\nTotal: $65.000\nPago: efectivo contra entrega\n\nGracias.",
+            "Arnés talla S — 1 unidad\nPago: efectivo contra entrega\n\nGracias.",
+        ),
+        (
+            "Arnés talla S, total $65.000, pago en efectivo en calle 10 # 20-30, Manizales.",
+            "Arnés talla S, pago en efectivo en calle 10 # 20-30, Manizales.",
+        ),
+        ("Arnés talla S, por un total de $65,000.\nGracias.", "Arnés talla S.\nGracias."),
+        ("• Arnés talla S\n• *Total:* $65.000", "• Arnés talla S"),
+        ("Arnés talla S\n\nTotal a pagar: $65.000,00\n\nGracias.", "Arnés talla S\n\nGracias."),
+        # Con varios precios el total también sobra; los precios de cada renglón no.
+        ("2 arneses a $32.500 cada uno, total $65.000.", "2 arneses a $32.500 cada uno."),
+        ("Arnés: $60.000\nCorrea: $5.000\nTotal: $65.000\nPago: efectivo", "Arnés: $60.000\nCorrea: $5.000\nPago: efectivo"),
+        ("Resumen:\nPedido: OC-0004\nTotal: $65.000\nArnés talla S", "Resumen:\nArnés talla S"),
+    ],
+)
+def test_el_total_y_el_numero_salen_una_sola_vez(texto: str, queda: str) -> None:
+    assert _une(f"Tu pedido quedó confirmado.\n\n{texto}", PEDIDO_CORTO) == f"{PEDIDO_CORTO}\n\n{queda}"
+    assert _une(texto, PEDIDO_CORTO) == f"{queda}\n\n{PEDIDO_CORTO}"
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Total: $56.000",  # otro total: no se esconde la contradicción
+        "Total: $65.000, incluye el domicilio",
+        "Subtotal: $65.000",
+        "Arnés talla S, total $65.000 con descuento.",
+        "Cuando llegue el domiciliario pagas los $65.000 en efectivo.",
+        "¿El total $65.000 lo pagas en efectivo?",
+        "Total: US$65.000",
+        "Pedido: OC-0005",
+        "Número de guía: OC-0004",
+        "3. Total: $65.000",
+        "Resumen:\nTotal: $65.000",
+        "Total: 2 unidades",
+    ],
+)
+def test_un_total_que_dice_algo_mas_se_conserva(texto: str) -> None:
+    assert _une(texto, PEDIDO_CORTO) == f"{texto}\n\n{PEDIDO_CORTO}"
+
+
+def test_si_la_confirmacion_no_trae_el_total_no_se_quita() -> None:
+    texto = "Número de pedido: OC-7\nTotal: $50.000"
+    for confirmacion in ("Tu pedido OC-7 quedó confirmado por transferencia. Te enviaremos los datos.", TRANSFERENCIA):
+        assert _une(texto, confirmacion) == f"{texto}\n\n{confirmacion}"
+
+
+def test_con_dos_totales_no_se_adivina_cual_sobra() -> None:
+    otro = PEDIDO_CORTO.replace("0004", "0005").replace("65,000", "20,000")
+    assert _une("Total: $65.000", PEDIDO_CORTO, otro) == f"Total: $65.000\n\n{PEDIDO_CORTO}\n\n{otro}"
+
+
+@pytest.mark.parametrize("trozo", [", total $65.000", "Total: $65.000\n", "total " * 3, "*" * 9, "6.5,"])
+def test_un_resumen_enorme_no_congela_el_proceso(trozo: str) -> None:
+    antes = time.perf_counter()
+    _une(trozo * 8000, PEDIDO_CORTO)
     assert time.perf_counter() - antes < 1

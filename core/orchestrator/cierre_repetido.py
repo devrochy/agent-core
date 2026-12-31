@@ -7,6 +7,9 @@ confirmación por la del sistema.
 Solo se quita una frase que afirma el mismo cierre y no agrega nada: cada palabra, fecha y hora está en la oración de cierre
 del sistema o en el vocabulario cerrado de abajo. Con un dato de más («llega mañana»), una pregunta o un enlace, se queda.
 Las confirmaciones nunca se alteran. Puro, sin red ni base.
+
+Del resumen que el modelo escribe junto a la confirmación también se quitan el número del pedido y el total que ella ya
+trae («Total: $65.000»); lo que la confirmación no dice (producto, entrega, pago) se queda.
 """
 
 from __future__ import annotations
@@ -49,6 +52,14 @@ _CODIGO = re.compile(r"\b[^\W\d_]+-\d+\b")  # «OC-0004»
 _PRESENTA_EL_CODIGO = re.compile(r"\bnumero (?:de (?:pedido|orden) )?(?=[a-z]+-\d)")
 # Una fecha, una hora o un precio es una sola pieza: «12:00» no coincide con el 12 de «24/12/2026».
 _PIEZA = re.compile(r"\d+(?:[:/.,\-]\d+)*|\w+")
+
+_MONTO = r"(?P<signo>[^\w\s.,:;*]{1,2}|[A-Z]{1,3}\$?)?\s?(?P<monto>\d(?:[\d.,]*\d)?)(?:\s?(?:pesos|COP))?"
+_TOTAL = re.compile(rf"\btotal(?: a pagar| del pedido)?[:*_]*\s?(?:de )?[*_]*{_MONTO}", re.IGNORECASE)
+_RENGLON_TOTAL = re.compile(rf"[^\w$]*{_TOTAL.pattern}\W*", re.IGNORECASE)
+_TRAMO_TOTAL = re.compile(rf",\s?(?:(?:por|con|para) un )?{_TOTAL.pattern}(?=\s*(?:[,;]|\.?\s*$|\.\s))", re.IGNORECASE)
+_RENGLON_CODIGO = re.compile(
+    r"\W*(?:(?:n[uú]mero|n\.?[º°]) (?:de |del )?)?(?:pedido|orden)[:*_]+\s?[*_]*(?P<codigo>[^\W\d_]+-\d+)\W*", re.IGNORECASE
+)
 
 
 def _a_24_horas(m: re.Match[str]) -> str:
@@ -129,6 +140,40 @@ def _solo_interjeccion(frase: str) -> bool:
     return bool(palabras) and palabras <= _INTERJECCIONES
 
 
+def _valor(monto: str) -> str:
+    """«65,000», «65.000» y «65.000,00» son el mismo monto: la tool y el modelo no usan el mismo separador."""
+    m = re.fullmatch(r"(.*?)(?:[.,](\d{1,2}))?", monto)
+    assert m is not None  # el patrón acepta cualquier texto de un renglón
+    centavos = (m[2] or "").rstrip("0")
+    return re.sub(r"\D", "", m[1]) + (f".{centavos}" if centavos else "")
+
+
+def _sin_datos_repetidos(texto: str, confirmaciones: Sequence[str]) -> str:
+    """El texto sin el total ni el número de pedido que la confirmación ya trae.
+
+    Solo con una confirmación que diga un único total. Un renglón con algo más («Total: $65.000, incluye el domicilio») se
+    queda, y también el precio de cada producto."""
+    totales = [m for c in confirmaciones for m in _TOTAL.finditer(c)]
+    if len(totales) != 1:
+        return texto
+    total, signo = _valor(totales[0]["monto"]), totales[0]["signo"]
+    codigos = {codigo for c in confirmaciones for codigo in _CODIGO.findall(c)}
+
+    def es_el_total(m: re.Match[str] | None) -> bool:
+        return m is not None and _valor(m["monto"]) == total and m["signo"] in (None, signo)
+
+    lineas, quedan = texto.split("\n"), list[str]()
+    for n, linea in enumerate(lineas):
+        codigo = _RENGLON_CODIGO.fullmatch(linea)
+        if es_el_total(_RENGLON_TOTAL.fullmatch(linea)) or (codigo is not None and codigo["codigo"] in codigos):
+            # «Resumen:» sin nada debajo quedaría suelto.
+            presenta = next((q for q in reversed(quedan) if q.strip()), "").rstrip(" *_").endswith(":")
+            if not presenta or (n + 1 < len(lineas) and lineas[n + 1].strip()):
+                continue
+        quedan.append(_TRAMO_TOTAL.sub(lambda m: "" if es_el_total(m) else m[0], linea))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(quedan)) if len(quedan) < len(lineas) else "\n".join(quedan)
+
+
 def _protegidas(texto: str, frases: Sequence[str], intactas: Sequence[str]) -> set[int]:
     """Las frases que forman parte de una confirmación que el texto ya trae literal."""
     tramos = [(i, i + len(t)) for t in intactas if (i := texto.find(t)) >= 0]
@@ -148,6 +193,9 @@ def unir(texto: str, confirmaciones: Sequence[str], *, intactas: Sequence[str] =
     al final (la imagen, como el QR de pago, sale en la última burbuja y debe quedar junto a sus datos). También va al final
     la que trae un bloque aparte, como los datos de una transferencia: el modelo suele anunciarlos («ahora te los paso»)."""
     cierres = [_cierre(c) for c in confirmaciones]
+    # Con imagen o con un bloque aparte la confirmación va al final: el resumen del modelo se lee antes y se deja completo.
+    if not (al_final or intactas or any("\n\n" in c for c in confirmaciones)):
+        texto = _sin_datos_repetidos(texto, confirmaciones)
     frases = _frases(texto)
     protegidas = _protegidas(texto, frases, intactas)
     repite: dict[int, int] = {}
