@@ -9,7 +9,7 @@ del sistema o en el vocabulario cerrado de abajo. Con un dato de más («llega m
 Las confirmaciones nunca se alteran. Puro, sin red ni base.
 
 Del resumen que el modelo escribe junto a la confirmación también se quitan el número del pedido y el total que ella ya
-trae («Total: $65.000»); lo que la confirmación no dice (producto, entrega, pago) se queda.
+trae («Total: $65.000», «…, por $65.000, …»); lo que la confirmación no dice (producto, entrega, pago) se queda.
 """
 
 from __future__ import annotations
@@ -57,6 +57,12 @@ _MONTO = r"(?P<signo>[^\w\s.,:;*]{1,2}|[A-Z]{1,3}\$?)?\s?(?P<monto>\d(?:[\d.,]*\
 _TOTAL = re.compile(rf"\btotal(?: a pagar| del pedido)?[:*_]*\s?(?:de )?[*_]*{_MONTO}", re.IGNORECASE)
 _RENGLON_TOTAL = re.compile(rf"[^\w$]*{_TOTAL.pattern}\W*", re.IGNORECASE)
 _TRAMO_TOTAL = re.compile(rf",\s?(?:(?:por|con|para) un )?{_TOTAL.pattern}(?=\s*(?:[,;]|\.?\s*$|\.\s))", re.IGNORECASE)
+# «2 arneses, por $130.000, con entrega…»: tras una coma, o tras la cantidad y el producto que abren el renglón.
+_TRAMO_POR = re.compile(
+    rf"(?P<antes>^[^\w¿]*\d+ [^\d,.;:$¿?]{{1,120}}?(?=\spor\s)|,)\s?por {_MONTO}(?: en total)?(?=\s*(?:[,;]|\.?\s*$|\.\s))",
+    re.IGNORECASE,
+)
+_REBAJA = re.compile(r"\b(?:antes|descuento|ahorr\w+|rebaj\w+|en vez)\b", re.IGNORECASE)  # el monto se compara con otro
 _RENGLON_CODIGO = re.compile(
     r"\W*(?:(?:n[uú]mero|n\.?[º°]) (?:de |del )?)?(?:pedido|orden)[:*_]+\s?[*_]*(?P<codigo>[^\W\d_]+-\d+)\W*", re.IGNORECASE
 )
@@ -170,7 +176,10 @@ def _sin_datos_repetidos(texto: str, confirmaciones: Sequence[str]) -> str:
             presenta = next((q for q in reversed(quedan) if q.strip()), "").rstrip(" *_").endswith(":")
             if not presenta or (n + 1 < len(lineas) and lineas[n + 1].strip()):
                 continue
-        quedan.append(_TRAMO_TOTAL.sub(lambda m: "" if es_el_total(m) else m[0], linea))
+        linea = _TRAMO_TOTAL.sub(lambda m: "" if es_el_total(m) else m[0], linea)
+        if not _REBAJA.search(linea):
+            linea = _TRAMO_POR.sub(lambda m: m["antes"].rstrip(",") if es_el_total(m) else m[0], linea)
+        quedan.append(linea)
     return re.sub(r"\n{3,}", "\n\n", "\n".join(quedan)) if len(quedan) < len(lineas) else "\n".join(quedan)
 
 
