@@ -40,8 +40,8 @@ MAX_INTENTOS_DIA = 10
 VENCE = timedelta(minutes=10)
 ACTIVAS = ("en_cola", "corriendo")
 
-# Costo de referencia de una generación con la IA de la plataforma: unos 5.000 tokens de entrada y 2.000 de salida.
-# Provisional hasta medirlo con marcas de prueba (HU-TDA-14).
+# Costo de referencia de una generación con la IA de la plataforma: 5.000 tokens de entrada y 2.000 de salida, por encima
+# de un catálogo de 40 productos. Medido el 2026-12-31 con tres marcas de 5 productos: USD 0,0005 (HU-TDA-14).
 COSTO_REFERENCIA_USD = Decimal("0.00126")
 _MAX_TOKENS = 4_000
 _TEMPERATURA = 0.8
