@@ -506,6 +506,8 @@ Precisa el §4.8. El editor del panel guarda, muestra y publica.
 - **Exige haberla visto y aceptarla.** El servidor anota la primera vez que la tienda **sirve** esa versión con un enlace de vista previa válido; pedir el enlace no escribe nada. Prueba que se abrió, no quién la miró. La escribe una ruta pública de lectura: es una sola marca por versión, solo con el token firmado, y si la escritura falla la página abre igual.
 - **La aceptación** («Revisé la tienda y puedo usar esta marca») guarda quién y cuándo, y se pide hasta que se publique una vez.
 - **Las dos exigencias pasan a las versiones que salgan de ella,** por separado: editar a mano no salta la revisión.
+- **La base también lo exige:** dos `CHECK` impiden marcar como publicada una propuesta o una versión sin revisar, también desde una instancia con el código anterior.
+- **Lo que no cubre:** copiar a mano el texto de una propuesta, en el panel o por la API, cuenta como escrito por esa persona. Hace falta el mismo permiso con el que se acepta la revisión.
 - **Las versiones hechas solo a mano se publican como antes.** Precisa el §4.8: exigirlo siempre obligaría a abrir la vista previa para corregir una tilde.
 
 *El trabajo y lo que cuesta*

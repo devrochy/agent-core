@@ -52,6 +52,9 @@ class TiendaPropuestaOut(BaseModel):
     reemplazos: list[str] = Field(
         description="Textos de la IA que afirmaban algo sin comprobar y se cambiaron por los de la plantilla, como `portada.titulo`."
     )
+    textos: dict[str, str] = Field(
+        description="Lo que escribió la IA, con los mismos nombres de campo. El panel lo marca hasta que el dueño lo cambie."
+    )
     config: ConfigTienda
 
 
@@ -110,7 +113,11 @@ async def _out(tenant_id: uuid.UUID, g: StorefrontGeneration) -> TiendaGeneracio
         respuestas=respuestas,
         propuestas=[
             TiendaPropuestaOut(
-                version_id=p.version_id, nombre=p.parte.nombre, reemplazos=p.parte.reemplazos, config=p.config
+                version_id=p.version_id,
+                nombre=p.parte.nombre,
+                reemplazos=p.parte.reemplazos,
+                textos=p.parte.textos,
+                config=p.config,
             )
             for p in await svc.propuestas(tenant_id, g)
         ],

@@ -35,6 +35,21 @@ _VERSIONES = "pack_commerce_storefront_versions"
 
 def upgrade() -> None:
     op.execute("set local lock_timeout = '5s'")
+    # Primero lo que más bloquea: las llaves de la tabla nueva también toman esta.
+    op.execute(
+        f"alter table {_VERSIONES} "
+        "add column is_proposal boolean not null default false, "
+        "add column needs_preview boolean not null default false, "
+        "add column needs_acceptance boolean not null default false, "
+        "add column previewed_at timestamptz, "
+        "add column accepted_at timestamptz, "
+        "add column accepted_by uuid, "
+        # También en la base: el código anterior no conoce estas reglas y podría publicar lo que nadie revisó.
+        f"add constraint ck_{_VERSIONES}_propuesta check (not is_proposal or first_published_at is null), "
+        f"add constraint ck_{_VERSIONES}_revisada check (first_published_at is null or "
+        "((not needs_preview or previewed_at is not null) and (not needs_acceptance or accepted_at is not null)))"
+    )
+    op.execute(f"grant update (previewed_at, accepted_at, accepted_by) on {_VERSIONES} to app_runtime")
     op.create_table(
         _T,
         sa.Column("id", _UUID, primary_key=True),
@@ -97,17 +112,6 @@ def upgrade() -> None:
     op.execute(f"create policy tenant_isolation on {_T} using (tenant_id = {RLS}) with check (tenant_id = {RLS})")
     op.execute(f"revoke all on {_T} from app_runtime")
     op.execute(f"grant select, insert, update on {_T} to app_runtime")
-
-    op.execute(
-        f"alter table {_VERSIONES} "
-        "add column is_proposal boolean not null default false, "
-        "add column needs_preview boolean not null default false, "
-        "add column needs_acceptance boolean not null default false, "
-        "add column previewed_at timestamptz, "
-        "add column accepted_at timestamptz, "
-        "add column accepted_by uuid"
-    )
-    op.execute(f"grant update (previewed_at, accepted_at, accepted_by) on {_VERSIONES} to app_runtime")
 
 
 def downgrade() -> None:

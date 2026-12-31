@@ -122,6 +122,16 @@ def test_solo_se_cambia_el_campo_que_promete() -> None:
     assert portada.titulo == "Café que despierta" and portada.texto is None and portada.boton.texto == "Ver los productos"
     assert uno.eslogan == "Tostado en casa"
     assert uno.reemplazos == ["portada.texto", "portada.boton", "sobre.texto"]
+    assert uno.textos == {"portada.titulo": "Café que despierta", "eslogan": "Tostado en casa"}
+
+
+def test_una_marca_corta_no_tapa_una_promesa() -> None:
+    assert promete("Garantía de por vida", "Ara") and promete("Un descuento para ti", "Des")
+    assert not promete("Ara 24, hecho a mano", "Ara 24")
+
+
+def test_un_logo_enorme_no_se_abre(tmp_path) -> None:
+    assert colores.del_logo(_logo(tmp_path, lambda i: None, lado=4100)) == []
 
 
 def test_los_mejores_tambien_es_una_promesa() -> None:

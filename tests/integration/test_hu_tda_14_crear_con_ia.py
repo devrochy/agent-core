@@ -379,6 +379,7 @@ async def test_la_que_termina_tarde_no_revive(app_client, cola, ia) -> None:
     ia.durante = _vence
     g = await _generada(app_client, h, cola)
     assert (g["status"], g["error_code"], g["propuestas"]) == ("fallida", "vencida", [])
+    assert g["creditos"] > 0  # la IA respondió: se cobró y se ve
     assert len(await _sql(tid, "select 1 from pack_commerce_storefront_versions where tenant_id = :t")) == 1
 
 
@@ -448,6 +449,36 @@ async def test_elegir_una_luego_la_otra_y_volver(app_client, cola) -> None:
     assert (await app_client.get(GEN, headers=h)).json()["en_uso"] is None
     r = await app_client.post(f"{GEN}/{g['id']}/volver", json={"lock_version": r.json()["lock_version"]}, headers=h)
     assert r.status_code == 409 and _codigo(r) == "estado_invalido"
+
+
+async def test_entre_dos_generaciones_se_vuelve_paso_a_paso(app_client, cola) -> None:
+    h = await api_headers(app_client, await _negocio())
+    d = await _guardar(app_client, h, 0)
+    g1 = await _generada(app_client, h, cola)
+    d = (await _elegir(app_client, h, g1, 0, d["lock_version"])).json()
+    g2 = await _generada(app_client, h, cola)
+    con_g1 = d["draft"]["id"]
+    d = (await _elegir(app_client, h, g2, 1, d["lock_version"])).json()
+    # El texto que escribió la primera no se toma por uno del dueño.
+    assert [x["texto"] for x in d["draft"]["config"]["bloques"] if x["tipo"] == "texto_imagen"] == ["Café de montaña."]
+    r = await app_client.post(f"{GEN}/{g1['id']}/volver", json={"lock_version": d["lock_version"]}, headers=h)
+    assert r.status_code == 409 and _codigo(r) == "estado_invalido"
+    d = (await app_client.post(f"{GEN}/{g2['id']}/volver", json={"lock_version": d["lock_version"]}, headers=h)).json()
+    assert d["draft"]["id"] == con_g1
+    assert (await app_client.get(GEN, headers=h)).json()["en_uso"]["id"] == g1["id"]
+
+
+async def test_apagar_la_tienda_frena_lo_que_estaba_en_cola(app_client, cola, ia, monkeypatch) -> None:
+    from core.config import get_settings
+
+    h = await api_headers(app_client, await _negocio())
+    await _guardar(app_client, h, 0)
+    g = (await _pedir(app_client, h)).json()
+    monkeypatch.setattr(get_settings(), "tienda_enabled", False)
+    await _trabajar(cola)
+    monkeypatch.setattr(get_settings(), "tienda_enabled", True)
+    g = (await app_client.get(f"{GEN}/{g['id']}", headers=h)).json()
+    assert g["error_code"] == "sin_derecho" and ia.llamadas == []
 
 
 async def test_volver_a_una_tienda_ya_publicada_deja_sin_borrador(app_client, cola) -> None:
@@ -538,6 +569,18 @@ async def test_haber_visto_la_propuesta_vale_si_quedo_igual(app_client, cola, ca
         d = await _guardar(app_client, h, d["lock_version"], {"tipo": "anuncio", "texto": "Nuevo"})
     d = (await _elegir(app_client, h, g, 0, d["lock_version"])).json()
     assert d["draft"]["falta_ver"] is cambio and d["draft"]["falta_aceptar"] is True
+
+
+async def test_la_base_tampoco_deja_publicar_sin_revisar(app_client, cola) -> None:
+    """Una instancia con el código anterior no conoce la regla: la frena el CHECK."""
+    tid = await _negocio()
+    h = await api_headers(app_client, tid)
+    d = await _guardar(app_client, h, 0)
+    g = await _generada(app_client, h, cola)
+    d = (await _elegir(app_client, h, g, 0, d["lock_version"])).json()
+    for version, regla in ((g["propuestas"][0]["version_id"], "propuesta"), (d["draft"]["id"], "revisada")):
+        with pytest.raises(DBAPIError, match=f"ck_pack_commerce_storefront_versions_{regla}"):
+            await _sql(tid, "update pack_commerce_storefront_versions set first_published_at = now() where id = :v", v=version)
 
 
 async def test_hecha_a_mano_se_publica_como_siempre(app_client) -> None:

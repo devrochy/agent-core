@@ -228,16 +228,17 @@ def promete(texto: str, marca: str) -> bool:
     """Si el texto afirma algo que solo el dueño puede afirmar. El nombre de la marca puede llevar cifras."""
     plano = _plano(texto)
     if nombre := _plano(marca).strip():
-        plano = plano.replace(nombre, " ")
+        plano = re.sub(rf"(?<!\w){re.escape(nombre)}(?!\w)", " ", plano)
     return _PROMESA.search(plano) is not None
 
 
 class _Textos:
-    """Revisa cada texto con las reglas de su campo y anota los que hubo que cambiar."""
+    """Revisa cada texto con las reglas de su campo y anota los que quedaron y los que hubo que cambiar."""
 
     def __init__(self, marca: str) -> None:
         self._marca = marca
         self.cambiados: list[str] = []
+        self.quedaron: dict[str, str] = {}
 
     def tomar(self, campo: str, valor: str | None, tipo: Any, plantilla: Any = None) -> Any:
         if valor is None:
@@ -249,6 +250,7 @@ class _Textos:
         if limpio is None or promete(limpio, self._marca):
             self.cambiados.append(campo)
             return plantilla
+        self.quedaron[campo] = limpio
         return limpio
 
 
@@ -284,6 +286,7 @@ class ParteIA(BaseModel):
     buscadores: BuscadoresTienda = Field(default_factory=BuscadoresTienda)
     bloques: list[BloqueTienda]
     reemplazos: list[str] = Field(default_factory=list, description="Textos de la IA que se cambiaron por los de la plantilla.")
+    textos: dict[str, str] = Field(default_factory=dict, description="Los que sí escribió la IA, por campo.")
 
 
 def _de_lista(valor: str | None, opciones: Sequence[str], defecto: str) -> Any:
@@ -352,6 +355,7 @@ def _componer(d: DireccionIA, c: Contexto, numero: int, usados: set[tuple[str, s
         ),
         bloques=[portada, *(secciones[s] for s in orden if secciones[s])],
         reemplazos=[r for r in textos.cambiados if r != "nombre"],
+        textos={campo: texto for campo, texto in textos.quedaron.items() if campo != "nombre"},
     )
 
 
@@ -376,7 +380,7 @@ def fusionar(
     """La tienda del dueño con el aspecto, la portada y las secciones de catálogo de `parte`.
 
     Conserva su nombre, anuncio, textos propios, preguntas, contacto, pie, políticas, entregas, asistente y ajustes del
-    catálogo. `partes`: las propuestas de la misma generación; el texto sobre el negocio de una de ellas no es del dueño,
+    catálogo. `partes`: las propuestas de esta generación y de la que esté puesta; el texto sobre el negocio de una de ellas no es del dueño,
     así que elegir otra lo cambia."""
     de_la_ia = [_sin_visible(b) for p in partes for b in p.bloques if b.tipo == "texto_imagen"]
     propios = [

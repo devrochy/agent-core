@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import colorsys
+import threading
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 
 from core.shared.logger import get_logger
@@ -12,7 +14,7 @@ log = get_logger(__name__)
 
 MAX_COLORES = 5
 _LADO = 128
-_MAX_PIXELES = 50_000_000
+_MAX_PIXELES = 16_000_000  # abierto ocupa 4 bytes por pixel: hasta 64 MB
 _FORMATOS = ("JPEG", "PNG", "WEBP")
 _PASO = 24  # tonos más parecidos que esto son el mismo color
 _MINIMO = 0.02  # menos del 2 % del logo es borde o ruido
@@ -28,8 +30,21 @@ def _neutro(rgb: tuple[int, int, int]) -> bool:
     return saturacion < 0.15 or valor < 0.12
 
 
+_de_a_uno = threading.Lock()
+
+
 def del_logo(ruta: Path) -> list[str]:
     """Hasta cinco colores `#rrggbb`: primero los vivos, del que más ocupa al que menos. Vacío si no se puede leer."""
+    return list(_del_logo(ruta))
+
+
+@lru_cache(maxsize=512)  # la ruta lleva el negocio y la huella de la imagen: el mismo archivo da siempre lo mismo
+def _del_logo(ruta: Path) -> tuple[str, ...]:
+    with _de_a_uno:  # abrir varias imágenes grandes a la vez dejaría sin memoria al proceso
+        return tuple(_contar(ruta))
+
+
+def _contar(ruta: Path) -> list[str]:
     from PIL import Image
 
     try:

@@ -101977,6 +101977,14 @@
             "title": "Reemplazos",
             "description": "Textos de la IA que afirmaban algo sin comprobar y se cambiaron por los de la plantilla, como `portada.titulo`."
           },
+          "textos": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Textos",
+            "description": "Lo que escribió la IA, con los mismos nombres de campo. El panel lo marca hasta que el dueño lo cambie."
+          },
           "config": {
             "$ref": "#/components/schemas/ConfigTienda"
           }
@@ -101986,6 +101994,7 @@
           "version_id",
           "nombre",
           "reemplazos",
+          "textos",
           "config"
         ],
         "title": "TiendaPropuestaOut"

@@ -20,6 +20,7 @@ from sqlalchemy import CursorResult, and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
+from core.config import get_settings
 from core.db.session import get_session
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope, tenant_slug
@@ -32,6 +33,7 @@ from .servicio import TiendaError
 
 log = get_logger(__name__)
 
+PACK_ID = "pack_commerce"
 TAREA = "pack_commerce.generar_tienda"
 TOPE_DIA = 5
 MAX_INTENTOS_DIA = 10
@@ -115,11 +117,15 @@ def creditos_estimados() -> int:
     return int(creditos.to_integral_value(rounding=ROUND_CEILING))
 
 
-async def _restantes(session: Any, tenant_id: uuid.UUID) -> int:
-    """Cuántas quedan hoy: cuenta las que llegaron a la IA y, aparte, los intentos."""
+async def _hoy(tenant_id: uuid.UUID) -> datetime:
+    """Cuándo empezó el día en la zona del negocio. Abre su propia sesión: va antes de la que lo usa, nunca adentro."""
     from core.shared.tiempo_negocio import ahora_del_negocio
 
-    hoy = (await ahora_del_negocio(tenant_id)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return (await ahora_del_negocio(tenant_id)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+async def _restantes(session: Any, tenant_id: uuid.UUID, hoy: datetime) -> int:
+    """Cuántas quedan hoy: cuenta las que llegaron a la IA y, aparte, los intentos."""
     intentos, llamadas = (
         await session.execute(
             select(func.count(), func.count(StorefrontGeneration.called_at)).where(
@@ -130,17 +136,14 @@ async def _restantes(session: Any, tenant_id: uuid.UUID) -> int:
     return max(0, min(TOPE_DIA - llamadas, MAX_INTENTOS_DIA - intentos))
 
 
-async def _estimar(session: Any, tenant_id: uuid.UUID) -> Estimado:
-    from core.billing.creditos import alcanza
-    from core.billing.enforcement import QuotaExceeded
+async def _estimar(tenant_id: uuid.UUID, restantes: int) -> Estimado:
+    from core.billing.creditos import ver_si_alcanza
 
-    creditos, restantes = creditos_estimados(), await _restantes(session, tenant_id)
-    try:
-        saldo = await alcanza(session, tenant_id, creditos)
-    except QuotaExceeded as exc:
-        return Estimado(creditos, max(0, exc.limit - exc.used), False, restantes)
+    creditos = creditos_estimados()
+    async with get_session() as session:
+        saldo, cabe = await ver_si_alcanza(session, tenant_id, creditos)
     libres = None if saldo.disponible is None else int(saldo.disponible.to_integral_value(rounding=ROUND_DOWN))
-    return Estimado(creditos, libres, True, restantes)
+    return Estimado(creditos, libres, cabe, restantes)
 
 
 async def _negocio(tenant_id: uuid.UUID) -> tuple[str, str, str]:
@@ -184,6 +187,7 @@ async def _deshacible(session: Any, tenant_id: uuid.UUID, tienda: Storefront) ->
 
 async def resumen(tenant_id: uuid.UUID) -> Resumen:
     """Lo que el panel necesita para ofrecerla: costo, saldo, lo que queda hoy y en qué va la última."""
+    hoy = await _hoy(tenant_id)
     async with get_session() as session:
         await _vencer(session, tenant_id, datetime.now(UTC))
         tienda = await servicio._tienda(session, tenant_id)
@@ -194,7 +198,8 @@ async def resumen(tenant_id: uuid.UUID) -> Resumen:
             if tienda
             else None
         )
-        estimado = await _estimar(session, tenant_id)
+        restantes = await _restantes(session, tenant_id, hoy)
+    estimado = await _estimar(tenant_id, restantes)
     marca = leer(actual.config, actual.schema_version).marca if actual else None
     descripcion, _, _ = await _negocio(tenant_id)
     return Resumen(
@@ -247,28 +252,38 @@ async def crear(
         raise TiendaError(422, "logo_inexistente", "Ese logo no existe en tu negocio. Súbelo otra vez.")
     ahora = datetime.now(UTC)
     g = StorefrontGeneration
+
+    async def _la_que_hay(session: Any) -> StorefrontGeneration | None:
+        await _vencer(session, tenant_id, ahora)
+        return await _una(session, tenant_id, g.idempotency_key == clave) or await _una(
+            session, tenant_id, g.status.in_(ACTIVAS)
+        )
+
+    # Lo que abre otra sesión va antes de bloquear la tienda: con el candado puesto, varias peticiones del mismo negocio
+    # dejarían sin conexiones a los demás.
+    async with get_session() as session:
+        if hay := await _la_que_hay(session):
+            return hay, False
+    hoy = await _hoy(tenant_id)
+    estimado = creditos_estimados()
+    if confirmo_creditos != estimado:
+        raise TiendaError(
+            409, "estimado_cambio", "El costo cambió. Revísalo y confirma otra vez.", {"estimado": estimado}
+        )
+    async with get_session() as session:
+        await alcanza(session, tenant_id, estimado)
     try:
         async with get_session() as session:
             # La tienda bloqueada pone en fila las peticiones del negocio: el tope y «una sola a la vez» no se cruzan.
             tienda = await servicio._tienda(session, tenant_id, bloquear=True)
             if tienda is None:
                 raise TiendaError(409, "sin_tienda", "Primero crea la tienda con la plantilla.")
-            await _vencer(session, tenant_id, ahora)
-            hay = await _una(session, tenant_id, g.idempotency_key == clave) or await _una(
-                session, tenant_id, g.status.in_(ACTIVAS)
-            )
-            if hay is not None:
+            if hay := await _la_que_hay(session):
                 return hay, False
-            if await _restantes(session, tenant_id) == 0:
+            if await _restantes(session, tenant_id, hoy) == 0:
                 raise TiendaError(
                     429, "generaciones_al_tope", "Ya usaste las propuestas de hoy. Mañana puedes pedir más."
                 )
-            estimado = creditos_estimados()
-            if confirmo_creditos != estimado:
-                raise TiendaError(
-                    409, "estimado_cambio", "El costo cambió. Revísalo y confirma otra vez.", {"estimado": estimado}
-                )
-            await alcanza(session, tenant_id, estimado)
             nueva = g(
                 tenant_id=tenant_id,
                 storefront_id=tienda.id,
@@ -324,6 +339,8 @@ async def _fallar(
     if sin_respuesta:
         valores["called_at"] = None
     cerrada = await _cambiar(tenant_id, generacion_id, ACTIVAS, **valores)
+    if not cerrada and creditos is not None:  # venció mientras la IA respondía: lo que costó se anota igual
+        await _cambiar(tenant_id, generacion_id, ("fallida",), credits=creditos)
     log.warning("tienda_generacion_fallo", tenant_id=str(tenant_id), codigo=codigo, cerrada=cerrada)
 
 
@@ -379,6 +396,7 @@ async def ejecutar(tenant_id: uuid.UUID, generacion_id: uuid.UUID) -> None:
 
 
 async def _ejecutar(tenant_id: uuid.UUID, generacion_id: uuid.UUID) -> None:
+    from core.agents.instalaciones_agente import packs_del_negocio
     from core.billing.creditos import alcanza
     from core.billing.enforcement import PlanNoIncluye, QuotaExceeded
     from core.ia.estructurado import ErrorFormato, ErrorProveedor, generar_estructurado
@@ -388,6 +406,8 @@ async def _ejecutar(tenant_id: uuid.UUID, generacion_id: uuid.UUID) -> None:
         assert g is not None
         base = await servicio._version(session, tenant_id, g.storefront_id, g.base_version_id)
         assert base is not None
+    if not get_settings().tienda_enabled or PACK_ID not in await packs_del_negocio(tenant_id):
+        return await _fallar(tenant_id, generacion_id, "sin_derecho")
     try:
         await servicio._exigir_derecho(tenant_id)
         async with get_session() as session:
@@ -437,6 +457,8 @@ async def _guardar(
         g = await _una(session, tenant_id, StorefrontGeneration.id == generacion_id, bloquear=True)
         if tienda is None or g is None or g.status != "corriendo":
             log.warning("tienda_generacion_tarde", tenant_id=str(tenant_id))
+            if g is not None:
+                g.credits = creditos
             return
         guardadas = []
         for parte in partes:
@@ -480,10 +502,13 @@ async def elegir(
         propuesta = await servicio._version(session, tenant_id, tienda.id, version_id)
         if version_id not in partes or propuesta is None:
             raise TiendaError(404, "not_found", "Esa propuesta no existe.")
-        repetida = _se_puede_volver(tienda, g)
+        previa = await _deshacible(session, tenant_id, tienda)
+        repetida = previa is not None and previa.id == g.id
         vigente_id = tienda.draft_version_id or tienda.published_version_id
-        # Si el borrador es la otra propuesta sin tocar, se parte de lo que había antes de ella.
-        desde_id = g.replaced_version_id if repetida and vigente_id == g.chosen_version_id else vigente_id
+        # Si el borrador es otra propuesta sin tocar, se parte de lo que había antes de ella.
+        sin_tocar = previa is not None and vigente_id == previa.chosen_version_id
+        desde_id = previa.replaced_version_id if previa is not None and sin_tocar else vigente_id
+        de_la_ia = [*partes.values(), *(p for _, p in (_guardadas(previa) if previa is not None and not repetida else []))]
         desde = await servicio._version(session, tenant_id, tienda.id, desde_id)
         inicial = await servicio._version(session, tenant_id, tienda.id, g.base_version_id)
         assert desde is not None and inicial is not None
@@ -491,7 +516,7 @@ async def elegir(
         # El logo que subió para generar, salvo que después haya puesto otro.
         cambio_el_logo = actual.marca.logo != leer(inicial.config, inicial.schema_version).marca.logo
         nuevo_logo = None if cambio_el_logo else g.input.get("logo")
-        config = composicion.fusionar(actual, partes[version_id], logo=nuevo_logo, partes=list(partes.values()))
+        config = composicion.fusionar(actual, partes[version_id], logo=nuevo_logo, partes=de_la_ia)
         servicio.validar(config)
         if config.marca.logo and logo.abrir(slug, config.marca.logo) is None:
             raise TiendaError(422, "logo_inexistente", "El logo ya no está en tu negocio. Súbelo otra vez.")
@@ -523,7 +548,8 @@ async def volver(tenant_id: uuid.UUID, generacion_id: uuid.UUID, *, lock_version
     """Deja el borrador como estaba antes de elegir. Lo guardado después sigue en las versiones."""
     async with get_session() as session:
         tienda, g = await _para_escribir(session, tenant_id, generacion_id, lock_version)
-        if not _se_puede_volver(tienda, g):
+        ultima = await _deshacible(session, tenant_id, tienda)
+        if ultima is None or ultima.id != g.id:
             raise TiendaError(409, "estado_invalido", "Ya no hay nada que deshacer.")
         anterior = g.replaced_version_id
         tienda.draft_version_id = None if anterior == tienda.published_version_id else anterior

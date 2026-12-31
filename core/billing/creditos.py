@@ -538,6 +538,20 @@ async def alcanza(
     raise QuotaExceeded("creditos", creditos_enteros(saldo.usado), saldo_entero(saldo.limite))
 
 
+async def ver_si_alcanza(
+    session,  # type: ignore[no-untyped-def]
+    tenant_id: uuid.UUID,
+    creditos: int | Decimal,
+) -> tuple[SaldoDeCreditos, bool]:
+    """El saldo y si `alcanza` dejaría pasar, sin candado: para mostrarlo en una consulta. Al gastar se usa `alcanza`."""
+    from core.config import get_settings
+
+    _exigir_scope(tenant_id)
+    saldo = await _saldo_del_mes(session, tenant_id, now=None, con_lock=False)
+    cabe = saldo.limite is None or saldo.usado + Decimal(creditos) <= saldo.limite
+    return saldo, cabe or not get_settings().billing_bloquear_por_creditos
+
+
 # Colchón para las conversaciones abiertas (ADR-0208 §5, D-79 con P-06 opción A): el 5 % del crédito
 # mensual del plan por ciclo. Se deriva, sin columna ni contador: colchón usado = max(0, consumido − saldo).
 # La plataforma lo absorbe (ADR-0209 §3). Un plan sin crédito mensual no tiene colchón.
@@ -733,4 +747,5 @@ __all__ = [
     "orden_de_gasto",
     "repartir",
     "saldo_entero",
+    "ver_si_alcanza",
 ]
