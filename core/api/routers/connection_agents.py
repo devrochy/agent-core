@@ -33,12 +33,12 @@ from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.admin.permissions import effective_access
-from core.admin.roles import actua_como_master
 from core.agents import instancias as svc
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
 from core.api.plan_limits import plan_limit_error, plan_limit_responses
 from core.billing.enforcement import QuotaExceeded
+from core.security.roles import actua_como_master
 
 router = APIRouter(prefix="/admin/connections", tags=["admin · conexiones"])
 

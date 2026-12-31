@@ -160,7 +160,7 @@ def test_el_409_queda_documentado_en_las_dos_rutas() -> None:
 async def test_el_handler_pasa_el_freno_del_plan_al_aviso(monkeypatch, payload_frenado, esperado) -> None:
     """Gherkin «Recordatorios» (lado del core): el evento marcado por el cron llega a `send_event_notice` con el
     motivo; solo se aceptan los motivos conocidos (el payload no decide un `error_reason` cualquiera)."""
-    from core.events import core_handlers
+    from core.composicion import core_handlers
     from core.gateway import avisos_bandera, event_notices
 
     llamadas: list[dict] = []
@@ -186,7 +186,7 @@ async def test_el_handler_pasa_el_freno_del_plan_al_aviso(monkeypatch, payload_f
         async def get(self, *_a):
             return None
 
-    monkeypatch.setattr(core_handlers, "_whatsapp_conversation_for", _conversacion)
+    monkeypatch.setattr("core.gateway.avisos_canal.conversacion_de_whatsapp", _conversacion)
     monkeypatch.setattr(core_handlers, "get_session", lambda: _Sesion())
     monkeypatch.setattr(avisos_bandera, "habilitada_actual", _apagada)
     monkeypatch.setattr(event_notices, "send_event_notice", _send)

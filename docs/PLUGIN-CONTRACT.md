@@ -26,7 +26,7 @@ Los packs están pasando a importar de la plataforma solo `agentcore_sdk` (`pack
 | Zona horaria, día y moneda del negocio | `plataforma.hoy_del_negocio()`, `zona_del_negocio()`, `moneda_del_negocio()` | `core.shared.tiempo_negocio`, `AppSettings` |
 | Evento de dominio | `plataforma.emitir_evento(...)` | `core.events.outbox.emit_domain` |
 | Tarea programada | `@tarea_programada("pack_x")` y su ficha en `pack_x/pack.json` | `@register_cron` y `core/tasks/cron_catalog.py` |
-| Aviso por evento | `agentcore_sdk.avisos.AvisoDeclarado` | `core.gateway.aviso_registry` |
+| Aviso por evento | `agentcore_sdk.avisos.AvisoDeclarado` | `core.events.aviso_registry` |
 | Probar sin core | `agentcore_sdk.pruebas` | — |
 
 Si tu pack necesita algo que no está, sigue con las secciones de abajo: valen para los packs sin migrar. Un pack migrado no

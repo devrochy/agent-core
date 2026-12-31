@@ -197,7 +197,7 @@ la DLQ hasta que vence su retención (no la ve otro negocio: el panel filtra por
 
 **Retención de los streams de entrada (ADR-0053).** `agent_core:inbound` y su DLQ llevan
 el texto y el teléfono de los clientes, así que no se guardan más de lo necesario
-(`core/orchestrator/retencion_streams.py`):
+(`core/shared/retencion_streams.py`):
 
 - **Lo procesado se borra al ackear.** Tras un `XACK` exitoso el consumer hace `XDEL` de
   la entrada (también al mandarla a la DLQ, que guarda su propia copia). Un `XDEL` fallido

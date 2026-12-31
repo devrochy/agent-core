@@ -34,7 +34,7 @@ async def _spec_con_commerce():  # type: ignore[no-untyped-def]
 
 async def test_playbooks_pack_cargados_por_allowlist(moto_setup) -> None:
     _t1, t2 = moto_setup
-    from core.agents.playbooks import load_playbook
+    from core.shared.playbooks import load_playbook
     from core.shared.tenant import tenant_scope
 
     async with tenant_scope(t2):
@@ -56,8 +56,8 @@ async def test_playbook_override_por_tenant_gana_y_no_deja_residuo(moto_setup) -
     sobre el default del pack para ESE tenant; sin el archivo, vuelve a
     verse el default -- no queda nada "pegado" entre corridas."""
     _t1, moto = moto_setup
-    from core.agents.playbooks import load_playbook
     from core.onboarding import tenant_dir
+    from core.shared.playbooks import load_playbook
     from core.shared.tenant import tenant_scope
 
     MOTO_SLUG = "tenant-moto"

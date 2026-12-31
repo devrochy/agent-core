@@ -17,7 +17,7 @@ que corre en el hilo del lector, nunca toca la base ni Redis, y Grafana no se co
 | `referrals_inconsistent_rows` | — | referidos cuyo estado no coincide con el abono (`referral_salud()`) |
 | `referrals_program_active` | — | 1 si el programa está encendido (configuración del vendedor, medida aparte de `referral_salud()`): apagado congela las filas, y sus alertas no deben saltar |
 
-Un pack agrega la suya con `registrar` (el core no conoce las tablas de los packs): se mide en la misma pasada y con el
+Un pack agrega la suya con `core.observability.gauges.registrar` (el core no conoce las tablas de los packs): se mide en la misma pasada y con el
 mismo tope.
 
 Solo con `AGENT_CORE_ROLE=api` y `OTEL_METRICS_ENABLED=true`: un solo proceso mide (worker, beat y
@@ -28,14 +28,14 @@ falla, ese valor queda sin dato (el gauge no emite) salvo `dependency_up`, que p
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Iterable
 from typing import Any
 
-from opentelemetry import metrics
 from opentelemetry.metrics import CallbackOptions, Observation
 
 from core.config import get_settings
 from core.observability import salud
+from core.observability.gauges import _de_packs, _meter, _uno, _valores
 from core.observability.metricas_negocio import _etiqueta
 from core.shared.logger import get_logger
 
@@ -46,18 +46,7 @@ TOPE_S = 5.0
 LATIDO_AUSENTE_S = 9999.0
 GRUPO_INBOUND = "orchestrator-group"
 
-_valores: dict[str, Any] = {
-    "dlq": None,
-    "inbound": None,
-    "latido": None,
-    "deps": {},
-    "crons": {},
-    "feedback": {},
-    "referidos": None,
-    "referidos_activo": None,
-}
 _ESTADOS_PENDIENTES = ("recibido", "en_revision")
-_de_packs: dict[str, Callable[[], Awaitable[float]]] = {}
 
 
 # ---------------------------------------------------------------------------- mediciones
@@ -159,11 +148,6 @@ async def medir() -> None:
 
 
 # ------------------------------------------------------------------------------- gauges
-def _uno(clave: str) -> Iterable[Observation]:
-    valor = _valores.get(clave)
-    return [] if valor is None else [Observation(valor)]
-
-
 def _observar_dlq(_opciones: CallbackOptions) -> Iterable[Observation]:
     return _uno("dlq")
 
@@ -214,15 +198,6 @@ def _observar_ref_activo(_opciones: CallbackOptions) -> Iterable[Observation]:
     return _referido_activo()
 
 
-_meter = metrics.get_meter("agent-core")
-
-
-def registrar(metrica: str, medicion: Callable[[], Awaitable[float]], *, unidad: str, descripcion: str) -> None:
-    """Suma el gauge de un pack. Repetirlo (recarga del pack) solo cambia la medición."""
-    nuevo = metrica not in _de_packs
-    _de_packs[metrica] = medicion
-    if nuevo:
-        _meter.create_observable_gauge(metrica, [lambda _o: _uno(metrica)], unit=unidad, description=descripcion)
 
 
 _meter.create_observable_gauge("agentcore_dlq_length", [_observar_dlq], description="Entradas en la DLQ del inbound")

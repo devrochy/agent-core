@@ -17,7 +17,10 @@ from typing import Any
 
 from sqlalchemy import Select, and_, case, func, literal, or_, select, union, union_all
 
-from core.admin.lead_registry import (
+from core.db.models import Customer
+from core.db.session import get_session
+from core.leads import servicio as leads_core
+from core.shared.lead_registry import (
     Cursor,
     LeadColumn,
     LeadFilter,
@@ -26,9 +29,6 @@ from core.admin.lead_registry import (
     antes_del_cursor,
     lead_registry,
 )
-from core.db.models import Customer
-from core.db.session import get_session
-from core.leads import servicio as leads_core
 from core.shared.tenant import get_current_tenant_id
 from pack_commerce import ficha as _ficha
 from pack_commerce.models import Order, Quote

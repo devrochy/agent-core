@@ -469,8 +469,8 @@ async def agentes_nativos(tenant_id: uuid.UUID, conexion: uuid.UUID, modulos: li
     from core.db.session import get_session
     from core.kernel.procedures import catalogo_de_acciones
     from core.kernel.procedures.catalogo import CORE_OWNER
-    from core.leads.tools import ACCIONES_CAPTAR_LEADS
     from core.referrals.acciones import ACCIONES_REFERIDOS
+    from core.shared.captar_leads import ACCIONES_CAPTAR_LEADS
     from core.shared.tenant import tenant_scope
     from core.subscriptions.tools import SOLO_PROCEDIMIENTO
 
@@ -1427,10 +1427,10 @@ def rutas_del_set(set_id: str, patrones: list[str], carpeta: Path | None = None)
 
 async def _preparar_proceso() -> None:
     """Igual que el runner del golden set: packs activos y tools del core registradas."""
-    from core.events.core_handlers import ensure_core_handlers
+    from core.composicion.core_handlers import ensure_core_handlers
+    from core.composicion.core_skill import register_core_skills
     from core.mcp.host import mcp_host
     from core.plugin_manager import plugin_manager
-    from core.tools.core_skill import register_core_skills
 
     plugin_manager.scan()
     await plugin_manager.sync_registry()

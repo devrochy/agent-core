@@ -27,7 +27,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.admin.roles import actua_como_master
 from core.api.deps import Principal, get_principal, require
 from core.api.errors import ApiError
 from core.api.plan_limits import plan_limit_error
@@ -36,6 +35,7 @@ from core.billing.pruebas import MAX_ESCENARIOS, EstimadoDeCorrida
 from core.config import get_settings
 from core.pruebas import corridas as svc
 from core.pruebas.config import K_TECHO
+from core.security.roles import actua_como_master
 
 router = APIRouter(prefix="/admin/agents", tags=["admin · pruebas del agente"])
 plataforma_router = APIRouter(prefix="/admin/platform", tags=["admin · plataforma"])

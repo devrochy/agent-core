@@ -44,21 +44,13 @@ from core.orchestrator.verificador.evidencia import (
     urls_con_posicion,
 )
 from core.shared.dinero import MONEY_IN_TEXT, normalized_amount_key, parse_money
+from core.shared.interruptores import ALIAS, TOGGLES
 from core.shared.logger import get_logger
 from core.shared.polaridad import MAX_COINCIDENCIAS as _MAX_COINCIDENCIAS
 from core.shared.polaridad import afirma as _afirma
 from core.shared.polaridad import oraciones_afirmativas
 
 log = get_logger(__name__)
-
-# Interruptores por negocio, en `behavior_config["disabled_guardrails"]` como los
-# guardrails de los packs. Los nombres de los guardrails que el verificador
-# reemplazó siguen valiendo (un negocio que los había apagado los mantiene apagados).
-TOGGLES = ("verificador_cierre", "verificador_links", "verificador_montos")
-ALIAS = {
-    "crm_amount_check": "verificador_montos",
-    "crm_completion_check": "verificador_cierre",
-}
 
 # Respaldo si el playbook `respuestas` del negocio no trae la sección
 # `verificador_<motivo>` (misma idea que `VERIFYING_REPLY`).
@@ -344,7 +336,7 @@ _PLAYBOOK_ESTADO = "verificador-estado"
 
 def _instruccion_del_kernel(clave: str) -> str:
     try:
-        from core.agents.playbooks import load_core_playbook
+        from core.shared.playbooks import load_core_playbook
 
         contenido = load_core_playbook(_PLAYBOOK_ESTADO)
     except Exception:

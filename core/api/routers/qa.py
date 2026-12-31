@@ -16,13 +16,13 @@ from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from core.admin.roles import actua_como_master
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
 from core.qa import service
 from core.qa.catalogo import CatalogoInvalido
 from core.qa.evidencias import MAX_BYTES
 from core.qa.informe import informe_markdown
+from core.security.roles import actua_como_master
 
 router = APIRouter(prefix="/admin/qa", tags=["admin · centro de pruebas"])
 
@@ -565,8 +565,8 @@ def _solo_master(principal: Principal) -> None:
 
 @router.get("/testers", response_model=QaTestersOut)
 async def list_testers(principal: Annotated[Principal, Depends(_leer)]) -> dict[str, Any]:
-    from core.admin.roles import testers_habilitados
     from core.qa import testers
+    from core.security.roles import testers_habilitados
 
     _solo_master(principal)
     return {"habilitado": testers_habilitados(), "testers": await testers.listar_testers()}

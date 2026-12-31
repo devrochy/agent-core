@@ -1,4 +1,4 @@
-"""ADR-0178 · D1 · módulo común de variables y render (`core/kernel/mensajes`): unidades y límites de capa."""
+"""ADR-0178 · D1 · módulo común de variables y render (`core/shared/mensajes`): unidades y límites de capa."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from core.kernel import mensajes
-from core.kernel.mensajes import (
+from core.shared import mensajes
+from core.shared.mensajes import (
     DatoFaltante,
     RutaNoPermitida,
     a_llaves,
@@ -209,9 +209,9 @@ def _importes_del_gateway(archivo: Path) -> set[str]:
 
 
 def test_opciones_ya_no_sube_al_gateway_para_sanear_ni_renderizar() -> None:
-    """El saneo y el render de `kernel/opciones` vienen de `kernel.mensajes`. Lo único que mapeo todavía le pide a
+    """El saneo y el render de `kernel/opciones` vienen de `core.shared.mensajes`. Lo único que mapeo todavía le pide a
     `gateway.event_notices` es armar los componentes de envío y el cuerpo de una fila `MessageTemplate`."""
-    base = Path(mensajes.__file__).parent.parent / "opciones"
+    base = Path(mensajes.__file__).parents[2] / "kernel" / "opciones"
     for nombre in ("contexto.py", "argumentos.py", "definicion.py"):
         assert _importes_del_gateway(base / nombre) == set(), nombre
     assert _importes_del_gateway(base / "mapeo.py") == {"build_components", "render_body"}

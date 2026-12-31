@@ -17,7 +17,7 @@ workspace "SolversHub" "Plataforma multi-tenant de agentes de IA para negocios."
 
     model {
 
-        // --- Personas (core/admin/roles.py, core/access/roles.py, core/db/models.py) ---
+        // --- Personas (core/security/roles.py, core/access/roles.py, core/db/models.py) ---
         equipo = person "Equipo de plataforma" "Rol master: opera la plataforma y todos los negocios."
         tester = person "Tester" "Actúa como master, solo con QA_TESTERS_ENABLED."
         negocio = person "Dueño o colaborador del negocio" "Configura sus agentes y atiende sus conversaciones."

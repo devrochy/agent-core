@@ -10,7 +10,7 @@ import re
 from collections.abc import Collection, Mapping
 from typing import Any
 
-from core.kernel.mensajes.saneo import clean_param
+from core.shared.mensajes.saneo import clean_param
 
 # Forma de una ruta de variable en una plantilla con opciones (hasta 4 puntos).
 RUTA_VARIABLE = re.compile(r"^[a-z][a-z0-9_]{0,29}(\.[a-z][a-z0-9_]{0,29}){0,3}$")

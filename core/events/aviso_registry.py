@@ -32,8 +32,8 @@ from agentcore_sdk.avisos import (
     AvisoDeclarado,
 )
 
-from core.kernel.mensajes import EVENTOS
 from core.shared.exceptions import PluginError
+from core.shared.mensajes import EVENTOS
 
 _EVENTO = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 _RUTA = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")

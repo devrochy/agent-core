@@ -11,9 +11,9 @@ import asyncio
 from dataclasses import replace
 from typing import Any, ClassVar
 
-from core.admin.lead_registry import LeadProvider, lead_registry
 from core.datos_cliente.ajustes import herramientas_activas
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
+from core.shared.lead_registry import LeadProvider, lead_registry
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)

@@ -20,7 +20,7 @@ Contrato de un aviso (`AvisoDeclarado`):
 - `tope_semanal`: solo en `marketing`; campo `int` (>= 1) de la config del pack con el máximo de plantillas de
   marketing por cliente en 7 días. Vacío = el tope por defecto del core (1).
 
-El core los valida y los registra al activar el pack (`core/gateway/aviso_registry.py`).
+El core los valida y los registra al activar el pack (`core/events/aviso_registry.py`).
 """
 
 from __future__ import annotations

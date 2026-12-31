@@ -89,7 +89,7 @@ def create(
         console.print("[red]--role debe ser master, colaborador o tester[/red]")
         raise typer.Exit(1)
     if role == "tester":
-        from core.admin.roles import testers_habilitados
+        from core.security.roles import testers_habilitados
 
         if not testers_habilitados():
             # El rol tester solo existe en test (ADR-0134).

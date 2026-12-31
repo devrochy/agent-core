@@ -61,7 +61,7 @@ def _fecha(valor: Any) -> datetime | None:
 
 
 def _monto(valor: Any) -> str:
-    from core.events.core_handlers import format_amount
+    from core.shared.dinero import format_amount
 
     return format_amount(valor, "COP")
 

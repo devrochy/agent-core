@@ -17,11 +17,11 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.admin.roles import es_master
 from core.api.deps import Principal, get_principal
 from core.api.errors import ApiError
 from core.provisioning.vendedores import primer_vendedor, vendedores_configurados
 from core.referrals import programa
+from core.security.roles import es_master
 
 router = APIRouter(prefix="/admin/platform/referidos/programa", tags=["admin · plataforma"])
 

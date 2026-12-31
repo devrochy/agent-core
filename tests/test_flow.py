@@ -233,8 +233,8 @@ def test_render_flow_incluye_etapas_y_tools() -> None:
 
 
 def test_tools_del_core_siempre_disponibles() -> None:
+    from core.composicion.core_skill import CoreSkill
     from core.subscriptions.tools import SubscriptionSkill
-    from core.tools.core_skill import CoreSkill
 
     assert all(t.always_available for t in CoreSkill().get_tools())
     # Salvo las que solo ofrece el motor de procedimientos (HU-AOS-08).

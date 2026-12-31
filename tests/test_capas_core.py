@@ -12,7 +12,7 @@ _PREFIJO = "importlinter:contract:"
 
 # Imports que ya rompían las capas el 2026-12-31. Baja el número cuando quites líneas; subirlo es aceptar
 # deuda nueva y lo decide el dueño (ADR-0237).
-TOPES = {"capas-del-core": 179, "packs-sin-entrega": 20}
+TOPES = {"capas-del-core": 96, "packs-sin-entrega": 18}
 
 
 @pytest.fixture(scope="module")

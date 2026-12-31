@@ -51,10 +51,10 @@ from core.kernel.procedures.textos import (
     normalizar,
 )
 from core.kernel.state import Evento, Proyeccion
-from core.kernel.tarjeta import escapar
 from core.shared import turno as turno_vigente
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
+from core.shared.texto_seguro import escapar
 
 log = get_logger(__name__)
 
@@ -988,7 +988,7 @@ class ContextoMotor:
         self._candidatas = list(candidatas)
         # Captar leads es del core pero se comporta como la acción de una habilidad (ADR-0193 §2): no se ofrece en
         # cualquier etapa ni se salta el lock.
-        from core.leads.tools import ACCIONES_CAPTAR_LEADS
+        from core.shared.captar_leads import ACCIONES_CAPTAR_LEADS
 
         self._core = frozenset(
             t.name

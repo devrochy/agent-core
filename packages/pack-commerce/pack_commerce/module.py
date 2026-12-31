@@ -1257,7 +1257,7 @@ class CRMModule(BaseModule):
 
         registrar_procedimientos(host)
         # La alerta mira la edad y no los fallos: un cron en pausa o sin programar no deja ningún fallo.
-        from core.observability.sondas import registrar as registrar_sonda
+        from core.observability.gauges import registrar as registrar_sonda
         from pack_commerce.vencimiento import atraso_s, retenida_s
 
         registrar_sonda(

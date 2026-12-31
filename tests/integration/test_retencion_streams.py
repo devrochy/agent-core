@@ -120,7 +120,7 @@ async def test_dead_letter_borra_del_stream_y_conserva_en_dlq(consumer_aislado) 
 async def test_recorte_respeta_pel_y_no_leidos() -> None:
     """XTRIM MINID nunca pasa del pendiente más viejo ni del último entregado."""
     from core.memory.working import get_redis
-    from core.orchestrator.retencion_streams import recortar_inbound
+    from core.shared.retencion_streams import recortar_inbound
 
     r = get_redis()
     s, g = _stream(), "grupo"
@@ -153,7 +153,7 @@ async def test_recorte_respeta_pel_y_no_leidos() -> None:
 async def test_pendiente_atascado_frena_el_recorte_y_avisa(monkeypatch) -> None:
     """Un pendiente más viejo que dos retenciones no se borra, pero se registra el bloqueo."""
     from core.memory.working import get_redis
-    from core.orchestrator import retencion_streams
+    from core.shared import retencion_streams
 
     avisos: list[tuple[str, dict]] = []
 
@@ -181,7 +181,7 @@ async def test_pendiente_atascado_frena_el_recorte_y_avisa(monkeypatch) -> None:
 
 async def test_recorte_con_varios_grupos_respeta_el_mas_atrasado() -> None:
     from core.memory.working import get_redis
-    from core.orchestrator.retencion_streams import recortar_inbound
+    from core.shared.retencion_streams import recortar_inbound
 
     r = get_redis()
     s = _stream()
@@ -200,7 +200,7 @@ async def test_recorte_con_varios_grupos_respeta_el_mas_atrasado() -> None:
 
 async def test_sin_grupo_o_sin_stream_no_se_recorta() -> None:
     from core.memory.working import get_redis
-    from core.orchestrator.retencion_streams import recortar_inbound
+    from core.shared.retencion_streams import recortar_inbound
 
     r = get_redis()
     s = _stream()
@@ -247,7 +247,7 @@ async def test_purga_borra_dlq_solo_del_tenant(monkeypatch) -> None:
     """La limpieza Redis de un negocio purgado borra SUS entradas de la DLQ, no las de otro."""
     from core.memory.working import get_redis
     from core.orchestrator import consumer as mod
-    from core.orchestrator import retencion_streams
+    from core.shared import retencion_streams
     from core.tenants import purge_tenant_redis
 
     r = get_redis()

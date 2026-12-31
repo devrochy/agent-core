@@ -29,9 +29,9 @@ from collections.abc import Iterable, Mapping
 from fastapi import Request
 from sqlalchemy import select
 
-from core.admin.roles import acceso_de_plataforma, es_master, es_tester
 from core.db.models import Admin, AdminPermission, TenantUser
 from core.db.session import get_session
+from core.security.roles import acceso_de_plataforma, es_master, es_tester
 from core.shared.tenant import get_current_tenant_id
 
 # Secciones del core. Deben coincidir con los `section` de `views.py` y el menú.

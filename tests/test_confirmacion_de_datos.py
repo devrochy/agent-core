@@ -183,8 +183,8 @@ def test_un_dato_que_no_es_pii_sigue_estricto(clase: str | None) -> None:
 
 
 def test_el_lexico_no_admite_negaciones_dentro_de_una_frase_permitida() -> None:
-    from core.agents.playbooks import load_core_playbook
     from core.kernel.tarjeta import RotulosInvalidos
+    from core.shared.playbooks import load_core_playbook
 
     contenido = load_core_playbook("confirmacion").replace("## asiente_dato\n", "## asiente_dato\nno hay problema\n")
     with pytest.raises(RotulosInvalidos):

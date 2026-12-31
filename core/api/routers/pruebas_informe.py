@@ -28,7 +28,6 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.admin.roles import actua_como_master
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
 from core.api.plan_limits import plan_limit_error
@@ -44,6 +43,7 @@ from core.api.routers.pruebas_corridas import (
 from core.billing.enforcement import QuotaExceeded
 from core.pruebas import informe as svc
 from core.pruebas.corridas import ErrorPruebas
+from core.security.roles import actua_como_master
 
 router = APIRouter(prefix="/admin/agents", tags=["admin · pruebas del agente"])
 

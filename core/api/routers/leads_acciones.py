@@ -28,7 +28,6 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import or_, select
 
 from core.admin import envios_segmento as envios
-from core.admin.roles import actua_como_master
 from core.api.deps import Principal, es_owner_o_master, require, require_owner_or_master
 from core.api.errors import ApiError
 from core.api.plan_limits import plan_limit_error, plan_limit_responses_de
@@ -36,6 +35,7 @@ from core.api.routers.leads import FiltroQuery, _consulta, _providers
 from core.billing.enforcement import PlanNoIncluye
 from core.db.models import ChannelConnection, CustomerConsent
 from core.db.session import get_session
+from core.security.roles import actua_como_master
 
 router = APIRouter(prefix="/admin/leads", tags=["admin · leads"])
 

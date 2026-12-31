@@ -22,9 +22,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from core.admin.roles import actua_como_master
 from core.api.deps import Principal, es_owner_o_master, require
 from core.api.errors import ApiError
+from core.security.roles import actua_como_master
 from core.shared.audit import record_audit
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope

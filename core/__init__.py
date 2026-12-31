@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from core.composicion.puertos import PuertosDelCore
     from core.plataforma import PlataformaDelCore
 
 __version__ = "0.1.0"
@@ -14,6 +15,12 @@ def _plataforma() -> PlataformaDelCore:
     from core.plataforma import PlataformaDelCore
 
     return PlataformaDelCore()
+
+
+def _puertos() -> PuertosDelCore:
+    from core.composicion.puertos import PuertosDelCore
+
+    return PuertosDelCore()
 
 
 # Aquí y no en el arranque de cada proceso: API, worker, beat, CLI, scripts y pruebas importan `core`, y con eso los
@@ -26,3 +33,8 @@ except ModuleNotFoundError as exc:
         raise
 else:
     _sdk.conectar(_plataforma)
+
+# Lo que la base pregunta hacia arriba (ADR-0239), con la misma idea.
+from core.shared import puertos as _p  # noqa: E402
+
+_p.conectar(_puertos)

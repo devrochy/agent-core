@@ -805,7 +805,7 @@ async def link_canon(arguments: dict[str, Any], context: ToolContext) -> dict[st
     El cliente sale del servidor (`context.customer_id`), nunca de un argumento: solo se consideran los contratos vigentes
     cuyo arrendatario es esa persona. El monto y el link salen del cargo pendiente del proveedor de suscripciones
     (`charge_link`), no de lo que diga el modelo. Con varios contratos pide cuál, por el código del inmueble."""
-    from core.events.core_handlers import format_amount
+    from core.shared.dinero import format_amount
     from core.subscriptions import SubscriptionError, capability_del_negocio
     from pack_inmobiliario import contratos
 

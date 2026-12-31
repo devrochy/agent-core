@@ -32,9 +32,9 @@ from test_avisos_canal_unidad import (  # noqa: F401  (el doble de `send_event_n
 import core.gateway.avisos_canal as ac
 import core.gateway.avisos_opciones as puente
 import core.gateway.event_notices as notices
-from core.kernel.mensajes import COBRANZA, SIN_OPCIONES
 from core.kernel.opciones import contexto
 from core.kernel.opciones import envio as ev
+from core.shared.mensajes import COBRANZA, SIN_OPCIONES
 from core.shared.tenant import tenant_scope
 
 CLAVE = "recordatorio_cita"

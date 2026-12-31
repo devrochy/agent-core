@@ -199,12 +199,12 @@ forbidden_modules =
     core.provisioning.consumer
     core.provisioning.owner
 # El único eslabón que se ignora es el registro del consumidor como suscriptor del outbox
-# (`core.events.core_handlers` lo enlaza a `subscription.activated`). Por ese registro no se
+# (`core.composicion.core_handlers` lo enlaza a `subscription.activated`). Por ese registro no se
 # llama al alta: el alta corre solo cuando llega el evento. Sin esta excepción, cualquier
 # módulo que llegue a `core.tasks.celery_app` (los packs lo hacen)
 # rompería el contrato. Todo otro camino, directo o indirecto, sigue prohibido.
 ignore_imports =
-    core.events.core_handlers -> core.provisioning.consumer
+    core.composicion.core_handlers -> core.provisioning.consumer
 
 # Los canales instalables (`packages/channel-*`) tampoco dependen entre sí ni de un pack, y ningún pack importa uno.
 [importlinter:contract:canales-independencia]
@@ -272,18 +272,17 @@ containers =
     core
 exhaustive = True
 layers =
-    admin : api : main : metricas : plataforma : qa : tasks
+    admin : api : composicion : main : metricas : plataforma : qa : tasks
     gateway : notifications : waweb
-    access : agents : alta_acceso : alta_negocio : billing : config_registro : coordinador : datos_cliente : feedback : kernel : leads : marketing : onboarding : orchestrator : payments : presets : primeros_pasos : provisioning : pruebas : referrals : releases : scheduling : subscriptions
-    almacenamiento : config : config_limites : consentimiento : db : events : geocoding : horario_contacto : ia : llm : mcp : media : memory : observability : plugin_manager : routing : search : security : shared : sync : tenants : tools
+    access : agents : alta_acceso : alta_negocio : billing : config_registro : coordinador : datos_cliente : feedback : kernel : leads : marketing : orchestrator : payments : presets : primeros_pasos : provisioning : pruebas : referrals : releases : scheduling : subscriptions
+    almacenamiento : config : config_limites : consentimiento : db : events : geocoding : horario_contacto : ia : llm : mcp : media : memory : observability : onboarding : plugin_manager : routing : search : security : shared : sync : tenants : tools
 ignore_imports =
-    # El único cable del SDK (ADR-0238): `core` conecta la plataforma que cumple para los packs.
+    # Los cables del core con su composición (ADR-0238 y ADR-0239).
+    core -> core.composicion.puertos
     core -> core.plataforma
-    core.access.devices -> core.admin.roles
     core.agents.instancias -> core.gateway.acceso
     core.agents.instancias -> core.gateway.conexion_canonica
     core.agents.personal -> core.gateway.acceso
-    core.almacenamiento -> core.onboarding
     core.alta_acceso -> core.admin.invitations_service
     core.alta_acceso -> core.gateway.email_templates
     core.alta_acceso -> core.gateway.system_email
@@ -303,22 +302,6 @@ ignore_imports =
     core.config_registro.opciones -> core.admin.envios_segmento
     core.config_registro.opciones -> core.gateway.message_splitter
     core.config_registro.opciones -> core.waweb.policy
-    core.events.avisos_de_pack -> core.agents.instalaciones_agente
-    core.events.avisos_de_pack -> core.gateway.aviso_registry
-    core.events.avisos_de_pack -> core.gateway.destino_restringido
-    core.events.avisos_de_pack -> core.gateway.event_notices
-    core.events.avisos_de_pack -> core.marketing
-    core.events.avisos_de_pack -> core.releases.packs
-    core.events.core_handlers -> core.admin.envios_segmento
-    core.events.core_handlers -> core.billing.canales
-    core.events.core_handlers -> core.billing.renovacion
-    core.events.core_handlers -> core.gateway.avisos_bandera
-    core.events.core_handlers -> core.gateway.avisos_canal
-    core.events.core_handlers -> core.gateway.event_notices
-    core.events.core_handlers -> core.notifications.service
-    core.events.core_handlers -> core.provisioning.consumer
-    core.events.core_handlers -> core.referrals.consumidores
-    core.events.core_handlers -> core.releases.release_uno
     core.feedback.catalogo -> core.admin.permissions
     core.feedback.revision -> core.notifications.catalog
     core.feedback.revision -> core.notifications.service
@@ -330,8 +313,6 @@ ignore_imports =
     core.gateway.outbound_email -> core.tasks.outbound_send
     core.gateway.sender -> core.tasks.outbound_send
     core.gateway.twilio.webhook -> core.tasks.twilio_costos
-    core.ia.estructurado -> core.agents.playbooks
-    core.ia.estructurado -> core.billing.tarifario
     core.kernel.egress -> core.gateway.pausa_automatica
     core.kernel.egress -> core.gateway.sender
     core.kernel.ingress -> core.gateway.meta_connection_state
@@ -346,50 +327,12 @@ ignore_imports =
     core.leads.jobs -> core.gateway.pausa_automatica
     core.leads.jobs -> core.gateway.sender
     core.leads.jobs -> core.tasks.cron_negocio
-    core.leads.providers -> core.admin.lead_registry
     core.leads.recordatorios -> core.notifications.service
     core.leads.recordatorios -> core.notifications.spec
     core.leads.tools -> core.notifications.service
     core.leads.tools -> core.notifications.spec
-    core.llm.embeddings -> core.billing.tarifario
-    core.llm.niveles -> core.billing.plans
-    core.llm.niveles -> core.billing.service
-    core.llm.prompt_builder -> core.agents.playbooks
-    core.llm.prompt_builder -> core.agents.turno
-    core.llm.prompt_builder -> core.leads.tools
-    core.mcp.declarative -> core.agents.secretos
-    core.mcp.declarative -> core.kernel.opciones.esquema
-    core.mcp.host -> core.agents.instalaciones_agente
-    core.mcp.host -> core.kernel.confirmacion
-    core.mcp.host -> core.orchestrator.escalation
-    core.mcp.host -> core.orchestrator.verificador.verificador
-    core.media.consumo -> core.billing.tarifario
-    core.media.ingesta -> core.gateway.chat_web_audio
-    core.media.ingesta -> core.gateway.sender
-    core.media.prompts -> core.agents.playbooks
-    core.media.telegram_media -> agentcore_channel_telegram.client
-    core.media.telegram_media -> agentcore_channel_telegram.limites
-    core.media.telegram_media -> core.gateway.channels.base
-    core.memory.historial_tool -> core.admin.lead_registry
-    core.memory.historial_tool -> core.agents.instalaciones_agente
-    core.memory.historial_tool -> core.datos_cliente.ajustes
-    core.memory.memoria_en_prompt -> core.agents.playbooks
-    core.memory.memoria_en_prompt -> core.kernel.tarjeta
-    core.memory.notas -> core.agents.playbooks
-    core.memory.notas -> core.kernel.tarjeta
-    core.memory.relacion -> core.admin.lead_registry
-    core.memory.relacion -> core.agents.playbooks
-    core.memory.relacion -> core.kernel.tarjeta
     core.notifications.feed -> core.admin.permissions
-    core.notifications.feed -> core.admin.roles
-    core.notifications.service -> core.admin.roles
     core.notifications.service -> core.tasks.push_tasks
-    core.observability.metricas_negocio -> core.referrals.programa
-    core.observability.sondas -> core.admin.crons_service
-    core.observability.sondas -> core.gateway.webhooks
-    core.observability.sondas -> core.orchestrator.consumer
-    core.observability.sondas -> core.referrals.consumidores
-    core.observability.sondas -> core.referrals.programa
     core.orchestrator.consumer -> core.admin.envios_segmento
     core.orchestrator.consumer -> core.gateway.acceso
     core.orchestrator.consumer -> core.gateway.channels.base
@@ -406,8 +349,6 @@ ignore_imports =
     core.orchestrator.opciones_toque -> core.gateway.connection_types
     core.orchestrator.opciones_toque -> core.gateway.sender
     core.orchestrator.ruta_de_conversacion -> core.gateway.connection_types
-    core.plugin_manager -> core.agents.instalaciones_agente
-    core.plugin_manager -> core.gateway.aviso_registry
     core.presets -> core.gateway.message_splitter
     core.provisioning.consumer -> core.tasks.push_tasks
     core.provisioning.landing -> core.gateway.email_templates
@@ -431,32 +372,8 @@ ignore_imports =
     core.releases.canary_job -> core.notifications.service
     core.releases.gate -> core.tasks.queue
     core.releases.promocion -> core.gateway.acceso
-    core.search.providers -> core.api.historial
-    core.shared.recifrado -> core.agents.secretos
-    core.shared.recifrado -> core.gateway.meta_token_store
-    core.shared.tenant -> core.admin.roles
     core.subscriptions.verificacion_correo -> core.gateway.email_templates
     core.subscriptions.verificacion_correo -> core.gateway.system_email
-    core.tenants -> core.onboarding
-    core.tenants -> core.orchestrator.consumer
-    core.tenants -> core.orchestrator.retencion_streams
-    core.tools.core_skill -> core.agents.playbooks
-    core.tools.core_skill -> core.agents.turno
-    core.tools.core_skill -> core.datos_cliente.aviso_tool
-    core.tools.core_skill -> core.datos_cliente.guardar
-    core.tools.core_skill -> core.datos_cliente.tools
-    core.tools.core_skill -> core.gateway.channels.email
-    core.tools.core_skill -> core.gateway.connection_types
-    core.tools.core_skill -> core.gateway.outbound_email
-    core.tools.core_skill -> core.gateway.sender
-    core.tools.core_skill -> core.gateway.telegram.habilitado
-    core.tools.core_skill -> core.kernel.opciones.bandera
-    core.tools.core_skill -> core.kernel.opciones.envio
-    core.tools.core_skill -> core.leads.providers
-    core.tools.core_skill -> core.leads.tools
-    core.tools.core_skill -> core.orchestrator.escalation
-    core.tools.core_skill -> core.orchestrator.motivos_escalacion
-    core.tools.core_skill -> core.subscriptions.tools
 
 # Lo que los packs y canales instalables usan hoy de la capa de entrega queda congelado por módulo de destino:
 # cualquier pack puede seguir usando estos, pero ninguno nuevo. Es la lista que el SDK de packs debe absorber.
@@ -494,10 +411,8 @@ ignore_imports =
     ** -> core.admin.context
     ** -> core.admin.form_generator
     ** -> core.admin.invitations_service
-    ** -> core.admin.lead_registry
     ** -> core.admin.permissions
     ** -> core.admin.resumen_registry
-    ** -> core.admin.roles
     ** -> core.admin.view_registry
     ** -> core.api.deps
     ** -> core.api.errors

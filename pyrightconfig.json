@@ -1,7 +1,7 @@
 {
   "include": [
     "core/config.py",
-    "core/orchestrator/retencion_streams.py",
+    "core/shared/retencion_streams.py",
     "core/memory/vector.py",
     "core/memory/facts.py",
     "core/memory/entity.py",
@@ -18,7 +18,7 @@
     "packages/contracts/agentcore_contracts/kernelspec.py",
     "core/agents/contrato_v3.py",
     "core/agents/turno.py",
-    "core/agents/secretos.py",
+    "core/security/secretos.py",
     "core/agents/versiones.py",
     "core/api/routers/agents.py",
     "core/api/routers/agent_data.py",

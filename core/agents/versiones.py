@@ -93,7 +93,7 @@ async def _validar(tenant_id: uuid.UUID, contenido: Any, contrato: Contrato, cat
     spec, _ = validar_spec(contenido, contrato)
     assert spec is not None
     if isinstance(spec, AgentSpecV3):
-        from core.agents.secretos import secretos_configurados
+        from core.security.secretos import secretos_configurados
 
         configurados = await secretos_configurados(tenant_id)
         faltan: list[Issue] = []
@@ -219,6 +219,7 @@ async def _nivel_inicial(tenant_id: uuid.UUID, kind: str) -> str:
     """El nivel de IA con el que nace el agente (ADR-0223 §3): el por defecto del negocio, solo para un especialista
     (`agentspec/3`). Si el plan ya no incluye Avanzado nace en Estándar, sin error: un dato viejo nunca sube el costo."""
     from core.agents import defaults_negocio
+    from core.billing.nivel_ia import plan_del_negocio
     from core.llm import niveles
 
     if CONTRATO_POR_KIND[kind] != "agentspec/3":
@@ -226,7 +227,7 @@ async def _nivel_inicial(tenant_id: uuid.UUID, kind: str) -> str:
     nivel = niveles.normalizar((await defaults_negocio.leer(tenant_id)).nivel_ia)
     if nivel == niveles.ESTANDAR:
         return nivel
-    plan = await niveles.plan_del_negocio(tenant_id)
+    plan = await plan_del_negocio(tenant_id)
     if plan.techo is not None and not niveles.plan_incluye(nivel, {"nivel_ia": plan.techo}):
         return niveles.ESTANDAR
     return nivel
@@ -372,7 +373,8 @@ async def _exigir_que_no_este_publicado(session: Any, tenant_id: uuid.UUID, agen
 
 async def _exigir_nivel(session: Any, tenant_id: uuid.UUID, agente: AgentRecord, nivel_ia: str) -> None:
     """Gate del nivel de IA (ADR-0210 §4): solo un AgentSpec v3 lo usa, y solo el plan que lo incluye lo elige.
-    Bajar a Estándar siempre se puede. Sin suscripción no hay techo (grandfathered, `niveles.plan_del_negocio`)."""
+    Bajar a Estándar siempre se puede. Sin suscripción no hay techo (grandfathered, `nivel_ia.plan_del_negocio`)."""
+    from core.billing.nivel_ia import plan_del_negocio
     from core.llm import niveles
 
     if not niveles.es_nivel(nivel_ia):
@@ -381,7 +383,7 @@ async def _exigir_nivel(session: Any, tenant_id: uuid.UUID, agente: AgentRecord,
         raise Conflicto("El nivel de IA se elige en los agentes especialistas.", codigo="nivel_ia_not_applicable")
     if nivel_ia == niveles.ESTANDAR:
         return
-    plan = await niveles.plan_del_negocio(tenant_id, session=session)
+    plan = await plan_del_negocio(tenant_id, session=session)
     if plan.techo is not None and not niveles.plan_incluye(nivel_ia, {"nivel_ia": plan.techo}):
         raise niveles.NivelNoIncluido(nivel_ia, plan.plan_id, plan.plan_name)
 

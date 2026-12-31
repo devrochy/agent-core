@@ -133,7 +133,7 @@ async def _cliente_de(tid: uuid.UUID, conv: uuid.UUID) -> uuid.UUID:
 
 
 async def _avisar(tid: uuid.UUID, cliente: uuid.UUID, payload: dict[str, Any] | None = None, topic: str = EVENTO) -> None:
-    import core.events.core_handlers as handlers
+    import core.composicion.core_handlers as handlers
     from core.shared.tenant import tenant_scope
 
     datos = {**_payload_cita(), **(payload or {}), "customer_id": str(cliente)}

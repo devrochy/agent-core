@@ -49,10 +49,10 @@ def packs_registrados() -> Any:
     registra a mano lo que falte si la activación no corrió en este proceso."""
     from pack_subscriptions.capability import SubscriptionCapabilityImpl
 
+    from core.composicion.core_skill import register_core_skills
     from core.mcp.host import mcp_host
     from core.plugin_manager import plugin_manager
     from core.subscriptions import subscription_registry
-    from core.tools.core_skill import register_core_skills
 
     plugin_manager.scan()
     register_core_skills(mcp_host)

@@ -24,13 +24,13 @@ from core.admin.invitations_service import (
     rechazar_invitacion,
     revocar_invitacion,
 )
-from core.admin.roles import es_tester
 from core.api.deps import Principal, get_principal, require
 from core.api.errors import ApiError
 from core.api.plan_limits import plan_limit_error, plan_limit_responses
 from core.billing.enforcement import QuotaExceeded
 from core.db.models import Admin
 from core.db.session import get_session
+from core.security.roles import es_tester
 
 router = APIRouter(prefix="/admin/invitations", tags=["admin · invitaciones"])
 

@@ -42,7 +42,6 @@ from core.admin.meta_templates_service import (
     list_templates,
     sync_templates_now,
 )
-from core.admin.roles import actua_como_master
 from core.admin.waweb_service import (
     accept_risk as waweb_accept_risk,
 )
@@ -59,6 +58,7 @@ from core.api.schemas import ReadinessRun, readiness_run_out
 from core.billing.enforcement import PlanNoIncluye, QuotaExceeded
 from core.db.session import get_session
 from core.gateway.meta_connection_state import get_live_meta_connection
+from core.security.roles import actua_como_master
 
 if TYPE_CHECKING:
     from core.gateway.meta_credentials import MetaCredentials

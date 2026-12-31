@@ -258,6 +258,10 @@ def feedback_rechazado(segundos: float) -> None:
 
 
 # ---------------------------------------------------------------------------------- referidos
+# Planes que generan recompensa (ADR-0214): la lista cerrada del programa y, por eso, la de sus etiquetas.
+PLANES_DE_REFERIDOS: tuple[str, ...] = ("basic", "premium", "empresarial")
+
+
 def referido_transicion(a_estado: str, motivo: str | None = None) -> None:
     """Un referido cambió de estado (HU-REF-16). Sin ids: solo el estado destino y el código del motivo."""
     _seguro(lambda: _ref_transiciones.add(1, {"a_estado": _etiqueta(a_estado), "motivo": _etiqueta(motivo or "ok")}))
@@ -265,10 +269,8 @@ def referido_transicion(a_estado: str, motivo: str | None = None) -> None:
 
 def referido_creditos(rol: str, plan: str | None, creditos: int) -> None:
     def _registrar() -> None:
-        from core.referrals.programa import PLANES_CON_RECOMPENSA
-
         # El plan viene de una fila: solo los de la lista cerrada del programa son etiqueta, el resto es `otro`.
-        etiqueta = plan if plan in PLANES_CON_RECOMPENSA else OTRO
+        etiqueta = plan if plan in PLANES_DE_REFERIDOS else OTRO
         _ref_creditos.add(int(creditos), {"rol": _etiqueta(rol), "plan": etiqueta})
 
     _seguro(_registrar)

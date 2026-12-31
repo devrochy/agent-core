@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from agentcore_sdk import avisos, herramientas, modulo, plataforma, pruebas, tareas
 
-from core.gateway import aviso_registry
+from core.events import aviso_registry
 from core.mcp import sandbox, types
 from core.plataforma import PlataformaDelCore
 

@@ -73,8 +73,8 @@ def test_el_agente_del_turno_de_recepcion_no_tiene_packs_y_se_anota_aparte() -> 
 
 
 async def test_el_prompt_lleva_el_playbook_de_recepcion_y_no_el_de_captar_leads() -> None:
-    from core.agents.playbooks import load_core_playbook
     from core.llm.prompt_builder import PromptContext, bloques_fijos
+    from core.shared.playbooks import load_core_playbook
 
     coordinador = _coordinador()
     spec = agente_del_turno(vista_de_recepcion(coordinador, modelo="m"), coordinador, skills=(), tenant_plugins=())

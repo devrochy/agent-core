@@ -91,9 +91,9 @@ async def compilar(
     """Compila el agente `foco` de una release. Lanza `ErrorDeCompilacion` si no se puede de forma
     determinista."""
     from core.agents.flow import ErrorDeLecturaDeFlujo, render_flow, resolve_flow
-    from core.agents.playbooks import ErrorDeLectura
     from core.agents.turno import agente_del_turno
     from core.llm.prompt_builder import PromptContext, bloques_fijos
+    from core.shared.playbooks import ErrorDeLectura
     from core.shared.release_vigente import CAMPOS_DE_PROMPT
 
     faltan = [c for c in CAMPOS_DE_PROMPT if c not in app_settings]
@@ -137,9 +137,9 @@ async def compilar(
 @cache
 def _textos_no_disponible() -> Mapping[str, str]:
     """Fail-closed: un playbook roto lanza y lo cubre un test de CI."""
-    from core.agents.playbooks import load_core_playbook
     from core.kernel.fuera_de_horario import IDIOMAS
     from core.kernel.procedures.textos import secciones
+    from core.shared.playbooks import load_core_playbook
 
     crudas = secciones(load_core_playbook(PLAYBOOK_NO_DISPONIBLE))
     claves = ["encabezado", *IDIOMAS]

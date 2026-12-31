@@ -154,7 +154,7 @@ def parsear_lexico(contenido: str) -> Lexico:
 
 @cache
 def lexico() -> Lexico:
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_lexico(load_core_playbook("confirmacion"))
 

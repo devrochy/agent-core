@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 import pack_inmobiliario.jobs
 import pack_inmobiliario.providers  # noqa: F401  (registra la contribución a la vista global de leads, ADR-0056)
-from core.gateway.aviso_registry import AvisoDeclarado
+from core.events.aviso_registry import AvisoDeclarado
 from core.mcp.types import BaseModule, ResumenSupresion
 from core.qa.contrato_datos import ContextoDeNegocio, FormaDeDatos, RegistroSembrado
 from pack_inmobiliario import cercanias
