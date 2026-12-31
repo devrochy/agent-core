@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from core.billing.features_del_plan import exigir_tienda, tienda_del_negocio
@@ -147,6 +147,7 @@ async def versiones(
             StorefrontVersion.tenant_id == tenant_id,
             StorefrontVersion.storefront_id == tienda.id,
             StorefrontVersion.deleted_at.is_(None),
+            StorefrontVersion.is_proposal.is_(False),
         )
         if publicadas:
             consulta = consulta.where(StorefrontVersion.first_published_at.is_not(None))
@@ -162,7 +163,63 @@ async def version(tenant_id: uuid.UUID, version_id: uuid.UUID) -> StorefrontVers
         return await _version(session, tenant_id, tienda.id, version_id) if tienda else None
 
 
+async def marcar_vista(tenant_id: uuid.UUID, version_id: uuid.UUID) -> None:
+    """La tienda sirvió esta versión con su enlace de vista previa. Solo anota la primera vez y si hace falta."""
+    ahora = datetime.now(UTC)
+    async with get_session() as session:
+        await session.execute(
+            update(StorefrontVersion)
+            .where(
+                StorefrontVersion.tenant_id == tenant_id,
+                StorefrontVersion.id == version_id,
+                StorefrontVersion.needs_preview.is_(True),
+                StorefrontVersion.previewed_at.is_(None),
+            )
+            .values(previewed_at=ahora, updated_at=ahora)
+        )
+
+
 # ------------------------------------------------------------------ escritura
+async def nueva_version(
+    session: Any,
+    tienda: Storefront,
+    config: ConfigTienda,
+    *,
+    base_version_id: uuid.UUID | None,
+    autor: uuid.UUID | None,
+    **marcas: Any,
+) -> StorefrontVersion:
+    """Agrega una versión. La tienda debe estar bloqueada: el número sale del último."""
+    ultimo = (
+        await session.execute(
+            select(func.max(StorefrontVersion.number)).where(
+                StorefrontVersion.tenant_id == tienda.tenant_id, StorefrontVersion.storefront_id == tienda.id
+            )
+        )
+    ).scalar()
+    nueva = StorefrontVersion(
+        tenant_id=tienda.tenant_id,
+        storefront_id=tienda.id,
+        number=(ultimo or 0) + 1,
+        schema_version=config.schema_version,
+        config=para_guardar(config),
+        base_version_id=base_version_id,
+        created_by=autor,
+        **marcas,
+    )
+    session.add(nueva)
+    await session.flush()
+    return nueva
+
+
+def _por_revisar(vigente: StorefrontVersion | None) -> dict[str, Any]:
+    """Lo que falta revisar pasa a la versión editada: cambiar una coma no salta la revisión de lo que escribió la IA."""
+    if vigente is None:
+        return {}
+    campos = ("needs_preview", "needs_acceptance", "previewed_at", "accepted_at", "accepted_by")
+    return {c: getattr(vigente, c) for c in campos}
+
+
 def validar(config: ConfigTienda) -> None:
     """Lo que no cabe en el esquema: hoy, el contraste."""
     if colores := revisar_contraste(config):
@@ -179,7 +236,6 @@ async def guardar_borrador(
     if config.marca.logo and logo.abrir(await tenant_slug(tenant_id) or "", config.marca.logo) is None:
         # Solo al guardar: si el archivo se perdiera después, publicar una versión anterior debe seguir sirviendo.
         raise TiendaError(422, "logo_inexistente", "Ese logo no existe en tu negocio. Súbelo otra vez.")
-    datos = para_guardar(config)
     try:
         async with get_session() as session:
             tienda = await _tienda(session, tenant_id, bloquear=True)
@@ -192,24 +248,9 @@ async def guardar_borrador(
             vigente_id = tienda.draft_version_id or tienda.published_version_id
             vigente = await _version(session, tenant_id, tienda.id, vigente_id)
             if vigente is None or leer(vigente.config, vigente.schema_version) != config:
-                ultimo = (
-                    await session.execute(
-                        select(func.max(StorefrontVersion.number)).where(
-                            StorefrontVersion.tenant_id == tenant_id, StorefrontVersion.storefront_id == tienda.id
-                        )
-                    )
-                ).scalar()
-                nueva = StorefrontVersion(
-                    tenant_id=tenant_id,
-                    storefront_id=tienda.id,
-                    number=(ultimo or 0) + 1,
-                    schema_version=config.schema_version,
-                    config=datos,
-                    base_version_id=vigente_id,
-                    created_by=autor,
+                nueva = await nueva_version(
+                    session, tienda, config, base_version_id=vigente_id, autor=autor, **_por_revisar(vigente)
                 )
-                session.add(nueva)
-                await session.flush()
                 tienda.draft_version_id = nueva.id
                 tienda.lock_version += 1
                 await session.flush()
@@ -296,8 +337,11 @@ async def publicar(
     lock_version: int,
     autor: uuid.UUID | None,
     subdominio: str | None = None,
+    confirmo_revision: bool = False,
 ) -> EstadoTienda:
     """Publica una versión: el borrador que se acaba de ver o una anterior (volver atrás).
+
+    Con contenido de la IA exige que se haya abierto en la vista previa y, una vez, `confirmo_revision` (HU-TDA-14).
 
     Si la tienda no tiene dirección, aquí la toma: `subdominio` o, sin él, la que sale del nombre de la marca. Si no se
     puede, no se publica nada. Una tienda pausada recibe la versión nueva pero sigue pausada: solo `reanudar` la abre."""
@@ -307,6 +351,17 @@ async def publicar(
         elegida = await _version(session, tenant_id, tienda.id, version_id)
         if elegida is None:
             raise TiendaError(404, "not_found", "Esa versión no existe.")
+        if elegida.is_proposal:
+            raise TiendaError(409, "propuesta_sin_elegir", "Primero elige esa propuesta.")
+        if elegida.falta_ver:
+            raise TiendaError(409, "falta_vista_previa", "Antes de publicar, mira cómo quedó en la vista previa.")
+        if elegida.falta_aceptar:
+            if not confirmo_revision:
+                raise TiendaError(
+                    409, "falta_confirmar", "Confirma que revisaste la tienda y que puedes usar esta marca."
+                )
+            elegida.accepted_at = datetime.now(UTC)
+            elegida.accepted_by = autor
         actual = await direccion.vigente(session, tenant_id, tienda.id)
         if actual is None:
             marca = leer(elegida.config, elegida.schema_version).marca.nombre

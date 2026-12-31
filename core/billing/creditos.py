@@ -55,7 +55,7 @@ log = get_logger(__name__)
 # Estados de una plantilla que de verdad salió (Meta la aceptó). `queued` y `failed` no cobran.
 ESTADOS_PLANTILLA_ENVIADA = ("sent", "delivered", "read")
 # Filas del ledger que tienen concepto propio en el desglose; el resto es «IA» (`llm_turn`).
-_KINDS_CON_CONCEPTO = ("vision", "stt", "tts")
+_KINDS_CON_CONCEPTO = ("vision", "stt", "tts", "generacion")
 # Playground del panel (canal `test`): gratis hasta 300 créditos por ciclo (D-79, ADR-0208 §15). Lo
 # que pasa de ahí suma al consumo del negocio: `max(0, consumo del playground − 300)`, en la misma
 # ventana y sin contador.
@@ -274,6 +274,7 @@ async def medir_creditos(
         "stt": del_ledger["stt"] + fees_stt,
         "vision": del_ledger["vision"] + fees_vision,
         "tts": del_ledger["tts"],
+        "generacion": del_ledger["generacion"],
         "template_sent": fees_plantillas,
         "playground": playground_cobrado,
     }

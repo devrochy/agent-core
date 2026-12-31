@@ -481,3 +481,41 @@ Precisa el §4.8. El editor del panel guarda, muestra y publica.
 *Despliegue:* backend, tienda y panel, en ese orden; si el panel sale antes, su botón abre un enlace muerto. En producción necesita el comodín `*.solvershub.site`.
 
 `TiendaVersionDetalleOut` gana `logo_url`, un enlace firmado de vida corta, y `GET …/versiones` gana `publicadas`.
+
+## Adenda 2026-12-31 — crear la tienda con IA (HU-TDA-14)
+
+- **Estado de la adenda:** propuesta. Precisa §2, §4.8 y §12, y cierra lo que la adenda de HU-TDA-11 dejó para esta historia.
+
+**Decisión.**
+
+*Qué hace la IA y qué hace el servidor*
+
+- **El logo no se manda a la IA.** Cambia el §12, que preveía leerlo con el conector de visión. Sus colores los cuenta el servidor en los píxeles: no cuesta, da siempre lo mismo y un texto escondido en la imagen no tiene a quién darle órdenes. La lectura con IA queda para el manual de marca (HU-TDA-16).
+- **Una llamada de texto da dos direcciones visuales.** La IA elige entre opciones cerradas (letras, bordes, tipo de fondo, cuál color de la marca va en cada sitio, orden de las secciones, productos) y escribe textos cortos. El servidor calcula la paleta para que siempre cumpla el contraste, y traduce los alias de los productos. Precios, ids y existencias no se le mandan. Precios, stock, políticas, contacto, entregas, asistente y nombre no están en su formato de respuesta.
+- **Un texto que afirma algo sin comprobar se cambia por el de la plantilla, solo en ese campo,** y se avisa. Es una lista de palabras y cifras: envíos, garantías, descuentos, premios, opiniones y similares. Puede cambiar de más; no reemplaza la revisión del dueño, que por eso es obligatoria. Rechazar toda la generación por una frase haría pagar dos veces.
+- Las preguntas frecuentes no las escribe: obligan a inventar respuestas.
+
+*Nada pisa el trabajo del dueño*
+
+- **Generar crea dos versiones de origen `ia` marcadas como propuesta.** No son el borrador, no salen en la lista de versiones, no suben `lock_version` y no se pueden publicar.
+- **Elegir crea otra versión** sobre el borrador de ese momento, con `lock_version`. De la IA entran el tema, el eslogan, los textos para buscadores, la portada, las secciones de catálogo y un texto sobre el negocio si el dueño no tenía uno. Lo demás se conserva. Si no cabe todo, se recorta primero lo de la IA.
+- **La generación guarda qué versión reemplazó,** así que volver atrás es apuntar el borrador a ella. Elegir una y después la otra conserva ese punto. Deja de ofrecerse al publicar.
+
+*Publicar lo que escribió la IA*
+
+- **Exige haberla visto y aceptarla.** El servidor anota la primera vez que la tienda **sirve** esa versión con un enlace de vista previa válido; pedir el enlace no escribe nada. Prueba que se abrió, no quién la miró. La escribe una ruta pública de lectura: es una sola marca por versión, solo con el token firmado, y si la escritura falla la página abre igual.
+- **La aceptación** («Revisé la tienda y puedo usar esta marca») guarda quién y cuándo, y se pide hasta que se publique una vez.
+- **Las dos exigencias pasan a las versiones que salgan de ella,** por separado: editar a mano no salta la revisión.
+- **Las versiones hechas solo a mano se publican como antes.** Precisa el §4.8: exigirlo siempre obligaría a abrir la vista previa para corregir una tilde.
+
+*El trabajo y lo que cuesta*
+
+- Tabla `pack_commerce_storefront_generations`, con RLS forzada. **Una activa por negocio** (índice único parcial) y clave de idempotencia: un doble clic devuelve la misma.
+- **Siempre con la llave de la plataforma,** también si el negocio tiene la suya. El estimado se muestra antes y se repite al pedirla; el saldo se revisa al pedirla y al empezar.
+- **Cinco al día por negocio, en su zona horaria.** Cuenta toda respuesta de la IA, aunque no sirva. `called_at` se escribe antes de llamar: si el worker se cae después, cuenta. Si el proveedor no respondió no se cobra ni cuenta, con un máximo de diez intentos al día.
+- **La tarea no se reentrega** (`register_task(..., reentregar=False)`): repetirla cobraría dos veces. Lo que no termine en diez minutos vence, y se revisa al consultar, al pedir otra y en un barrido.
+- El consumo de `kind = 'generacion'` tiene renglón propio en el desglose de créditos. El total no cambia.
+
+**Consecuencias.** `GET …/tienda/resolver` con vista previa deja de ser de solo lectura. Quien reciba el enlace y lo abra cuenta como «vista»; la aceptación sigue siendo de alguien con permiso de escritura en el panel. El estimado es provisional hasta medirlo con marcas de prueba y la IA real. HU-TDA-16 y HU-TDA-17 usarán la misma tabla, el mismo tope y la misma tarea.
+
+`POST …/tienda/logo` gana `colores`; las versiones ganan `falta_ver` y `falta_aceptar`; publicar gana `confirmo_revision` y tres códigos 409: `propuesta_sin_elegir`, `falta_vista_previa` y `falta_confirmar`. Rutas nuevas en `…/tienda/generaciones`: ver, pedir, consultar, elegir y volver.

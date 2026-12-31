@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from sqlalchemy import Boolean, DateTime, Index, Integer, Numeric, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
@@ -404,6 +405,62 @@ class StorefrontVersion(TenantMixin, Base):
     base_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     first_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # HU-TDA-14 (`crm_0030`). Una propuesta de la IA no se publica: se elige, y eso crea otra versión. `needs_*` dice qué
+    # exige publicarla y no cambia; lo demás anota que ya se cumplió.
+    is_proposal: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    needs_preview: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    needs_acceptance: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    previewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    accepted_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    @property
+    def falta_ver(self) -> bool:
+        return self.needs_preview and self.previewed_at is None
+
+    @property
+    def falta_aceptar(self) -> bool:
+        return self.needs_acceptance and self.accepted_at is None
+
+
+class StorefrontGeneration(TenantMixin, Base):
+    """Un trabajo de IA que propone la tienda (HU-TDA-14, `crm_0030`). Una activa por negocio.
+
+    `status`: en_cola|corriendo|lista|fallida. `called_at`: cuándo se llamó a la IA; cuenta para el tope diario."""
+
+    __tablename__ = "pack_commerce_storefront_generations"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_pack_commerce_storefront_generations_clave"),
+        Index(
+            "uq_pack_commerce_storefront_generations_activa",
+            "tenant_id",
+            unique=True,
+            postgresql_where=text("status in ('en_cola','corriendo') and deleted_at is null"),
+        ),
+        Index("ix_pack_commerce_storefront_generations_tenant_created", "tenant_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    storefront_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False, default="crear")
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="en_cola")
+    error_code: Mapped[str | None] = mapped_column(Text, default=None)
+    idempotency_key: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    input: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    result: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), default=None)
+    base_version_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    chosen_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    chosen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    replaced_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    estimated_credits: Mapped[int] = mapped_column(Integer, nullable=False)
+    credits: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), default=None)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    called_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

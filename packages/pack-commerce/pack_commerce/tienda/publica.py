@@ -313,6 +313,12 @@ async def resolver(
     if not t.previa:
         async with tenant_scope(t.tenant_id):
             compra = await checkout.compra(t.tenant_id, t.config, fresca=False)
+    else:
+        try:
+            async with tenant_scope(t.tenant_id):
+                await servicio.marcar_vista(t.tenant_id, t.version_id)
+        except Exception as exc:  # anotar que se vio no puede impedir verla
+            log.warning("tienda_vista_sin_anotar", tenant_id=str(t.tenant_id), error=type(exc).__name__)
     return TiendaPublica(
         subdominio=t.subdominio,
         tienda_id=t.tienda_id,

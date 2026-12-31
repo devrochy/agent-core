@@ -134,7 +134,7 @@ async def test_el_credito_usado_coincide_con_el_ledger_y_la_tasa(monkeypatch: py
     consumo = await _medir(tid, desde, por_agente=True)
     assert consumo.por_concepto == {
         "llm_turn": Decimal("10.1"), "stt": Decimal("0"), "vision": Decimal("0"), "tts": Decimal("0"),
-        "template_sent": Decimal("0.3"), "playground": Decimal("0"),
+        "generacion": Decimal("0"), "template_sent": Decimal("0.3"), "playground": Decimal("0"),
     }
     assert consumo.total == Decimal("10.4")
     assert consumo.playground_usado == Decimal("1.4")  # ⌈12⌉/10 + 0,2, gratis
@@ -208,7 +208,7 @@ async def test_aislamiento_entre_negocios(app_client) -> None:
     credito = r.json()["credit"]
     assert (credito["limit"], credito["used"], credito["percent"]) == (12000, 10.4, 0.1)
     assert credito["by_concept"] == {
-        "llm_turn": 10.1, "stt": 0.0, "vision": 0.0, "tts": 0.0, "template_sent": 0.3, "playground": 0.0,
+        "llm_turn": 10.1, "stt": 0.0, "vision": 0.0, "tts": 0.0, "generacion": 0.0, "template_sent": 0.3, "playground": 0.0,
     }
     assert credito["by_agent"] == [{"agent_id": None, "name": None, "used": 10.4}]
     assert credito["playground"] == {"used": 1.4, "free_limit": 300.0, "free_remaining": 298.6, "charged": 0.0}

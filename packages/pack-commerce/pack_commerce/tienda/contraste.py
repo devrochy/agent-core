@@ -31,7 +31,8 @@ def cumple(color: str, fondos: Sequence[str], minimo: float = AA_TEXTO) -> bool:
     return all(contraste(color, f) >= minimo for f in fondos)
 
 
-def _mezclar(color: str, destino: int, t: float) -> str:
+def mezclar(color: str, destino: int, t: float) -> str:
+    """`color` llevado una fracción `t` hacia el negro (0) o el blanco (255)."""
     return "#" + "".join(f"{round(c + (destino - c) * t):02x}" for c in _rgb(color))
 
 
@@ -41,7 +42,7 @@ def color_cercano(color: str, fondos: Sequence[str], minimo: float = AA_TEXTO) -
     `None` si ninguno cumple: los fondos son tan distintos entre sí que ni negro ni blanco se leen en todos."""
     for paso in range(_PASOS + 1):
         for destino in (0, 255):
-            candidato = _mezclar(color, destino, paso / _PASOS)
+            candidato = mezclar(color, destino, paso / _PASOS)
             if cumple(candidato, fondos, minimo):
                 return candidato
     return None

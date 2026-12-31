@@ -1,0 +1,61 @@
+"""Los colores de un logo, contados en sus píxeles (HU-TDA-14). El logo nunca se le manda a la IA."""
+
+from __future__ import annotations
+
+import colorsys
+from collections import Counter
+from pathlib import Path
+
+from core.shared.logger import get_logger
+
+log = get_logger(__name__)
+
+MAX_COLORES = 5
+_LADO = 128
+_MAX_PIXELES = 50_000_000
+_FORMATOS = ("JPEG", "PNG", "WEBP")
+_PASO = 24  # tonos más parecidos que esto son el mismo color
+_MINIMO = 0.02  # menos del 2 % del logo es borde o ruido
+
+
+def _distancia(a: tuple[int, int, int], b: tuple[int, int, int]) -> int:
+    return max(abs(x - y) for x, y in zip(a, b, strict=True))
+
+
+def _neutro(rgb: tuple[int, int, int]) -> bool:
+    """Blanco, negro o gris: casi siempre es el fondo o las letras, no el color de la marca."""
+    _, saturacion, valor = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+    return saturacion < 0.15 or valor < 0.12
+
+
+def del_logo(ruta: Path) -> list[str]:
+    """Hasta cinco colores `#rrggbb`: primero los vivos, del que más ocupa al que menos. Vacío si no se puede leer."""
+    from PIL import Image
+
+    try:
+        with Image.open(ruta, formats=_FORMATOS) as imagen:
+            if imagen.width * imagen.height > _MAX_PIXELES:
+                return []
+            imagen.draft("RGB", (_LADO * 2, _LADO * 2))  # un JPEG se lee ya reducido
+            chica = imagen.convert("RGBA")
+        chica.thumbnail((_LADO, _LADO), Image.Resampling.BOX)
+        datos = chica.tobytes()
+    except Exception as exc:  # un archivo hostil puede hacer fallar al lector de muchas formas
+        log.warning("tienda_logo_sin_colores", error=type(exc).__name__)
+        return []
+    cuenta: Counter[tuple[int, int, int]] = Counter()
+    for i in range(0, len(datos), 4):
+        if datos[i + 3] >= 200:
+            cuenta[(datos[i], datos[i + 1], datos[i + 2])] += 1
+    grupos: list[tuple[tuple[int, int, int], int]] = []
+    for color, n in cuenta.most_common():
+        for j, (centro, total) in enumerate(grupos):
+            if _distancia(centro, color) <= _PASO:
+                grupos[j] = (centro, total + n)
+                break
+        else:
+            if len(grupos) < 64:
+                grupos.append((color, n))
+    minimo = sum(cuenta.values()) * _MINIMO
+    grandes = sorted((g for g in grupos if g[1] >= minimo), key=lambda g: (_neutro(g[0]), -g[1]))
+    return [f"#{r:02x}{g:02x}{b:02x}" for (r, g, b), _ in grandes[:MAX_COLORES]]

@@ -92,19 +92,22 @@ def registrar_tareas_de_packs() -> None:
 AsyncTask = Callable[..., Awaitable[None]]
 
 
-def register_task(plugin_id: str) -> Callable[[AsyncTask], AsyncTask]:
+def register_task(plugin_id: str, *, reentregar: bool = True) -> Callable[[AsyncTask], AsyncTask]:
     """Tarea puntual de un pack (no programada), encolada con `core.tasks.queue.task_queue`.
 
     Mismo envoltorio que `register_cron`: nombre `<plugin_id>.<función>`, activación del proceso y
     guardia de pack activo. Recibe solo kwargs JSON (ids, nunca datos del negocio: el broker es
     Redis). La tarea fija su propio `tenant_scope` desde sus argumentos. Un error se registra y no
     se reintenta: la tarea deja su estado en la base (p. ej. un documento `fallido`).
+
+    `reentregar=False`: el mensaje se confirma antes de empezar, así que una tarea que cobra no se repite si el
+    worker muere a mitad. Quien la use cierra por tiempo lo que quede sin terminar.
     """
 
     def decorator(fn: AsyncTask) -> AsyncTask:
         task_name = f"{plugin_id}.{fn.__name__}"
 
-        @celery.task(name=task_name)
+        @celery.task(name=task_name, acks_late=reentregar)
         def _celery_task(**kwargs: Any) -> None:
             from core.plugin_manager import plugin_manager
 

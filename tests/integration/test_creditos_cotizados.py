@@ -150,7 +150,7 @@ async def test_la_vision_del_ledger_se_desglosa_aparte_de_la_ia() -> None:
     await _filas(
         tid,
         _fila(tid, credits="3.0"),  # turno
-        _fila(tid, credits="2.0", kind="generacion"),  # datos de prueba: sigue en «IA»
+        _fila(tid, credits="2.0", kind="generacion"),  # datos de prueba: renglón propio
         _fila(tid, credits="4.6", kind="vision", result={"image_key": "t/a.jpg"}),
         _fila(tid, credits="4.6", kind="vision", result={"image_key": "t/b.jpg"}),
         _fila(tid, credits="0.0", kind="vision", result={"media_key": "t/c.jpg"}),  # sombra de WhatsApp
@@ -163,7 +163,8 @@ async def test_la_vision_del_ledger_se_desglosa_aparte_de_la_ia() -> None:
             )
 
     assert consumo.por_concepto == {
-        "llm_turn": Decimal("5.0"),
+        "llm_turn": Decimal("3.0"),
+        "generacion": Decimal("2.0"),
         "stt": Decimal(0),
         "vision": Decimal("9.2"),
         "tts": Decimal(0),

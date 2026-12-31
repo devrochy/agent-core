@@ -4,6 +4,7 @@
   la ventana de 3-20h (ag-sale: ventana de mensajería proactiva).
 - revisar_tiendas: retira la tienda de un negocio con 30 días sin derecho a ella y la devuelve cuando lo recupera
   (HU-TDA-01, ADR-0235).
+- cerrar_generaciones_de_tienda: cierra las propuestas de la IA que nadie terminó (HU-TDA-14).
 - vencer_pedidos_de_tienda: vence los pedidos de la tienda sin pagar ni confirmar y devuelve su stock (HU-TDA-06).
 Los crons de leads (reenganche y recordatorios de seguimiento) son del core desde ADR-0193 (`core.leads.jobs`).
 
@@ -30,7 +31,7 @@ from core.shared.exceptions import PluginConfigError
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
 from core.tasks.cron_negocio import debe_correr, registrar
-from core.tasks.decorators import register_cron
+from core.tasks.decorators import register_cron, register_task
 from pack_commerce.models import Quote
 from pack_commerce.vivos import cotizacion_viva
 
@@ -189,6 +190,21 @@ async def vencer_pedidos_de_tienda() -> None:
 @register_cron(PACK_ID, "20 8 * * *")
 async def olvidar_compradores_de_la_tienda() -> None:
     await _olvidar_compradores(datetime.now(UTC))
+
+
+@register_cron(PACK_ID, "*/10 * * * *")
+async def cerrar_generaciones_de_tienda() -> None:
+    from pack_commerce.tienda.generaciones import barrer
+
+    await barrer(ahora=datetime.now(UTC))
+
+
+@register_task(PACK_ID, reentregar=False)
+async def generar_tienda(tenant_id: str, generacion_id: str) -> None:
+    """Sin reentrega: si el worker cae a mitad, el trabajo vence en vez de llamar y cobrar otra vez (HU-TDA-14)."""
+    from pack_commerce.tienda.generaciones import ejecutar
+
+    await ejecutar(uuid.UUID(tenant_id), uuid.UUID(generacion_id))
 
 
 async def _olvidar_compradores(ahora: datetime) -> int:
