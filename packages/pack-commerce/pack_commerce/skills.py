@@ -1897,14 +1897,13 @@ class OrderSkill(BaseSkill):
         else:
             symbol = getattr(config, "currency_symbol", "$") or "$"
             template = getattr(config, "order_confirmed_message", "") or ""
-            default = (
-                f"Tu pedido {public_order_number} quedó confirmado por {_money(quote.total, symbol)}."
-            )
+            total = _money(quote.total, symbol).replace(",", ".")  # «$65.000», como el resumen que el cliente confirmó
+            default = f"Tu pedido {public_order_number} quedó confirmado por {total}."
             result["_safe_append"] = _safe_format(
                 template,
                 default,
                 public_order_number=public_order_number,
-                total=_money(quote.total, symbol),
+                total=total,
             )
         return result
 

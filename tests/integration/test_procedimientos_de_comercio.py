@@ -413,7 +413,7 @@ async def test_el_cierre_en_efectivo_dice_el_total_una_sola_vez(negocio, monkeyp
     ])
     assert (await _tarea(ctx)).status == "completed"
     confirmacion, resto = resultado.text.split("\n\n", 1)
-    assert confirmacion.startswith("✅ Tu pedido ") and confirmacion.endswith("quedó confirmado. Total a pagar: $50,000.")
+    assert confirmacion.startswith("✅ Tu pedido ") and confirmacion.endswith("quedó confirmado. Total a pagar: $50.000.")
     assert resto == "Hamburguesa — 2 unidades\nPago: efectivo al recoger\n\nGracias."
 
 
