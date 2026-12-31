@@ -88,6 +88,7 @@ async def get_dashboard(
                 select(func.count(Conversation.id)).where(
                     Conversation.tenant_id == tenant_id,
                     Conversation.started_at >= week_ago,
+                    Conversation.deleted_at.is_(None),
                     Conversation.channel != TEST_CHANNEL,
                 )
             )
@@ -111,6 +112,7 @@ async def get_dashboard(
                 select(func.count(Escalation.id)).where(
                     Escalation.tenant_id == tenant_id,
                     Escalation.status == "pendiente",
+                    Escalation.deleted_at.is_(None),
                 )
             )
         ).scalar() or 0
@@ -138,6 +140,7 @@ async def get_dashboard(
             .where(
                 Conversation.tenant_id == tenant_id,
                 Conversation.channel != TEST_CHANNEL,
+                Conversation.deleted_at.is_(None),
             )
         )
         # Historial del plan (HU-BILL-25): las recientes no enlazan a una conversación oculta. Los KPI

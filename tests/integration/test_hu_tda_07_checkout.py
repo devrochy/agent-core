@@ -139,6 +139,21 @@ async def test_compra_crea_pedido_comprador_autorizacion_y_aviso(app_client, tur
     assert turnstile.llamadas == [([direccion.url_de(t.slug)], "pedido")]
 
 
+async def test_con_un_enlace_de_vista_previa_no_se_compra(app_client) -> None:
+    """HU-TDA-11: el mismo cuerpo que compra en la tienda publicada no crea nada con el token de una vista previa."""
+    from pack_commerce.tienda import vista_previa
+
+    t = await _tienda()
+    [v] = await _sql(t.tid, "select id, storefront_id from pack_commerce_storefront_versions")
+    token = vista_previa.enlace(vista_previa.Permiso(t.tid, v.storefront_id, v.id))[0].rpartition("/")[2]
+    cuerpo = await _cuerpo(app_client, t)
+    cabeceras = {"Idempotency-Key": uuid.uuid4().hex, "X-Vista-Previa": token}
+    r = await app_client.post(f"{URL}/vista-previa/pedidos", json=cuerpo, headers=cabeceras)
+    assert r.status_code == 404, r.text
+    assert await _cuenta(t) == (0, 0, 10)
+    assert (await _pedir(app_client, t, cuerpo)).status_code == 201
+
+
 @pytest.mark.parametrize("campo", ["precio", "total", "descuento"])
 @pytest.mark.parametrize("donde", ["cuerpo", "renglon"])
 async def test_un_cuerpo_con_dinero_se_rechaza(app_client, campo, donde) -> None:

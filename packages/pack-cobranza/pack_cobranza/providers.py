@@ -279,6 +279,23 @@ async def _escribir_cliente(customer_id: uuid.UUID, valores: dict[str, str]) -> 
             )
 
 
+async def _impide_eliminar(customer_id: uuid.UUID) -> str | None:
+    """Un cliente de cartera se elimina primero en Cobranza (ADR-0236)."""
+    async with get_session() as session:
+        fila = (
+            await session.execute(
+                select(Cliente.id)
+                .where(
+                    Cliente.tenant_id == get_current_tenant_id(),
+                    Cliente.customer_id == customer_id,
+                    Cliente.deleted_at.is_(None),
+                )
+                .limit(1)
+            )
+        ).first()
+    return "es cliente de una cartera de Cobranza" if fila else None
+
+
 lead_registry.register(
     PLUGIN_ID,
     columns=[
@@ -310,6 +327,7 @@ lead_registry.register(
     agent_key="cobranza",
     agent_name="Cobranza",
     icon="wallet",
+    impide_eliminar=_impide_eliminar,
     relacion=LeadRelacion(con_datos=_con_datos, ficha=_ficha.ficha, detalle=_ficha.detalle),
 )
 

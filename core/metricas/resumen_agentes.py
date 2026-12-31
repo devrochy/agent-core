@@ -131,6 +131,7 @@ async def _conversaciones(
                     Conversation.tenant_id == tenant_id,
                     Conversation.started_at >= desde,
                     Conversation.started_at < hasta,
+                    Conversation.deleted_at.is_(None),
                     Conversation.channel != TEST_CHANNEL,
                 )
             )
@@ -177,7 +178,9 @@ async def _general(
         pendientes = (
             await session.execute(
                 select(func.count(Escalation.id)).where(
-                    Escalation.tenant_id == tenant_id, Escalation.status == "pendiente"
+                    Escalation.tenant_id == tenant_id,
+                    Escalation.status == "pendiente",
+                    Escalation.deleted_at.is_(None),
                 )
             )
         ).scalar() or 0

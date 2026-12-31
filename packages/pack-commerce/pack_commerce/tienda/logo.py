@@ -40,6 +40,12 @@ def abrir(slug: str, logo_id: str) -> tuple[Path, str] | None:
     return None
 
 
+def url(slug: str, logo_id: str) -> str | None:
+    """Enlace firmado de vida corta para verlo en el panel, o `None` si el archivo no está."""
+    encontrado = abrir(slug, logo_id)
+    return almacenamiento.url(f"{almacenamiento.carpeta_de(PERFIL, slug)}/{encontrado[0].name}") if encontrado else None
+
+
 def guardar(slug: str, contenido: bytes, mimetype: str | None) -> almacenamiento.StoredRef:
     """Guarda el logo sin metadatos. Levanta `StorageInvalido` o `DemasiadosLogos`."""
     validar(PERFILES[PERFIL], mimetype, None, contenido)

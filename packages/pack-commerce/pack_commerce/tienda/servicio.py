@@ -135,8 +135,10 @@ async def _abrir_chat(session: Any, estado: EstadoTienda) -> EstadoTienda:
     return replace(estado, sitios_del_chat=tuple(nuevos))
 
 
-async def versiones(tenant_id: uuid.UUID, *, limite: int, antes_de: int | None) -> list[StorefrontVersion]:
-    """Las versiones de la tienda, de la más nueva a la más vieja."""
+async def versiones(
+    tenant_id: uuid.UUID, *, limite: int, antes_de: int | None, publicadas: bool = False
+) -> list[StorefrontVersion]:
+    """Las versiones de la tienda, de la más nueva a la más vieja. `publicadas`: solo las que el público llegó a ver."""
     async with get_session() as session:
         tienda = await _tienda(session, tenant_id)
         if tienda is None:
@@ -146,6 +148,8 @@ async def versiones(tenant_id: uuid.UUID, *, limite: int, antes_de: int | None) 
             StorefrontVersion.storefront_id == tienda.id,
             StorefrontVersion.deleted_at.is_(None),
         )
+        if publicadas:
+            consulta = consulta.where(StorefrontVersion.first_published_at.is_not(None))
         if antes_de is not None:
             consulta = consulta.where(StorefrontVersion.number < antes_de)
         filas = await session.execute(consulta.order_by(StorefrontVersion.number.desc()).limit(limite))

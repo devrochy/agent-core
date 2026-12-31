@@ -60,7 +60,7 @@ async def list_escalations(
         select(Escalation, Conversation, Customer)
         .join(Conversation, Conversation.id == Escalation.conversation_id)
         .join(Customer, Customer.id == Conversation.customer_id)
-        .where(Escalation.tenant_id == tenant_id)
+        .where(Escalation.tenant_id == tenant_id, Escalation.deleted_at.is_(None))
     )
     if reason_code is not None:
         query = query.where(motivos.condicion_sql(reason_code))

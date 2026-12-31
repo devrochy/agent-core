@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from core.agents.credenciales import es_sensible
-from core.kernel.confirmacion import _rotulo
+from core.kernel.confirmacion import rotulo_visible
 from core.kernel.procedures import motor
 from core.mcp.host import MCPHost
 
@@ -75,8 +75,8 @@ def host() -> MCPHost:
 
 
 def _visible(nombre: str, pagos: frozenset[str]) -> bool:
-    # `_rotulo` sin rótulos devuelve None para lo que nunca se muestra (ids).
-    return _rotulo(nombre) is not None and not nombre.startswith("_") and not es_sensible(nombre) and nombre not in pagos
+    # `rotulo_visible` sin rótulos devuelve None para lo que nunca se muestra (ids).
+    return rotulo_visible(nombre) is not None and not nombre.startswith("_") and not es_sensible(nombre) and nombre not in pagos
 
 
 def _faltantes(host: MCPHost, pack_id: str) -> list[str]:

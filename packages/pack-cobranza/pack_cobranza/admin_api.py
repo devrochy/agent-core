@@ -528,12 +528,14 @@ async def monitoring(
             await session.execute(
                 select(func.count())
                 .select_from(Conversation)
-                .where(Conversation.tenant_id == tid)
+                .where(Conversation.tenant_id == tid, Conversation.deleted_at.is_(None))
             )
         ).scalar_one()
         escalaciones = (
             await session.execute(
-                select(func.count()).select_from(Escalation).where(Escalation.tenant_id == tid)
+                select(func.count())
+                .select_from(Escalation)
+                .where(Escalation.tenant_id == tid, Escalation.deleted_at.is_(None))
             )
         ).scalar_one()
         rows = (

@@ -27,7 +27,7 @@ from core.security import rate_limit
 from core.shared.tenant import tenant_slug
 from pack_commerce.models import StorefrontVersion
 
-from . import direccion, logo, servicio
+from . import direccion, logo, servicio, vista_previa
 from .configuracion import ConfigTienda, leer
 
 router = APIRouter(prefix="/api/v1/pack/commerce/tienda", tags=["pack · comercio"])
@@ -76,6 +76,7 @@ class TiendaVersionOut(BaseModel):
 
 class TiendaVersionDetalleOut(TiendaVersionOut):
     config: ConfigTienda
+    logo_url: str | None = Field(default=None, description="Enlace firmado de vida corta del logo de esta versión.")
 
 
 class TiendaOut(BaseModel):
@@ -103,6 +104,11 @@ class TiendaOut(BaseModel):
 class TiendaVersionesOut(BaseModel):
     items: list[TiendaVersionOut]
     next_before: int | None = Field(default=None, description="Valor de `before` para la página siguiente.")
+
+
+class TiendaVistaPreviaOut(BaseModel):
+    url: str = Field(description="Abre esa versión en la tienda, sin compra ni chat. Quien tenga el enlace puede verla.")
+    expires_at: datetime
 
 
 class TiendaLogoOut(BaseModel):
@@ -161,10 +167,16 @@ def _version_out(v: StorefrontVersion) -> TiendaVersionOut:
     return TiendaVersionOut.model_validate(v, from_attributes=True)
 
 
-def _detalle_out(v: StorefrontVersion | None) -> TiendaVersionDetalleOut | None:
+async def _detalle_out(tenant_id: uuid.UUID, v: StorefrontVersion | None) -> TiendaVersionDetalleOut | None:
     if v is None:
         return None
-    return TiendaVersionDetalleOut(**_version_out(v).model_dump(), config=leer(v.config, v.schema_version))
+    config = leer(v.config, v.schema_version)
+    slug = await tenant_slug(tenant_id) if config.marca.logo else None
+    return TiendaVersionDetalleOut(
+        **_version_out(v).model_dump(),
+        config=config,
+        logo_url=logo.url(slug, config.marca.logo) if slug and config.marca.logo else None,
+    )
 
 
 async def _tienda_out(tenant_id: uuid.UUID, estado: servicio.EstadoTienda) -> TiendaOut:
@@ -179,8 +191,8 @@ async def _tienda_out(tenant_id: uuid.UUID, estado: servicio.EstadoTienda) -> Ti
         **comun,
         status=tienda.status,  # type: ignore[arg-type]
         lock_version=tienda.lock_version,
-        draft=_detalle_out(estado.borrador),
-        published=_detalle_out(estado.publicada),
+        draft=await _detalle_out(tenant_id, estado.borrador),
+        published=await _detalle_out(tenant_id, estado.publicada),
         published_at=tienda.published_at,
         subdominio=estado.subdominio,
         url=direccion.url_de(estado.subdominio) if estado.subdominio else None,
@@ -297,18 +309,37 @@ async def listar_versiones(
     principal: _Lector,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     before: Annotated[int | None, Query(ge=1, description="Solo versiones con número menor.")] = None,
+    publicadas: Annotated[bool, Query(description="Solo las que se publicaron alguna vez.")] = False,
 ) -> TiendaVersionesOut:
-    filas = await servicio.versiones(_tenant(principal), limite=limit + 1, antes_de=before)
+    filas = await servicio.versiones(_tenant(principal), limite=limit + 1, antes_de=before, publicadas=publicadas)
     items = [_version_out(v) for v in filas[:limit]]
     return TiendaVersionesOut(items=items, next_before=items[-1].number if len(filas) > limit else None)
 
 
 @router.get("/versiones/{version_id}", response_model=TiendaVersionDetalleOut, responses={404: _404})
 async def ver_version(version_id: uuid.UUID, principal: _Lector) -> TiendaVersionDetalleOut:
-    detalle = _detalle_out(await servicio.version(_tenant(principal), version_id))
+    tenant_id = _tenant(principal)
+    detalle = await _detalle_out(tenant_id, await servicio.version(tenant_id, version_id))
     if detalle is None:
         raise ApiError.not_found("Esa versión no existe.")
     return detalle
+
+
+@router.post(
+    "/versiones/{version_id}/vista-previa",
+    status_code=201,
+    response_model=TiendaVistaPreviaOut,
+    responses={404: _404, 409: {**_409, "description": "`comercio_inactivo`: el negocio no tiene Comercio."}},
+)
+async def crear_vista_previa(version_id: uuid.UUID, principal: _Lector) -> TiendaVistaPreviaOut:
+    """Un enlace de una hora para ver esa versión en la tienda, publicada o no. No cambia nada."""
+    tenant_id = _tenant(principal)
+    await _exigir_disponible(tenant_id)
+    v = await servicio.version(tenant_id, version_id)
+    if v is None:
+        raise ApiError.not_found("Esa versión no existe.")
+    url, vence = vista_previa.enlace(vista_previa.Permiso(tenant_id, v.storefront_id, v.id))
+    return TiendaVistaPreviaOut(url=url, expires_at=vence)
 
 
 @router.get(
