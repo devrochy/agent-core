@@ -124,6 +124,10 @@ class BaseModule(ABC):
     grupos_de_procedimientos: ClassVar[dict[str, str]] = {}
     etiquetas_de_grupos_de_procedimientos: ClassVar[dict[str, str]] = {}
 
+    # Lo que sus acciones dejan hecho, en singular, minúscula y sin tildes («visita», «pedido»). Con la lista de todos los
+    # packs el motor reconoce la frase del modelo que repite la confirmación de la acción (`cierre_repetido`).
+    objetos_de_cierre: ClassVar[tuple[str, ...]] = ()
+
     # --- Catálogo de habilidades (HU-FWK-04, SPEC-16) ---
     # Nombre visible al cliente (glosario: "habilidad", no "plugin"/"pack"). Si
     # falta, el catálogo cae a `name`.

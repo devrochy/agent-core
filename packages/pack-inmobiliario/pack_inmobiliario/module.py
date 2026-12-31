@@ -215,6 +215,7 @@ class InmobiliarioModule(BaseModule):
     id = PLUGIN_ID
     name = "Inmobiliaria"
     version = VERSION
+    objetos_de_cierre = ("visita",)
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"

@@ -464,6 +464,7 @@ class GoogleCalendarModule(BaseModule):
     id = PLUGIN_ID
     name = "Calendario y citas"
     version = "2.10.3"  # 2.10.3: no se agenda a un comprador provisional de la tienda. 2.10.2: una visita agendada por otro pack con la agenda del core respalda la afirmación. 2.10.1: un ejemplo más de cuándo atiende (agendar con fecha). 2.10: el tipo ya no admite Pagos como habilidad (ADR-0220). 2.9: 2.9: el tipo de cita se pregunta antes del horario y es obligatorio con tipos activos (HU-CAL-09). 2.8: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 2.7: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92)
+    objetos_de_cierre = ("cita", "reserva")
     description = "Agendamiento con agenda interna (sin Google) o Google Calendar (ADR-0084)"
     display_name = "Agenda"
     category = "Agenda"

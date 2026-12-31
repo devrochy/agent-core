@@ -26,6 +26,7 @@ from typing import Any
 
 from core.orchestrator import cierre_repetido
 from core.orchestrator.verificador.evidencia import URL_RE
+from core.plugin_manager import plugin_manager
 from core.scheduling import RESPALDA_AGENDA
 
 SAFE_APPEND_KEY = "_safe_append"
@@ -79,7 +80,9 @@ def apply_safe_extras(response_text: str, extras: SafeExtras, *, por_enlace: boo
         return response_text
     texto = _sin_lineas_huerfanas(response_text, pending).rstrip()
     intactas = [a for a in extras.safe_appends if a in response_text]
-    return cierre_repetido.unir(texto, pending, intactas=intactas, al_final=extras.image_url is not None)
+    return cierre_repetido.unir(
+        texto, pending, objetos=plugin_manager.objetos_de_cierre(), intactas=intactas, al_final=extras.image_url is not None
+    )
 
 
 def _sin_lineas_con_enlaces(texto: str, appends: list[str]) -> str:
