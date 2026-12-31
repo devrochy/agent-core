@@ -269,6 +269,11 @@ def test_repetir_muchas_veces_la_confirmacion_no_congela_el_proceso() -> None:
         ("2 arneses negros talla S por $65.000, con entrega a domicilio.", "2 arneses negros talla S, con entrega a domicilio."),
         ("• 2 arneses negros por $65.000 en total.", "• 2 arneses negros."),
         ("2 arneses a $32.500 cada uno, por $65.000.", "2 arneses a $32.500 cada uno."),
+        # El total como una frase dentro del renglón.
+        ("2 arneses rojos. Total a pagar: $65.000. Gracias.", "2 arneses rojos. Gracias."),
+        ("Total: $65.000. Te esperamos.", "Te esperamos."),
+        ("2 arneses rojos. El total es de $65.000.", "2 arneses rojos."),
+        ("Arnés talla 38. *Total:* $65.000", "Arnés talla 38."),
     ],
 )
 def test_el_total_y_el_numero_salen_una_sola_vez(texto: str, queda: str) -> None:
@@ -297,10 +302,32 @@ def test_el_total_y_el_numero_salen_una_sola_vez(texto: str, queda: str) -> None
         "¿Te llevo 2 arneses, por $65.000?",
         "Te lo dejo por $65.000.",
         "1 arnés por $60.000 y 1 correa por $5.000.",
+        "2 arneses. Total: $56.000.",
+        "2 arneses. Total: $65.000. Incluye el domicilio.",
+        "2 arneses. Total: $65.000 con domicilio.",
+        "Antes $80.000. Total: $65.000.",
+        "3. Total: $65.000.",
+        "Resumen:\nTotal: $65.000. Pago en efectivo.",
     ],
 )
 def test_un_total_que_dice_algo_mas_se_conserva(texto: str) -> None:
     assert _une(texto, PEDIDO_CORTO) == f"{texto}\n\n{PEDIDO_CORTO}"
+
+
+@pytest.mark.parametrize(
+    "frase",
+    [
+        # Prueba en vivo OC-0016: el modelo copió la confirmación en un solo renglón y «Total a pagar» salió dos veces.
+        "✅ Tu pedido OC-0004 quedó confirmado. Total a pagar: $65.000.",
+        "¡Listo! Tu pedido quedó confirmado. Total: $65,000.",
+        "Tu pedido quedó confirmado 🎉 Total a pagar: $65.000",
+        "Tu pedido OC-0004 quedó confirmado.\nTotal a pagar: $65.000.",
+        "Tu pedido quedó confirmado. El total es $65.000.",
+    ],
+)
+@pytest.mark.parametrize("sigue", ["\n\n2 arneses rojos, con entrega a domicilio.", ". 2 arneses rojos.", ". Gracias por tu compra."])
+def test_el_total_junto_al_cierre_no_sale_dos_veces(frase: str, sigue: str) -> None:
+    assert _une(frase.rstrip(".") + sigue, PEDIDO_CORTO) == f"{PEDIDO_CORTO}\n\n{sigue.lstrip('. \n')}"
 
 
 def test_si_la_confirmacion_no_trae_el_total_no_se_quita() -> None:
@@ -314,7 +341,7 @@ def test_con_dos_totales_no_se_adivina_cual_sobra() -> None:
     assert _une("Total: $65.000", PEDIDO_CORTO, otro) == f"Total: $65.000\n\n{PEDIDO_CORTO}\n\n{otro}"
 
 
-@pytest.mark.parametrize("trozo", [", total $65.000", ", por $65.000", "2 arneses por ", "Total: $65.000\n", "total " * 3, "*" * 9, "6.5,"])
+@pytest.mark.parametrize("trozo", [", total $65.000", ", por $65.000", "2 arneses por ", ". Total: $65.000.", ".   ", "Total: $65.000\n", "total " * 3, "*" * 9, "6.5,"])
 def test_un_resumen_enorme_no_congela_el_proceso(trozo: str) -> None:
     antes = time.perf_counter()
     _une(trozo * 8000, PEDIDO_CORTO)
