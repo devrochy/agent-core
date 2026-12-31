@@ -224,3 +224,4 @@ Se crean con `/adr`.
 | [0236](0236-eliminar-un-cliente-desde-el-panel.md) | Eliminar un cliente desde el panel: borrado lógico con su lead, conversaciones y escalaciones, solo el propietario, con frenos por módulo (`impide_eliminar`). Enmienda ADR-0056 | aceptado |
 | [0237](0237-capas-del-core-y-deuda-congelada.md) | Capas del core (entrega, canales, motor y negocio, base): los imports solo bajan; 183 imports viejos y 20 usos de la capa de entrega por packs quedan congelados en `.importlinter` y solo pueden bajar |
 | [0238](0238-sdk-de-packs.md) | SDK de packs (`packages/sdk`): un pack migrado importa de la plataforma solo el SDK, declara sus tareas en `pack.json` y lleva sus pruebas consigo, sin cargar el core. Piloto: `pack_personal`. Precisa ADR-0237 | propuesto |
+| [0239](0239-base-sin-imports-hacia-arriba.md) | La base del core no importa de arriba (`core/composicion` y un puerto tipado) y el motor no nombra packs | propuesto |

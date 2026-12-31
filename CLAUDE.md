@@ -53,6 +53,8 @@ core/                  monolito modular (todo el runtime en un proceso)
   api/                 API JSON /api/v1 (ADR-0076/0077): realms admin+gestor, OpenAPI → tipos TS
   db/                  tenant_scope→set_config, RLS, migraciones
   tasks/               celery (crons), colas
+  composicion/         conecta las capas: handlers de eventos, avisos de packs, tools del core, sondas y
+                       puertos de la base (ADR-0239); nadie de abajo la importa
 packages/contracts     tipos compartidos (pydantic), congelados, sin dependencias
 packages/sdk           lo único que un pack migrado importa de la plataforma (ADR-0238)
 packages/pack-*        verticales instalables (pack-commerce, pack-calendar)

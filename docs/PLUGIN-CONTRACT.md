@@ -400,6 +400,12 @@ Un pack no importa `httpx` (ni otro cliente HTTP). Declara sus dominios en
 `tests/test_packs_salida_a_red.py` falla si un archivo de `packages/pack-*` importa un cliente
 HTTP, o si la `network_allowlist` de un módulo no está en `network` de su manifest.
 
+### Confirmaciones sin repetir (ADR-0239)
+
+Si una acción devuelve su confirmación en `_safe_append`, declara en `BaseModule.objetos_de_cierre` qué deja hecho, en
+singular, minúscula y sin tildes: `("cita", "reserva")`. Con eso el motor quita la frase del modelo que dice lo mismo. Sin la
+declaración, el cliente puede leer la confirmación dos veces.
+
 ## 14. Checklist antes de publicar
 
 - [ ] `pip install -e plugins/mod_x` sin errores y aparece en `agent-core status`
