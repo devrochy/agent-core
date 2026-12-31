@@ -73,6 +73,7 @@ crearlos.
 | `agent-core-api` | prod-app | `devrochy/agent-core` · `main` · `Dockerfile` | `ENTRYPOINT` de la imagen: **migra** y arranca uvicorn; los packs ya vienen instalados en la imagen (`Dockerfile:54-55`, `scripts/entrypoint.sh:64-83`) | `127.0.0.1:3003:8000`; alias de red `agent-core-api` | HTTP `/healthz` (`core/main.py:140-142`) | volumen `agent-core-tenants` en `/app/tenants` | `<uuid-api>` |
 | `agent-core-worker` | prod-app | el mismo repo, rama y Dockerfile | Custom Docker Options: `--entrypoint /app/scripts/entrypoint-worker.sh` | sin puertos | sin HTTP: latido en Redis cada minuto (`core/tasks/celery_app.py:165-193`) | el mismo volumen | `<uuid-worker>` |
 | `agent-core-beat` | prod-app | ídem | `--entrypoint /app/scripts/entrypoint-beat.sh` | sin puertos | igual que el worker | el mismo volumen | `<uuid-beat>` |
+| `agent-core-connector` | prod-app | ídem | `--entrypoint /app/scripts/entrypoint-connector.sh --tmpfs /tmp/waweb-sessions:rw,mode=1777` | sin puertos | sin HTTP: health check desactivado | la sesión de WhatsApp se guarda cifrada en Postgres | `<uuid-connector>` |
 | `panel-web` | prod-app | `devrochy/solvershub-panel` · `main` · base `/apps/panel-web` · Dockerfile `/Dockerfile` | `CMD` de la imagen (`node server.js`) | `127.0.0.1:3004:3000` | HTTP `/login` (la imagen trae `curl`) | — | `<uuid-panel>` |
 | `landing` | prod-app | `devrochy/solvershub-landing` · `main` · `Dockerfile` | `CMD` de la imagen | `127.0.0.1:3005:3000` | `HEALTHCHECK` de la imagen (`node` contra `/api/health`); el de Coolify, **desactivado** (la imagen no trae `curl` ni `wget`) | — | `<uuid-landing>` |
 | `agent-core-postgres` | prod-data | `ghcr.io/devrochy/solvershub-postgres:pg17-postgis`: la imagen de `docker/postgres/Dockerfile` (PG 17 + pgvector + PostGIS, ADR-0058), la misma del CI (ADR-0120) | la de Coolify; superusuario `postgres`, base `agent_core` | `<ip-privada-data>:5432` | la de Coolify | volumen de Coolify | `<uuid-postgres>` |
@@ -87,8 +88,9 @@ Equivalencia con `docker-compose.yml` (la topología de desarrollo):
   recursos de la misma imagen en `prod-app`. Los bind-mounts de compose (`./sdd`, `./packages`,
   `./plugins`) no existen en Coolify: la imagen hornea los packs y deja el sello `/app/.packs-instalados`, así que el entrypoint no los reinstala (`Dockerfile:26-38`). El volumen
   `tenants-data` (`:68-70`, `:155-158`) es `agent-core-tenants`.
-- `waweb-connector` (`:133-153`) **no va a producción**: WhatsApp Web no se vende en v1 (P-08) y
-  `WAWEB_ENABLED` vale `false` por defecto (`core/config.py:138`).
+- `waweb-connector` (`:133-153`) → `agent-core-connector`, en `prod-app` (D-93 de solvershub-docs, que
+  resuelve P-08). `WAWEB_ENABLED` vale `false` por defecto (`core/config.py:138`) y solo se enciende
+  en ese recurso: ver [Conector de WhatsApp Web](#conector-de-whatsapp-web-qr).
 - `depends_on` (worker y beat esperan a que la API migre, `:104-108`) no existe entre recursos de
   Coolify: el orden lo pone quien despliega. **Primero la API** (aplica las migraciones), y cuando
   está `healthy`, el worker y el beat con el mismo commit.
@@ -281,7 +283,7 @@ Columnas A/W/B: la variable va en la API, el worker o el beat. Fuente de verdad 
 | `AOS_CONNECTION_ROUTING` | — | — | — | **Retirada (ADR-0191, HU-AOS-69):** el ruteo por (conexión, cliente) es siempre. Si quedó cargada en Coolify no hace nada; se puede borrar. |
 | `DEV_APP_SECRET_HASH` | ✓ | — | — | generar: sha256 del App Secret de desarrollo (check `prod_secret_differs_from_dev`) |
 | `META_SERVICE_MESSAGE_ALLOWANCE_HYPOTHESIS_ENABLED` | ✓ | ✓ | ✓ | heredada (por defecto `false`) |
-| `WAWEB_ENABLED` | ✓ | ✓ | ✓ | fijo: `false` (P-08; no hay recurso conector) |
+| `WAWEB_ENABLED` | ✓ | ✓ | ✓ | fijo: `false`. Solo el recurso conector lleva `true` ([Conector de WhatsApp Web](#conector-de-whatsapp-web-qr)) |
 | `DEMO_MODE` | ✓ | ✓ | ✓ | fijo: `false` |
 | `DEBOUNCE_MODE`, `MAX_AGENT_ITERATIONS`, `MESSAGE_SPLIT_STYLE`, `MAX_CONCURRENT_TURNS`, `MAX_TURNS_PER_TENANT`, `INBOUND_RECLAIM_IDLE_MS`, `CLAIM_STALE_SECONDS`, `INBOUND_STREAM_RETENTION_HOURS`, `INBOUND_DLQ_RETENTION_HOURS`, `TURN_TIMEOUT_S`, `TURN_QUEUE_TIMEOUT_S`, `TURN_SLOW_WARN_S`, `OUTBOUND_SWEEP_MINUTOS`, `OUTBOUND_SWEEP_MAX_REENCOLADOS`, `CELERY_VISIBILITY_TIMEOUT_S` | ✓ | ✓ | ✓ | heredada, o los valores por defecto de `core/config.py` |
 | `BILLING_PROVIDER`, `BILLING_CURRENCY`, `BILLING_TRIAL_DAYS` | ✓ | ✓ | ✓ | heredada |
@@ -426,6 +428,7 @@ Entorno `production` (`mihlppg36bf846gpu7zfu2h3`):
 | App | agent-core | `ggzjdyc7zsemt6kzafx5rg7m` | `devrochy/agent-core` · `main` · `127.0.0.1:3003:8000` · health `/healthz` |
 | Beat | agent-core-beat | `hwh7s5gscnn1k3yqf88xceja` | Celery beat |
 | Worker | agent-core-worker | `wv6kycjeae0lmfj11dprkasq` | Celery worker |
+| Conector waweb | agent-core-prod-connector | `g89hlzoxtt3tpioezrmono22` | desde el 2026-12-30; ver [Conector de WhatsApp Web](#conector-de-whatsapp-web-qr) |
 | Panel | panel-web | `5tunkm0hek7kjn7zzgggqc5b` | `devrochy/solvershub-panel` · `main` |
 | Landing | solvershub-landing | `fupeqdguanrrt61pncihbwzf` | `devrochy/solvershub-landing` · `main` |
 
@@ -455,7 +458,7 @@ Entorno `test` (`vs22dwtxgnmlfelvkeft3flt`) del proyecto **SolversHub** en el Co
 | Panel | panel-web-test | `eyfamlms7ipmba4h6cct2i4a` | `devrochy/solvershub-panel` · `main` · base `/apps/panel-web` · `3014:3000` · health `/login` |
 | Beat | clone-of-agent-core-test-beat | `set9kgdxianzvsmprklzyym7` | Celery beat |
 | Worker | clone-of-agent-core-test-work | `uqfcdd4a3cf5d4iqa0uosrp0` | Celery worker |
-| Conector waweb | agent-core-test-connector | `yqd5gq5j1r1wrgqtjedom16m` | ver [Conector de WhatsApp Web](#conector-de-whatsapp-web-qr-solo-test) |
+| Conector waweb | agent-core-test-connector | `yqd5gq5j1r1wrgqtjedom16m` | ver [Conector de WhatsApp Web](#conector-de-whatsapp-web-qr) |
 | Tienda virtual | solvershub-tienda-test | `qkzqr2j9lexb4zpx7d2wrq7z` | `devrochy/solvershub-tienda` (privado) · `main` · `3016:3000` · salud: `HEALTHCHECK` de la imagen (`/api/health`) · `TIENDA_API_URL=http://172.18.0.1:3013` `TIENDA_CHAT_ORIGEN=https://landing-test.solvershub.site` (igual a `LANDING_BASE_URL` de la API; sin ella no hay asistente) y `TIENDA_HOSTS_POR_RUTA=tienda-test.solvershub.site` (un negocio por ruta, solo en test). En la API de test, `TIENDA_URL=https://tienda-test.solvershub.site/{subdominio}` |
 
 Variables que cambian respecto de producción: `PUBLIC_BASE_URL=https://test.solvershub.site`;
@@ -508,10 +511,17 @@ APK no puede hacer SSO):
 
 Para sumar gente al `Allow`, editar la policy en Zero Trust → Access → Applications.
 
-### Conector de WhatsApp Web (QR, solo test)
+### Conector de WhatsApp Web (QR)
 
 El canal `waweb` (ADR-0074) necesita un servicio **aparte** del api: sin él, el panel muestra la
-tarjeta del QR pero nadie la genera/publica en Redis. En producción no existe (P-08).
+tarjeta del QR pero nadie la genera/publica en Redis. Hay uno por entorno: `yqd5gq5j…` en test y
+`g89hlzoxtt3tpioezrmono22` en producción (D-93 de solvershub-docs: disponible para todos los negocios, con
+aviso de riesgo).
+
+El de producción se creó clonando el **worker** de producción, sin clonar los datos del volumen. Por eso
+hereda el almacenamiento `/app/tenants`, que apunta a la carpeta real de los negocios: **no borrarlo**.
+Tiene el auto-deploy apagado: en cada release se despliega después de la API, con el mismo commit
+(skill `desplegar-produccion`). Para apagar el canal basta con detener este recurso.
 
 Configuración clave (Coolify → app → General):
 - **Custom Docker Options**: `--entrypoint /app/scripts/entrypoint-connector.sh --tmpfs /tmp/waweb-sessions:rw,mode=1777`
@@ -558,7 +568,7 @@ en la BD. Requisitos al desplegar (aplicar a mano en Coolify; el repo no los fij
   sesión se pelean el stream (`StreamReplaced`, doble autenticación, mensajes perdidos) y
   el nuevo puede quedar sin conectar. No activar *rolling update* para este recurso (con el
   health check desactivado no debería haber solape: comprobarlo con `docker ps` durante el
-  despliegue — no deben convivir dos contenedores `yqd5gq5j…`).
+  despliegue — no deben convivir dos contenedores del mismo conector).
 - **`stop_grace_period` suficiente** (≥ 30 s; p. ej. `--stop-timeout 30` en Custom Docker
   Options). `scripts/entrypoint-connector.sh` hace `exec` del proceso Python, así que
   SIGTERM llega a `core.waweb.connector`, que cancela las tareas y deja correr el `finally`
