@@ -20,6 +20,7 @@ from pack_commerce.models import StorefrontGeneration
 
 from . import generaciones as svc
 from .api import (
+    _422_DIRECCION,
     TiendaOut,
     _404,
     _409,
@@ -126,13 +127,23 @@ async def _out(tenant_id: uuid.UUID, g: StorefrontGeneration) -> TiendaGeneracio
 
 
 _ERRORES_CREAR: dict[int | str, dict[str, Any]] = {
-    200: {"description": "Ya había una en marcha o se repitió la clave: es la misma y no se cobra otra vez."},
+    200: {
+        "model": TiendaGeneracionOut,
+        "description": "Ya había una en marcha o se repitió la clave: es la misma y no se cobra otra vez.",
+    },
     404: _404,
     409: {
         "description": _409["description"]
         + " De la IA: `sin_tienda` · `estimado_cambio` (`error.details.estimado`) · `plan_limit_creditos` · `generacion_en_curso`."
     },
+    422: {
+        "description": "`validation_error`: qué respuesta corregir · `logo_inexistente`: hay que subirlo otra vez.",
+        "content": _422_DIRECCION["content"],
+    },
     429: {"description": "`generaciones_al_tope`: ya se usaron las de hoy."},
+}
+_422_ELEGIR: dict[str, Any] = {
+    "description": _422["description"] + " · `logo_inexistente`: el logo ya no está; hay que subirlo otra vez."
 }
 
 
@@ -187,7 +198,7 @@ async def ver_generacion(generacion_id: uuid.UUID, principal: _Lector) -> Tienda
     return await _out(tenant_id, g)
 
 
-@router.post("/{generacion_id}/elegir", response_model=TiendaOut, responses={404: _404, 409: _409, 422: _422})
+@router.post("/{generacion_id}/elegir", response_model=TiendaOut, responses={404: _404, 409: _409, 422: _422_ELEGIR})
 async def elegir_propuesta(generacion_id: uuid.UUID, payload: TiendaElegirIn, principal: _Editor) -> TiendaOut:
     """Pone una propuesta en el borrador. Conserva lo que es del dueño; lo publicado no cambia."""
     tenant_id = _tenant(principal)

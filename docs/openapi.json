@@ -48562,7 +48562,14 @@
             }
           },
           "200": {
-            "description": "Ya había una en marcha o se repitió la clave: es la misma y no se cobra otra vez."
+            "description": "Ya había una en marcha o se repitió la clave: es la misma y no se cobra otra vez.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaGeneracionOut"
+                }
+              }
+            }
           },
           "404": {
             "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
@@ -48570,11 +48577,8 @@
           "409": {
             "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. De la IA: `sin_tienda` · `estimado_cambio` (`error.details.estimado`) · `plan_limit_creditos` · `generacion_en_curso`."
           },
-          "429": {
-            "description": "`generaciones_al_tope`: ya se usaron las de hoy."
-          },
           "422": {
-            "description": "Validation Error",
+            "description": "`validation_error`: qué respuesta corregir · `logo_inexistente`: hay que subirlo otra vez.",
             "content": {
               "application/json": {
                 "schema": {
@@ -48582,6 +48586,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`generaciones_al_tope`: ya se usaron las de hoy."
           }
         }
       }
@@ -48744,7 +48751,7 @@
             "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada."
           },
           "422": {
-            "description": "`validation_error`: `error.fields` dice qué campo falla · `contraste_insuficiente`: además `error.details.colores = [{campo, actual, propuesto}]`."
+            "description": "`validation_error`: `error.fields` dice qué campo falla · `contraste_insuficiente`: además `error.details.colores = [{campo, actual, propuesto}]`. · `logo_inexistente`: el logo ya no está; hay que subirlo otra vez."
           }
         }
       }
