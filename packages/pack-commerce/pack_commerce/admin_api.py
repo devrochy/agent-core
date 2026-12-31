@@ -52,7 +52,7 @@ from .models import (
     ProductVariant,
     Promotion,
 )
-from .pagos_pedido import CON_MOTIVO, Accion, PagoNoPermitido, resolver_pago
+from .pagos_pedido import CON_MOTIVO, Accion, Cobro, MetodoCobrado, PagoNoPermitido, resolver_pago
 from .vencimiento import pago_en_la_pasarela
 from .vivos import pedido_vivo
 
@@ -1099,6 +1099,12 @@ class OrderOut(BaseModel):
     confirmed_at: datetime | None = None
     confirmed_by: uuid.UUID | None = None
     status_reason: str | None = Field(default=None, description="Por qué se canceló o venció.")
+    # HU-MOS-02: cómo se pagó.
+    paid_method: str | None = Field(default=None, description="Con qué se pagó, si se registró a mano; `payment_method` es lo acordado.")
+    paid_reference: str | None = None
+    paid_at: datetime | None = None
+    cash_received: float | None = Field(default=None, description="Efectivo que entregó el cliente.")
+    cash_change: float | None = Field(default=None, description="Cambio que se le devolvió. Lo calcula el servidor.")
 
 
 class OrderDetailOut(OrderOut):
@@ -1124,6 +1130,16 @@ class OrderStatusUpdate(BaseModel):
 
 class ConfirmarPedidoIn(BaseModel):
     reabrir: bool = Field(default=False, description="Si el pedido venció, volver a tomar su stock y confirmarlo.")
+
+
+def _cobro_out(o: Order) -> dict[str, Any]:
+    return {
+        "paid_method": o.paid_method,
+        "paid_reference": o.paid_reference,
+        "paid_at": o.paid_at,
+        "cash_received": float(o.cash_received) if o.cash_received is not None else None,
+        "cash_change": float(o.cash_change) if o.cash_change is not None else None,
+    }
 
 
 def _order_out(o: Order, customer_name: str | None, line_items: list[OrderLine]) -> OrderOut:
@@ -1153,6 +1169,7 @@ def _order_out(o: Order, customer_name: str | None, line_items: list[OrderLine])
         confirmed_at=o.confirmed_at,
         confirmed_by=o.confirmed_by,
         status_reason=o.status_reason,
+        **_cobro_out(o),
     )
 
 
@@ -1827,6 +1844,11 @@ class ComprobantesOut(BaseModel):
     payment_status_changed_at: datetime | None
     payment_status_reason: str | None
     items: list[ComprobanteOut]
+    paid_method: str | None = Field(default=None, description="Con qué se pagó, si se registró a mano; `payment_method` es lo acordado.")
+    paid_reference: str | None = None
+    paid_at: datetime | None = None
+    cash_received: float | None = Field(default=None, description="Efectivo que entregó el cliente.")
+    cash_change: float | None = Field(default=None, description="Cambio que se le devolvió. Lo calcula el servidor.")
 
 
 class EstadoDePagoIn(BaseModel):
@@ -1839,6 +1861,36 @@ class EstadoDePagoIn(BaseModel):
     )
     proof_id: uuid.UUID | None = Field(default=None, description="Comprobante que se confirma o rechaza.")
     nota: str = Field(default="", max_length=300)
+    metodo: MetodoCobrado | None = Field(
+        default=None,
+        description="Cómo pagó el cliente. Solo con `marcar_pagado`, sin `proof_id` y con la cabecera `Idempotency-Key`.",
+    )
+    referencia: str = Field(
+        default="", max_length=120, description="Número del recibo o de la transferencia. Obligatoria si no es efectivo."
+    )
+    recibido: Decimal | None = Field(
+        default=None, ge=0, max_digits=12, decimal_places=2, description="Lo que entregó el cliente. Obligatorio en efectivo."
+    )
+
+
+def _leer_cobro(payload: EstadoDePagoIn, clave: str | None) -> Cobro | None:
+    referencia = payload.referencia.strip() or None
+    if payload.metodo is None:
+        if referencia or payload.recibido is not None:
+            raise ApiError.bad_request("Indica cómo pagó el cliente.", "missing_method", {"metodo": "Obligatorio."})
+        return None
+    if payload.accion != "marcar_pagado" or payload.proof_id is not None:
+        raise ApiError.bad_request("El método solo se indica al marcar pagado un pedido sin comprobante.", "invalid_method")
+    if clave is None:
+        raise ApiError.bad_request("Falta la cabecera `Idempotency-Key`.", "missing_idempotency_key")
+    if payload.metodo == "efectivo":
+        if payload.recibido is None:
+            raise ApiError.bad_request("Escribe el valor recibido.", "missing_cash", {"recibido": "Obligatorio en efectivo."})
+    elif payload.recibido is not None:
+        raise ApiError.bad_request("El valor recibido solo aplica en efectivo.", "invalid_cash", {"recibido": "Solo en efectivo."})
+    elif referencia is None:
+        raise ApiError.bad_request("Escribe la referencia del pago.", "missing_reference", {"referencia": "Obligatoria."})
+    return Cobro(metodo=payload.metodo, clave=clave, referencia=referencia, recibido=payload.recibido)
 
 
 def _comprobante_out(p: Any, carpeta: str | None) -> ComprobanteOut:
@@ -1883,6 +1935,7 @@ async def _comprobantes_out(session: Any, order: Any) -> ComprobantesOut:
         payment_status_changed_at=order.payment_status_changed_at,
         payment_status_reason=order.payment_status_reason,
         items=[_comprobante_out(p, carpeta) for p in filas],
+        **_cobro_out(order),
     )
 
 
@@ -1911,16 +1964,30 @@ async def _comprobantes_en_revision(session: Any, order: Any) -> list[Any]:
     return list((await session.execute(consulta.order_by(PaymentProof.created_at.desc()))).scalars())
 
 
-@router.post("/orders/{order_id}/payment-status", response_model=ComprobantesOut)
+@router.post(
+    "/orders/{order_id}/payment-status",
+    response_model=ComprobantesOut,
+    responses={
+        400: {"description": "Faltan datos o sobran (`missing_reason`, `missing_reference`, `missing_cash`, `insufficient_cash`…)."},
+        409: {
+            "description": "El pedido no admite la acción (`already_paid`, `payment_in_review`, `proof_pending`, `order_closed`, "
+            "`idempotency_key_en_uso`…)."
+        },
+    },
+)
 async def cambiar_estado_de_pago(
     order_id: uuid.UUID,
     payload: EstadoDePagoIn,
     principal: Annotated[Principal, Depends(require("pack_commerce", write=True))],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", min_length=8, max_length=128)] = None,
 ) -> ComprobantesOut:
     """Revisión manual del pago. Queda quién, cuándo y la nota. Un pedido pagado no se vuelve a
     rechazar desde aquí (un reembolso no es un rechazo); rechazar un comprobante deja el pedido
     `rechazado` y el agente deja de presentarlo como pagado. Un pago en revisión se acepta, se registra
-    como devuelto o se marca que no llegó (ADR-0235 §7). 409 si el pedido no admite la acción."""
+    como devuelto o se marca que no llegó (ADR-0235 §7). 409 si el pedido no admite la acción.
+
+    `marcar_pagado` con `metodo` registra cómo pagó el cliente (HU-MOS-02): en efectivo el servidor calcula el cambio.
+    Repetirlo con la misma `Idempotency-Key` devuelve el pedido sin cobrarlo otra vez."""
     from datetime import UTC
 
     from core.shared.audit import record_audit
@@ -1928,6 +1995,7 @@ async def cambiar_estado_de_pago(
     from .models import PaymentProof
 
     nota = payload.nota.strip()
+    cobro = _leer_cobro(payload, idempotency_key)
     if payload.accion in CON_MOTIVO and not nota:
         raise ApiError.bad_request("Escribe el motivo.", "missing_reason")
     if payload.accion == "no_llego" and await pago_en_la_pasarela(order_id, principal.tenant_id):
@@ -1938,6 +2006,14 @@ async def cambiar_estado_de_pago(
         order = await pedido_vivo(session, order_id, principal.tenant_id, bloquear=True)
         if order is None:
             raise ApiError.not_found("Pedido no encontrado.")
+        if cobro is not None:
+            try:
+                if cobro.ya_registrado(order):
+                    return await _comprobantes_out(session, order)
+            except PagoNoPermitido as exc:
+                raise ApiError(409, exc.code, exc.mensaje) from exc
+            if await _comprobantes_en_revision(session, order):
+                raise ApiError(409, "proof_pending", "Hay un comprobante por revisar. Primero confírmalo o recházalo.")
         proof = None
         if payload.proof_id is not None:
             proof = (
@@ -1957,9 +2033,9 @@ async def cambiar_estado_de_pago(
         actor = getattr(principal.admin, "id", None)
         antes = order.payment_status
         try:
-            await resolver_pago(session, order, payload.accion, nota=nota, actor=actor)
+            await resolver_pago(session, order, payload.accion, nota=nota, actor=actor, cobro=cobro)
         except PagoNoPermitido as exc:
-            raise ApiError(400 if exc.code == "missing_reason" else 409, exc.code, exc.mensaje) from exc
+            raise ApiError(400 if exc.code in ("missing_reason", "insufficient_cash") else 409, exc.code, exc.mensaje) from exc
         acepta = payload.accion in ("confirmar", "marcar_pagado", "aceptar_pago")
         # Sin elegir comprobante, la decisión también cierra los que esperaban: si no, seguirían «en revisión».
         proofs = [proof] if proof is not None else await _comprobantes_en_revision(session, order)
@@ -1979,6 +2055,9 @@ async def cambiar_estado_de_pago(
             "antes": antes,
             "proof_id": str(payload.proof_id) if payload.proof_id else None,
             "con_motivo": bool(nota),
+            "metodo": payload.metodo,
+            "recibido": salida.cash_received if cobro else None,
+            "cambio": salida.cash_change if cobro else None,
         },
         output_data={"payment_status": salida.payment_status},
     )

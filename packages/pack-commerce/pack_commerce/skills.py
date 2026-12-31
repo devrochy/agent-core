@@ -1929,7 +1929,10 @@ class OrderSkill(BaseSkill):
                 return dict(_DE_LA_TIENDA)
             if order.status != "abierto":
                 return {"error": "El pedido ya no está abierto; no se pueden agregar productos."}
-            if order.payment_status == "pagado" and order.payment_method != "efectivo_contraentrega":
+            # Una contraentrega que el negocio ya cobró tampoco crece: quedaría un total mayor que lo recibido.
+            if order.payment_status == "pagado" and (
+                order.payment_method != "efectivo_contraentrega" or order.paid_method is not None
+            ):
                 return {"error": "El pedido ya está pagado; no se pueden agregar productos. Hay que hacer otro pedido."}
             if order.payment_status in _PAGO_SIN_COBRO:
                 return dict(_PAGO_SIN_COBRO[order.payment_status])

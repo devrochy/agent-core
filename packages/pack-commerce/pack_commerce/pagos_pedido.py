@@ -14,7 +14,9 @@ Todo ocurre en la transacción de quien llama, con `order.paid` en el outbox.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any, Literal
 
 from core.shared.logger import get_logger
@@ -47,6 +49,27 @@ class PagoNoPermitido(Exception):
         self.mensaje = mensaje
 
 
+MetodoCobrado = Literal["efectivo", "datafono", "transferencia"]
+
+
+@dataclass(frozen=True)
+class Cobro:
+    """Cómo pagó el cliente, según quien lo registra a mano (HU-MOS-02). El cambio lo calcula el servidor."""
+
+    metodo: MetodoCobrado
+    clave: str  # `Idempotency-Key` de la petición
+    referencia: str | None = None
+    recibido: Decimal | None = None
+
+    def ya_registrado(self, order: Any) -> bool:
+        """¿Es un reintento de un cobro ya registrado? Vale aunque el pago haya cambiado después (una devolución)."""
+        if order.payment_idempotency_key != self.clave:
+            return False
+        if (order.paid_method, order.paid_reference, order.cash_received) != (self.metodo, self.referencia, self.recibido):
+            raise PagoNoPermitido("idempotency_key_en_uso", "Esa clave ya se usó con otro contenido.")
+        return True
+
+
 async def aplicar_pago(
     session: Any,
     order: Any,
@@ -73,7 +96,7 @@ async def aplicar_pago(
         elif llega == "monto_distinto" or (llega == "aprobado" and _otro(order, pago)):
             # No es el que ya lo pagó: es otra plata.
             await avisar(session, order, "otro_pago", clave=f"{order.id}:{pago}")
-        elif llega == "aprobado" and pago and not order.pago_aplicado and _lo_marco_alguien(order):
+        elif llega == "aprobado" and pago and not order.pago_aplicado and _lo_marco_alguien(order, pago):
             # Puede ser el pago que esa persona ya había visto, o uno más: solo ella lo sabe.
             order.pago_aplicado = pago
             await avisar(session, order, "pago_tras_marcar", clave=f"{order.id}:{pago}")
@@ -118,10 +141,24 @@ async def aplicar_pago(
 
 
 async def resolver_pago(
-    session: Any, order: Any, accion: Accion, *, nota: str = "", actor: uuid.UUID | None = None
+    session: Any,
+    order: Any,
+    accion: Accion,
+    *,
+    nota: str = "",
+    actor: uuid.UUID | None = None,
+    cobro: Cobro | None = None,
 ) -> str:
-    """Aplica la decisión de una persona del negocio. Devuelve el `payment_status` que quedó."""
+    """Aplica la decisión de una persona del negocio. Devuelve el `payment_status` que quedó.
+
+    `cobro` acompaña a `marcar_pagado` cuando se sabe cómo pagó: un pedido ya pagado o con un pago en revisión no lo admite.
+    """
     previo = order.payment_status
+    if cobro is not None:
+        if previo == "pagado":
+            raise PagoNoPermitido("already_paid", "El pedido ya está pagado.")
+        if previo == "en_revision":  # hay plata por aclarar: otro cobro la taparía
+            raise PagoNoPermitido("payment_in_review", "Este pedido tiene un pago en revisión. Primero resuélvelo.")
     if not nota and (accion in CON_MOTIVO or (accion == "marcar_pagado" and previo == "en_revision")):
         raise PagoNoPermitido("missing_reason", "Escribe el motivo.")
     if previo == "devuelto":
@@ -132,7 +169,7 @@ async def resolver_pago(
             raise PagoNoPermitido(
                 "order_closed", f"El pedido está {order.status}. Primero reábrelo y después marca el pago."
             )
-        await _pagar(session, order, nota or _MOTIVO[accion], actor)
+        await _pagar(session, order, nota or _MOTIVO[accion], actor, cobro=cobro)
     elif accion == "rechazar":
         if previo == "pagado":
             raise PagoNoPermitido("already_paid", "El pedido ya está pagado: no se rechaza desde aquí.")
@@ -221,6 +258,7 @@ def _poner(order: Any, estado: str, motivo: str | None, actor: uuid.UUID | None 
         order.pago_aplicado = None  # ese pago no llegó: el próximo es el bueno
     if estado == "pagado":
         order.expires_at = None
+        order.paid_by, order.paid_at = actor, ahora
     if estado != "rechazado" or order.pago_consulta == "sin_respuesta":
         # Un rechazo automático posterior no borra el «no llegó» de una persona.
         order.pago_consulta = None
@@ -262,15 +300,29 @@ def _otro(order: Any, pago: str) -> bool:
     return not (pago.startswith(COMPROBANTE) and order.pago_aplicado.startswith(COMPROBANTE))
 
 
-def _lo_marco_alguien(order: Any) -> bool:
-    return order.payment_method == "pago_en_linea" and order.payment_status_changed_by is not None
+def _lo_marco_alguien(order: Any, pago: str) -> bool:
+    """Lo cobró una persona y ahora llega otro pago. Con método registrado vale para cualquier pedido: el agente crea
+    links también para los que no se acordaron en línea. La foto de una transferencia ya registrada no es otro pago."""
+    if order.payment_status_changed_by is None:
+        return False
+    if order.paid_method == "transferencia" and pago.startswith(COMPROBANTE):
+        return False
+    return order.payment_method == "pago_en_linea" or order.paid_method is not None
 
 
 async def _pagar(
-    session: Any, order: Any, motivo: str | None, actor: uuid.UUID | None = None, *, pago: str = ""
+    session: Any,
+    order: Any,
+    motivo: str | None,
+    actor: uuid.UUID | None = None,
+    *,
+    pago: str = "",
+    cobro: Cobro | None = None,
 ) -> None:
     if order.payment_status == "pagado":
         return
+    if cobro is not None:
+        _anotar_cobro(order, cobro)  # antes de emitir `order.paid`: su foto lleva el método con el que se pagó
     order.pago_aplicado = pago or order.pago_aplicado
     from pack_commerce.module import CRMModule
 
@@ -282,6 +334,17 @@ async def _pagar(
     sin_nadie = actor is None and order.payment_method in ("pago_en_linea", "transferencia")
     if order.origin == "tienda" and sin_nadie and order.deleted_at is None:
         await _avisar_pagado(session, order)
+
+
+def _anotar_cobro(order: Any, cobro: Cobro) -> None:
+    if cobro.recibido is not None:
+        cambio = cobro.recibido - Decimal(str(order.total))
+        if cambio < 0:
+            raise PagoNoPermitido("insufficient_cash", "El valor recibido es menor que el total del pedido.")
+        order.cash_received, order.cash_change = cobro.recibido, cambio
+    order.paid_method = cobro.metodo
+    order.paid_reference = cobro.referencia
+    order.payment_idempotency_key = cobro.clave
 
 
 async def _avisar_pagado(session: Any, order: Any) -> None:

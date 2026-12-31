@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from sqlalchemy import Boolean, DateTime, Index, Integer, Numeric, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
@@ -250,6 +251,15 @@ class Order(TenantMixin, Base):
     payment_status_changed_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     payment_status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     payment_status_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    # Pago registrado a mano (HU-MOS-02, `crm_0030`): con qué se pagó de verdad; `payment_method` es lo acordado.
+    paid_method: Mapped[str | None] = mapped_column(Text, default=None)  # efectivo|datafono|transferencia
+    paid_reference: Mapped[str | None] = mapped_column(Text, default=None)
+    cash_received: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), default=None)
+    cash_change: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), default=None)
+    # Quién y cuándo se pagó. Una devolución cambia `payment_status_changed_*`, no esto. Sin autor: pago automático.
+    paid_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    payment_idempotency_key: Mapped[str | None] = mapped_column(Text, default=None)
     # Identidad del pago aplicado en quien lo cobró (`crm_0027`): otra identidad sobre un pagado es un segundo pago.
     pago_aplicado: Mapped[str | None] = mapped_column(Text, default=None)
     # Al vencer: nulo = preguntar a la pasarela; `sin_respuesta` = se sigue preguntando; `no_llego` = ya decidió alguien.
