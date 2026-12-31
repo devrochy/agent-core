@@ -324,9 +324,9 @@ async def test_con_el_aviso_activo_lo_no_operativo_espera_la_aceptacion(app_clie
 
 
 async def test_la_tool_del_perfil_avisa_que_falta_la_aceptacion(app_client) -> None:
+    from core.composicion.core_skill import CoreSkill
     from core.mcp.types import ToolContext
     from core.shared.tenant import tenant_scope
-    from core.tools.core_skill import CoreSkill
 
     tid = await _negocio()
     await _activar_aviso(app_client, tid)

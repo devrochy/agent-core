@@ -18,8 +18,8 @@ import re
 from collections.abc import Collection, Mapping
 from typing import Any
 
-from core.kernel.mensajes.rutas import valor_de_ruta
-from core.kernel.mensajes.saneo import clean_param
+from core.shared.mensajes.rutas import valor_de_ruta
+from core.shared.mensajes.saneo import clean_param
 
 # `{cliente.nombre}`: dos tramos en minúscula (el dialecto de los avisos por evento).
 LLAVE_DE_RUTA = re.compile(r"\{([a-z_]+\.[a-z_]+)\}")

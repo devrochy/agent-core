@@ -22,10 +22,10 @@ from typing import Any
 from sqlalchemy import delete, select, update
 
 from core.admin.invitations_service import SIN_CONTRASENA, partes_del_token, url_del_panel
-from core.admin.roles import ROL_TESTER, testers_habilitados
 from core.db.models import Admin, AdminSession, QaTesterInvitation
 from core.db.session import get_session
 from core.qa.service import QaError
+from core.security.roles import ROL_TESTER, testers_habilitados
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)

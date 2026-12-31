@@ -102,7 +102,7 @@ async def test_pago_duplicado_del_periodo_no_emite() -> None:
 
 
 async def test_un_consumidor_que_falla_no_afecta_al_pago() -> None:
-    from core.events.core_handlers import ensure_core_handlers
+    from core.composicion.core_handlers import ensure_core_handlers
     from core.shared.events import event_bus
     from core.tasks.domain_events_dispatch import dispatch_due_events
 

@@ -1,7 +1,7 @@
 """Marketing por WhatsApp en el core (HU-CHAN-03, ADR-0229): la fuente única de consentimiento y de topes.
 
 Lo usan el envío a un segmento de Clientes (`core.admin.envios_segmento`, HU-CRM-06) y los avisos de pack
-de categoría `marketing` (`core.events.avisos_de_pack` → `core.gateway.event_notices`, p. ej. las alertas de
+de categoría `marketing` (`core.composicion.avisos_de_pack` → `core.gateway.event_notices`, p. ej. las alertas de
 HU-INMO-22). Un pack no guarda consentimiento propio ni importa `core.admin`: lo decide esta capa.
 
 Reglas (ADR-0150, ADR-0229):

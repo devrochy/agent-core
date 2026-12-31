@@ -77,7 +77,6 @@ from core.admin.meta_templates_service import (
 )
 from core.admin.permissions import OWNER_GRANTABLE_SECTIONS
 from core.admin.permissions import catalog as sections_catalog
-from core.admin.roles import actua_como_master, es_master, es_tester
 from core.admin.settings_service import (
     format_business_ranges,
     parse_business_ranges,
@@ -134,6 +133,7 @@ from core.llm.difficulty_router import (
 )
 from core.mcp.host import mcp_host
 from core.plugin_manager import plugin_manager
+from core.security.roles import actua_como_master, es_master, es_tester
 from core.shared.crypto import get_secret_box
 from core.shared.identificador_cliente import identificador_visible
 from core.shared.logger import get_logger
@@ -181,10 +181,10 @@ async def leads_global(request: Request) -> HTMLResponse:
     """
     from sqlalchemy import select as _select
 
-    from core.admin.lead_registry import lead_registry
     from core.admin.permissions import require_section
     from core.db.models import Customer
     from core.db.session import get_session
+    from core.shared.lead_registry import lead_registry
     from core.shared.tenant import get_current_tenant_id
 
     ctx = await _base_context(request, "leads")

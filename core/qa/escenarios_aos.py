@@ -120,8 +120,8 @@ async def _mensaje(conv: Any, direccion: str, texto: str, *, quien: str) -> uuid
 
 async def _uso(conv: Any, chat: Chat, agente: Agente, release_id: uuid.UUID, tokens: tuple[int, int], costo: str) -> None:
     """Consumo del turno como lo deja el runtime, pero a cargo de la plataforma (`credits = 0`)."""
-    from core.billing.tarifario import TARIFARIO_VIGENTE, trm_vigente
     from core.db.models import UsageLedger
+    from core.ia.tarifario import TARIFARIO_VIGENTE, trm_vigente
 
     async with get_session() as session:
         session.add(

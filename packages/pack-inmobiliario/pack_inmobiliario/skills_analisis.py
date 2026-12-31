@@ -402,7 +402,7 @@ class _Plantilla(dict[str, str]):
 
 
 def _linea_rango(r: cma.ResultadoCma, config: InmobiliarioConfig) -> str:
-    from core.events.core_handlers import format_amount
+    from core.shared.dinero import format_amount
 
     assert r.rango is not None
     bajo, medio, alto = r.rango

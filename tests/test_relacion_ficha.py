@@ -7,7 +7,6 @@ import uuid
 
 import pytest
 
-from core.admin.lead_registry import LeadProvider, LeadRegistry, LeadRelacion
 from core.llm.prompt_builder import PromptContext, bloque_dinamico
 from core.memory import relacion
 from core.memory.relacion import (
@@ -17,6 +16,7 @@ from core.memory.relacion import (
     parsear_rotulos,
     serializar,
 )
+from core.shared.lead_registry import LeadProvider, LeadRegistry, LeadRelacion
 
 CID = uuid.uuid4()
 

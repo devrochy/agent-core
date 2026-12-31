@@ -13,10 +13,10 @@ from typing import Any
 
 import pytest
 
+from core.composicion import core_skill
+from core.composicion.core_skill import _top_k
 from core.leads import tools
 from core.leads.tools import LeadSkill
-from core.tools import core_skill
-from core.tools.core_skill import _top_k
 
 
 @pytest.mark.parametrize(

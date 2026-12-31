@@ -25,8 +25,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core.access import policy
 from core.access.events import registrar_evento, sufijo
-from core.admin.roles import rol_actua_como_master
 from core.db.models import AccountDevice, Admin, TenantUser
+from core.security.roles import rol_actua_como_master
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)

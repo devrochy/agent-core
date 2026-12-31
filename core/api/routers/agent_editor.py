@@ -56,11 +56,9 @@ from fastapi import APIRouter, Depends, Path, Query, status
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from core.admin.permissions import effective_access
-from core.admin.roles import actua_como_master
 from core.agents import editor as svc
 from core.agents import requisitos, versiones
 from core.agents.contrato_v3 import MAX_SPEC_BYTES
-from core.agents.secretos import MAX_SECRET_BYTES
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
 from core.api.pagination import Page, PageParams, build_page, page_params
@@ -81,6 +79,8 @@ from core.api.routers.agents import (
 from core.billing.enforcement import QuotaExceeded
 from core.presets import PreguntaDePlantilla, PresetError, load_plantilla
 from core.presets.agentes import herramientas_de_plantilla
+from core.security.roles import actua_como_master
+from core.security.secretos import MAX_SECRET_BYTES
 
 router = APIRouter(prefix="/admin", tags=["admin · editor de agentes"])
 
@@ -1298,7 +1298,7 @@ def _guardrails_out(borrador: Any) -> AgentGuardrailsOut:
 
 async def _declarativas_out(tid: uuid.UUID, borrador: Any) -> AgentDeclarativeToolsOut:
     from core.agents.credenciales import referencias_en_body, referencias_en_url
-    from core.agents.secretos import secretos_configurados
+    from core.security.secretos import secretos_configurados
 
     contenido = dict(borrador.content or {})
     tools = [DeclarativeTool.model_validate(t) for t in contenido.get("declarativeTools") or []]
@@ -1398,7 +1398,7 @@ async def save_agent_declarative_tools(
     secretos ya quedaron escritos (un valor rotado ya vale para las tools publicadas que lo usan); reintentar con
     el borrador al día termina de guardar."""
     from core.agents.declarativas_agente import preparar_declarativas
-    from core.agents.secretos import (
+    from core.security.secretos import (
         SecretoInvalido,
         guardar_secretos_declarativos,
         secretos_configurados,

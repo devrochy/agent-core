@@ -77,7 +77,8 @@ producción, y el token de Coolify lo da el usuario en el momento (no se guarda)
 2. Merge del PR (`gh pr merge <n> --merge`) cuando el CI de `main` esté verde.
 3. Deploy de producción por la API de Coolify (`/api/v1/applications/<uuid>/start`):
    app `ggzjdyc7zsemt6kzafx5rg7m`, y si cambió código de tareas, worker
-   `wv6kycjeae0lmfj11dprkasq` y beat `hwh7s5gscnn1k3yqf88xceja`. En Coolify la app de
+   `wv6kycjeae0lmfj11dprkasq` y beat `hwh7s5gscnn1k3yqf88xceja`, más el conector
+   `g89hlzoxtt3tpioezrmono22`. En Coolify la app de
    producción todavía se llama `agent-core-test`: guiarse por el UUID.
    Los comandos exactos, el orden, el respaldo, la verificación (`coolify.sh verificar-prod`) y el
    rollback están en la skill `desplegar-produccion`; el deploy lo corre el dueño.

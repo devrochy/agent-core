@@ -31,8 +31,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from core.kernel.mensajes import EVENTOS, RUTA_VARIABLE, SIN_OPCIONES, clean_param
 from core.kernel.opciones.definicion import Definicion, llaves_de
+from core.shared.mensajes import EVENTOS, RUTA_VARIABLE, SIN_OPCIONES, clean_param
 
 # Rutas que el servidor resuelve de la conversación. El texto describe el dato para el panel (PR de la API).
 VARIABLES_BASE: dict[str, str] = {

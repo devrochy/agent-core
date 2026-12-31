@@ -13,7 +13,7 @@ from decimal import Decimal
 import pytest
 
 from core.billing.periodos import ventana_mensual
-from core.billing.tarifario import (
+from core.ia.tarifario import (
     TARIFARIO_V1,
     creditos_por_evento,
     creditos_variables,
@@ -76,7 +76,7 @@ def test_creditos_del_turno_al_escribir() -> None:
 
 
 def test_si_el_calculo_falla_la_fila_se_escribe_sin_creditos(monkeypatch: pytest.MonkeyPatch) -> None:
-    from core.billing import tarifario
+    from core.ia import tarifario
     from core.orchestrator.loop import _creditos_del_turno, _TurnUsage
 
     def _rompe() -> Decimal:

@@ -34,9 +34,9 @@ from core.admin.collaborators_service import (
     scope_del_negocio,
     validar_pack_roles,
 )
-from core.admin.roles import actua_como_master
 from core.db.models import Admin, AdminPermission, Tenant, TenantInvitation, TenantUser
 from core.db.session import get_session
+from core.security.roles import actua_como_master
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)

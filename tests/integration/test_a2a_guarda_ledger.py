@@ -270,7 +270,7 @@ async def test_ciclo_queda_en_el_ledger_y_avisa_y_el_gasto_es_agent_run() -> Non
     )
     assert (kind, call, instancia, costo) == ("agent_run", ida.call_id, agenda, Decimal("0.004200"))
     # Créditos congelados al escribir, igual que `turn` (HU-BILL-21, ADR-0208 §11): costo real sin fee.
-    from core.billing.tarifario import TARIFARIO_V2, creditos_variables
+    from core.ia.tarifario import TARIFARIO_V2, creditos_variables
 
     assert (llave, version) == ("platform", "v2")
     assert creditos == creditos_variables(Decimal("0.0042"), trm, TARIFARIO_V2)

@@ -285,7 +285,7 @@ async def _count_agents(session, tenant_id: uuid.UUID) -> int:
 
 
 # Cuentas de plataforma (ADR-0134): un master o un tester vinculado no es un colaborador del
-# negocio. Mismo conjunto que `core.admin.roles.ROLES_DE_PLATAFORMA` (no se importa para no
+# negocio. Mismo conjunto que `core.security.roles.ROLES_DE_PLATAFORMA` (no se importa para no
 # acoplar billing con el paquete del panel).
 _ROLES_DE_PLATAFORMA = ("master", "tester")
 

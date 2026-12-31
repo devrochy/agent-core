@@ -87,8 +87,8 @@ def test_cada_pack_registra_procedimiento_y_resolvers() -> None:
     from pack_cobranza.skills import CobranzaSkill
     from pack_subscriptions.procedimientos import registrar as reg_subs
 
+    from core.composicion.core_skill import register_core_skills
     from core.mcp.host import MCPHost
-    from core.tools.core_skill import register_core_skills
 
     host = MCPHost()
     register_core_skills(host)  # como en producción: las `sub_*` del core se registran antes que los packs
@@ -121,9 +121,9 @@ def test_solo_el_pack_dueno_registra_el_resumen_de_una_tool_del_core() -> None:
     """Auditor PR-3: relajar `register_resumen` para tools del core no deja que otro pack reclame el de `sub_*`."""
     from pack_subscriptions.procedimientos import resumen_de_inscripcion
 
+    from core.composicion.core_skill import register_core_skills
     from core.mcp.host import MCPHost
     from core.shared.exceptions import PluginError
-    from core.tools.core_skill import register_core_skills
 
     host = MCPHost()
     register_core_skills(host)

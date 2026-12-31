@@ -524,7 +524,7 @@ def escenarios() -> dict[str, Escenario]:
 
 # ------------------------------------------------------------------ ejecución
 def _exigir_habilitado() -> None:
-    from core.admin.roles import testers_habilitados
+    from core.security.roles import testers_habilitados
 
     if not testers_habilitados():
         raise QaError("no_encontrado", "Los escenarios de datos de prueba solo existen en el entorno de test.")

@@ -21,6 +21,7 @@ from core.shared.logger import get_logger
 log = get_logger(__name__)
 
 _MEDIA_PREFIX = "waweb:media:"
+PREFIJO_CHAT_WEB = "webchat:media:"
 
 
 async def descargar_media_waweb(

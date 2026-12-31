@@ -18,8 +18,8 @@ from typing import Any
 import httpx
 import pytest
 
-from core.billing import tarifario
-from core.billing.tarifario import (
+from core.ia import tarifario
+from core.ia.tarifario import (
     TARIFARIO_V1,
     TARIFARIO_V2,
     TARIFARIO_VIGENTE,

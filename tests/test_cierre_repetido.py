@@ -7,6 +7,7 @@ import time
 import pytest
 
 from core.orchestrator.safe_renderer import SafeExtras, apply_safe_extras
+from core.plugin_manager import plugin_manager
 
 VISITA = (
     "¡Listo! Tu visita a Apartamento con balcón en Palermo quedó para el miércoles 23 de diciembre a las 1:00 p. m. "
@@ -17,6 +18,12 @@ CANCELADA = "Listo, cancelé tu visita a Apartamento con balcón en Palermo del 
 PEDIDO = "✅ Tu pedido OC-0003 quedó confirmado por $85.000."
 TRANSFERENCIA = "Tu pedido OC-7 quedó confirmado por transferencia.\n\n💳 Datos para tu transferencia: cuenta 123"
 CITA = "📅 Tu cita «Corte» quedó agendada para el 24/12/2026 a las 10:00 (America/Bogota)."
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _packs():
+    """Los packs declaran qué cosas cierra una acción («visita», «pedido»)."""
+    plugin_manager.scan()
 
 
 def _une(texto: str, *appends: str) -> str:

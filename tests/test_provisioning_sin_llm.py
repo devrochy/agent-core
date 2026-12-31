@@ -51,9 +51,9 @@ _NOMBRE_DE_ALTA = re.compile(
 
 
 def _tools_del_llm() -> list:  # type: ignore[type-arg]
+    from core.composicion.core_skill import register_core_skills
     from core.mcp.host import MCPHost
     from core.plugin_manager import plugin_manager
-    from core.tools.core_skill import register_core_skills
 
     host = MCPHost()
     register_core_skills(host)
@@ -131,7 +131,7 @@ def test_el_consumidor_solo_se_dispara_por_el_outbox() -> None:
     despachador: ninguna ruta de la API lo importa (la API de plataforma del master sí usa
     `core.alta_negocio`, con su sesión humana). Aprobar un alta en revisión (ADR-0125) emite
     `provisioning.alta_aprobada` y la corre el worker."""
-    from core.events import core_handlers
+    from core.composicion import core_handlers
     from core.provisioning.consumer import on_alta_aprobada, on_subscription_activated
     from core.shared.events import ON_ALTA_APROBADA, ON_SUBSCRIPTION_ACTIVATED
 

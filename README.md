@@ -81,7 +81,7 @@ Full rationale: [`docs/adr/`](docs/adr/).
 git clone https://github.com/devrochy/agent-core.git
 cd agent-core
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e .
+pip install -e packages/contracts -e packages/sdk -e .
 agent-core init
 docker compose up -d
 # -> http://localhost:8000/admin

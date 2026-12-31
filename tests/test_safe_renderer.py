@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import pytest
+
 from core.orchestrator.safe_renderer import (
     apply_safe_extras,
     extract_safe_extras,
     strip_reserved_keys,
 )
+from core.plugin_manager import plugin_manager
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _packs():
+    """Los packs declaran qué cosas cierra una acción («visita», «pedido»)."""
+    plugin_manager.scan()
 
 
 def test_sin_claves_reservadas_no_hay_extras() -> None:

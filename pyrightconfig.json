@@ -1,7 +1,7 @@
 {
   "include": [
     "core/config.py",
-    "core/orchestrator/retencion_streams.py",
+    "core/shared/retencion_streams.py",
     "core/memory/vector.py",
     "core/memory/facts.py",
     "core/memory/entity.py",
@@ -11,12 +11,14 @@
     "core/shared/release_vigente.py",
     "core/releases",
     "core/observability/celery_trazas.py",
+    "core/plataforma.py",
+    "packages/sdk/agentcore_sdk",
     "packages/contracts/agentcore_contracts/procedure.py",
     "packages/contracts/agentcore_contracts/agentspec.py",
     "packages/contracts/agentcore_contracts/kernelspec.py",
     "core/agents/contrato_v3.py",
     "core/agents/turno.py",
-    "core/agents/secretos.py",
+    "core/security/secretos.py",
     "core/agents/versiones.py",
     "core/api/routers/agents.py",
     "core/api/routers/agent_data.py",
@@ -25,6 +27,7 @@
     "core/api/routers/declarative_tools.py",
     "core/api/routers/connection_releases.py"
   ],
+  "extraPaths": ["packages/sdk", "packages/contracts"],
   "pythonVersion": "3.12",
   "typeCheckingMode": "basic",
   "reportMissingImports": "none"

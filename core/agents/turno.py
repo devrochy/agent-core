@@ -36,13 +36,6 @@ log = get_logger(__name__)
 PREFIJO_RECEPCION = "coordinador@recepcion"
 
 
-class TienePlaybooks(Protocol):
-    """Lo que necesita `load_playbook` para la allowlist: el agente del turno o `SoloRespuestas`."""
-
-    @property
-    def playbooks(self) -> Sequence[Any]: ...
-
-
 class VistaInvalida(RuntimeError):
     """El contenido congelado de la release no cabe en los contratos v3 (o falta el Coordinador)."""
 
@@ -285,7 +278,6 @@ __all__ = [
     "PersonaDelTurno",
     "PoliticasDelTurno",
     "SoloRespuestas",
-    "TienePlaybooks",
     "VistaInvalida",
     "agente_del_turno",
     "agente_desde_defaults",

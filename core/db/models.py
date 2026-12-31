@@ -2932,7 +2932,7 @@ class PackInstallationRecord(Base):
     """Habilidad instalada con scope (ADR-0118 §2). En esta HU solo se usa la instalación
     `core` de scope negocio, que guarda los secretos de las `declarativeTools` (ADR-0118 §5):
     no habilita nada y no cuenta para el tope del plan. `config_encrypted` lleva AAD
-    `(tenant_id, installation_id)` (`core.agents.secretos.aad_instalacion`). Con `scope='agent'` (0125,
+    `(tenant_id, installation_id)` (`core.security.secretos.aad_instalacion`). Con `scope='agent'` (0125,
     ADR-0190) la habilidad es de UN agente y `config_encrypted` guarda la config de ese agente."""
 
     __tablename__ = "pack_installations"

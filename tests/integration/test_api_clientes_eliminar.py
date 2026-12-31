@@ -231,7 +231,7 @@ async def test_cada_modulo_responde_por_un_cliente_sin_datos(app_client) -> None
     """Los cinco frenos existen y sus consultas corren contra el esquema real."""
     import importlib
 
-    from core.admin.lead_registry import lead_registry
+    from core.shared.lead_registry import lead_registry
     from core.shared.tenant import tenant_scope
 
     packs = {"pack_subscriptions", "pack_cobranza", "pack_calendar", "pack_commerce", "pack_inmobiliario"}

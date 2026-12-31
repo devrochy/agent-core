@@ -2,7 +2,7 @@
 
 Vivían en `pack_commerce.skills.LeadSkill`. Son del core (`plugin_id="core"`) pero NO se dan a todos los agentes como
 el resto de las tools del core: solo las recibe el agente que tiene la habilidad Captar leads (binding en su borrador
-o concedidas por un procedimiento que declara). Esa excepción vive en `ACCIONES_CAPTAR_LEADS` y la aplican la oferta del
+o concedidas por un procedimiento que declara). Esa excepción vive en `core.shared.captar_leads` y la aplican la oferta del
 turno, los presets, el reporte de bindings y el panel de habilidades.
 
 - `crear_lead` ya no crea un segundo lead: asegura el lead vivo del cliente (el turno ya lo aseguró si el agente tiene
@@ -40,18 +40,12 @@ from core.shared.tenant import get_current_tenant_id
 
 log = get_logger(__name__)
 
-# El grupo de acciones Captar leads: tools del core que necesitan binding (o un procedimiento que las conceda).
-ACCIONES_CAPTAR_LEADS: frozenset[str] = frozenset({"crear_lead", "calificar_lead", "actualizar_lead"})
 GRUPO = "leads"
 
 # Datos que el cliente deja al pedir que lo contacten: son operativos del lead (HU-CRM-16).
 OPERATIVOS_DE_LEAD = ("name", "email", "phone", "crm_lead_id")
 _TOPES = {"name": 200, "email": 254, "phone": 40, "negocio": 200}
 _ESPACIOS = re.compile(r"\s+")
-
-
-def es_de_captar_leads(tool: str) -> bool:
-    return tool in ACCIONES_CAPTAR_LEADS
 
 
 def _limpio(campo: str, valor: Any) -> str:

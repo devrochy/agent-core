@@ -32,9 +32,7 @@ confirmación y las acciones de la etapa.
 
 from __future__ import annotations
 
-import json
 import re
-import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from functools import cache
 from typing import Any
@@ -43,6 +41,7 @@ from agentcore_contracts.procedure import Procedure, Slot
 
 from core.kernel.state import Proyeccion
 from core.shared.logger import get_logger
+from core.shared.texto_seguro import escapar
 
 log = get_logger(__name__)
 
@@ -96,19 +95,12 @@ CLAVES = {
 # Tope de tareas en pausa que se pintan: `procedures.maxStack - 1` de la release (el de abajo es
 # el del contrato, 2, para quien no lo pasa).
 MAX_EN_PAUSA = 1
-MAX_VALOR_CHARS = 200
 MAX_TARJETA_CHARS = 2000
 
 _SECCION = re.compile(r"^## ([a-z_]+)$")
 _NOMBRE = re.compile(r"^[a-z0-9_]{1,40}$")
 _ACCION = re.compile(r"^[a-zA-Z0-9_]{1,80}$")
 _SEMVER = re.compile(r"^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$")
-# Control, formato (bidi, ancho cero, etiquetas), separadores de línea, privados y sustitutos;
-# además las comillas tipográficas (Pi/Pf), que el modelo podría leer como cierre del delimitador.
-_ESCAPAR = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cs", "Pi", "Pf"})
-# Selectores de variación (Mn): sirven para esconder texto que el modelo sí lee.
-_SELECTORES = ((0xFE00, 0xFE0F), (0xE0100, 0xE01EF), (0x180B, 0x180F))
-
 ResolverProcedimiento = Callable[[str, str], Procedure | None]
 # Rótulos humanos de los datos de un procedimiento (`MCPHost.register_rotulos` de su habilidad).
 RotulosDe = Callable[[Procedure], Mapping[str, str]]
@@ -147,7 +139,7 @@ def parsear_rotulos(contenido: str) -> dict[str, str]:
 @cache
 def rotulos() -> dict[str, str]:
     """Rótulos del playbook del kernel (fail-closed: si el archivo está roto, lanza)."""
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_rotulos(load_core_playbook(PLAYBOOK))
 
@@ -157,29 +149,6 @@ def _rotulos_del_playbook() -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- serialización
-
-
-def escapar(valor: Any) -> str:
-    """Un valor como cadena JSON de una sola línea, delimitada y escapada (invariante 7)."""
-    if isinstance(valor, bool | int | float) or valor is None:
-        texto = json.dumps(valor)
-    else:
-        if not isinstance(valor, str):
-            valor = json.dumps(valor, ensure_ascii=False, sort_keys=True, default=str)
-        if len(valor) > MAX_VALOR_CHARS:
-            valor = valor[:MAX_VALOR_CHARS] + "…"
-        texto = json.dumps(valor, ensure_ascii=False)
-    return "".join(_escapar_caracter(c) for c in texto)
-
-
-def _escapar_caracter(c: str) -> str:
-    codigo = ord(c)
-    if unicodedata.category(c) not in _ESCAPAR and not any(a <= codigo <= b for a, b in _SELECTORES):
-        return c
-    if codigo <= 0xFFFF:
-        return f"\\u{codigo:04x}"
-    alto, bajo = divmod(codigo - 0x10000, 0x400)  # par sustituto: sigue siendo JSON válido
-    return f"\\u{0xD800 + alto:04x}\\u{0xDC00 + bajo:04x}"
 
 
 def _origen(r: Mapping[str, str], fuente: Any) -> str | None:

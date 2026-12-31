@@ -165,9 +165,9 @@ async def _medir(
     cost_usd: Decimal,
     result: Mapping[str, Any],
 ) -> Consumo:
-    from core.billing.tarifario import TARIFARIO_VIGENTE, creditos_por_evento, trm_vigente
     from core.db.models import UsageLedger
     from core.db.session import get_session
+    from core.ia.tarifario import TARIFARIO_VIGENTE, creditos_por_evento, trm_vigente
 
     credits: Decimal | None = None
     try:
@@ -238,8 +238,8 @@ async def generar_estructurado[M: BaseModel](
     resolución fallida es `ErrorProveedor`). Si se pasa, `key_mode` dice cómo cobrar (por
     defecto `platform`). Sin fábrica, se resuelve el del negocio con `resolver_llm`.
     """
-    from core.agents.playbooks import load_core_playbook
     from core.llm.types import LLMMessage
+    from core.shared.playbooks import load_core_playbook
 
     try:
         sistema = load_core_playbook(playbook)
@@ -310,10 +310,10 @@ async def reconocer_imagen[M: BaseModel](
     No mira `vision_enabled` ni `vision_mode`: esos gobiernan la ingesta de WhatsApp, no una
     acción que el dueño pide a mano. El tiempo límite es el de visión (`VISION_TIMEOUT_S`).
     """
-    from core.agents.playbooks import load_core_playbook
     from core.media.config import MediaConfigError, resolve_vision_config
     from core.media.errors import MediaProviderError
     from core.media.vision import describir_imagen
+    from core.shared.playbooks import load_core_playbook
 
     prompt = load_core_playbook(playbook)
     if entrada:

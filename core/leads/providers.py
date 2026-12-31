@@ -7,7 +7,7 @@ cliente, sus filtros, sus sumas y su historia (cambios de etapa y seguimientos c
 `PROVIDER_ID` ya no es un pack: `providers_for` lo incluye siempre (`lead_registry.SIEMPRE`). El panel y la APK
 instalados editan por `PATCH /admin/leads/{id}/pack/pack_commerce`: el router lo atiende como alias de este provider.
 
-Importar este módulo registra el provider (lo hace `core.tools.core_skill.register_core_skills`).
+Importar este módulo registra el provider (lo hace `core.composicion.core_skill.register_core_skills`).
 """
 
 from __future__ import annotations
@@ -18,17 +18,6 @@ from typing import Any
 
 from sqlalchemy import Select, case, func, literal, or_, select
 
-from core.admin.lead_registry import (
-    Cursor,
-    LeadCampoEditable,
-    LeadColumn,
-    LeadEdicion,
-    LeadFilter,
-    LeadRelacion,
-    TimelineEvent,
-    antes_del_cursor,
-    lead_registry,
-)
 from core.db.models import Customer, Lead, LeadFollowup, LeadStageChange
 from core.db.session import get_session
 from core.leads import seguimiento as _seg
@@ -42,6 +31,17 @@ from core.leads.etapas import (
     anotar_motivo,
     cambiar_etapa,
     nota_de_perdida,
+)
+from core.shared.lead_registry import (
+    Cursor,
+    LeadCampoEditable,
+    LeadColumn,
+    LeadEdicion,
+    LeadFilter,
+    LeadRelacion,
+    TimelineEvent,
+    antes_del_cursor,
+    lead_registry,
 )
 from core.shared.tenant import get_current_tenant_id
 

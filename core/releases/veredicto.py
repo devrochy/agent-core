@@ -111,8 +111,8 @@ def _fila_de_gasto(
     run_id: uuid.UUID | None,
     proposito: str,
 ) -> Any:
-    from core.billing.tarifario import TARIFARIO_VIGENTE, trm_vigente
     from core.db.models import UsageLedger
+    from core.ia.tarifario import TARIFARIO_VIGENTE, trm_vigente
 
     return UsageLedger(
         tenant_id=tenant_id,

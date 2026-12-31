@@ -9,7 +9,7 @@ import pytest
 from pydantic import BaseModel
 
 import core.gateway.event_notices as notices
-from core.gateway.aviso_registry import AvisoDeclarado, AvisoInvalido, aviso_registry, validar
+from core.events.aviso_registry import AvisoDeclarado, AvisoInvalido, aviso_registry, validar
 from core.marketing import TOPE_SEMANAL_POR_DEFECTO
 from core.shared.tenant import tenant_scope
 
@@ -79,7 +79,7 @@ def test_el_manifiesto_de_un_aviso_de_utilidad_no_cambia() -> None:
 
 @pytest.fixture
 def entorno(monkeypatch):
-    import core.events.avisos_de_pack as handler_mod
+    import core.composicion.avisos_de_pack as handler_mod
 
     estado = {"enviados": [], "config": None, "conversacion": SimpleNamespace(id=uuid.uuid4())}
     aviso_registry.registrar(PACK, [_aviso()], Config)
@@ -116,7 +116,7 @@ def entorno(monkeypatch):
     monkeypatch.setattr(plugin_manager, "disabled_plugins_for_tenant", _off)
     monkeypatch.setattr(plugin_manager, "_require", lambda pid: SimpleNamespace(config_schema=Config))
     monkeypatch.setattr(plugin_manager, "load_config", _config)
-    monkeypatch.setattr("core.events.core_handlers._whatsapp_conversation_for", _conv)
+    monkeypatch.setattr("core.gateway.avisos_canal.conversacion_de_whatsapp", _conv)
     monkeypatch.setattr(notices, "send_event_notice", _enviar)
     monkeypatch.setattr("core.db.session.get_session", lambda: _Sesion())
     return estado, handler_mod

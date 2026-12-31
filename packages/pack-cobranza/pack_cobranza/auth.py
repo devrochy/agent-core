@@ -17,9 +17,9 @@ from typing import Any
 
 from sqlalchemy import select
 
-from core.admin.roles import actua_como_master, cuenta_habilitada
 from core.db.models import Admin, AdminPermission, TenantUser
 from core.db.session import get_owned, get_session
+from core.security.roles import actua_como_master, cuenta_habilitada
 from core.tenants import is_tenant_active
 from pack_cobranza.models import Gestor
 

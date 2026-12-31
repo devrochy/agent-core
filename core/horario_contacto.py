@@ -1,7 +1,7 @@
 """Horario legal de contacto comercial en el core (HU-GTM-02, ADR-0229 adenda). Lógica pura más un reloj.
 
 Una sola implementación para todo mensaje de **marketing** que sale del core: los avisos de categoría `marketing`
-de los packs (`core.gateway.event_notices` → `core.events.avisos_de_pack`) y el envío a un segmento
+de los packs (`core.gateway.event_notices` → `core.composicion.avisos_de_pack`) y el envío a un segmento
 (`core.admin.envios_segmento`). Un pack no tiene que calcular la ventana ni puede importar la de otro.
 
 Ventana: lunes a viernes de 7:00 a 19:00 y sábados de 8:00 a 15:00, nunca domingos ni festivos de Colombia, evaluada

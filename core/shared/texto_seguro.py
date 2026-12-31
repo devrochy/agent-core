@@ -2,13 +2,17 @@
 
 - `contiene_url`: un nombre de negocio con un enlace o un dominio sirve para phishing (va
   en correos y avisos), así que se rechaza donde se pide.
+- `escapar`: un valor de afuera dentro del prompt, como cadena JSON de una línea (invariante 7).
+- `limpiar`: un valor de afuera en un mensaje, en una línea visible y acotada.
 - `enmascarar_correo`: el correo en un aviso de WhatsApp o en un log, sin mostrarlo entero.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
+from typing import Any
 
 # Puntos que un navegador acepta como separador de dominio (`evil\u3002com`) y que NFKC no deja
 # como ".": el ideográfico (U+3002) y, por si llegan sin normalizar, el de ancho completo
@@ -37,4 +41,51 @@ def enmascarar_correo(correo: object) -> str:
     return f"{usuario[0]}***@{dominio}"
 
 
-__all__ = ["contiene_url", "enmascarar_correo"]
+MAX_VALOR_CHARS = 200
+# Control, formato (bidi, ancho cero, etiquetas), separadores de línea, privados y sustitutos;
+# además las comillas tipográficas (Pi/Pf), que el modelo podría leer como cierre del delimitador.
+_ESCAPAR = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cs", "Pi", "Pf"})
+# Selectores de variación (Mn): sirven para esconder texto que el modelo sí lee.
+_SELECTORES = ((0xFE00, 0xFE0F), (0xE0100, 0xE01EF), (0x180B, 0x180F))
+
+
+def escapar(valor: Any) -> str:
+    """Un valor como cadena JSON de una sola línea, delimitada y escapada (invariante 7)."""
+    if isinstance(valor, bool | int | float) or valor is None:
+        texto = json.dumps(valor)
+    else:
+        if not isinstance(valor, str):
+            valor = json.dumps(valor, ensure_ascii=False, sort_keys=True, default=str)
+        if len(valor) > MAX_VALOR_CHARS:
+            valor = valor[:MAX_VALOR_CHARS] + "…"
+        texto = json.dumps(valor, ensure_ascii=False)
+    return "".join(_escapar_caracter(c) for c in texto)
+
+
+def _escapar_caracter(c: str) -> str:
+    codigo = ord(c)
+    if unicodedata.category(c) not in _ESCAPAR and not any(a <= codigo <= b for a, b in _SELECTORES):
+        return c
+    if codigo <= 0xFFFF:
+        return f"\\u{codigo:04x}"
+    alto, bajo = divmod(codigo - 0x10000, 0x400)  # par sustituto: sigue siendo JSON válido
+    return f"\\u{0xD800 + alto:04x}\\u{0xDC00 + bajo:04x}"
+
+
+MAX_VALOR = 80
+# Marcas de formato de WhatsApp (negrita, cursiva, tachado, monoespaciado): un valor no puede
+# tachar ni resaltar lo que el cliente confirma.
+_MARCAS_WHATSAPP = str.maketrans("", "", "*_~`")
+
+
+def limpiar(valor: Any, limite: int = MAX_VALOR, *, marcas: bool = True) -> str:
+    """Una línea visible y acotada: sin controles ni formato Unicode (saltos, bidi, ancho cero:
+    categorías Cc, Cf, Zl y Zp), sin marcas de formato de WhatsApp (`marcas=False` las deja: un
+    correo `juan_perez@…` se muestra tal cual) y sin espacios repetidos."""
+    crudo = str(valor).translate(_MARCAS_WHATSAPP) if marcas else str(valor)
+    texto = "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c for c in crudo)
+    texto = re.sub(r"\s{2,}", " ", texto).strip()
+    return texto[:limite].rstrip()
+
+
+__all__ = ["MAX_VALOR", "MAX_VALOR_CHARS", "contiene_url", "enmascarar_correo", "escapar", "limpiar"]

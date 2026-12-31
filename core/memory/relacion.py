@@ -15,9 +15,9 @@ import re
 import uuid
 from functools import cache
 
-from core.admin.lead_registry import LeadProvider, lead_registry
-from core.kernel.tarjeta import escapar
+from core.shared.lead_registry import LeadProvider, lead_registry
 from core.shared.logger import get_logger
+from core.shared.texto_seguro import escapar
 
 log = get_logger(__name__)
 
@@ -62,7 +62,7 @@ def parsear_rotulos(contenido: str) -> dict[str, str]:
 @cache
 def rotulos() -> dict[str, str]:
     """Rótulos del playbook del kernel (fail-closed: si el archivo está roto, lanza)."""
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_rotulos(load_core_playbook(PLAYBOOK))
 

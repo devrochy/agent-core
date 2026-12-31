@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-import core.observability.sondas as sondas
+import core.composicion.sondas as sondas
 
 pytestmark = [
     pytest.mark.aislamiento,
@@ -23,6 +23,7 @@ async def test_una_vuelta_de_sondas_con_el_stack_real(monkeypatch):
 
     valores = {"dlq": None, "inbound": None, "latido": None, "deps": {}, "crons": {}}
     monkeypatch.setattr(sondas, "_valores", valores)
+    monkeypatch.setattr("core.observability.gauges._valores", valores)
     await ensure_group()
     await sondas.medir()
     assert valores["deps"] == {"db": 1, "redis": 1}

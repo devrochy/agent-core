@@ -25,6 +25,7 @@ from core.admin.views import router as admin_router
 from core.api import api_router
 from core.api.errors import ApiError, api_error_handler, validation_error_handler
 from core.billing.enforcement import PlanNoIncluye, QuotaExceeded
+from core.composicion.core_skill import register_core_skills
 from core.config import get_settings, verificar_clave_secreta, verificar_claves_de_cifrado
 from core.gateway.telegram.webhook import router as telegram_webhook_router
 from core.gateway.twilio.webhook import router as twilio_webhook_router
@@ -39,7 +40,6 @@ from core.plugin_manager import plugin_manager
 from core.provisioning.landing import router as altas_publicas_router
 from core.shared.logger import configure_logging, get_logger
 from core.shared.tenant import negocios_de_cuenta, tenant_scope
-from core.tools.core_skill import register_core_skills
 
 configure_logging()
 log = get_logger(__name__)
@@ -106,7 +106,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     consumer_task.add_done_callback(_avisar_si_muere("consumer"))
     debounce_task.add_done_callback(_avisar_si_muere("debounce"))
     # 5. Sondas de métricas (ADR-0188): solo rol api y con OTEL_METRICS_ENABLED.
-    from core.observability.sondas import arrancar as arrancar_sondas
+    from core.composicion.sondas import arrancar as arrancar_sondas
 
     sondas_task = arrancar_sondas()
 

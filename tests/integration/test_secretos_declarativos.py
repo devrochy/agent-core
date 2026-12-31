@@ -74,7 +74,7 @@ async def _fila_core(tid: uuid.UUID) -> Any:
 async def test_secretos_cifrados_con_aad_y_atados_a_dominios() -> None:
     from pydantic import SecretStr
 
-    from core.agents.secretos import (
+    from core.security.secretos import (
         SecretoDeclarativo,
         aad_instalacion,
         guardar_secretos_declarativos,
@@ -125,8 +125,8 @@ async def test_la_tool_resuelve_el_secreto_al_ejecutar_y_solo_hacia_su_dominio()
 
     from pydantic import SecretStr
 
-    from core.agents.secretos import SecretoDeclarativo, guardar_secretos_declarativos
     from core.mcp.declarative import build_tool, validate_declarative_tools
+    from core.security.secretos import SecretoDeclarativo, guardar_secretos_declarativos
     from core.shared.tenant import tenant_scope
 
     tid = await _negocio()

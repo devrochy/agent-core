@@ -99,7 +99,7 @@ def test_siguiente_dia_de_pago() -> None:
 def test_los_avisos_declarados_son_validos_con_la_config_real() -> None:
     from pack_inmobiliario.module import InmobiliarioModule
 
-    from core.gateway.aviso_registry import AvisoRegistry
+    from core.events.aviso_registry import AvisoRegistry
 
     registro = AvisoRegistry()
     registro.registrar("pack_inmobiliario", InmobiliarioModule.declared_avisos, InmobiliarioConfig)

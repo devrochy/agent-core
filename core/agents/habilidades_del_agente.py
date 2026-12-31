@@ -23,11 +23,11 @@ from core.agents.instalaciones_agente import (
     instalar_en_agente,
 )
 from core.leads.tools import GRUPO as GRUPO_LEADS
-from core.leads.tools import es_de_captar_leads
 from core.mcp.host import mcp_host
 from core.plugin_manager import plugin_manager
 from core.referrals.acciones import GRUPO as GRUPO_REFERIDOS
 from core.referrals.acciones import es_de_referidos
+from core.shared.captar_leads import es_de_captar_leads
 
 OTRAS = "otras"
 PAGOS = "pack_payments"

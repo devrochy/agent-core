@@ -305,7 +305,7 @@ async def test_alta_automatica_premium_con_preset_e_invitacion(vendedores, corre
     """Gherkin «Alta automática»: por el despachador real del outbox, en menos de 2 minutos."""
     from core.admin.invitations_service import SIN_CONTRASENA
     from core.agents.instalaciones_agente import packs_del_negocio
-    from core.events.core_handlers import ensure_core_handlers
+    from core.composicion.core_handlers import ensure_core_handlers
     from core.shared.tenant import tenant_scope
     from core.tasks.domain_events_dispatch import dispatch_due_events
 
@@ -368,7 +368,7 @@ async def test_alta_automatica_premium_con_preset_e_invitacion(vendedores, corre
 
 async def test_solo_vendedores_el_evento_de_otro_negocio_no_crea_nada(vendedores, correos) -> None:
     """Gherkin «Solo vendedores»."""
-    from core.events.core_handlers import ensure_core_handlers
+    from core.composicion.core_handlers import ensure_core_handlers
     from core.provisioning.consumer import id_del_negocio
     from core.tasks.domain_events_dispatch import dispatch_due_events
 
@@ -391,9 +391,9 @@ async def test_solo_vendedores_el_evento_de_otro_negocio_no_crea_nada(vendedores
 
 async def test_idempotencia_el_mismo_evento_dos_veces_crea_un_solo_negocio(vendedores, correos) -> None:
     """Gherkin «Idempotencia»: entrega repetida (at-least-once) y redespacho del outbox."""
+    from core.composicion.core_handlers import ensure_core_handlers
     from core.db.models import DomainEvent, ProvisioningRequest, Tenant
     from core.db.session import get_session
-    from core.events.core_handlers import ensure_core_handlers
     from core.shared.tenant import tenant_scope
     from core.tasks.domain_events_dispatch import dispatch_due_events
 

@@ -12,8 +12,8 @@ import httpx
 import pytest
 from agentcore_channel_telegram.adapters import TelegramInbound, telefono_propio
 
+from core.gateway.telegram.media import descargar_media_telegram
 from core.media.errors import MediaProviderError
-from core.media.telegram_media import descargar_media_telegram
 
 TOKEN = "123456789:AAH" + "x" * 32
 PERSONA = {"id": 555, "is_bot": False, "first_name": "Ana"}

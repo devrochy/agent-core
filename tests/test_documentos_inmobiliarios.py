@@ -13,7 +13,7 @@ import re
 import sys
 from pathlib import Path
 
-from core.agents.playbooks import MAX_SIZE_BYTES, playbook_roots
+from core.shared.playbooks import MAX_SIZE_BYTES, playbook_roots
 
 RAIZ = Path(__file__).resolve().parents[1]
 PLAYBOOK = RAIZ / "packages" / "pack-inmobiliario" / "playbooks" / "documentos-inmobiliarios.md"

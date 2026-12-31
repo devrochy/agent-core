@@ -161,9 +161,9 @@ class _HttpEspia:
 async def test_reglas_y_tools_del_agente_de_punta_a_punta(app_client) -> None:
     from types import SimpleNamespace
 
-    from core.agents.secretos import resolver_secretos, secretos_configurados
     from core.mcp.declarative import tools_for_spec
     from core.orchestrator.guardrails import run_guardrails
+    from core.security.secretos import resolver_secretos, secretos_configurados
     from core.shared.tenant import tenant_scope
 
     tid, cid = await _negocio()

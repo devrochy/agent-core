@@ -60,10 +60,10 @@ async def _sql(tid: uuid.UUID | None, sql: str, **params: Any) -> list[Any]:
 @pytest.fixture(scope="module", autouse=True)
 async def _proceso() -> None:
     """Packs registrados en `pack_versions` y activos en el proceso, y las tools del core."""
+    from core.composicion.core_skill import register_core_skills
     from core.mcp.host import mcp_host
     from core.plugin_manager import plugin_manager
     from core.releases.packs import sync_packs
-    from core.tools.core_skill import register_core_skills
 
     reporte = await sync_packs(_modules())
     assert not reporte.fallo, reporte

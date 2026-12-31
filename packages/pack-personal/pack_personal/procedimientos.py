@@ -14,8 +14,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from core.mcp.types import DatoDeResumen, ToolContext
-from core.shared.tiempo_negocio import hoy_del_negocio, zona_del_negocio
+from agentcore_sdk import DatoDeResumen, Host, ToolContext, plataforma
+from agentcore_sdk.plataforma import hoy_del_negocio, zona_del_negocio
+
 from pack_personal import avisado, reglas, sandbox
 
 ROTULO_RECURRENCIA = {
@@ -76,17 +77,15 @@ async def _recordatorio_vigente(args: dict[str, Any], ctx: ToolContext) -> Any:
     los recordatorios viven en el sandbox (el mismo del que los simuladores leen): la tabla real no se consulta."""
     from sqlalchemy import select
 
-    from core.db.session import get_session
-    from core.shared.tenant import get_current_tenant_id
     from pack_personal.models import Recordatorio
     from pack_personal.skills import _id
 
     if ctx.sandbox is not None:
         return await sandbox.vigente(ctx, str(args.get("recordatorio_id") or ""))
-    rid, tenant_id = _id(args.get("recordatorio_id")), get_current_tenant_id()
+    rid, tenant_id = _id(args.get("recordatorio_id")), plataforma.negocio_actual()
     if rid is None or tenant_id is None or ctx.agent_id is None:
         return None
-    async with get_session() as session:
+    async with plataforma.sesion() as session:
         return (
             await session.execute(
                 select(Recordatorio).where(
@@ -127,14 +126,12 @@ async def _lineas(
     return lineas
 
 
-def registrar(host: Any, plugin_id: str) -> None:
+def registrar(host: Host, plugin_id: str) -> None:
     """Publica los procedimientos, los resúmenes de confirmación y los rótulos (lo llama `on_activate`)."""
-    from core.kernel.procedures import de_pack
-
     host.register_resumen("pers_crear_recordatorio", resumen_de_crear)
     host.register_resumen("pers_cambiar_recordatorio", resumen_de_cambiar)
     host.register_resumen("pers_cancelar_recordatorio", resumen_de_cancelar)
-    host.register_procedures(de_pack.cargar(plugin_id))
+    host.register_procedures(plataforma.procedimientos_de(plugin_id))
     host.register_rotulos(rotulos_de_datos())
 
 

@@ -25,10 +25,10 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from core.admin.auth import hash_password
-from core.admin.roles import DOMINIO_DE_PRUEBA, testers_habilitados
 from core.db.models import Admin, AdminPermission, AdminSession, QaTesterDataset, Tenant, TenantUser
 from core.db.session import get_session
 from core.qa.service import QaError
+from core.security.roles import DOMINIO_DE_PRUEBA, testers_habilitados
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)

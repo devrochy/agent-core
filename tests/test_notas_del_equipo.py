@@ -6,10 +6,10 @@ from datetime import UTC, datetime
 
 import pytest
 
-from core.agents.playbooks import load_core_playbook
 from core.llm.prompt_builder import PromptContext, bloque_dinamico
 from core.memory import notas
 from core.memory.entity import profile_to_prompt
+from core.shared.playbooks import load_core_playbook
 
 
 def test_el_playbook_del_kernel_tiene_todos_los_rotulos() -> None:

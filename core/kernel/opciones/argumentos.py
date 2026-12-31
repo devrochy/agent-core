@@ -20,9 +20,9 @@ import copy
 from collections.abc import Collection, Mapping
 from typing import Any
 
-from core.kernel.mensajes import clean_param
-from core.kernel.opciones import esquema
 from core.kernel.opciones.definicion import LLAVES, Accion
+from core.shared import esquema
+from core.shared.mensajes import clean_param
 
 
 class ArgumentosInvalidos(ValueError):

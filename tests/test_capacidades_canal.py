@@ -119,7 +119,7 @@ def test_canales_con_solo_lista_canales_de_clientes() -> None:
     assert canales_con("botones") == ["whatsapp", "telegram", "web"]
     assert canales_con("voz") == ["whatsapp", "telegram", "web"]
     assert canales_con("pedir_contacto") == ["telegram"]
-    # Atado a `core/events/core_handlers.py` (`_whatsapp_conversation_for`, los avisos por evento solo buscan
+    # Atado a `core/gateway/avisos_canal.py` (`conversacion_de_whatsapp`, los avisos por evento solo buscan
     # conversaciones `whatsapp`) y al catálogo de mensajes: si otro canal gana plantilla aprobada, este test obliga
     # a revisar los avisos por evento (D2) antes de que el catálogo diga que salen por ahí.
     assert canales_con("plantilla_aprobada") == ["whatsapp"]

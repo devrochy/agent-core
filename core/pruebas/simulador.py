@@ -28,7 +28,7 @@ MAX_DATOS = 8000  # caracteres del JSON de objetivo y datos
 
 def _cargar_plantilla() -> tuple[str, list[str], str]:
     """(sistema, variantes, primer turno) desde el playbook `cliente_simulado`."""
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     sistema, _, resto = load_core_playbook(PLAYBOOK).partition("---VARIANTES---")
     variantes, _, inicio = resto.partition("---INICIO---")
