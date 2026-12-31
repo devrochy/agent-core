@@ -524,7 +524,7 @@ Precisa el §4.8. El editor del panel guarda, muestra y publica.
 
 ## Adenda 2026-12-31 — ajustar la tienda hablando (HU-TDA-17)
 
-- **Estado de la adenda:** propuesta (2026-12-31). El dueño aprobó el diseño y el tope el mismo día. Precisa §12 y la adenda de HU-TDA-14.
+- **Estado de la adenda:** aceptada (2026-12-31). Precisa §12 y la adenda de HU-TDA-14.
 
 **Problema.** Crear con IA rehace la página completa. Para un cambio puntual hace falta tocar solo lo pedido, mostrarlo y poder deshacerlo. Y dos reglas vigentes estorban: el tope compartido de cinco al día no deja afinar, y el validador rechaza una promesa aunque la escriba el dueño.
 
