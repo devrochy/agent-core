@@ -183,7 +183,7 @@ y queda fuera.
 
 ## Adenda 2026-12-29 — el margen del primer mensaje se mide entre agentes
 
-- **Estado de la adenda:** propuesta. Cambia quién atiende algunos primeros mensajes: la aprueba el dueño al aceptar el PR.
+- **Estado de la adenda:** aceptada por el dueño (2026-12-29, agent-core#1212). Cambia quién atiende algunos primeros mensajes.
 
 **Problema.** «¿Cuál es la diferencia entre el Plan Esencia y el Plan Equilibrio?», con Agenda por defecto, se quedaba en
 Agenda. `cambiar_plan` (0,541) y `contratar_plan` (0,513) no se sacan `margin`, pero los dos son de Suscripciones: había

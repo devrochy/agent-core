@@ -1338,7 +1338,7 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 
 ## Adenda (2026-12-29, b): la fecha de una cita se confirma en español, no en ISO
 
-**Estado:** propuesta. La aprueba el dueño al aceptar el PR.
+**Estado:** aceptada por el dueño (2026-12-29, agent-core#1211).
 
 **Caso.** La confirmación de una cita decía «Fecha y hora: 2026-11-23T15:00:00-05:00» (chat web de Estudio Aurora, 2026-11-19).
 
