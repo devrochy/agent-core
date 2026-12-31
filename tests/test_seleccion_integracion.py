@@ -52,6 +52,17 @@ def test_cambios_transversales_corren_todo(arbol, ruta):
     assert sel.seleccionar([ruta], tests, nucleo) is None
 
 
+def test_los_locks_de_packs_no_piden_todo(arbol):
+    tests, nucleo = arbol
+    r = sel.seleccionar(["packages/pack-versions.lock.json", "packages/pack-cobranza/pyproject.toml"], tests, nucleo)
+    assert r == ["test_nucleo_a", "test_pack_cobranza_x"]
+
+
+def test_otro_json_de_packages_corre_todo(arbol):
+    tests, nucleo = arbol
+    assert sel.seleccionar(["packages/otro.json"], tests, nucleo) is None
+
+
 def test_modulo_transversal_corre_todo(arbol, monkeypatch):
     tests, nucleo = arbol
     monkeypatch.setattr(sel, "MAX_TESTS_POR_MODULO", 0)
