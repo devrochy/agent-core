@@ -521,3 +521,41 @@ Precisa el §4.8. El editor del panel guarda, muestra y publica.
 **Consecuencias.** `GET …/tienda/resolver` con vista previa deja de ser de solo lectura. Quien reciba el enlace y lo abra cuenta como «vista»; la aceptación sigue siendo de alguien con permiso de escritura en el panel. El estimado es provisional hasta medirlo con marcas de prueba y la IA real. HU-TDA-16 y HU-TDA-17 usarán la misma tabla, el mismo tope y la misma tarea.
 
 `POST …/tienda/logo` gana `colores`; las versiones ganan `falta_ver` y `falta_aceptar`; publicar gana `confirmo_revision` y tres códigos 409: `propuesta_sin_elegir`, `falta_vista_previa` y `falta_confirmar`. Rutas nuevas en `…/tienda/generaciones`: ver, pedir, consultar, elegir y volver.
+
+## Adenda 2026-12-31 — ajustar la tienda hablando (HU-TDA-17)
+
+- **Estado de la adenda:** propuesta (2026-12-31). El dueño aprobó el diseño y el tope el mismo día. Precisa §12 y la adenda de HU-TDA-14.
+
+**Problema.** Crear con IA rehace la página completa. Para un cambio puntual hace falta tocar solo lo pedido, mostrarlo y poder deshacerlo. Y dos reglas vigentes estorban: el tope compartido de cinco al día no deja afinar, y el validador rechaza una promesa aunque la escriba el dueño.
+
+**Decisión.**
+
+*Qué cambia y quién lo decide*
+
+- **La IA devuelve una lista cerrada de cambios, no una configuración.** El servidor la aplica sobre el borrador y calcula la diferencia. Lo que la lista no nombra queda idéntico. La única excepción son los colores derivados: al cambiar uno o el fondo se recalcula la paleta para que cumpla el contraste, y salen en la diferencia.
+- **Puede tocar** colores, fondo, letras, bordes, eslogan, portada, anuncio, títulos de sección, texto sobre el negocio, textos para buscadores, y el orden, la visibilidad y el contenido de las secciones de catálogo. Los bloques propios del dueño se pueden mover, mostrar u ocultar. Precios, existencias, políticas, contacto, entregas, asistente, nombre, logo, dirección y preguntas frecuentes no están en su formato de respuesta.
+- **No recibe** precios, existencias, datos de contacto ni políticas. Productos, categorías y secciones van con alias, porque puede haber dos secciones del mismo tipo. Ve hasta 40 productos y, además, los que ya están en la página. Las listas se cambian agregando, quitando o moviendo, nunca enteras.
+- **Fuera de alcance:** motivos de una lista cerrada; el texto lo escribe el servidor. Un pedido mixto propone lo posible y nombra lo demás.
+
+*Promesas en los textos*
+
+- **Cambia el §12 para los ajustes:** un texto con cifras o promesas se acepta si es una cita exacta y seguida del pedido del dueño. La diferencia lo señala y le pide confirmar que es cierto. Citar fuera de contexto («no ofrezcas envío gratis») puede pasar el validador; lo frenan el clic de aplicar y la revisión antes de publicar.
+- En cualquier otro caso **se queda el texto que había**, no el de la plantilla, y se avisa.
+
+*Aplicar y deshacer*
+
+- **Pedir un ajuste no crea versiones ni toca el borrador.** Aplicar es otra petición, con `lock_version` y la huella de la diferencia que se vio. Crea una versión de origen `ia` que exige vista previa y aceptación.
+- **Se aplica sobre el borrador de ese momento.** Los bloques no tienen id: cada uno se busca por contenido idéntico al de la versión base, con una sola coincidencia. Si no aparece, 409 y no se aplica nada. Si la diferencia cambió, se devuelve la nueva para confirmarla.
+- **Solo se aplica el último ajuste.** Pedir otro descarta el pendiente.
+- **Una sola pila de deshacer** para propuestas y ajustes, del último al primero, hasta publicar. Si hubo ediciones a mano después, el panel avisa que también se quitan.
+- **Elegir otra propuesta de una generación ya usada, con ajustes encima, responde 409:** primero se deshacen. Si no, se perdería el punto al que volver. Elegir una de una generación nueva sí se puede: parte de la tienda ajustada y conserva lo que es del dueño.
+
+*El trabajo y lo que cuesta*
+
+- La misma tabla y la misma tarea, con `kind = 'ajustar'`. No hay migración: descartado y deshecho se anotan en `result`.
+- **Veinte ajustes al día por negocio, aparte de las cinco generaciones,** con un máximo de treinta intentos. Cambia el tope compartido que anunció la adenda anterior. Un pedido fuera de alcance cuenta y se cobra: la IA ya respondió.
+- **Sigue habiendo una sola tarea activa por negocio.** Pedir una con otra de distinto tipo en marcha responde 409 `generacion_en_curso`.
+
+**Consecuencias.** La adenda de HU-TDA-14 daba su estimado por provisional: se midió el 2026-12-31 con `deepseek-flash`, tres marcas de cinco productos y dos corridas. Costó 0,8 a 0,9 créditos por generación; se sigue mostrando 2, por los catálogos de hasta 40 productos, que no se midieron. Los ajustes muestran ese mismo estimado hasta medirlos. Falta evaluarlos con unos 20 pedidos y la IA real, con OK del dueño.
+
+Rutas nuevas en `…/tienda/ajustes`: pedir, consultar, aplicar y descartar. Deshacer usa la de volver que ya existe.
