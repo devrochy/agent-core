@@ -12,7 +12,8 @@ en una capa alta, módulos que solo conectan capas y pocas preguntas reales de l
 
 La propuesta pedía además sacar del motor las reglas de dominio. Se revisaron los cambios de packs que tocaron
 `core/orchestrator` o `core/kernel` desde el 10 de noviembre, y a fondo los de diálogo de diciembre. Casi todos agregaron al motor un punto de extensión genérico
-(`candidatos`, `inside_of`, `ya_preguntada`, `pregunta`) y dejaron la regla en el pack. Quedaba un dato de packs en el motor.
+(`candidatos`, `inside_of`, `ya_preguntada`, `pregunta`) y dejaron la regla en el pack. Se mueve un dato; los demás se
+quedan por lo que explica «Qué se queda».
 
 ## Decisión
 
@@ -31,6 +32,14 @@ La propuesta pedía además sacar del motor las reglas de dominio. Se revisaron 
 
 `cierre_repetido` y `verificador/horarios` hablan de horas, montos y confirmaciones. Son reglas del idioma que sirven a todos los
 packs, no de un negocio en particular: moverlas obligaría a copiarlas en cada pack.
+
+El verificador también reconoce por su nombre algunas claves de los resultados (`free_slots`, `busy_slots`, `business_hours`,
+`payment`, `checkout`). Son una convención entre packs y motor, y cambiarla altera qué respuestas se bloquean: necesita evals con
+el modelo real.
+
+Fuera del motor quedan dos nombres de packs: `TOOLS_DEL_CORE_POR_PACK` (`core/mcp/host.py`), que impide que otro pack reclame las
+acciones `sub_*` del core, y `LEGACY_SECTION_IDS` (`core/agents/flow.py`), que lee archivos viejos de negocios. La prueba
+`tests/test_motor_sin_dominio.py` solo busca ids de packs, no vocabulario.
 
 ## Alternativas consideradas
 
