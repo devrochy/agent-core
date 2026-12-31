@@ -105,7 +105,7 @@ jobs:
         # `packages/pack-*/` y `channel-*/` ponen cada paquete fuente (packages/pack-X/pack_x) en
         # el path para que grimp los escanee además de `core`.
         run: |
-          export PYTHONPATH="$(printf '%s:' packages/pack-*/ packages/channel-*/ packages/contracts)"
+          export PYTHONPATH="$(printf '%s:' packages/pack-*/ packages/channel-*/ packages/contracts packages/sdk)"
           lint-imports
 
       - name: Tests unitarios

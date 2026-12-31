@@ -61,6 +61,8 @@ def test_los_locks_de_packs_no_piden_todo(arbol):
 def test_otro_json_de_packages_corre_todo(arbol):
     tests, nucleo = arbol
     assert sel.seleccionar(["packages/otro.json"], tests, nucleo) is None
+    # El SDK lo usan todos los packs y el core (ADR-0238).
+    assert sel.seleccionar(["packages/sdk/agentcore_sdk/plataforma.py"], tests, nucleo) is None
 
 
 def test_modulo_transversal_corre_todo(arbol, monkeypatch):

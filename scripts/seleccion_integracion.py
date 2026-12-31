@@ -33,7 +33,7 @@ _COMPLETA = re.compile(
     r"^(alembic/|alembic\.ini$|pyproject\.toml$|uv\.lock$|\.github/|docker/postgres/"
     r"|scripts/init_db\.py$|scripts/install_plugins\.sh$|scripts/seleccion_integracion\.py$|tests/conftest\.py$"
     r"|tests/integration/(conftest\.py|_[^/]*\.py|nucleo_aislamiento\.txt)$"
-    r"|packages/contracts/|packages/(?![^/]+\.lock\.json$)[^/]+\.json$|plugins/|cli/)"
+    r"|packages/contracts/|packages/sdk/|packages/(?![^/]+\.lock\.json$)[^/]+\.json$|plugins/|cli/)"
 )
 _TEST = re.compile(r"^tests/integration/(test_[^/]+\.py)$")
 _CORE = re.compile(r"^core/([^/.]+)(?:/|\.py$)")

@@ -19,6 +19,7 @@ root_packages =
     agentcore_channel_waweb
     agentcore_channel_web
     agentcore_contracts
+    agentcore_sdk
 # Incluye lo que esté instalado (por ejemplo, para `forbidden` con `cli`).
 include_external_packages = True
 
@@ -63,6 +64,7 @@ type = forbidden
 source_modules =
     agentcore_contracts
 forbidden_modules =
+    agentcore_sdk
     core
     cli
     pack_calendar
@@ -79,6 +81,44 @@ forbidden_modules =
     agentcore_channel_twilio
     agentcore_channel_waweb
     agentcore_channel_web
+
+# SDK de packs (ADR-0238). El SDK no conoce a quien lo cumple ni a quien lo usa.
+[importlinter:contract:sdk-sin-core]
+name = El SDK de packs no importa el core, ni packs, ni canales
+type = forbidden
+source_modules =
+    agentcore_sdk
+forbidden_modules =
+    core
+    cli
+    pack_calendar
+    pack_cobranza
+    pack_commerce
+    pack_inmobiliario
+    pack_invoicing
+    pack_knowledge
+    pack_payments
+    pack_personal
+    pack_subscriptions
+    pack_voice
+    agentcore_channel_telegram
+    agentcore_channel_twilio
+    agentcore_channel_waweb
+    agentcore_channel_web
+
+# Los packs migrados importan de la plataforma solo el SDK: ni el core, ni sus librerías. Sin `ignore_imports`: aquí
+# no hay deuda que congelar. Al migrar un pack se suma a `source_modules` y a `MIGRADOS` en `tests/test_sdk_de_packs.py`.
+[importlinter:contract:packs-solo-sdk]
+name = Los packs migrados solo importan el SDK
+type = forbidden
+source_modules =
+    pack_personal
+forbidden_modules =
+    core
+    asyncpg
+    celery
+    fastapi
+    redis
 
 # ADR-0121 (HU-SH-03, «Sin el LLM»): crear negocios es solo del master (panel, API de
 # plataforma, CLI) y del consumidor del core sobre `subscription.activated`. Ninguna tool
@@ -232,11 +272,13 @@ containers =
     core
 exhaustive = True
 layers =
-    admin : api : main : metricas : qa : tasks
+    admin : api : main : metricas : plataforma : qa : tasks
     gateway : notifications : waweb
     access : agents : alta_acceso : alta_negocio : billing : config_registro : coordinador : datos_cliente : feedback : kernel : leads : marketing : onboarding : orchestrator : payments : presets : primeros_pasos : provisioning : pruebas : referrals : releases : scheduling : subscriptions
     almacenamiento : config : config_limites : consentimiento : db : events : geocoding : horario_contacto : ia : llm : mcp : media : memory : observability : plugin_manager : routing : search : security : shared : sync : tenants : tools
 ignore_imports =
+    # El único cable del SDK (ADR-0238): `core` conecta la plataforma que cumple para los packs.
+    core -> core.plataforma
     core.access.devices -> core.admin.roles
     core.agents.instancias -> core.gateway.acceso
     core.agents.instancias -> core.gateway.conexion_canonica
@@ -321,11 +363,6 @@ ignore_imports =
     core.mcp.host -> core.kernel.confirmacion
     core.mcp.host -> core.orchestrator.escalation
     core.mcp.host -> core.orchestrator.verificador.verificador
-    core.mcp.types -> core.agents.tipos_de_agente
-    core.mcp.types -> core.datos_cliente.documento
-    core.mcp.types -> core.primeros_pasos.contrato
-    core.mcp.types -> core.qa.contrato_datos
-    core.mcp.types -> core.qa.contrato_importacion
     core.media.consumo -> core.billing.tarifario
     core.media.ingesta -> core.gateway.chat_web_audio
     core.media.ingesta -> core.gateway.sender
@@ -447,6 +484,7 @@ forbidden_modules =
     core.api
     core.main
     core.metricas
+    core.plataforma
     core.qa
     core.tasks
 # Solo imports directos: por dentro, el core todavía llega a `core.tasks` y `core.admin` desde capas bajas.

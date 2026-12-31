@@ -11,6 +11,8 @@
     "core/shared/release_vigente.py",
     "core/releases",
     "core/observability/celery_trazas.py",
+    "core/plataforma.py",
+    "packages/sdk/agentcore_sdk",
     "packages/contracts/agentcore_contracts/procedure.py",
     "packages/contracts/agentcore_contracts/agentspec.py",
     "packages/contracts/agentcore_contracts/kernelspec.py",
@@ -25,6 +27,7 @@
     "core/api/routers/declarative_tools.py",
     "core/api/routers/connection_releases.py"
   ],
+  "extraPaths": ["packages/sdk", "packages/contracts"],
   "pythonVersion": "3.12",
   "typeCheckingMode": "basic",
   "reportMissingImports": "none"

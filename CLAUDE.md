@@ -54,6 +54,7 @@ core/                  monolito modular (todo el runtime en un proceso)
   db/                  tenant_scope→set_config, RLS, migraciones
   tasks/               celery (crons), colas
 packages/contracts     tipos compartidos (pydantic), congelados, sin dependencias
+packages/sdk           lo único que un pack migrado importa de la plataforma (ADR-0238)
 packages/pack-*        verticales instalables (pack-commerce, pack-calendar)
 plugins/               heredado del monolith (migrando a packages/pack-*)
 tenants/               artefactos por tenant, GITIGNORED (catalog.json · docs/ · evals/)

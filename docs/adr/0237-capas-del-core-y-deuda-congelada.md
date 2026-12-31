@@ -20,7 +20,7 @@ Además había huecos: `pack_invoicing`, `pack_voice` y los cuatro `packages/cha
 
    | Capa | Módulos de `core/` |
    |---|---|
-   | Entrega | `api`, `admin`, `main`, `qa`, `metricas`, `tasks` |
+   | Entrega | `api`, `admin`, `main`, `qa`, `metricas`, `tasks`, `plataforma` (ADR-0238) |
    | Canales | `gateway`, `waweb`, `notifications` |
    | Motor y negocio | `orchestrator`, `kernel`, `agents`, `releases`… y `billing`, `leads`, `payments`, `provisioning`… Pueden usarse entre sí |
    | Base | `db`, `shared`, `config`, `events`, `tools`, `llm`, `memory`, `security`… |
@@ -31,7 +31,7 @@ Además había huecos: `pack_invoicing`, `pack_voice` y los cuatro `packages/cha
 3. **Packs y canales instalables** (contrato `packs-sin-entrega`): pueden seguir usando los 20 módulos de entrega que ya usan
    (`core.api.deps`, `core.tasks.decorators`…), pero ninguno nuevo. Se congela por módulo de destino y no por archivo: los packs
    no tienen otra puerta todavía, y bloquear cada archivo nuevo pararía el trabajo. El SDK de packs (fase 3) absorbe esa lista.
-4. **Las listas solo bajan.** `tests/test_capas_core.py` fija los topes (183 y 20). Subir uno es aceptar deuda y lo decide el dueño.
+4. **Las listas solo bajan.** `tests/test_capas_core.py` fija los topes (183 y 20; 179 y 20 desde el ADR-0238). Subir uno es aceptar deuda y lo decide el dueño.
 5. **Nadie queda fuera.** El mismo test falla si un pack o canal no está en las reglas, o si una carpeta de `core/` no tiene `__init__.py`.
 
 ## Qué hacer si el linter te frena

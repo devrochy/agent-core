@@ -1,0 +1,15 @@
+{
+  "id": "pack_personal",
+  "tareas_programadas": [
+    {
+      "nombre": "avisos_de_recordatorios",
+      "modulo": "Asistente personal",
+      "etiqueta": "Recordatorios de pago",
+      "descripcion": "Avisa a la persona sus recordatorios de pago a la hora que eligió.",
+      "horario": "*/15 * * * *",
+      "sensible": true,
+      "escribe_a_clientes": true,
+      "configurable": true
+    }
+  ]
+}
