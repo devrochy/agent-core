@@ -43,7 +43,7 @@ from core.db.models import ConversationTask
 from core.kernel import state
 from core.kernel.procedures import comandos, motor, registro
 from core.kernel.procedures.catalogo import CORE_OWNER
-from core.kernel.procedures.clasificador import es_si_directo
+from core.kernel.procedures.clasificador import es_si_directo, rechaza_lo_pedido
 from core.kernel.procedures.textos import (
     confirmacion_suficiente,
     error_de_resolver,
@@ -1749,6 +1749,9 @@ class ContextoMotor:
           kernel: la confirma el kernel, como el toque del botón (adenda 2026-12-22 de ADR-0113).
           La confirmación explícita («Sí, confirmo») sigue entrando por `confirmar_tarea`.
 
+        - Pendiente de una acción y el cliente dice que no: la petición se anula, así el botón de ese
+          resumen deja de valer aunque el modelo no llame `cancelar_tarea` (adenda 2026-12-31).
+
         Sin nada de eso en la
         proyección que ya se leyó, no toca la base. Best-effort: un fallo se loguea y el turno sigue.
 
@@ -1762,7 +1765,8 @@ class ContextoMotor:
         de_dato = isinstance(pendiente, Mapping) and pendiente.get("kind") == "slot"
         de_accion = isinstance(pendiente, Mapping) and pendiente.get("kind") in ("action", "stage")
         si_directo = de_accion and es_si_directo(self.texto_cliente)
-        if not de_dato and not si_directo and motor.dato_por_confirmar(proc, stage, tarea) is None:
+        puede_rechazar = de_accion and rechaza_lo_pedido(self.texto_cliente, directo=True)
+        if not de_dato and not si_directo and not puede_rechazar and motor.dato_por_confirmar(proc, stage, tarea) is None:
             return
         task_id = self._foco.fila.id
         try:
@@ -1883,6 +1887,8 @@ class ContextoMotor:
                     log.info("motor_dato_por_confirmar", procedure_id=foco.proc.id, etapa=foco.stage.id)
                 return False
             if pendiente.get("kind") != "slot":
+                if await self._no_al_resumen(s, foco, pendiente):
+                    return False
                 return await self._si_al_resumen(s, foco, pendiente)
             slot = foco.proc.slots.get(str(pendiente.get("name") or ""))
             clase = slot.dataClass if slot is not None else "payment"
@@ -1896,6 +1902,28 @@ class ContextoMotor:
             await _confirmar_pendiente(s, foco)
             log.info("motor_dato_confirmado_al_empezar", procedure_id=foco.proc.id)
             return True
+
+    async def _no_al_resumen(self, s: AsyncSession, foco: _Foco, pendiente: Mapping[str, Any]) -> bool:
+        """El cliente rechazó la acción que esperaba su «sí»: se reemplaza por una petición anulada, como en
+        `_anular_peticion`. Cambia el `seq`, así que el botón del resumen ya no vale, y la acción vuelve a
+        pedir la confirmación si se llama otra vez. No cierra la tarea: «No» también puede ser «cambia
+        algo», y eso lo decide el modelo. Bajo el lock."""
+        if pendiente.get("kind") != "action":
+            return False
+        peticion = _evento_por_seq(await _eventos(s, foco), pendiente.get("seq"))
+        if peticion is None or peticion.data.get("args_hash") == "anulada":
+            return False
+        directo = _fresca(peticion, await _ultimo_inbound_respondido(s, self.tenant_id, self.conversation_id))
+        if not rechaza_lo_pedido(self.texto_cliente, directo=directo):
+            return False
+        fila = await _registrar(
+            s, foco.fila, "confirmation_requested",
+            {"target": {"kind": "action", "name": str(pendiente.get("name") or "")}, "args_hash": "anulada"}, "kernel",
+        )
+        # No es una petición de este turno: sale la respuesta del modelo, no el mensaje del kernel.
+        self._seq_al_empezar[foco.fila.id] = int(fila.last_seq)
+        log.info("motor_peticion_rechazada", procedure_id=foco.proc.id, accion=pendiente.get("name"), directo=directo)
+        return True
 
     async def _si_al_resumen(self, s: AsyncSession, foco: _Foco, pendiente: Mapping[str, Any]) -> bool:
         """Un «sí» a secas que contesta directo el resumen confirma la acción o la etapa. Bajo el lock."""

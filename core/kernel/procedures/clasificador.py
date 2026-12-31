@@ -80,7 +80,7 @@ def _solo_lo_legible(crudo: str) -> bool:
                 return False
     return True
 _SECCIONES = ("si", "nucleo", "prefijos", "cortesia", "negaciones", "asiente_dato", "objetos_de_dato",
-              "si_directo", "acompana_si_directo", "repregunta", "corrige_dato", "pide_precio")
+              "si_directo", "acompana_si_directo", "repregunta", "corrige_dato", "pide_precio", "rechaza")
 
 
 @dataclass(frozen=True)
@@ -102,6 +102,8 @@ class Lexico:
     # Con una de estas, aun dentro de una pregunta, el cliente corrige el dato (`pregunta_sin_negar`).
     corrige_dato: frozenset[str] = frozenset()
     pide_precio: frozenset[str] = frozenset()
+    # El cliente ya no quiere lo que se le pidió confirmar (`rechaza_lo_pedido`).
+    rechaza: frozenset[str] = frozenset()
 
     @property
     def permitidas(self) -> frozenset[str]:
@@ -135,6 +137,7 @@ def parsear_lexico(contenido: str) -> Lexico:
         si_directo=valores["si_directo"], acompana_si_directo=valores["acompana_si_directo"],
         repregunta=frozenset(p.strip().lower() for p in crudas["repregunta"]),
         corrige_dato=valores["corrige_dato"], pide_precio=valores["pide_precio"],
+        rechaza=valores["rechaza"],
     )
     permitidas = lexico.permitidas_dato | lexico.si_directo | lexico.acompana_si_directo
     choque = permitidas & lexico.negaciones
@@ -300,6 +303,22 @@ def pregunta_sin_negar(texto: str, lex: Lexico | None = None) -> bool:
         return False
     todo, resto = f" {normalizar(crudo)} ", f" {normalizar(_ENTRE_SIGNOS.sub(' . ', crudo))} "
     return not any(f" {n} " in resto for n in lx.negaciones) and not any(f" {n} " in todo for n in lx.corrige_dato)
+
+
+def rechaza_lo_pedido(texto: str, *, directo: bool, lex: Lexico | None = None) -> bool:
+    """¿El cliente dice que no a lo que el kernel le pidió confirmar? (adenda 2026-12-31 de ADR-0113)
+
+    Amplio a propósito, al revés que el «sí»: de más, solo cuesta volver a pedir la confirmación; de
+    menos, deja vivo el botón de algo que el cliente no quiere. Una frase de `rechaza` vale siempre;
+    cualquier otra negación («No», «espera», «mejor a las 4»), solo si `directo`: el mensaje contesta la
+    petición del turno anterior. Preguntar sin negar nada («¿cuánto dura?») no rechaza."""
+    from core.kernel.procedures.textos import normalizar
+
+    lx = lex if lex is not None else lexico()
+    norm = f" {normalizar(unicodedata.normalize('NFKC', texto or ''))} "
+    if any(f" {f} " in norm for f in lx.rechaza):
+        return True
+    return directo and any(f" {n} " in norm for n in lx.negaciones) and not pregunta_sin_negar(texto, lx)
 
 
 def _numeros(texto: str) -> list[str]:

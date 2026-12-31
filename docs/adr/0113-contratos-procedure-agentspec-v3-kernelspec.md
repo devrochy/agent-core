@@ -1364,3 +1364,39 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Costo aceptado:** ese mensaje sale como texto aunque el negocio responda con voz, el aviso de tratamiento de datos espera al turno siguiente y, si el cliente hace varias preguntas, la del kernel se repite en cada una.
 - **Límite:** una corrección dicha como pregunta, sin números ni palabras de corrección («¿la envías a Torre Norte?»), que el modelo tampoco guarde, no se detecta. El cliente ve el valor guardado en la pregunta y otra vez en el resumen del pedido.
 - **Fuera de alcance:** si el negocio parte sus respuestas en varios mensajes, también se parte la pregunta del kernel y el «sí» no vale. Pasaba antes de este cambio.
+
+## Adenda (2026-12-31): el resumen del modelo no repite el total ni el número que ya trae la confirmación
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-31). La aprueba al aceptar el PR.
+
+**Caso.** Con la frase de cierre ya unificada (adenda 2026-12-23), debajo de «✅ Tu pedido OC-0012 quedó confirmado. Total a pagar: $65,000.» el modelo seguía escribiendo «Número de pedido: OC-0012» y «Total: $65.000» (pruebas en vivo en test, OC-0003 a OC-0013).
+
+- **Regla.** `cierre_repetido` quita del texto del modelo el renglón o el tramo («…, total $65.000, …») que solo dice el total, y el renglón que solo dice el número del pedido, si son los de la confirmación. `65,000` y `65.000` son el mismo monto. Producto, precio de cada uno, entrega y pago se quedan: la confirmación no los trae.
+- **No se toca** si la confirmación no dice un total, si hay más de un total, si el renglón dice algo más o si el monto o el número no coinciden: una contradicción no se esconde.
+- **Con imagen o con un bloque aparte** (los datos de una transferencia) tampoco: la confirmación sale al final y el resumen se lee antes.
+- **Riesgo aceptado:** un total dicho de otra forma («pagas los $65.000 al recibir») se sigue viendo.
+
+## Adenda (2026-12-31, b): si el cliente rechaza lo que se le pidió confirmar, el botón deja de valer
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-31). La aprueba al aceptar el PR.
+
+**Caso.** En el chat web de un negocio de prueba, con el resumen de una cita a la vista, el cliente escribió «No, mejor no la agendes. Cancela». El modelo contestó que no quedaba nada pendiente, pero no llamó a `cancelar_tarea`. La petición siguió vigente y el botón «Confirmar» de ese resumen todavía confirmaba la cita (reproducido en una prueba automática).
+
+- **Regla.** Al empezar el turno, si una ACCIÓN espera confirmación y el cliente la rechaza (`clasificador.rechaza_lo_pedido`), el kernel reemplaza la petición por una anulada (`args_hash: "anulada"`, como la adenda del 2026-10-13). El botón viejo cae por el `seq` y por la firma, y la acción vuelve a pedir la confirmación, con resumen y botón nuevos, si se llama otra vez.
+- **Qué es un rechazo.** Una frase de la sección `rechaza` del léxico («cancela», «ya no», «mejor no») en cualquier turno. Cualquier otra negación («No», «espera», «mejor a las 4») solo si contesta la petición del turno anterior: un «No» a «¿algo más?» no vence el botón. Una pregunta sin negación tampoco.
+- **El criterio es amplio, al revés que el del «sí»:** de más, cuesta un resumen extra; de menos, ejecuta algo que el cliente rechazó.
+- **Sale la respuesta del modelo.** La petición anulada no cuenta como pedida en ese turno.
+- **La tarea sigue abierta.** «No» también puede ser «cambia algo», y eso lo decide el modelo. Cerrarla sigue siendo de `cancelar_tarea`; si no la llama, se cierra con el episodio.
+- **Alternativas descartadas:** que el kernel cancele la tarea (perdería los datos de quien solo quería corregir la hora) y pedirle al modelo en la tarjeta que llame `cancelar_tarea` (no garantiza nada y cambia el prompt).
+- **Límites:** un rechazo dicho sin negación ni frase del léxico y varios turnos después no se detecta. No cubre la confirmación de una etapa (ningún procedimiento la usa hoy) ni la de un dato, que no lleva botón.
+- No cambia ningún contrato, el esquema, ningún texto que lea el modelo ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-31 b): el total dentro de la frase del producto y el formato del monto
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-31). La aprueba al aceptar el PR.
+
+**Caso.** Prueba en vivo en test (OC-0015): debajo de «Total a pagar: $130,000.» el modelo escribió «2 arneses acolchados reflectivos negros talla S, por $130.000, con entrega a domicilio…».
+
+- **Regla.** También se quita «por $130.000» si es el total de la confirmación y cierra su tramo, cuando va tras una coma o tras la cantidad y el producto que abren el renglón. El resto de la frase se queda.
+- **No se toca** si la frase compara precios («antes», «descuento»), si el monto dice algo más («por $65.000 cada uno») o si no viene de una cantidad («te lo dejo por $65.000»).
+- **Formato.** La confirmación en efectivo escribe el total con punto de miles (`$130.000`), igual que el resumen que el cliente acaba de confirmar.

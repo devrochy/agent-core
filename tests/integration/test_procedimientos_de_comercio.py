@@ -393,6 +393,30 @@ async def test_la_ciudad_dicha_con_la_direccion_se_guarda_sin_volver_a_preguntar
     assert "Ciudad: Bogotá" in resultado.text and "Total: $50.000" in resultado.text
 
 
+async def test_el_cierre_en_efectivo_dice_el_total_una_sola_vez(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Pedidos OC-0012 y OC-0013 del chat web (2026-12-30): debajo de la confirmación el modelo repetía número y total."""
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    await _turno(ctx, monkeypatch, "Dos hamburguesas para recoger, pago en efectivo", [
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO}),
+        ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
+        ("actualizar_tarea", {"slots": {"delivery_method": "recoger_en_tienda", "payment_method": "efectivo_contraentrega"}}),
+        ("confirmar_cotizacion", {}),
+        "Te muestro el total.",
+    ])
+    resultado, _ = await _turno(ctx, monkeypatch, "Sí, confirmo", [
+        ("confirmar_tarea", {}),
+        ("confirmar_cotizacion", {}),
+        ("crear_pedido", {"payment_method": "efectivo_contraentrega", "delivery_method": "recoger_en_tienda",
+                          "customer_data": {"full_name": "Ana"}}),
+        "¡Listo! Tu pedido quedó confirmado.\n\nHamburguesa — 2 unidades\nTotal: $50.000\nPago: efectivo al recoger\n\nGracias.",
+    ])
+    assert (await _tarea(ctx)).status == "completed"
+    confirmacion, resto = resultado.text.split("\n\n", 1)
+    assert confirmacion.startswith("✅ Tu pedido ") and confirmacion.endswith("quedó confirmado. Total a pagar: $50.000.")
+    assert resto == "Hamburguesa — 2 unidades\nPago: efectivo al recoger\n\nGracias."
+
+
 def _datos_de_inicio(tools: list[Any]) -> Any:
     [iniciar] = [t for t in tools if t.name == "iniciar_procedimiento"]
     datos = iniciar.parameters["properties"].get("datos")
