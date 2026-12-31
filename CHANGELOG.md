@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.8.2 — Las notas de voz dicen los precios en la moneda del negocio (2026-12-31)
+
+### Qué tiene que hacer el operador
+
+- **Desplegar el worker**: ahí se sintetiza la voz. App y beat no cambian de comportamiento; se pueden desplegar para dejar la misma versión.
+- **Sin migraciones ni variables de entorno nuevas.**
+- **Rollback**: revertir el merge en `main` y volver a desplegar el worker.
+
+### Las notas de voz dicen los precios en la moneda del negocio (2026-12-31)
+
+- `pack_voice` mandaba `$15,000` tal cual a OpenAI y la voz lo leía como dólares. Ahora cada monto se escribe antes de sintetizar con la moneda de Configuración («15 mil pesos»). El mensaje escrito no cambia.
+
 ## v0.8.1 — El agente por defecto ya no se pausa en silencio (2026-12-21)
 
 ### Qué tiene que hacer el operador
