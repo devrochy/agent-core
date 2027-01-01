@@ -546,22 +546,45 @@ async def publicar_documentos_legales(tenant_id: uuid.UUID, documentos: list[dic
         )
 
 
-async def nuevo_cliente(tenant_id: uuid.UUID, nombre: str) -> tuple[uuid.UUID, uuid.UUID]:
-    """Cliente y conversación propios del journey (canal `test`: sin envíos ni métricas)."""
+async def publicar_tienda(tenant_id: uuid.UUID, negocio: dict[str, Any]) -> None:
+    """La tienda virtual del negocio, si el set la trae: publicada, con el asistente y el carrito encendidos (HU-TDA-12)."""
+    if not (datos := negocio.get("tienda")):
+        return
+    from pack_commerce.tienda import servicio
+    from pack_commerce.tienda.configuracion import ConfigTienda
+
+    from core.config import get_settings
+    from core.shared.tenant import tenant_scope
+
+    # Solo en este proceso: sin ellos la tienda es una vitrina y el chat atiende como el de siempre.
+    ajustes = get_settings()
+    ajustes.tienda_enabled = ajustes.tienda_vencimiento_enabled = True
+    ajustes.tienda_turnstile_site_key = ajustes.tienda_turnstile_secret = "simulado"
+    # La dirección se toma para siempre: un nombre por corrida.
+    config = {**datos, "marca": {**datos["marca"], "nombre": f"{datos['marca']['nombre']} {uuid.uuid4().hex[:8]}"}}
+    async with tenant_scope(tenant_id):
+        e = await servicio.guardar_borrador(tenant_id, ConfigTienda.model_validate(config), lock_version=0, autor=None)
+        await servicio.publicar(tenant_id, e.borrador.id, lock_version=e.tienda.lock_version, autor=None)
+
+
+async def nuevo_cliente(tenant_id: uuid.UUID, nombre: str, superficie: str | None = None) -> tuple[uuid.UUID, uuid.UUID]:
+    """Cliente y conversación propios del journey (canal `test`: sin envíos ni métricas). Con `superficie`, un visitante
+    del chat web en esa página del negocio: el chat web tampoco envía nada, la página lo consulta."""
     from core.db.models import Conversation, Customer
     from core.db.session import get_session
     from core.shared.tenant import tenant_scope
     from core.shared.test_mode import TEST_CHANNEL
 
+    canal, externo = (
+        ("web", f"web:{superficie}:{uuid.uuid4().hex}") if superficie else (TEST_CHANNEL, f"journey:{uuid.uuid4().hex}")
+    )
     async with tenant_scope(tenant_id):
         async with get_session() as session:
-            cliente = Customer(
-                tenant_id=tenant_id, channel=TEST_CHANNEL, external_id=f"journey:{uuid.uuid4().hex}", name=nombre
-            )
+            cliente = Customer(tenant_id=tenant_id, channel=canal, external_id=externo, name=nombre)
             session.add(cliente)
             await session.flush()
             conversacion = Conversation(
-                tenant_id=tenant_id, customer_id=cliente.id, channel=TEST_CHANNEL, status="open", state={"is_test": True},
+                tenant_id=tenant_id, customer_id=cliente.id, channel=canal, status="open", state={"is_test": True},
                 # La conversación es de la conexión de la corrida, con su release (HU-AOS-15, ADR-0191).
                 connection_id=_CONEXION_V3.get(tenant_id),
             )
@@ -1355,7 +1378,9 @@ async def correr_journey(ruta: Path, tenant_id: uuid.UUID, pagos: PagoSimulado, 
     nombre = journey.get("nombre", ruta.stem)
     inicio = time.monotonic()
     registro: list[str] = []
-    customer_id, conversation_id = await nuevo_cliente(tenant_id, journey.get("cliente", "Cliente de prueba"))
+    customer_id, conversation_id = await nuevo_cliente(
+        tenant_id, journey.get("cliente", "Cliente de prueba"), journey.get("superficie")
+    )
     ctx = Contexto(tenant_id, customer_id, conversation_id, pagos, semilla=int(journey.get("semilla", 0)) + semilla)
     with cassette.intento(ctx.semilla):  # la semilla del intento es parte de la clave de la grabación
         return await _correr_pasos(journey, nombre, ctx, inicio, registro)
@@ -1501,6 +1526,7 @@ async def main(argv: list[str] | None = None) -> int:
         tenant_id = await preparar_negocio(negocio, pagos, slug=slug, replica=carpeta is not None)
         await encender_runtime_v3(tenant_id)
         await seleccionar_formas_de_pago(tenant_id, negocio)
+        await publicar_tienda(tenant_id, negocio)
         if args.modelo_asistente:
             await fijar_modelo_del_asistente(tenant_id, args.modelo_asistente)
         return await _correr_set(args, set_id, rutas, k, tenant_id, pagos)

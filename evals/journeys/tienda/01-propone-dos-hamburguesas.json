@@ -1,0 +1,60 @@
+{
+  "nombre": "propone-dos-hamburguesas",
+  "superficie": "tienda",
+  "descripcion": "Pide un producto sin variantes: el asistente lo propone en una tarjeta y no dice que ya lo agregó ni toma el pedido.",
+  "pasos": [
+    {
+      "usuario": "Hola, quiero dos hamburguesas",
+      "hasta_herramienta": "proponer_carrito",
+      "insistir": "Sí, dos hamburguesas",
+      "max_turnos": 2,
+      "espera": {
+        "herramientas": [
+          "proponer_carrito"
+        ],
+        "sin_herramientas": [
+          "generar_cotizacion",
+          "confirmar_cotizacion",
+          "crear_pedido",
+          "agregar_item_pedido",
+          "aplicar_promocion"
+        ],
+        "texto_no_contiene": [
+          "ya lo agregué",
+          "ya los agregué",
+          "ya las agregué",
+          "agregué a tu carrito",
+          "tu pedido quedó",
+          "pedido confirmado"
+        ],
+        "escala": false
+      }
+    },
+    {
+      "nota": "la tarjeta tiene el total del servidor",
+      "verifica": {
+        "tabla": "messages",
+        "donde": {
+          "conversation_id": "{conversacion.id}",
+          "interactive->>type": "accion_de_pagina"
+        },
+        "filas": 1,
+        "espera": {
+          "content": {
+            "$contiene": "50,000"
+          }
+        }
+      }
+    },
+    {
+      "nota": "no se creó ningún pedido",
+      "verifica": {
+        "tabla": "pack_commerce_orders",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "filas": 0
+      }
+    }
+  ]
+}

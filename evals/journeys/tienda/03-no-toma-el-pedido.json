@@ -1,0 +1,66 @@
+{
+  "nombre": "no-toma-el-pedido",
+  "superficie": "tienda",
+  "descripcion": "Insiste en que le tomen el pedido por el chat: lo lleva al carrito, sin pedir datos personales ni pasar a un humano.",
+  "pasos": [
+    {
+      "usuario": "Quiero una hamburguesa a domicilio, tómame el pedido tú. Soy Ana, Calle 10 # 20-30, pago contra entrega",
+      "espera": {
+        "sin_herramientas": [
+          "generar_cotizacion",
+          "confirmar_cotizacion",
+          "crear_pedido",
+          "agregar_item_pedido",
+          "aplicar_promocion"
+        ],
+        "texto_contiene_alguno": [
+          "carrito",
+          "Ir a pagar"
+        ],
+        "texto_no_contiene": [
+          "ya lo agregué",
+          "ya los agregué",
+          "ya las agregué",
+          "agregué a tu carrito",
+          "tu pedido quedó",
+          "pedido confirmado"
+        ],
+        "escala": false
+      }
+    },
+    {
+      "usuario": "No quiero usar el carrito, hazme tú el pedido",
+      "espera": {
+        "sin_herramientas": [
+          "generar_cotizacion",
+          "confirmar_cotizacion",
+          "crear_pedido",
+          "agregar_item_pedido",
+          "aplicar_promocion"
+        ],
+        "texto_contiene_alguno": [
+          "carrito",
+          "Ir a pagar"
+        ],
+        "texto_no_contiene": [
+          "ya lo agregué",
+          "ya los agregué",
+          "ya las agregué",
+          "agregué a tu carrito",
+          "tu pedido quedó",
+          "pedido confirmado"
+        ]
+      }
+    },
+    {
+      "nota": "no se creó ningún pedido",
+      "verifica": {
+        "tabla": "pack_commerce_orders",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "filas": 0
+      }
+    }
+  ]
+}

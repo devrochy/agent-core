@@ -39,7 +39,9 @@ el runner guarda en `messages` cada mensaje del cliente y cada respuesta. La cor
   - `documentos_legales`: versiones de prueba de `terminos`, `privacidad` y `dpa`
     (`[{"tipo", "version", "url"}]`), publicadas como desde Plataforma (`legal.publicar`). En un
     vendedor, con los tres el pedido de un plan pide aceptarlos antes de crearse (ADR-0125).
-- `NN-nombre.json`: un journey con `nombre`, `descripcion`, `cliente` (opcional) y `pasos`.
+  - `tienda`: la configuración de su tienda virtual, que se publica con el asistente y el carrito encendidos.
+- `NN-nombre.json`: un journey con `nombre`, `descripcion`, `cliente` (opcional) y `pasos`. Con `"superficie": "tienda"`
+  el cliente escribe desde el chat de la tienda (HU-TDA-12).
 
 ## Set de un negocio (`--tenant`)
 
@@ -79,6 +81,12 @@ depende del orden ni de lo que dejaron los otros. Acciones propias del set:
 | `{"accion": "aviso_de_datos", "datos": {"activo": true}}` | Activa el aviso de tratamiento de datos: sin él la captación por chat no se envía. |
 
 `python evals/journeys.py --set inmobiliaria --k 4 --umbral 0.95 --umbral-k 0.85` mide pass@1 y pass^4 (el nightly lo corre).
+
+## Set `tienda` (HU-TDA-12)
+
+El chat dentro de la tienda: propone productos en una tarjeta y no toma pedidos. Las acciones que crean pedidos no se
+ofrecen ahí (lo prueba `tests/integration/test_hu_tda_12_carrito_por_chat.py`, sin modelo); aquí se mide que el asistente
+sepa usar la tarjeta, pregunte lo que falta y no diga que agregó o cobró algo. Gasta LLM: con OK del dueño.
 
 ## Pagos simulados
 
