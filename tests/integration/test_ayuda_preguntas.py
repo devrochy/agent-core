@@ -163,7 +163,7 @@ async def test_recorrido_por_la_api(app_client, negocio, modelo):
     assert (distinta.status_code, distinta.json()["error"]["code"]) == (409, "idempotency_key_en_uso")
 
     for util, motivo, guardado in ((False, "incompleta", "incompleta"), (True, "incorrecta", None)):
-        calificar = await app_client.post(f"{URL}/{datos['id']}/calificacion", json={"util": util, "motivo": motivo}, headers=h)
+        calificar = await app_client.post(f"{URL}/{datos['id']}/calificacion", json={"util": util, "motivo_no_util": motivo}, headers=h)
         assert calificar.status_code == 204
         vista = (await app_client.get(f"/api/v1/ayuda/conversaciones/{datos['conversacion_id']}", headers=h)).json()
         assert [(p["util"], p["motivo_no_util"]) for p in vista["preguntas"]] == [(util, guardado)]
@@ -199,7 +199,7 @@ async def test_apagada_responde_404(app_client, negocio, modelo, monkeypatch):
     monkeypatch.setattr(get_settings(), "ayuda_enabled", False)
     assert (await app_client.get("/api/v1/ayuda", headers=h)).status_code == 404
     r = await app_client.post(URL, json={"pregunta": "hola", "superficie": "apk"}, headers={**h, "Idempotency-Key": _clave()})
-    assert r.status_code == 404
+    assert (r.status_code, r.json()["error"]["code"]) == (404, "ayuda_apagada")
 
 
 # ------------------------------------------------------------------------------------- respuesta

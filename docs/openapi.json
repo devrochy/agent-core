@@ -2741,7 +2741,7 @@
             "description": "`sin_negocio`: la cuenta no tiene un negocio activo."
           },
           "404": {
-            "description": "Ayuda apagada (`AYUDA_ENABLED`): ocultar la entrada."
+            "description": "`ayuda_apagada` (`AYUDA_ENABLED`): ocultar la entrada."
           },
           "422": {
             "description": "Validation Error",
@@ -2845,7 +2845,7 @@
             "description": "`idempotency_key_requerida`, `idempotency_key_invalida` o `sin_negocio`."
           },
           "404": {
-            "description": "`not_found`: la conversación no existe o es de otra persona; o ayuda apagada."
+            "description": "`not_found`: la conversación no existe o es de otra persona; `ayuda_apagada`: ocultar la entrada."
           },
           "409": {
             "description": "`pregunta_en_proceso` (con `Retry-After`), `idempotency_key_en_uso` o `idempotency_key_vencida`: las dos últimas piden una clave nueva."
@@ -2929,7 +2929,7 @@
             "description": "`sin_negocio`: la cuenta no tiene un negocio activo."
           },
           "404": {
-            "description": "`not_found`: no existe o es de otra persona; o ayuda apagada."
+            "description": "`not_found`: no existe o es de otra persona; `ayuda_apagada`: ocultar la entrada."
           },
           "422": {
             "description": "Validation Error",
@@ -3014,7 +3014,7 @@
             "description": "`sin_negocio`: la cuenta no tiene un negocio activo."
           },
           "404": {
-            "description": "`not_found`: no existe o es de otra persona; o ayuda apagada."
+            "description": "`not_found`: no existe o es de otra persona; `ayuda_apagada`: ocultar la entrada."
           },
           "422": {
             "description": "Validation Error",
@@ -65454,7 +65454,7 @@
             "type": "boolean",
             "title": "Util"
           },
-          "motivo": {
+          "motivo_no_util": {
             "anyOf": [
               {
                 "type": "string",
@@ -65468,7 +65468,7 @@
                 "type": "null"
               }
             ],
-            "title": "Motivo",
+            "title": "Motivo No Util",
             "description": "Solo cuando no sirvió."
           }
         },
@@ -65716,6 +65716,7 @@
           "respuesta",
           "resultado",
           "fuentes",
+          "acciones",
           "util",
           "motivo_no_util",
           "created_at"

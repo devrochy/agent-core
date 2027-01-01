@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -34,7 +35,7 @@ from core.security.roles import actua_como_master
 
 def _habilitada() -> None:
     if not get_settings().ayuda_enabled:
-        raise ApiError.not_found()
+        raise ApiError(404, "ayuda_apagada", "La ayuda no está disponible.")
 
 
 router = APIRouter(prefix="/ayuda", tags=["ayuda"], dependencies=[Depends(_habilitada)])
@@ -87,7 +88,7 @@ class AyudaRespuesta(BaseModel):
     resultado: svc.Resultado
     fuentes: list[AyudaFuente]
     acciones: list[Literal["reportar_problema", "escribir_a_soporte"]] = Field(
-        default_factory=list, description="Salidas que se ofrecen cuando la ayuda no alcanzó."
+        description="Salidas que se ofrecen cuando la ayuda no alcanzó."
     )
     util: bool | None
     motivo_no_util: svc.Motivo | None
@@ -103,16 +104,16 @@ class AyudaCalificacion(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     util: bool
-    motivo: svc.Motivo | None = Field(default=None, description="Solo cuando no sirvió.")
+    motivo_no_util: svc.Motivo | None = Field(default=None, description="Solo cuando no sirvió.")
 
 
-_APAGADA: dict[str, Any] = {"description": "Ayuda apagada (`AYUDA_ENABLED`): ocultar la entrada."}
-_NO_ENCONTRADA: dict[str, Any] = {"description": "`not_found`: no existe o es de otra persona; o ayuda apagada."}
+_APAGADA: dict[str, Any] = {"description": "`ayuda_apagada` (`AYUDA_ENABLED`): ocultar la entrada."}
+_NO_ENCONTRADA: dict[str, Any] = {"description": "`not_found`: no existe o es de otra persona; `ayuda_apagada`: ocultar la entrada."}
 _SIN_NEGOCIO: dict[str, Any] = {"description": "`sin_negocio`: la cuenta no tiene un negocio activo."}
 _ERRORES_PREGUNTA: dict[int | str, dict[str, Any]] = {
     200: {"description": "La clave ya se había respondido: devuelve esa respuesta.", "model": AyudaRespuesta},
     400: {"description": "`idempotency_key_requerida`, `idempotency_key_invalida` o `sin_negocio`."},
-    404: {"description": "`not_found`: la conversación no existe o es de otra persona; o ayuda apagada."},
+    404: {"description": "`not_found`: la conversación no existe o es de otra persona; `ayuda_apagada`: ocultar la entrada."},
     409: {"description": "`pregunta_en_proceso` (con `Retry-After`), `idempotency_key_en_uso` o `idempotency_key_vencida`: las dos últimas piden una clave nueva."},
     422: {"description": "`pregunta_invalida` o `validation_error`."},
     429: {"description": "`demasiadas_preguntas` o `demasiadas_preguntas_del_negocio`, con `Retry-After`."},
@@ -139,10 +140,8 @@ def _error(exc: svc.ErrorAyuda) -> ApiError:
 
 
 def _respuesta(c: svc.Consulta) -> AyudaRespuesta:
-    salida = AyudaRespuesta.model_validate(c)
-    if c.resultado in ("sin_respuesta", "solo_enlaces"):
-        salida.acciones = ["reportar_problema", "escribir_a_soporte"]
-    return salida
+    salidas = ["reportar_problema", "escribir_a_soporte"] if c.resultado in ("sin_respuesta", "solo_enlaces") else []
+    return AyudaRespuesta.model_validate({**asdict(c), "acciones": salidas})
 
 
 Sesion = Annotated[Principal, Depends(get_principal)]
@@ -220,7 +219,7 @@ async def ver_conversacion(conversacion_id: uuid.UUID, principal: Sesion):
 async def calificar(consulta_id: uuid.UUID, cuerpo: AyudaCalificacion, principal: Sesion) -> None:
     try:
         await svc.calificar(
-            _negocio(principal), principal.admin.id, consulta_id, util=cuerpo.util, motivo=cuerpo.motivo
+            _negocio(principal), principal.admin.id, consulta_id, util=cuerpo.util, motivo=cuerpo.motivo_no_util
         )
     except svc.ErrorAyuda as exc:
         raise _error(exc) from exc
