@@ -612,7 +612,7 @@ Rutas nuevas en `…/tienda/marca`: pedir la lectura, consultarla y confirmar la
 
 ## Adenda 2026-12-31 — dominio propio y pie en Basic (HU-TDA-10)
 
-**Estado:** propuesta, pendiente de aceptación. El diseño lo aprobó el dueño el 2026-12-31.
+- **Estado de la adenda:** aceptada (2026-12-31). La conexión del dominio espera la condición previa de abajo.
 
 **Problema.** §2, §3 y §13 prevén el dominio propio, pero no dicen cómo se prueba de quién es, qué pasa mientras se activa o cuando falla, ni qué distingue a una tienda «sin marca»: hoy ninguna muestra «SolversHub».
 
