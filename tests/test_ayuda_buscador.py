@@ -8,6 +8,8 @@ from pydantic import ValidationError
 from core.ayuda.buscador import Indice, Seccion, raiz, terminos
 from core.ayuda.contenido import Paquete
 from core.ayuda.nivel import alcanza, nivel_de
+from core.ayuda.selector import MAX_ELEGIDAS, MAX_SECCIONES, PLAYBOOK, Eleccion, Selector
+from core.shared.playbooks import load_core_playbook
 
 
 def _seccion(slug: str, titulo: str, texto: str, acceso: str = "usuario", pagina: str = "Guía del taller") -> dict:
@@ -88,6 +90,55 @@ def test_raices():
     assert raiz("pruebo") == raiz("probar")
     assert raiz("citas") == raiz("cita")
     assert terminos("¿Cómo elimino la CITA?") == terminos("eliminar citas")
+
+
+# ---------------------------------------------------------------------------------- selector
+def _elegir(indice: Indice, numeros: list[int] | None, pregunta="borrar cliente", nivel="administrador") -> list[str]:
+    eleccion = None if numeros is None else Eleccion(secciones=numeros)
+    return [s.titulo for s in Selector(indice).secciones(pregunta, nivel, eleccion)]
+
+
+def test_las_elegidas_van_primero_y_las_palabras_completan(indice):
+    titulos = _elegir(indice, [7, 2])
+    assert titulos[:3] == ["Cambiar permisos", "Crear el bot", "Eliminar un cliente"]
+    assert len(titulos) == len(set(titulos))
+
+
+def test_sin_respuesta_del_modelo_queda_la_busqueda_por_palabras(indice):
+    assert _elegir(indice, None) == _titulos(indice, "borrar cliente") == _elegir(indice, [])
+
+
+def test_numeros_que_no_existen_se_ignoran(indice):
+    assert _elegir(indice, [0, -1, 8, 9999, 2, 2])[0] == "Crear el bot"
+
+
+def test_hay_un_maximo_de_secciones():
+    muchas = [Seccion(**_seccion(f"guia/p{i}", f"Cita {i}", "Crear una cita.")) for i in range(30)]
+    elegidas = Selector(Indice(muchas)).secciones("cita", "usuario", Eleccion(secciones=list(range(30, 10, -1))))
+    assert len(elegidas) == MAX_SECCIONES
+    assert [s.titulo for s in elegidas[:MAX_ELEGIDAS]] == [f"Cita {i}" for i in range(29, 24, -1)]
+
+
+def test_un_usuario_no_ve_ni_elige_secciones_de_administrador(indice):
+    selector = Selector(indice)
+    assert "7 Cambiar permisos" in selector.lista("administrador")
+    assert "permisos" not in selector.lista("usuario").lower()
+    assert "Cambiar permisos" not in _elegir(indice, [7, 1], nivel="usuario")
+
+
+def test_los_numeros_siguen_a_la_lista_de_cada_nivel():
+    secciones = [
+        Seccion(**_seccion("equipo/a", "Solo jefes", "Texto.", acceso="administrador")),
+        Seccion(**_seccion("guia/b", "Para todos", "Texto.")),
+    ]
+    selector = Selector(Indice(secciones))
+    assert selector.lista("usuario") == "Guía del taller: 1 Para todos"
+    for nivel, numero in (("usuario", 1), ("administrador", 2)):
+        assert [s.titulo for s in selector.secciones("x", nivel, Eleccion(secciones=[numero]))] == ["Para todos"]
+
+
+def test_las_instrucciones_para_elegir_viajan_con_el_binario():
+    assert '{"secciones"' in load_core_playbook(PLAYBOOK)
 
 
 # ------------------------------------------------------------------------------------- nivel

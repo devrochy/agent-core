@@ -21,6 +21,7 @@ from sqlalchemy import select, text, update
 
 from core.ayuda.buscador import Indice, Seccion
 from core.ayuda.nivel import Nivel
+from core.ayuda.selector import Selector
 from core.db.models import AyudaContenido
 from core.db.session import get_session
 from core.shared.logger import get_logger
@@ -149,6 +150,7 @@ async def _dejar_vigente(session, version: int) -> Version:
 class Contenido:
     version: int
     indice: Indice
+    selector: Selector
 
 
 _vigente: Contenido | None = None
@@ -186,11 +188,14 @@ async def _cargar(actual: Contenido | None) -> Contenido | None:
             await session.execute(select(AyudaContenido.paquete).where(AyudaContenido.version == version))
         ).scalar_one()
     # Armar el índice toma cerca de medio segundo: en un hilo, para no frenar las demás peticiones.
-    indice = await asyncio.to_thread(
-        lambda: Indice([Seccion(**s) for s in paquete["secciones"]], paquete["sinonimos"])
-    )
+    indice, selector = await asyncio.to_thread(_preparar, paquete)
     log.info("ayuda_contenido_cargado", version=version, secciones=len(indice.secciones))
-    return Contenido(version, indice)
+    return Contenido(version, indice, selector)
+
+
+def _preparar(paquete: dict) -> tuple[Indice, Selector]:
+    indice = Indice([Seccion(**s) for s in paquete["secciones"]], paquete["sinonimos"])
+    return indice, Selector(indice)
 
 
 def olvidar() -> None:
