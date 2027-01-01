@@ -143,8 +143,10 @@ async def test_sin_carrito_el_chat_atiende_como_siempre(tienda, monkeypatch) -> 
 async def test_si_no_se_puede_comprobar_no_se_toman_pedidos(tienda, monkeypatch) -> None:
     from pack_commerce.tienda import checkout
 
-    async def _falla(*_a: Any, **_k: Any) -> None:
-        raise RuntimeError("sin base")
+    async def _falla(*_a: Any, estricto: bool = False, **_k: Any) -> None:
+        # Sin `estricto`, no saber quién atiende por WhatsApp sale como «no se puede comprar» y reabriría los pedidos.
+        if estricto:
+            raise RuntimeError("sin base")
 
     monkeypatch.setattr(checkout, "compra", _falla)
     _, guion, _ = await _turno(await _visitante(tienda), monkeypatch, "Hola", ["Hola."])

@@ -63,7 +63,9 @@ async def reglas() -> ReglasDeSuperficie | None:
         if not servicio.con_asistente(estado):
             return None
         config = leer(estado.publicada.config, estado.publicada.schema_version)
-        return REGLAS if await checkout.compra(tenant_id, config, fresca=False) is not None else None
+        # `estricto`: si no se pudo saber quién atiende, no es que no se pueda comprar.
+        compra = await checkout.compra(tenant_id, config, fresca=False, estricto=True)
+        return REGLAS if compra is not None else None
     except Exception as exc:
         log.warning("tienda_superficie_sin_comprobar", tenant_id=str(tenant_id), error=type(exc).__name__)
         return REGLAS

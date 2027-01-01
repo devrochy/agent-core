@@ -82,19 +82,22 @@ def codigo_en(mensajes: list[str]) -> tuple[str, bool] | None:
 
 
 # ------------------------------------------------------------------ ¿hay quien conteste?
-async def quienes_atienden(tenant_id: uuid.UUID, mensaje: str | None = None) -> list[Any]:
+async def quienes_atienden(tenant_id: uuid.UUID, mensaje: str | None = None, *, estricto: bool = False) -> list[Any]:
     """Las conexiones de WhatsApp que recibirían el pedido ahora; la principal primero. Además de contestar, su agente debe
-    tener una cuenta a la cual transferir, y el mensaje no debe pasar directo a una persona."""
+    tener una cuenta a la cual transferir, y el mensaje no debe pasar directo a una persona. Un error es
+    «nadie», salvo con `estricto`, que lo propaga."""
     from core.kernel.whatsapp_atiende import whatsapp_que_atiende
     from pack_commerce.formas_de_pago import cuentas_del_agente
 
     mensaje = mensaje or mensaje_de(codigo_de(uuid.UUID(int=0)))
     salida: list[Any] = []
     try:
-        for conexion in await whatsapp_que_atiende(tenant_id, accion=ACCION, mensaje=mensaje):
+        for conexion in await whatsapp_que_atiende(tenant_id, accion=ACCION, mensaje=mensaje, estricto=estricto):
             if not conexion.escala(mensaje) and all([await cuentas_del_agente(a) for a in conexion.agentes]):
                 salida.append(conexion)
     except Exception as exc:
+        if estricto:
+            raise
         log.warning("tienda_transferencia_no_disponible", tenant_id=str(tenant_id), error=type(exc).__name__)
     return salida
 
@@ -115,15 +118,15 @@ async def _su_conexion(tenant_id: uuid.UUID, order: Any) -> uuid.UUID | None:
         ).scalar_one_or_none()
 
 
-async def disponible(tenant_id: uuid.UUID, *, fresca: bool, order: Any = None) -> bool:
+async def disponible(tenant_id: uuid.UUID, *, fresca: bool, order: Any = None, estricto: bool = False) -> bool:
     """¿Se puede pagar hoy por transferencia? Con `order`, si ese pedido puede. `fresca=False` acepta la respuesta de hace un
-    minuto: es para lo que solo se mira."""
-    atienden = await _guardadas(tenant_id, fresca=fresca)
+    minuto: es para lo que solo se mira. Con `estricto`, un «no» guardado se vuelve a comprobar y un error se propaga."""
+    atienden = await _guardadas(tenant_id, fresca=fresca, estricto=estricto)
     suya = await _su_conexion(tenant_id, order) if atienden and order is not None else None
     return str(suya) in atienden if suya is not None else bool(atienden)
 
 
-async def _guardadas(tenant_id: uuid.UUID, *, fresca: bool) -> list[str]:
+async def _guardadas(tenant_id: uuid.UUID, *, fresca: bool, estricto: bool = False) -> list[str]:
     from redis.exceptions import RedisError
 
     from core.memory.working import get_redis
@@ -136,8 +139,9 @@ async def _guardadas(tenant_id: uuid.UUID, *, fresca: bool) -> list[str]:
             guardadas = None
         if guardadas is not None:
             texto = guardadas.decode() if isinstance(guardadas, bytes) else str(guardadas)
-            return texto.split()
-    ids = [str(c.connection_id) for c in await quienes_atienden(tenant_id)]
+            if (ids := texto.split()) or not estricto:
+                return ids
+    ids = [str(c.connection_id) for c in await quienes_atienden(tenant_id, estricto=estricto)]
     try:
         await get_redis().set(clave, " ".join(ids), ex=_CACHE_S)
     except RedisError:

@@ -88,3 +88,18 @@ def test_la_tarjeta_se_valida_antes_de_enviarse() -> None:
     assert accion_de_pagina_valida(buena)
     for cambio in ({"body": " "}, {"button": ""}, {"accion": "Con Espacio"}, {"datos": []}, {"datos": {"x": "y" * 20_000}}):
         assert not accion_de_pagina_valida({**buena, **cambio})
+
+
+def test_el_playbook_de_una_superficie_no_entra_a_los_demas_agentes() -> None:
+    """Todo `.md` del pack va a la lista de cada agente: el de la tienda le diría a cualquiera que no tome pedidos."""
+    from pack_commerce.tienda.superficie import REGLAS as de_la_tienda
+
+    from core.onboarding import _pack_playbook_refs
+    from core.presets.agentes import _playbooks_de_packs
+    from core.shared.playbooks import CARPETA_DE_SUPERFICIE, playbook_roots
+
+    propios = set(de_la_tienda.playbooks.values())
+    de_superficie = {f.stem for raiz in playbook_roots() for f in (raiz / CARPETA_DE_SUPERFICIE).glob("*.md")}
+    assert propios and propios <= de_superficie
+    assert not de_superficie & _playbooks_de_packs()
+    assert not de_superficie & {r["name"] for r in _pack_playbook_refs(["pack_commerce"])}

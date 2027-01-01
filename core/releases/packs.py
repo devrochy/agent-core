@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from core.shared.logger import get_logger
+from core.shared.playbooks import CARPETA_DE_SUPERFICIE
 
 log = get_logger(__name__)
 
@@ -95,11 +96,13 @@ def _playbooks(carpeta: Path | None) -> list[dict[str, Any]]:
     if carpeta is None or not (carpeta / "playbooks").is_dir():
         return []
     salida: list[dict[str, Any]] = []
-    for archivo in sorted((carpeta / "playbooks").glob("*.md")):
+    raiz = carpeta / "playbooks"
+    # Los de una superficie (ADR-0235) también son contenido del pack: cambiarlos exige subir la versión.
+    for archivo in (*sorted(raiz.glob("*.md")), *sorted((raiz / CARPETA_DE_SUPERFICIE).glob("*.md"))):
         texto = archivo.read_text(encoding="utf-8")
         if len(texto.encode("utf-8")) > _MAX_PLAYBOOK_BYTES:
             raise ValueError(f"playbook demasiado grande en el pack: {archivo.name}")
-        salida.append({"name": archivo.stem, "sha256": sha256_texto(texto), "text": texto})
+        salida.append({"name": archivo.relative_to(raiz).with_suffix("").as_posix(), "sha256": sha256_texto(texto), "text": texto})
     return salida
 
 

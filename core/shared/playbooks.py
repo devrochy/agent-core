@@ -51,6 +51,11 @@ class TienePlaybooks(Protocol):
     def playbooks(self) -> Sequence[Any]: ...
 
 
+# Textos que solo valen en una página donde vive el chat (ADR-0235, HU-TDA-12): `<pack>/playbooks/superficie/`. Quedan
+# fuera de `glob("*.md")`, que es como un agente recibe todos los de su pack: solo entran cuando la superficie los pide.
+CARPETA_DE_SUPERFICIE = "superficie"
+
+
 def playbook_roots() -> list[Path]:
     roots = [CORE_PLAYBOOKS]
     for pattern in ("plugins/*/playbooks", "packages/pack-*/playbooks"):
@@ -154,7 +159,8 @@ async def load_playbook(
                     return _strip_frontmatter(content)
                 log.warning("tenant_playbook_too_large", playbook=name, tenant_slug=slug)
 
-    for root in playbook_roots():
+    roots = playbook_roots()
+    for root in (*roots, *(r / CARPETA_DE_SUPERFICIE for r in roots)):
         candidate = root / f"{name}.md"
         if candidate.exists():
             # Fail-open ante un error de IO real (permisos, encoding, disco):
