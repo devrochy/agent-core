@@ -20,6 +20,7 @@ from core.api.routers import (
     audit,
     auth,
     automatizaciones,
+    ayuda,
     captar_leads,
     collaborators,
     connection_access,
@@ -95,6 +96,7 @@ api_router.include_router(push.router)
 api_router.include_router(access.router)
 api_router.include_router(notifications.router)
 api_router.include_router(feedback.router)
+api_router.include_router(ayuda.router)
 api_router.include_router(search.router)
 api_router.include_router(sync.router)
 api_router.include_router(audit.router)

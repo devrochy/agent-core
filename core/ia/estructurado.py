@@ -85,6 +85,8 @@ class Consumo:
     cost_usd: Decimal
     key_mode: KeyMode
     credits: Decimal | None
+    # Parte de `input_tokens` que el proveedor cobró como caché.
+    cached_tokens: int = 0
 
 
 @dataclass(frozen=True)
@@ -164,6 +166,8 @@ async def _medir(
     latency_ms: int,
     cost_usd: Decimal,
     result: Mapping[str, Any],
+    cached_tokens: int = 0,
+    sin_creditos: bool = False,
 ) -> Consumo:
     from core.db.models import UsageLedger
     from core.db.session import get_session
@@ -172,7 +176,9 @@ async def _medir(
     credits: Decimal | None = None
     try:
         trm = trm_vigente()
-        calculados = creditos_por_evento(cost_usd, concepto, key_mode, trm)  # type: ignore[arg-type]
+        calculados = Decimal(0)
+        if not sin_creditos:
+            calculados = creditos_por_evento(cost_usd, concepto, key_mode, trm)  # type: ignore[arg-type]
         async with _scope(tenant_id), get_session() as session:
             session.add(
                 UsageLedger(
@@ -208,6 +214,7 @@ async def _medir(
         cost_usd=cost_usd,
         key_mode=key_mode,
         credits=credits,
+        cached_tokens=cached_tokens,
     )
 
 
@@ -231,12 +238,17 @@ async def generar_estructurado[M: BaseModel](
     max_tokens: int,
     temperatura: float,
     timeout_s: float,
+    contexto: str = "",
+    sin_creditos: bool = False,
 ) -> Estructurado[M]:
     """Texto → objeto validado. Mide con el concepto `llm_turn`.
 
     `proveedor`: fábrica del proveedor (se llama dentro del manejo de errores, así que una
     resolución fallida es `ErrorProveedor`). Si se pasa, `key_mode` dice cómo cobrar (por
     defecto `platform`). Sin fábrica, se resuelve el del negocio con `resolver_llm`.
+
+    `contexto`: texto largo que se repite entre llamadas; va detrás del playbook, antes de `entrada`, para que el
+    proveedor lo cobre como caché. `sin_creditos`: lo paga la plataforma (ADR-0240 §7); la fila queda con 0 créditos.
     """
     from core.llm.types import LLMMessage
     from core.shared.playbooks import load_core_playbook
@@ -249,7 +261,7 @@ async def generar_estructurado[M: BaseModel](
             llm, modo = resolver_llm(await _app_settings(tenant_id))
         respuesta = await asyncio.wait_for(
             llm.generate(
-                system_blocks=[sistema],
+                system_blocks=[sistema, contexto] if contexto else [sistema],
                 messages=[LLMMessage(role="user", content=entrada)],
                 max_tokens=max_tokens,
                 temperature=temperatura,
@@ -282,6 +294,8 @@ async def generar_estructurado[M: BaseModel](
         latency_ms=respuesta.latency_ms,
         cost_usd=costo,
         result=result,
+        cached_tokens=getattr(uso, "cache_read_tokens", 0),
+        sin_creditos=sin_creditos,
     )
     return _validar(respuesta.content, esquema, consumo)
 

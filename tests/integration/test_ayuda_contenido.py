@@ -217,7 +217,7 @@ async def test_funciones_entre_negocios_no_devuelven_texto(negocio):
     assert (ahora.entrada - antes.entrada, ahora.salida - antes.salida) == (100, 7)
     assert mia in [f["id"] for f in filas]
     assert set(filas[0]) == {"id", "tenant_id", "created_at"}
-    assert set(resumen[0]) == {"resultado", "util", "preguntas", "tokens_entrada", "tokens_salida"}
+    assert set(resumen[0]) == {"resultado", "util", "preguntas", "tokens_entrada", "tokens_cache", "tokens_salida"}
 
 
 async def test_el_motivo_solo_acompana_a_una_respuesta_no_util(negocio):

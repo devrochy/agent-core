@@ -14,6 +14,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cached_property
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -146,11 +147,15 @@ async def _dejar_vigente(session, version: int) -> Version:
 
 
 # ------------------------------------------------------------------------------------- lectura
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Contenido:
     version: int
     indice: Indice
     selector: Selector
+
+    @cached_property
+    def por_id(self) -> dict[str, Seccion]:
+        return {s.id: s for s in self.indice.secciones}
 
 
 _vigente: Contenido | None = None

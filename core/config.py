@@ -87,6 +87,24 @@ class Settings(BaseSettings):
     # Reportes de clientes (SPEC-54, ADR-0213). Apagada hasta las pruebas del dueño: sin ella las rutas de
     # `/api/v1/feedback` responden 404.
     feedback_enabled: bool = Field(default=False, alias="FEEDBACK_ENABLED")
+    # Chat de ayuda de la plataforma (SPEC-64, ADR-0240). Apagado: las rutas de `/api/v1/ayuda` responden 404 y los
+    # clientes ocultan la entrada. Publicar el contenido no depende de esta bandera.
+    ayuda_enabled: bool = Field(default=False, alias="AYUDA_ENABLED")
+    ayuda_max_por_hora_usuario: int = Field(default=20, ge=1, alias="AYUDA_MAX_POR_HORA_USUARIO")
+    ayuda_max_por_dia_negocio: int = Field(default=200, ge=1, alias="AYUDA_MAX_POR_DIA_NEGOCIO")
+    # Tope de gasto del mes entre todos los negocios. Al alcanzarlo la ayuda sigue, pero solo con enlaces.
+    ayuda_tope_usd_mensual: float = Field(default=10.0, ge=0, alias="AYUDA_TOPE_USD_MENSUAL")
+    # USD por millón de tokens con los que se mide el tope: la tarifa de hora pico de `deepseek-flash`. Aparte de la
+    # tabla general de precios, que fija los créditos de todos los negocios.
+    ayuda_usd_entrada: float = Field(default=0.30, ge=0, alias="AYUDA_USD_ENTRADA")
+    ayuda_usd_cache: float = Field(default=0.006, ge=0, alias="AYUDA_USD_CACHE")
+    ayuda_usd_salida: float = Field(default=1.20, ge=0, alias="AYUDA_USD_SALIDA")
+    # Días que se conserva el texto de las preguntas y respuestas.
+    ayuda_retencion_dias: int = Field(default=90, ge=1, alias="AYUDA_RETENCION_DIAS")
+    # Correo del equipo que recibe los avisos del tope (80 % y 100 %). Vacío = sin aviso (solo log).
+    ayuda_aviso_email: str = Field(default="", alias="AYUDA_AVISO_EMAIL")
+    # Correo de soporte que la ayuda ofrece cuando no tiene la respuesta.
+    ayuda_correo_soporte: str = Field(default="support@solvershub.site", alias="AYUDA_CORREO_SOPORTE")
     # Tienda virtual (SPEC-63, ADR-0235). Apagada: el panel no puede crear, publicar ni reanudar tiendas, y ninguna
     # se muestra al público.
     tienda_enabled: bool = Field(default=False, alias="TIENDA_ENABLED")

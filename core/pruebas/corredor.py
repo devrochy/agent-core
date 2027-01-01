@@ -41,6 +41,7 @@ from typing import Any
 from sqlalchemy import cast, func, literal, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 
+from core.billing.tipos_de_uso import A_CARGO_DE_LA_PLATAFORMA
 from core.db.models import (
     AgentDraftRecord,
     AgentTestCase,
@@ -398,7 +399,7 @@ async def consolidar_y_purgar(
                 ).where(
                     UsageLedger.tenant_id == tenant_id,
                     UsageLedger.conversation_id == conversation_id,
-                    UsageLedger.kind != "eval",
+                    UsageLedger.kind.not_in(A_CARGO_DE_LA_PLATAFORMA),
                 )
             )
         ).one()

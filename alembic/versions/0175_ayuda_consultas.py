@@ -4,7 +4,8 @@
 por `tenant_id`, salvo `ix_ayuda_consultas_global`, que solo usan las funciones de abajo.
 
 Una fila por pregunta. Nace `en_proceso` como reserva de su `idempotency_key` y se completa con la respuesta. Guarda
-los tokens porque el tope mensual de la plataforma se suma desde aquí. La RLS no separa a dos personas del mismo
+los tokens porque el tope mensual de la plataforma se suma desde aquí; `tokens_cache` es la parte de la entrada que el
+proveedor cobró como caché, cincuenta veces más barata. La RLS no separa a dos personas del mismo
 negocio: eso lo filtra la aplicación por `admin_id`.
 
 Sin borrado (invariante 8): `prevent_mutation()` en DELETE y TRUNCATE. A los 90 días un cron vacía `pregunta`,
@@ -60,6 +61,7 @@ def _tabla() -> None:
           superficie text NOT NULL,
           ruta text,
           tokens_entrada integer NOT NULL DEFAULT 0,
+          tokens_cache integer NOT NULL DEFAULT 0,
           tokens_salida integer NOT NULL DEFAULT 0,
           util boolean,
           motivo_no_util text,
@@ -77,7 +79,9 @@ def _tabla() -> None:
           CONSTRAINT ck_ayuda_consultas_nivel CHECK (nivel IN ('usuario', 'administrador')),
           CONSTRAINT ck_ayuda_consultas_superficie CHECK (superficie IN ('panel', 'apk')),
           CONSTRAINT ck_ayuda_consultas_ruta CHECK (ruta IS NULL OR length(ruta) <= 200),
-          CONSTRAINT ck_ayuda_consultas_tokens CHECK (tokens_entrada >= 0 AND tokens_salida >= 0),
+          CONSTRAINT ck_ayuda_consultas_tokens CHECK (
+            tokens_salida >= 0 AND tokens_cache >= 0 AND tokens_entrada >= tokens_cache
+          ),
           CONSTRAINT ck_ayuda_consultas_motivo CHECK (
             motivo_no_util IS NULL
             OR (util IS FALSE AND motivo_no_util IN ('incorrecta', 'incompleta', 'no_entendi'))
@@ -107,9 +111,10 @@ def _funciones() -> None:
         """
         -- Tokens del mes en curso (UTC) de todos los negocios: con ellos se mide el tope de la plataforma.
         CREATE FUNCTION ayuda_tokens_del_mes()
-        RETURNS TABLE(entrada bigint, salida bigint)
+        RETURNS TABLE(entrada bigint, cache bigint, salida bigint)
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-            SELECT coalesce(sum(c.tokens_entrada), 0)::bigint, coalesce(sum(c.tokens_salida), 0)::bigint
+            SELECT coalesce(sum(c.tokens_entrada), 0)::bigint, coalesce(sum(c.tokens_cache), 0)::bigint,
+                   coalesce(sum(c.tokens_salida), 0)::bigint
             FROM public.ayuda_consultas c
             WHERE c.created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
         $$;
@@ -131,9 +136,12 @@ def _funciones() -> None:
 
         -- Cifras de un periodo, sin decir de qué negocio son.
         CREATE FUNCTION ayuda_resumen(p_desde timestamptz, p_hasta timestamptz)
-        RETURNS TABLE(resultado text, util boolean, preguntas bigint, tokens_entrada bigint, tokens_salida bigint)
+        RETURNS TABLE(
+            resultado text, util boolean, preguntas bigint, tokens_entrada bigint, tokens_cache bigint, tokens_salida bigint
+        )
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-            SELECT c.resultado, c.util, count(*), sum(c.tokens_entrada)::bigint, sum(c.tokens_salida)::bigint
+            SELECT c.resultado, c.util, count(*), sum(c.tokens_entrada)::bigint, sum(c.tokens_cache)::bigint,
+                   sum(c.tokens_salida)::bigint
             FROM public.ayuda_consultas c
             WHERE c.created_at >= p_desde AND c.created_at < p_hasta
             GROUP BY c.resultado, c.util;
@@ -154,8 +162,8 @@ def _permisos() -> None:
                 REVOKE ALL ON ayuda_consultas FROM app_runtime;
                 -- Quién preguntó, en qué negocio, con qué clave y cuándo no se reescribe.
                 GRANT SELECT, INSERT, UPDATE (
-                  pregunta, respuesta, resultado, secciones, contenido_version, tokens_entrada, tokens_salida, util,
-                  motivo_no_util, reservada_en, updated_at
+                  pregunta, respuesta, resultado, secciones, contenido_version, tokens_entrada, tokens_cache,
+                  tokens_salida, util, motivo_no_util, nivel, reservada_en, updated_at
                 ) ON ayuda_consultas TO app_runtime;
 {ejecutar}
             END IF;
