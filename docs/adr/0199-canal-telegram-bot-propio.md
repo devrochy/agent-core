@@ -146,4 +146,4 @@ Dos hechos de la Bot API (https://core.telegram.org/bots/api, v10.4, leída el 2
 - **Panel y APK:** HU-CONN-27 y HU-CONN-28.
 - **Fuera del repo:** agregar el patrón del token de Telegram a la redacción de logs de Alloy (`solvershub-infra`).
 
-> **Precisado (propuesta, 2026-12-31):** en la tienda virtual, las herramientas sí pueden depender de la conversación; `pedir_telefono` no cambia. Ver la adenda HU-TDA-12 de [ADR-0235](0235-tienda-virtual-por-negocio.md).
+> **Precisado (2026-12-31):** en la tienda virtual, las herramientas sí pueden depender de la conversación; `pedir_telefono` no cambia. Ver la adenda HU-TDA-12 de [ADR-0235](0235-tienda-virtual-por-negocio.md).

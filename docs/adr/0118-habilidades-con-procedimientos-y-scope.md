@@ -166,4 +166,4 @@ agente; moverlas a los packs queda para la parte 2 de HU-AOS-16. Detalle en ADR-
 - La consulta entre agentes no usa esta concesión: exige binding habilitado del destino (HU-AOS-19).
 - Con release, el filtro por agente rige también sin motor activo (enmienda de ADR-0019). `oferta.py` no cambia.
 
-> **Precisado (propuesta, 2026-12-31):** en la tienda virtual, quien puede usar `crear_pedido` recibe `proponer_carrito` sin publicar otra versión. Ver la adenda HU-TDA-12 de [ADR-0235](0235-tienda-virtual-por-negocio.md).
+> **Precisado (2026-12-31):** en la tienda virtual, quien puede usar `crear_pedido` recibe `proponer_carrito` sin publicar otra versión. Ver la adenda HU-TDA-12 de [ADR-0235](0235-tienda-virtual-por-negocio.md).

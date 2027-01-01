@@ -660,7 +660,7 @@ Rutas nuevas en `…/tienda/marca`: pedir la lectura, consultarla y confirmar la
 
 ## Adenda 2026-12-31 — el asistente arma el carrito (HU-TDA-12)
 
-- **Estado de la adenda:** propuesta (2026-12-31). Cambia la adenda de HU-TDA-05 (el chat deja de ser ajeno a la compra) y precisa ADR-0117 §2, ADR-0118 §3 y ADR-0199 §14 dentro de la tienda.
+- **Estado de la adenda:** aceptada (2026-12-31). Cambia la adenda de HU-TDA-05 (el chat deja de ser ajeno a la compra) y precisa ADR-0117 §2, ADR-0118 §3 y ADR-0199 §14 dentro de la tienda.
 
 **Problema.** El chat de la tienda puede crear pedidos por su cuenta mientras el comprador llena el carrito: una misma compra puede acabar en dos pedidos. Y la adenda de HU-TDA-05 dejó al chat sin forma de hablar con la tienda. Quitarle herramientas no basta: una tarea abierta, una confirmación pendiente o una regla de enrutamiento llegan al mismo pedido por otro camino.
 
