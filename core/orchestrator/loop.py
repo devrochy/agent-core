@@ -919,10 +919,10 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                     content=_con_aviso(messages[-1].content, motor.aviso_sin_abrir(response.tool_calls[-1].name)),
                 )
             # Adenda 2026-12-28 (c): guardó un dato que puede traer adentro otro que falta (la ciudad en la dirección).
+            # Adenda 2027-01-01 (b): o va a pedir lo que el cliente ya dio en el pedido anterior de esta conversación.
             if motor is not None and messages[-1].role == "tool":
-                messages[-1] = dataclasses.replace(
-                    messages[-1], content=_con_aviso(messages[-1].content, await motor.aviso_dentro_de_otro())
-                )
+                aviso = await motor.aviso_dentro_de_otro() or await motor.aviso_de_datos_anteriores()
+                messages[-1] = dataclasses.replace(messages[-1], content=_con_aviso(messages[-1].content, aviso))
             if motor is not None and tope < techo and all(
                 motor.es_comando(tc.name) for tc in response.tool_calls
             ):
