@@ -32,6 +32,12 @@ if [ -n "${GATE_SOLO_GOLDEN:-}" ]; then
   exit 0
 fi
 
+if [ -n "${GATE_SOLO_PAGOS:-}" ]; then
+  # Lo mismo con los journeys de formas de pago nombrados (por ejemplo «06,07,08,09»), sin el golden.
+  python evals/journeys.py "$GATE_SOLO_PAGOS" --set procedimientos --umbral 1.0 || exit $?
+  exit 0
+fi
+
 if [ "$modo" = "record" ]; then
   # Grabar gasta saldo. Un escenario que falla por la respuesta del modelo (exit 1) igual queda
   # grabado y se sigue; cualquier otra salida (3: error de grabación) corta sin más llamadas.
