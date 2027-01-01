@@ -657,3 +657,57 @@ Rutas nuevas en `…/tienda/marca`: pedir la lectura, consultarla y confirmar la
 - La regla final del túnel, hoy `404`, pasa a entregar los dominios desconocidos a la tienda, que responde 404 a los no conectados.
 - El tope práctico sigue por debajo de 200 dominios, por Turnstile.
 - Tabla nueva `pack_commerce_storefront_domains`, con `tenant_id`, RLS forzada y borrado lógico, y rutas en `…/tienda/dominio` para agregar, consultar y quitar. La de otro negocio responde 404.
+
+## Adenda 2026-12-31 — el asistente arma el carrito (HU-TDA-12)
+
+- **Estado de la adenda:** propuesta (2026-12-31). Cambia la adenda de HU-TDA-05 (el chat deja de ser ajeno a la compra) y precisa ADR-0118 §3 y ADR-0199 §14 dentro de la tienda.
+
+**Problema.** El chat de la tienda puede crear pedidos por su cuenta mientras el comprador llena el carrito: una misma compra puede acabar en dos pedidos. Y la adenda de HU-TDA-05 dejó al chat sin forma de hablar con la tienda. Quitarle herramientas no basta: una tarea abierta, una confirmación pendiente o una regla de enrutamiento llegan al mismo pedido por otro camino.
+
+**Decisión.**
+
+*De dónde viene la charla*
+
+- **El visitante de la tienda tiene identidad propia:** `web:tienda:<id>`. La arma el servidor cuando la página se abrió para una tienda. Un visitante no puede escribirla: su id no admite `:`. Así la charla es otra desde el primer mensaje, y un reintento o un mensaje recuperado conserva de dónde vino.
+- **El core solo conoce una «superficie» de la conversación,** sin saber qué es una tienda. Se calcula una vez por turno. El pack responde si en ella rige el carrito: tienda publicada, asistente encendido y `compra` distinta de `null`. Si no, el chat se comporta como hoy. Si la consulta falla, tampoco se crean pedidos.
+- **La renovación de identificadores** conserva el prefijo de la tienda.
+- La marca la declara el navegador. Mentir solo lleva al otro chat, que ya es público.
+
+*Qué se ofrece en la tienda*
+
+- **Las herramientas pueden depender de la superficie.** ADR-0199 §14 lo descartó por falta de un segundo caso; este lo es. `pedir_telefono` no cambia.
+- **No se ofrecen ni se ejecutan** `generar_cotizacion`, `aplicar_promocion`, `confirmar_cotizacion`, `crear_pedido` ni `agregar_item_pedido`. Depende de la superficie y no de lo que declare el agente: un traspaso a otro agente no lo evade.
+- **`tomar_pedido` no está disponible,** aunque el módulo de Comercio lo declara siempre activo. Vale para todas sus entradas: el modelo, las reglas del router, la pila, los encargos y el aviso que invita a abrirlo. `procedure/1` no cambia.
+- **Se conservan** consultar un pedido, pagarlo y comprobar una transferencia: cobrar lo ya pedido no es otra venta.
+- **Una tarea de `tomar_pedido` ya abierta** se cancela al empezar el turno, con su confirmación pendiente, si todavía no creó un pedido. Si ya lo creó, sigue hasta pagarse. La cotización abierta deja de mostrarse como vigente.
+- **`proponer_carrito` se concede a quien ya puede usar `crear_pedido`,** por herramienta o por procedimiento, sin publicar otra versión. Es una excepción a ADR-0118 §3 y solo en este sentido: un permiso mayor da uno menor, y nunca al revés. Si el dueño la deshabilita en el agente, no se ofrece. No entra a `flow.json` ni a los bloques fijos.
+- **El playbook `ventas` se reemplaza por `tienda`,** también si el negocio lo había personalizado, y el flujo de venta no se agrega al prompt. El resto del prompt es el mismo. Los dos juntos se contradirían.
+
+*La tarjeta*
+
+- **El modelo entrega variantes y cantidades, nada más.** `proponer_carrito` las valida con la regla del catálogo público y los topes de la compra, y responde qué falta elegir o qué no alcanza, sin decir cuántas unidades quedan. Nombre y precio los pone el servidor.
+- **La envía la herramienta,** como `pedir_telefono`, una vez por llamada. Es un tipo nuevo de `messages.interactive`, `accion_de_pagina`, con su capacidad en el chat web: el core guarda los datos sin interpretarlos. Una migración amplía el CHECK. Donde no hay esa capacidad, no se envía.
+- **«Agregar al carrito» no pasa por el modelo** ni gasta créditos.
+
+*Entre el chat y la tienda*
+
+- **Dos mensajes con versión, por `postMessage`:** `agregar`, con variantes y cantidades, y `resultado`. Sin precios, nombres, enlaces ni datos de la persona.
+- **La tienda acepta solo** los que vienen de su propio `<iframe>` y de `TIENDA_CHAT_ORIGEN`. **El chat envía solo** al origen de la tienda que da el servidor, nunca a `*`, y exige ese origen y esa ventana en la respuesta.
+- **La tienda vuelve a cotizar antes de agregar,** todo o nada, con los topes del carrito. Un mensaje repetido no agrega dos veces. Con un envío sin respuesta pendiente, no toca el carrito y lo dice.
+- **Sin firma criptográfica,** aunque la historia la pedía. El origen ya está verificado, y un mensaje falso solo agregaría un producto real a su precio real, que la persona revisa antes de pagar.
+- **«Ir a pagar» es un enlace de la tienda,** en la cabecera del chat. El asistente lo nombra. El chat no navega la página ni recibe el contenido del carrito.
+
+**Alternativas descartadas.**
+
+- Marcar cada mensaje y no la conversación: dos mensajes de páginas distintas se juntan en un turno, un reintento pierde la marca y una compra a medias pasa de una página a otra.
+- Prohibir los pedidos con una instrucción: el modelo puede no seguirla.
+- Que el asistente cambie el carrito sin el botón: la persona no habría aceptado nada.
+- Pedir que cada agente se publique de nuevo: hasta hacerlo, la tienda vendería por dos caminos.
+
+**Consecuencias.**
+
+- Las charlas abiertas en una tienda empiezan de nuevo. Quien escriba en la tienda y en otra página del negocio cuenta como dos clientes en el plan.
+- Las reglas de venta que un negocio personalizó no aplican en ese chat. Las promociones tampoco: el carrito no las cobra.
+- Una acción declarativa propia que cree pedidos en otro sistema no se reconoce y sigue disponible. Las suscripciones por chat no cambian.
+- Cambian tres aplicaciones y salen en este orden: backend, landing, tienda. Con una versión mezclada, la tarjeta se ve como texto o avisa que se agregue desde la página del producto.
+- Al volver a la imagen anterior, el chat de la tienda toma pedidos otra vez; las tarjetas ya enviadas se leen como texto y el CHECK ampliado no se revierte.
