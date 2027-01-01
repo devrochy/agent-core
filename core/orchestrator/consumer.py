@@ -48,6 +48,7 @@ from core.kernel.decisions import anotar_entrada, en_turno
 from core.kernel.egress import entregar
 from core.kernel.ingress import politicas_de_entrada
 from core.kernel.procedures.ejecucion import entrada_sin_llm
+from core.kernel.superficie import de_cliente
 from core.memory.working import get_redis
 from core.orchestrator.debounce import schedule_debounce
 from core.orchestrator.loop import process_conversation
@@ -56,6 +57,7 @@ from core.orchestrator.ruta_de_conversacion import (
     buscar_conversacion_abierta,
 )
 from core.orchestrator.turn_gate import TurnQueueTimeout, run_turn
+from core.shared import superficie
 from core.shared.events import ON_CONVERSATION_STARTED, ON_MESSAGE_RECEIVED, event_bus
 from core.shared.logger import get_logger
 from core.shared.retencion_streams import DEAD_LETTER_STREAM, recortar_dlq, recortar_inbound
@@ -659,7 +661,9 @@ async def _handle_inbound_scoped(
     # resolver y el turno termina aquí (ni debounce ni LLM); apagada, o con cualquier otro payload, el
     # mensaje sigue exactamente como siempre. En un canal de texto, el «1» (o el título exacto) que contesta
     # un menú numerado vigente equivale al toque (pista C2); cualquier otro texto sigue al agente.
-    if await _toque_de_opcion(conversation, customer, fields, habilitada=opciones_habilitada):
+    with superficie.en(await de_cliente(customer.external_id if conversation.channel == "web" else None)):
+        atendido = await _toque_de_opcion(conversation, customer, fields, habilitada=opciones_habilitada)
+    if atendido:
         return
 
     # ---------------- datos sin LLM (HU-AOS-05): botón, fila de lista o contenido que llena un

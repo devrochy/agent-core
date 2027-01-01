@@ -39,9 +39,11 @@ from core.db.models import Conversation, Customer, Message, utcnow
 from core.db.session import get_session
 from core.gateway import chat_web_audio
 from core.gateway.webhooks import INBOUND_STREAM
+from core.kernel import superficie as superficie_del_kernel
 from core.memory.working import get_redis
 from core.security import rate_limit, turnstile
 from core.security.login_lockout import client_ip
+from core.shared import superficie
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
 
@@ -76,6 +78,7 @@ _WIDGET_KEY_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")  # `secrets.token_urlsafe`
 # imposible de adivinar (el widget manda 32 hex de `crypto.randomUUID()`); un id corto como `juan` o `1` lo
 # adivina cualquiera. 16 caracteres de un alfabeto seguro para URL y claves.
 _VISITOR_ID_RE = re.compile(r"[A-Za-z0-9_-]{16,128}")
+_SUPERFICIE_RE = re.compile(r"([a-z]{2,20}):([a-z0-9-]{1,63})")  # ver `_pagina`
 
 # Visitantes NUEVOS: cada `visitor_id` que el widget no había visto crea un cliente, y la cuota `clientes` del plan
 # cuenta a todos (los de este canal también). Rotar ids llenaba la cuota y, con ella llena, el negocio dejaba de
@@ -257,6 +260,38 @@ async def _secreto_turnstile(tenant_id: uuid.UUID, config: dict[str, Any]) -> st
         return ""
 
 
+class _PaginaDesconocida(Exception):
+    """`X-Chat-Superficie` no es una página de este negocio. No se atiende como el chat de siempre: ahí rigen otras reglas."""
+
+
+async def _pagina(tenant_id: uuid.UUID, request: Request) -> tuple[str, str] | None:
+    """(superficie, origen) de la página propia que contiene el chat, o `None` en el de siempre (ADR-0235, HU-TDA-12).
+
+    La declara el navegador en `X-Chat-Superficie: <superficie>:<referencia>` y el servidor comprueba que sea de este
+    negocio. Mentir solo lleva al otro chat, que también es público."""
+    declarada = _norm(request.headers.get("x-chat-superficie"))
+    if not declarada:
+        return None
+    partes = _SUPERFICIE_RE.fullmatch(declarada)
+    if partes is None or not superficie_del_kernel.conocida(partes[1]):
+        raise _PaginaDesconocida
+    async with tenant_scope(tenant_id):
+        origen = await superficie_del_kernel.origen(partes[1], partes[2])
+    if origen is None:
+        raise _PaginaDesconocida
+    return partes[1], origen
+
+
+async def _identidad(tenant_id: uuid.UUID, request: Request, visitor_id: str) -> str:
+    """El identificador del visitante en la página desde la que escribe: en la tienda su charla es otra."""
+    pagina = await _pagina(tenant_id, request)
+    return superficie.identidad(pagina[0], visitor_id) if pagina is not None else visitor_id
+
+
+def _pagina_desconocida() -> JSONResponse:
+    return JSONResponse({"error": "unknown_page"}, status_code=422)
+
+
 async def _conversacion_del_visitante(
     tenant_id: uuid.UUID, config: dict[str, Any], visitor_id: str
 ) -> Conversation | None:
@@ -319,7 +354,7 @@ async def _esta_escribiendo(
 
 
 @router.get("/{key}/config")
-async def web_chat_config(key: str) -> JSONResponse:
+async def web_chat_config(key: str, request: Request) -> JSONResponse:
     """Config no sensible para el widget. Nunca expone el secreto de Turnstile."""
     found = await _resolve_by_key(key)
     if found is None:
@@ -327,9 +362,15 @@ async def web_chat_config(key: str) -> JSONResponse:
     tenant_id, config = found
     if not config.get("enabled"):
         return JSONResponse({"error": "disabled"}, status_code=403)
+    try:
+        pagina = await _pagina(tenant_id, request)
+    except _PaginaDesconocida:
+        return _pagina_desconocida()
     return JSONResponse(
         {
             "enabled": True,
+            # A quién le habla el chat cuando vive en una página propia del negocio, como su tienda.
+            "origen_pagina": pagina[1] if pagina is not None else None,
             "allowed_origins": list(config.get("allowed_origins", [])),
             "turnstile": bool(config.get("turnstile") or config.get("turnstile_secret")),
             # Pública: el widget la necesita para renderizar Turnstile. Vacía = el negocio no
@@ -402,6 +443,10 @@ async def post_message(key: str, request: Request) -> JSONResponse:
     if turnstile_secret and not await _verify_turnstile(turnstile_token, turnstile_secret, ip):
         return JSONResponse({"error": "turnstile_failed"}, status_code=403)
 
+    try:
+        visitor_id = await _identidad(tenant_id, request, visitor_id)
+    except _PaginaDesconocida:
+        return _pagina_desconocida()
     # Después de Turnstile: un cliente que no pasó la protección no gasta el cupo de visitantes nuevos.
     if await _visitantes_nuevos_excedidos(key, ip, visitor_id):
         log.warning("web_chat_visitantes_nuevos_excedidos", key=key, tenant_id=str(tenant_id))
@@ -447,6 +492,11 @@ async def get_messages(key: str, request: Request, after: str | None = None) -> 
     visitor_id = _norm(request.headers.get("x-visitor-id") or request.query_params.get("visitor_id"))
     if not visitor_id_valido(visitor_id):
         return JSONResponse({"error": "validation"}, status_code=422)
+
+    try:
+        visitor_id = await _identidad(tenant_id, request, visitor_id)
+    except _PaginaDesconocida:
+        return _pagina_desconocida()
 
     since: datetime | None = None
     if after:
@@ -545,6 +595,10 @@ async def tap_option(key: str, request: Request) -> JSONResponse:
     if turnstile_secret and not await _verify_turnstile(turnstile_token, turnstile_secret, ip):
         return JSONResponse({"error": "turnstile_failed"}, status_code=403)
 
+    try:
+        visitor_id = await _identidad(tenant_id, request, visitor_id)
+    except _PaginaDesconocida:
+        return _pagina_desconocida()
     async with tenant_scope(tenant_id):
         if await _conversacion_del_visitante(tenant_id, config, visitor_id) is None:
             return JSONResponse({"error": "unknown_conversation"}, status_code=404)
@@ -620,6 +674,10 @@ async def post_audio(key: str, request: Request) -> JSONResponse:
     ):
         return JSONResponse({"error": "turnstile_failed"}, status_code=403)
 
+    try:
+        visitor_id = await _identidad(tenant_id, request, visitor_id)
+    except _PaginaDesconocida:
+        return _pagina_desconocida()
     if not await _audio_disponible(tenant_id):
         return JSONResponse({"error": "audio_unavailable"}, status_code=409)
     huella = hashlib.sha256(visitor_id.encode()).hexdigest()[:32]
@@ -677,6 +735,10 @@ async def get_audio(key: str, message_id: uuid.UUID, request: Request) -> Respon
     if not visitor_id_valido(visitor_id):
         return JSONResponse({"error": "validation"}, status_code=422)
 
+    try:
+        visitor_id = await _identidad(tenant_id, request, visitor_id)
+    except _PaginaDesconocida:
+        return _pagina_desconocida()
     async with tenant_scope(tenant_id):
         conversation = await _conversacion_del_visitante(tenant_id, config, visitor_id)
         if conversation is None:

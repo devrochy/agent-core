@@ -66,6 +66,11 @@ async def _calcular_cotizacion(arguments: dict[str, Any]) -> tuple[dict[str, Any
     return ({"items": rows, "subtotal": round(subtotal, 2)}, rows)
 
 
+async def simular_proponer_carrito(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """La prueba del panel no es una página de la tienda: la tool no se ofrece ahí y, si llega, no envía nada."""
+    return {"error": "solo_en_la_tienda", "mensaje": "El carrito solo existe en la tienda."}
+
+
 async def simular_generar_cotizacion(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     from .skills import _plugin_config
 

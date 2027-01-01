@@ -17,8 +17,10 @@ atiende webhooks/HTTP.
 
 from __future__ import annotations
 
+import json
+import re
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import or_, select
 
@@ -878,7 +880,24 @@ def contacto_valido(interactive: dict[str, Any]) -> bool:
     return "buttons" not in interactive and "rows" not in interactive
 
 
+_MAX_DATOS_DE_PAGINA = 16_384
+
+
+def accion_de_pagina_valida(interactive: dict[str, Any]) -> bool:
+    """`{"type": "accion_de_pagina", "body", "button", "accion", "datos"}` (ADR-0235): la página que contiene el chat hace
+    `accion` con `datos`, que el core guarda sin interpretar. `body` es lo que se lee donde no hay botón."""
+    body, boton, accion, datos = (interactive.get(k) for k in ("body", "button", "accion", "datos"))
+    return (
+        isinstance(body, str) and 0 < len(body.strip()) <= 4_000
+        and isinstance(boton, str) and 0 < len(boton.strip()) <= 40
+        and isinstance(accion, str) and re.fullmatch(r"[a-z_]{1,40}", accion) is not None
+        and isinstance(datos, dict) and len(json.dumps(datos).encode()) <= _MAX_DATOS_DE_PAGINA
+    )
+
+
 def _interactivo_enviable(interactive: dict[str, Any]) -> bool:
+    if interactive.get("type") == "accion_de_pagina":
+        return accion_de_pagina_valida(interactive)
     if interactive.get("type") == "contacto":
         return contacto_valido(interactive)
     return interactivo_valido(interactive)
@@ -986,6 +1005,34 @@ async def send_interactive_to_conversation(
     outbound_send_task.delay(str(message_id), str(current_tenant_id))
     await event_bus.emit(ON_MESSAGE_SENT, conversation_id=conversation_id, content=cuerpo)
     return True
+
+
+async def enviar_interactivo_una_vez(
+    conversation_id: uuid.UUID, interactive: dict[str, Any], *, client_message_id: str
+) -> Literal["enviado", "ya_enviado", "no_enviado"]:
+    """Encola el interactivo una sola vez por `client_message_id`, sin cambiarlo por texto si el canal no lo admite."""
+    from sqlalchemy.exc import IntegrityError
+
+    async with get_session() as session:
+        previo = await session.scalar(
+            select(Message.id).where(
+                Message.tenant_id == get_current_tenant_id(),
+                Message.client_message_id == client_message_id,
+                Message.status != "failed",
+            )
+        )
+    if previo is not None:
+        return "ya_enviado"
+    try:
+        enviado = await send_interactive_to_conversation(
+            conversation_id, interactive, fallback_text="", sin_degradar=True, client_message_id=client_message_id
+        )
+    except IntegrityError as exc:
+        # Otra llamada con la misma clave ganó. Cualquier otra violación es un defecto y se propaga.
+        if "uq_messages_tenant_client_message_id" not in str(exc.orig):
+            raise
+        return "ya_enviado"
+    return "enviado" if enviado else "no_enviado"
 
 
 async def send_options_to_conversation(

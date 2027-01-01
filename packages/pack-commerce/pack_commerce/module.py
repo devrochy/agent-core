@@ -31,7 +31,13 @@ from sqlalchemy import func, or_, select
 import pack_commerce.jobs  # noqa: F401
 from core.db.session import get_owned, get_session
 from core.leads import servicio as leads_core
-from core.mcp.types import Afirmacion, BaseModule, ResumenSupresion, config_de_agente
+from core.mcp.types import (
+    Afirmacion,
+    BaseModule,
+    ReglasDeSuperficie,
+    ResumenSupresion,
+    config_de_agente,
+)
 from core.shared.cliente_mostrador import CLIENTE_MOSTRADOR_EXTERNAL_ID
 from core.shared.dinero import MONEY_IN_TEXT, MONEY_KEYS, parse_money  # noqa: F401 (API del pack)
 from core.shared.events import ON_PROCEDURE_SLOTS_SET
@@ -1083,6 +1089,7 @@ class CRMModule(BaseModule):
     tipo = "especialidad"  # ADR-0190 §1
     grupos_de_acciones: ClassVar[dict[str, str]] = {
         "crear_pedido": "pedidos",
+        "proponer_carrito": "pedidos",
         "agregar_item_pedido": "pedidos",
         "consultar_estado_pedido": "pedidos",
         "confirmar_pago_pedido": "pagos",
@@ -1099,7 +1106,7 @@ class CRMModule(BaseModule):
     config_agente = config_de_agente(CRMConfig, ("scoring_mode", "monto_alto_threshold", "order_status_visible", "order_confirmed_message", "order_confirmed_transfer_message", "completion_claims_disabled", "completion_claims_custom",), "ConfigDeAgenteDeVentas")
     id = PLUGIN_ID
     name = "CRM"
-    version = "4.24.0"  # 4.24: crear la tienda con IA (dos propuestas para elegir). 4.23: cancelar un pedido con motivo y devolver parte de él; cancelar o vencer cualquier pedido repone el inventario y reabrirlo lo vuelve a tomar (HU-MOS-03). 4.22: pago manual del pedido con método, referencia, valor recibido y cambio (HU-MOS-02). 4.21: vista previa de una versión de la tienda sin publicarla. 4.20: el comprador de la tienda paga por transferencia con el agente, por WhatsApp. 4.19: un comprobante sin leer se guarda y pasa a una persona; dice cuánto falta. 4.18.1: avisa si la ciudad que falta puede venir dentro de la dirección. 4.18: el comprador de la tienda descarga su factura. 4.17: el comprador de la tienda paga en línea y consulta su pedido; aviso al negocio cuando se lo pagan. 4.16.2: solo ofrece las formas de pago y entrega activas. 4.16.1: un pedido de la tienda ya confirmado no informa vencimiento. 4.16: carrito y pedido público de la tienda, contra entrega (HU-TDA-07). 4.15: versiones livianas de las fotos (`image_url_mini`, `image_url_grande`) (HU-CRM-30). 4.14.1: «al cerrar el pedido» no cuenta como pedido hecho. 4.14: `tomar_pedido` 1.3.0 pide los datos que exige el pedido (nombre, documento…) antes del resumen y no después del sí. 4.13.1: en la prueba del panel, el resumen que confirma el cliente sale de la cotización simulada. 4.13: declara qué superpoderes activa el servidor solo (los de pago según el tipo de pago del negocio y `tomar_pedido` siempre). 4.12: `consultar_inventario` se ofrece sin una tarea en foco (always_available), así un cliente nuevo que pregunta precios no se queda sin catálogo. 4.11: se retiran de la config de Comercio las formas y cuentas de pago viejas (`payment_forms`, `transfer_accounts`, `transfer_proof_required`, `transfer_ocr_enabled`) y el shim `payment-forms` (ADR-0220, HU-PAG-08). 4.10: el tipo declara `pack_invoicing` como habilidad transversal (ADR-0221, HU-FAC-01). 4.9: formas de pago y cuentas de transferencia salen de los tipos del negocio; Pagos ya no es opcional del tipo (ADR-0220). 4.8: `order.paid` con la foto del pedido (`order/1`), evento `order.delivered`, descripción congelada en los renglones y `agregar_item_pedido` rechaza en pedido pagado (ADR-0221, HU-FAC-06). 4.7: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 4.6: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92). 4.5: ventas.md remite a las reglas de Captar leads ante un dato que contradice (HU-AOS-70). 4.4: el intake público de leads pasa al core (ADR-0193 §5). 4.3: pago_en_linea no atiende la mensualidad de una suscripción. SPEC-48: segundo comprobante (4.1 instrucciones, 4.2 la acción en «resultado»). ADR-0193: los leads pasan al core (LeadSkill, crons y provider de leads salen del pack)
+    version = "4.25.0"  # 4.25: en la tienda el asistente arma el carrito y no toma pedidos por chat. 4.24: crear la tienda con IA (dos propuestas para elegir). 4.23: cancelar un pedido con motivo y devolver parte de él; cancelar o vencer cualquier pedido repone el inventario y reabrirlo lo vuelve a tomar (HU-MOS-03). 4.22: pago manual del pedido con método, referencia, valor recibido y cambio (HU-MOS-02). 4.21: vista previa de una versión de la tienda sin publicarla. 4.20: el comprador de la tienda paga por transferencia con el agente, por WhatsApp. 4.19: un comprobante sin leer se guarda y pasa a una persona; dice cuánto falta. 4.18.1: avisa si la ciudad que falta puede venir dentro de la dirección. 4.18: el comprador de la tienda descarga su factura. 4.17: el comprador de la tienda paga en línea y consulta su pedido; aviso al negocio cuando se lo pagan. 4.16.2: solo ofrece las formas de pago y entrega activas. 4.16.1: un pedido de la tienda ya confirmado no informa vencimiento. 4.16: carrito y pedido público de la tienda, contra entrega (HU-TDA-07). 4.15: versiones livianas de las fotos (`image_url_mini`, `image_url_grande`) (HU-CRM-30). 4.14.1: «al cerrar el pedido» no cuenta como pedido hecho. 4.14: `tomar_pedido` 1.3.0 pide los datos que exige el pedido (nombre, documento…) antes del resumen y no después del sí. 4.13.1: en la prueba del panel, el resumen que confirma el cliente sale de la cotización simulada. 4.13: declara qué superpoderes activa el servidor solo (los de pago según el tipo de pago del negocio y `tomar_pedido` siempre). 4.12: `consultar_inventario` se ofrece sin una tarea en foco (always_available), así un cliente nuevo que pregunta precios no se queda sin catálogo. 4.11: se retiran de la config de Comercio las formas y cuentas de pago viejas (`payment_forms`, `transfer_accounts`, `transfer_proof_required`, `transfer_ocr_enabled`) y el shim `payment-forms` (ADR-0220, HU-PAG-08). 4.10: el tipo declara `pack_invoicing` como habilidad transversal (ADR-0221, HU-FAC-01). 4.9: formas de pago y cuentas de transferencia salen de los tipos del negocio; Pagos ya no es opcional del tipo (ADR-0220). 4.8: `order.paid` con la foto del pedido (`order/1`), evento `order.delivered`, descripción congelada en los renglones y `agregar_item_pedido` rechaza en pedido pagado (ADR-0221, HU-FAC-06). 4.7: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 4.6: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92). 4.5: ventas.md remite a las reglas de Captar leads ante un dato que contradice (HU-AOS-70). 4.4: el intake público de leads pasa al core (ADR-0193 §5). 4.3: pago_en_linea no atiende la mensualidad de una suscripción. SPEC-48: segundo comprobante (4.1 instrucciones, 4.2 la acción en «resultado»). ADR-0193: los leads pasan al core (LeadSkill, crons y provider de leads salen del pack)
     objetos_de_cierre = ("pedido",)
     description = "Catálogo (menú), promociones, cotizaciones y pedidos para el negocio"
     display_name = "Comercio"
@@ -1151,6 +1158,20 @@ class CRMModule(BaseModule):
         CatalogSkill,
         OrderSkill,
     ]
+
+    superficies_de_chat: ClassVar[tuple[str, ...]] = ("tienda",)
+
+    async def origen_de_superficie(self, nombre: str, referencia: str) -> str | None:
+        """La tienda del negocio con esa dirección (HU-TDA-12, ADR-0235)."""
+        from pack_commerce.tienda import superficie
+
+        return await superficie.origen(referencia)
+
+    async def reglas_de_superficie(self, nombre: str) -> ReglasDeSuperficie | None:
+        """En la tienda se compra con el carrito: el chat no toma pedidos."""
+        from pack_commerce.tienda import superficie
+
+        return await superficie.reglas()
 
     async def ocultar_datos(self, tenant_id: uuid.UUID, *, aplicar: bool) -> dict[str, int]:
         """HU-AOS-71: oculta (borrado lógico) productos, pedidos y cotizaciones del negocio del scope; sin

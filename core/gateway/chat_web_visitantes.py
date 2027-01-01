@@ -79,7 +79,10 @@ async def renovar_visitantes(
                     await session.execute(select(func.count(), func.count().filter(con_persona)).select_from(Customer).where(*filtro))
                 ).one()
                 if total and not dry_run:
-                    nuevo = literal("web:") + func.replace(func.gen_random_uuid().cast(Customer.external_id.type), "-", "")
+                    # El de una página propia (`web:<superficie>:<id>`) sigue siendo de ella.
+                    nuevo = func.coalesce(
+                        func.substring(Customer.external_id, "^web:[a-z]{2,20}:"), literal("web:")
+                    ) + func.replace(func.gen_random_uuid().cast(Customer.external_id.type), "-", "")
                     resultado = await session.execute(
                         update(Customer)
                         .where(*filtro)

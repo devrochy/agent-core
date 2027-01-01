@@ -28,6 +28,8 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from agentcore_sdk.modulo import ReglasDeSuperficie
+
 from core.shared.logger import get_logger
 
 if TYPE_CHECKING:
@@ -438,6 +440,21 @@ def _resolver_secciones(
 
         log.info("flow_unknown_tools", tenant_id=str(get_current_tenant_id()), tools=sorted(set(unknown)))
     return ResolvedFlow(sections=resolved, source=source, unknown_tools=sorted(set(unknown)))
+
+
+def flujo_en_superficie(
+    flow: ResolvedFlow, reglas: ReglasDeSuperficie | None
+) -> tuple[ResolvedFlow, tuple[str, ...]]:
+    """El flujo sin las etapas que piden una acción cerrada (su texto manda hacerla) y las herramientas de esas etapas
+    que sí siguen: se ofrecen, pero ninguna etapa las nombra (ADR-0235, HU-TDA-12)."""
+    if reglas is None or not reglas.acciones_cerradas:
+        return flow, ()
+    cerradas = reglas.acciones_cerradas
+    quedan = [s for s in flow.sections if not cerradas & set(s.tools)]
+    sueltas = tuple(
+        dict.fromkeys(t for s in flow.sections if cerradas & set(s.tools) for t in s.tools if t not in cerradas)
+    )
+    return replace(flow, sections=quedan), sueltas
 
 
 def render_flow(flow: ResolvedFlow) -> str:

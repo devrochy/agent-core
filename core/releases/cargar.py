@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.kernel.episodio import DEFAULT_IDLE_MINUTES
 from core.releases.manifiesto import SCHEMA_SIN_PROCEDIMIENTOS
 from core.releases.procedimientos import OPEN_VERSION, major, ofrecible
+from core.shared import superficie
 from core.shared.logger import get_logger
 from core.shared.release_vigente import AgenteCongelado, ArtefactosDeRelease
 
@@ -110,7 +111,7 @@ class ReleaseCongelada:
     _indice: Any = field(default=None, repr=False)
     # HU-AOS-35: lo compilado por `agent_version_id` (vista v2, flujo y bloques fijos del prompt),
     # una vez por release y agente; sus bytes cuentan en el tope de la caché.
-    _compilados: dict[uuid.UUID, Any] = field(default_factory=dict, repr=False)
+    _compilados: dict[tuple[uuid.UUID, str], Any] = field(default_factory=dict, repr=False)
 
     @property
     def skills(self) -> list[str]:
@@ -241,14 +242,16 @@ class ReleaseCongelada:
     async def compilado(self, foco: AgenteCongelado) -> Any:
         """Lo compilado del agente `foco` de esta release (`core.agents.compiler.Compilado`), o None
         si no se puede compilar de forma determinista: el turno se arma como siempre y no se
-        cachea nada. La clave efectiva es `(tenant_id, release_id, agent_version_id)` (adenda
+        cachea nada. La clave efectiva es `(tenant_id, release_id, agent_version_id, superficie)` (adenda
         HU-AOS-35 de ADR-0117): la release ya está en la caché por `(tenant_id, release_id)`."""
         from core.agents.compiler import ErrorDeCompilacion, compilar
         from core.shared.tenant import get_current_tenant_id
 
         if get_current_tenant_id() != self.tenant_id:
             raise PermissionError("releases: fuera del tenant_scope del negocio")
-        guardado = self._compilados.get(foco.version_id)
+        pagina = superficie.vigente()
+        clave = (foco.version_id, pagina.nombre if pagina is not None else "")
+        guardado = self._compilados.get(clave)
         if guardado is not None:
             return guardado
         if not any(c.version_id == foco.version_id for c in self.componentes):
@@ -265,13 +268,14 @@ class ReleaseCongelada:
                 flow_tenant=copy.deepcopy(self.flow_tenant),
                 app_settings=self.app_settings,
                 flow_agente=self.flujo_de(foco),
+                reglas=pagina.reglas if pagina is not None else None,
             )
         except ErrorDeCompilacion as exc:
             log.warning("release_compilacion_fallida", release_number=self.number, motivo=str(exc))
             return None
-        if foco.version_id in self._compilados:  # otro turno compiló mientras tanto
-            return self._compilados[foco.version_id]
-        self._compilados[foco.version_id] = nuevo
+        if clave in self._compilados:  # otro turno compiló mientras tanto
+            return self._compilados[clave]
+        self._compilados[clave] = nuevo
         _sumar_bytes(self, nuevo.bytes)
         return nuevo
 

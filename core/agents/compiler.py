@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Any
 
+from agentcore_sdk.modulo import ReglasDeSuperficie
+
 from core.shared.logger import get_logger
 
 if TYPE_CHECKING:
@@ -51,6 +53,7 @@ class Compilado:
     flow_summary: str
     bloques_fijos: tuple[str, ...]
     bytes: int
+    sueltas: tuple[str, ...] = ()  # ver `flow.flujo_en_superficie`
 
     def spec(self) -> AgenteDelTurno:
         """Copia del agente del turno: lo compilado es de todos los turnos de la release y nadie debe
@@ -87,10 +90,16 @@ async def compilar(
     flow_tenant: Any,
     app_settings: Mapping[str, str | None],
     flow_agente: Any = None,
+    reglas: ReglasDeSuperficie | None = None,
 ) -> Compilado:
-    """Compila el agente `foco` de una release. Lanza `ErrorDeCompilacion` si no se puede de forma
+    """Compila el agente `foco` de una release (con `reglas`, para la página donde vive el chat). Lanza `ErrorDeCompilacion` si no se puede de forma
     determinista."""
-    from core.agents.flow import ErrorDeLecturaDeFlujo, render_flow, resolve_flow
+    from core.agents.flow import (
+        ErrorDeLecturaDeFlujo,
+        flujo_en_superficie,
+        render_flow,
+        resolve_flow,
+    )
     from core.agents.turno import agente_del_turno
     from core.llm.prompt_builder import PromptContext, bloques_fijos
     from core.shared.playbooks import ErrorDeLectura
@@ -100,7 +109,9 @@ async def compilar(
     if faltan:
         raise ErrorDeCompilacion(f"la release no congela {faltan}")
     try:
-        spec = agente_del_turno(foco, kernel, skills=tuple(skills), tenant_plugins=tuple(tenant_plugins))
+        spec = agente_del_turno(
+            foco, kernel, skills=tuple(skills), tenant_plugins=tuple(tenant_plugins)
+        ).en_superficie(reglas)
     except Exception as exc:  # no valida el contrato: el turno sigue como siempre (y loggea allí)
         raise ErrorDeCompilacion("vista inválida") from exc
     try:
@@ -112,6 +123,9 @@ async def compilar(
             flow_agente=flow_agente,
             estricto=True,
         )
+        sueltas: tuple[str, ...] = ()
+        if flujo is not None:
+            flujo, sueltas = flujo_en_superficie(flujo, reglas)
         flow_summary = render_flow(flujo) if flujo is not None else ""
         # Los mismos valores que el loop pone en `PromptContext` con release (`con_valores_de_release`).
         ctx = PromptContext(
@@ -130,7 +144,8 @@ async def compilar(
         raise ErrorDeCompilacion("error de lectura") from exc
     tamano = sum(len(b.encode("utf-8")) for b in bloques) + spec.tamano_en_bytes()
     return Compilado(
-        _spec=spec, flujo=flujo, flow_summary=flow_summary, bloques_fijos=tuple(bloques), bytes=tamano
+        _spec=spec, flujo=flujo, flow_summary=flow_summary, bloques_fijos=tuple(bloques), bytes=tamano,
+        sueltas=sueltas,
     )
 
 

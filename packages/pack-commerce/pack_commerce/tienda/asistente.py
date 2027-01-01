@@ -46,4 +46,8 @@ async def url_del_chat(session: Any, tenant_id: uuid.UUID, subdominio: str) -> s
         return None
     if conexion.credentials_encrypted and not ajustes.get("turnstile_site_key"):
         return None  # exige un token que la página no puede pedir
-    return f"{get_settings().landing_base_url.rstrip('/')}/w/{quote(conexion.external_id, safe='')}?embed=1"
+    # `tienda`: la página del chat la manda en cada petición y así la charla es la de la tienda (HU-TDA-12).
+    return (
+        f"{get_settings().landing_base_url.rstrip('/')}/w/{quote(conexion.external_id, safe='')}"
+        f"?embed=1&tienda={quote(subdominio, safe='')}"
+    )

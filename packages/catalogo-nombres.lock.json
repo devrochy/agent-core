@@ -64,6 +64,7 @@
     "pers_cancelar_recordatorio",
     "pers_crear_recordatorio",
     "pers_listar_recordatorios",
+    "proponer_carrito",
     "recomendar_producto",
     "reenviar_factura",
     "registrar_codigo_de_referido",
