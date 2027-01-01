@@ -213,7 +213,7 @@ async def test_en_produccion_un_cambio_pide_el_nombre_exacto(extra: list[str], p
 def test_todo_paso_que_escribe_esta_marcado() -> None:
     """Un paso nuevo que cambie algo no puede quedar fuera de la confirmación de producción."""
     accion = next(x for x in tienda.analizador()._actions if x.dest == "paso")
-    leen = {"entrar", "salir", "negocios", "estado", "propuestas", "vista-previa", "borrador", "direccion"}
+    leen = {"entrar", "salir", "negocios", "estado", "propuestas", "vista-previa", "borrador", "ajuste", "direccion"}
     assert set(accion.choices) == leen | tienda.ESCRIBEN
 
 
@@ -250,3 +250,39 @@ def test_la_memoria_no_guarda_contenido_del_negocio(carpeta) -> None:
     t.negocio = {"id": "1", "nombre": "Luna"}
     t._recordar("claves", "abc", "clave")
     assert json.loads((carpeta / "memoria-test.json").read_text()) == {"1": {"claves": {"abc": "clave"}}}
+
+
+async def test_no_pide_la_clave_si_al_otro_lado_no_esta_la_api(monkeypatch) -> None:
+    def panel(pedido: httpx.Request) -> httpx.Response:
+        assert pedido.method == "GET"
+        return httpx.Response(404, html="<html>")
+
+    terminal = io.StringIO()
+    terminal.isatty = lambda: True  # type: ignore[method-assign]
+    monkeypatch.setattr(sys, "stdin", terminal)
+    monkeypatch.setattr(sys, "stderr", terminal)
+    monkeypatch.setattr(tienda.getpass, "getpass", lambda _="": pytest.fail("pidió la clave"))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(panel), base_url="http://x") as http:
+        with pytest.raises(tienda.Falla, match="no publica la API"):
+            await tienda.entrar(http, "produccion")
+
+
+async def test_salir_no_manda_una_sesion_de_otro_ambiente() -> None:
+    _sesion("produccion", api=tienda.AMBIENTES["test"])
+    ruta = tienda._ruta_sesion("produccion")
+    sin_red = httpx.MockTransport(lambda _: pytest.fail("la mandó"))
+    async with httpx.AsyncClient(transport=sin_red, base_url="http://x") as http:
+        assert (await tienda.salir(http, "produccion"))["cerrada_en_el_servidor"] is False
+    assert not ruta.exists()
+
+
+def test_respuestas_de_otro_pedido() -> None:
+    usadas = {"que_vende": "Café de origen", "estilo": "natural", "colores": ["#7a3e1d"], "logo": None}
+    assert tienda._mismas({"que_vende": " Café  de origen", "colores": ["#7A3E1D"]}, usadas)
+    assert not tienda._mismas({"que_vende": "Postres"}, usadas) and not tienda._mismas({}, None)
+
+
+def test_una_lectura_incompleta_y_un_fallo_dicen_lo_que_cuesta() -> None:
+    r = tienda._lectura({"paginas": [1, 2], "encontrada": {"sin_leer": [2]}})
+    assert "[2]" in r["sin_leer"] and '--paginas "1, 2"' in r["sin_leer"]
+    assert "1.5 créditos" in tienda._fallo("formato", 1.5) and "0 créditos" in tienda._fallo("proveedor", None)

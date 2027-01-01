@@ -14,11 +14,11 @@ Tienda de `$ARGUMENTS`. Usa el generador del panel (HU-TDA-14, 16 y 17, ADR-0235
 topes y validaciones. **Nunca SQL, ni acceso al servidor, ni otro generador.**
 
 ```bash
-T="uv run python .claude/skills/crear-tienda/scripts/tienda.py"
-$T estado --negocio "Café de Prueba"      # test por defecto; --ambiente produccion si lo piden
+uv run python .claude/skills/crear-tienda/scripts/tienda.py estado --negocio "Café de Prueba"
 ```
 
-Cada paso escribe un JSON. `$T <paso> --help` muestra sus opciones.
+Abajo se abrevia como `tienda.py <paso>`: escribe el comando completo en cada llamada. Trabaja en test salvo que
+pidan producción (`--ambiente produccion`). Cada paso escribe un JSON y `--help` muestra sus opciones.
 
 ## Reglas
 
@@ -55,7 +55,7 @@ uv run python .claude/skills/crear-tienda/scripts/tienda.py entrar --ambiente te
 
 Después `estado`. Di en qué ambiente y negocio vas a trabajar, cuántos productos hay y cuántos con foto, el
 plan, los créditos y si ya hay tienda. Retoma donde quedó: si hay propuestas sin elegir o un ajuste
-pendiente, muéstralo antes de pedir otro.
+pendiente, muéstralo antes de pedir otro. `propuestas` y `ajuste` los traen completos y no cuestan.
 
 Detente y dilo si el negocio no tiene productos, si `included_in_plan` es `false` o si no alcanzan los créditos.
 
@@ -66,16 +66,16 @@ Detente y dilo si el negocio no tiene productos, si `included_in_plan` es `false
 **Con manual:**
 
 ```bash
-$T manual ~/marca/manual.pdf --negocio "Café de Prueba"                         # costo y páginas
-$T manual ~/marca/manual.pdf --negocio "Café de Prueba" --confirmo-creditos 2
+tienda.py manual ~/marca/manual.pdf --negocio "Café de Prueba"                         # costo y páginas
+tienda.py manual ~/marca/manual.pdf --negocio "Café de Prueba" --confirmo-creditos 2
 ```
 
 Un manual ya leído no se cobra otra vez. Si tiene más de 20 páginas, pregunta cuáles: `--paginas "1-12, 15"`.
-Muestra cada color, letra y tono **con su página**, y marca los que traen `revisar: true`. La persona corrige
+Si dice `sin_leer`, avisa qué páginas faltaron. Muestra cada color, letra y tono **con su página**, y marca los que traen `revisar: true`. La persona corrige
 y confirma; con eso:
 
 ```bash
-$T confirmar-marca <lectura> --negocio "Café de Prueba" --marca - <<'JSON'
+tienda.py confirmar-marca <lectura> --negocio "Café de Prueba" --marca - <<'JSON'
 {"colores": ["#7a3e1d", "#e0a030"], "letra_titulos": "playfair", "letra_textos": "inter", "tono": "Cercano.", "logo": null}
 JSON
 ```
@@ -83,13 +83,13 @@ JSON
 **Sin manual**, pregunta solo lo que falte, de a una: qué vende (ya viene en `que_vende`), a quién, estilo
 (`sobrio`, `alegre`, `elegante` o `natural`), qué destacar y los colores.
 
-**Logo:** `$T logo <archivo> --negocio …` devuelve su identificador y sus colores. El mismo archivo no se sube
+**Logo:** `tienda.py logo <archivo> --negocio …` devuelve su identificador y sus colores. El mismo archivo no se sube
 dos veces. Si solo está dentro del manual (`logo_pagina`), pide el archivo suelto o que lo recorten en el panel.
 
 ### 3. Dos propuestas
 
 ```bash
-$T proponer --negocio "Café de Prueba" --respuestas - <<'JSON'
+tienda.py proponer --negocio "Café de Prueba" --respuestas - <<'JSON'
 {"que_vende": "Café de origen", "a_quien": "Quien madruga", "estilo": "natural", "destacar": "",
  "colores": ["#7a3e1d"], "logo": null,
  "letra_titulos": "playfair", "letra_textos": "inter", "tono": "Cercano.", "principal_fijo": true}
@@ -98,19 +98,20 @@ JSON
 
 Repite con `--confirmo-creditos`. Las letras, el tono y `principal_fijo: true` van solo si hay una marca
 confirmada. Da los dos enlaces, di en qué se diferencian y qué textos se cambiaron por no poder comprobarse
-(`reemplazados_por_no_comprobados`). Los enlaces duran una hora: `propuestas` da otros.
+(`reemplazados_por_no_comprobados`). Si trae `de_otro_pedido`, dilo primero: no salieron de estas respuestas. Los enlaces duran una hora: `propuestas` da otros.
 
-Cuando elija: `$T elegir <propuesta> <version> --lock <n> --negocio …`.
+Cuando elija: `tienda.py elegir <propuesta> <version> --lock <n> --negocio …`.
 
 ### 4. Qué salió del manual y qué es propuesta
 
 `elegir` y `borrador` devuelven `origen`. Preséntalo en dos listas: **del manual** (con página) y **propuesta**
-(colores, letras y textos de la IA). No llames «del manual» a nada que el comando no marque así.
+(colores, letras y textos de la IA). No llames «del manual» a nada que el comando no marque así, y di la `nota`. Guarda las dos listas: al
+publicar, el borrador desaparece y el comando ya no las da.
 
 ### 5. Ajustar hablando
 
 ```bash
-$T ajustar "Portada más sobria y primero los postres" --negocio "Café de Prueba"
+tienda.py ajustar "Portada más sobria y primero los postres" --negocio "Café de Prueba"
 ```
 
 Repite con `--confirmo-creditos` y muestra `diferencia` como antes → después. Di también:
@@ -124,11 +125,12 @@ quita lo último que se aplicó.
 
 ### 6. Publicar, solo si lo piden
 
-Muestra el ambiente, el negocio, la dirección y el borrador. En la primera publicación consulta
-`direccion "<nombre>"` y deja elegir. Con el sí explícito:
+Muestra el ambiente, el negocio, la dirección y el borrador. En la primera publicación la dirección **se toma
+para siempre**: consulta `direccion "<nombre>"` y que la persona elija. Después, `--direccion` ya no va. Con el
+sí explícito:
 
 ```bash
-$T publicar <version> --lock <n> --direccion cafe-de-prueba --revise-la-tienda --negocio "Café de Prueba"
+tienda.py publicar <version> --lock <n> --direccion cafe-de-prueba --revise-la-tienda --negocio "Café de Prueba"
 ```
 
 Si responde `falta_vista_previa`, la persona todavía no la abrió. Pausar, volver a una versión anterior,
@@ -138,13 +140,16 @@ cambiar la dirección y conectar un dominio propio se hacen en el panel.
 
 | Mensaje | Qué hacer |
 |---|---|
-| Sin respuesta o «la IA sigue trabajando» | Repetir el mismo paso con los mismos datos: sigue el mismo trabajo y no se cobra dos veces |
+| «Repite el mismo paso» | Repetirlo con los mismos datos: sigue el mismo trabajo y no se cobra dos veces |
+| «Mira `estado` antes de repetir» | El cambio pudo hacerse: compruébalo primero |
+| El trabajo falló y dice cuánto gastó | Repetir es un trabajo nuevo y se cobra aparte: decirlo y esperar otro sí |
 | `estimado_cambio` | Mostrar el costo nuevo y volver a preguntar |
 | `generaciones_al_tope` | Se usaron los de hoy (5 propuestas, 20 ajustes, 3 manuales). Seguir mañana o a mano en el panel |
 | `plan_limit_creditos` | El negocio no tiene créditos. No hay otra vía |
-| El borrador o la diferencia cambió | Alguien más la editó: `borrador` y revisar otra vez |
+| El borrador cambió | Alguien más lo editó: `borrador` y revisar otra vez |
+| `ajuste_cambio` | `ajuste` trae la diferencia y la huella de ahora: mostrarla otra vez. No pedir otro |
 | `logo_inexistente` | `logo <archivo> --de-nuevo` |
-| «sin datos de la API» en producción | El dominio de producción todavía no publica `/api/v1`. Es un cambio del túnel que hace el dueño |
+| «no publica la API» en producción | El dominio de producción todavía no publica `/api/v1`. Es un cambio del túnel que hace el dueño |
 
 ## Al terminar
 
