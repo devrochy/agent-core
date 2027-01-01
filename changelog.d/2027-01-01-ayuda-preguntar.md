@@ -8,3 +8,4 @@
 - Tope mensual de la plataforma (`AYUDA_TOPE_USD_MENSUAL`): al alcanzarlo responde solo con enlaces. Avisos al 80 % y
   al 100 % a `AYUDA_AVISO_EMAIL`. Los textos se vacían a los `AYUDA_RETENCION_DIAS` días.
 - El panel clásico de costos y el consumo por modelo del editor de agentes ya no suman lo que paga la plataforma.
+- Sentry ya no recibe el cuerpo, las variables ni los mensajes de error de las peticiones a `/api/v1/ayuda`.

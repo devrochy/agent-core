@@ -2848,7 +2848,7 @@
             "description": "`not_found`: la conversación no existe o es de otra persona; o ayuda apagada."
           },
           "409": {
-            "description": "`pregunta_en_proceso` (con `Retry-After`) o `idempotency_key_en_uso`."
+            "description": "`pregunta_en_proceso` (con `Retry-After`), `idempotency_key_en_uso` o `idempotency_key_vencida`: las dos últimas piden una clave nueva."
           },
           "422": {
             "description": "`pregunta_invalida` o `validation_error`."

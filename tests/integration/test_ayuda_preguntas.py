@@ -135,9 +135,10 @@ async def _sembrar(tid: uuid.UUID, admin: uuid.UUID, n: int, **campos: Any) -> N
     from core.shared.tenant import tenant_scope
 
     datos = {"resultado": "respondida", "pregunta": "vieja", "respuesta": "r", "nivel": "usuario", "superficie": "panel", **campos}
+    clave = datos.pop("clave", None)
     async with tenant_scope(tid), get_session() as s:
         for _ in range(n):
-            s.add(AyudaConsulta(tenant_id=tid, admin_id=admin, conversacion_id=uuid.uuid4(), idempotency_key=_clave(), **datos))
+            s.add(AyudaConsulta(tenant_id=tid, admin_id=admin, conversacion_id=uuid.uuid4(), idempotency_key=clave or _clave(), **datos))
 
 
 # ------------------------------------------------------------------------------------------- API
@@ -260,6 +261,28 @@ async def test_lo_de_administrador_no_se_revela(negocio, modelo):
     assert jefe.resultado == "sin_respuesta"
 
 
+async def test_si_le_bajan_el_nivel_deja_de_ver_lo_de_administrador(negocio, modelo):
+    from core.ayuda import consultas as svc
+    from core.shared.tenant import tenant_scope
+
+    persona, clave = uuid.uuid4(), _clave()
+    modelo.eleccion = {"secciones": [3]}
+    modelo.respuesta = {"resultado": "respondida", "respuesta": "Elige su acceso.", "secciones": [1]}
+    datos = {"admin": persona, "clave": clave}
+    antes, _ = await _preguntar(negocio, "cambiar permisos", nivel="administrador", **datos)
+    assert antes.fuentes[0].titulo == "Cambiar permisos"
+    replica, nueva = await _preguntar(negocio, "cambiar permisos", nivel="usuario", **datos)
+    async with tenant_scope(negocio):
+        (leida,) = await svc.conversacion(negocio, persona, antes.conversacion_id, "usuario")
+    assert not nueva
+    for vista in (replica, leida):
+        assert (vista.resultado, vista.fuentes) == ("requiere_administrador", [])
+        assert "Elige su acceso" not in (vista.respuesta or "")
+    modelo.llamadas.clear()
+    await _preguntar(negocio, "¿y las citas?", admin=persona, conversacion_id=antes.conversacion_id)
+    assert "Elige su acceso" not in str(modelo.llamadas)
+
+
 # --------------------------------------------------------------------------------- pago y fallos
 async def test_si_falla_elegir_se_responde_con_la_busqueda(negocio, modelo):
     modelo.falla = "elegir"
@@ -321,6 +344,40 @@ async def test_rafaga_de_cinco_con_diecinueve_hechas(negocio, modelo):
     assert "10 min" in fallos[0].message
     otra_persona, _ = await _preguntar(negocio)
     assert otra_persona.resultado == "respondida"
+
+
+async def test_los_fallos_provocados_tienen_un_techo(negocio, modelo):
+    """No gastan preguntas, pero nadie puede agotar con ellos el tope de la plataforma."""
+    from core.ayuda.consultas import ErrorAyuda
+
+    persona = uuid.uuid4()
+    await _sembrar(negocio, persona, 19, resultado="error", intentos=2)
+    modelo.crudo = "sin cerrar {"
+    clave = _clave()
+    codigos = []
+    for _ in range(3):
+        with pytest.raises(ErrorAyuda) as error:
+            await _preguntar(negocio, admin=persona, clave=clave)
+        codigos.append(error.value.code)
+    assert codigos == ["ayuda_no_disponible", "ayuda_no_disponible", "demasiadas_preguntas"]
+
+
+async def test_una_clave_vieja_sin_respuesta_no_se_retoma(negocio, modelo):
+    from core.ayuda.consultas import ErrorAyuda
+
+    persona, clave = uuid.uuid4(), _clave()
+    viejo = datetime.now(UTC) - timedelta(minutes=61)
+    await _sembrar(negocio, persona, 1, resultado="error", created_at=viejo, clave=clave)
+    with pytest.raises(ErrorAyuda) as error:
+        await _preguntar(negocio, "vieja", admin=persona, clave=clave)
+    assert (error.value.status, error.value.code) == (409, "idempotency_key_vencida")
+    assert modelo.llamadas == []
+
+
+async def test_un_caracter_nulo_no_rompe_el_guardado(negocio, modelo):
+    modelo.respuesta = {"resultado": "respondida", "respuesta": "Pulsa\x00 aquí.", "secciones": [1]}
+    consulta, _ = await _preguntar(negocio)
+    assert consulta.respuesta == "Pulsa aquí."
 
 
 async def test_limite_del_negocio(negocio, modelo, monkeypatch):
@@ -467,7 +524,7 @@ async def test_nadie_mas_ve_ni_sigue_ni_califica_la_conversacion(negocio, modelo
     for tid, admin in ((negocio, uuid.uuid4()), (ajeno, persona)):
         async with tenant_scope(tid):
             for intento in (
-                svc.conversacion(tid, admin, mia.conversacion_id),
+                svc.conversacion(tid, admin, mia.conversacion_id, "administrador"),
                 svc.calificar(tid, admin, mia.id, util=True, motivo=None),
             ):
                 with pytest.raises(svc.ErrorAyuda) as error:

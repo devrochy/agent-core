@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.ayuda import contenido as publicado
 from core.ayuda.buscador import Seccion
 from core.ayuda.gasto import tope_alcanzado
-from core.ayuda.nivel import Nivel, alcanza
+from core.ayuda.nivel import NIVELES, Nivel, alcanza
 from core.ayuda.selector import PLAYBOOK as PLAYBOOK_ELEGIR
 from core.ayuda.selector import Eleccion
 from core.billing.tipos_de_uso import AYUDA
@@ -45,6 +45,10 @@ SALIDA_ELEGIR = 200
 SALIDA_RESPONDER = 600
 # Una reserva más vieja quedó a medias (el proceso murió) y se puede retomar. Mayor que las dos esperas juntas.
 RESERVA_VIVA = timedelta(seconds=60)
+# Una clave sin respuesta deja de servir: retomarla más tarde la sacaría de la ventana del límite.
+CLAVE_RETOMABLE = timedelta(hours=1)
+# Un fallo no gasta una pregunta, pero puede costar: los intentos tienen un techo de tantas veces el límite.
+INTENTOS_POR_PREGUNTA = 2
 VUELTAS_ANTERIORES = 3
 LARGO_MINIMO, LARGO_MAXIMO = 2, 1000
 MAX_FUENTES = 4
@@ -155,7 +159,7 @@ async def preguntar(p: Pregunta) -> tuple[Consulta, bool]:
     actual = await publicado.vigente()
     reserva = await _reservar(p, hay_contenido=actual is not None)
     if isinstance(reserva, AyudaConsulta):
-        return _armar(reserva, actual), False
+        return _armar(reserva, actual, p.nivel), False
     assert actual is not None  # sin contenido, `_reservar` ya respondió 503
     tokens = _Tokens()
     try:
@@ -168,7 +172,7 @@ async def preguntar(p: Pregunta) -> tuple[Consulta, bool]:
         if isinstance(exc, (ErrorProveedor, ErrorFormato)):
             raise ErrorAyuda(
                 503, "ayuda_no_disponible", "No pudimos responder ahora. Intenta de nuevo.", reintentar_en=5
-            ) from exc
+            ) from None  # la causa puede citar la respuesta del modelo
         raise
     fila = await _cerrar(
         p, reserva, tokens, resultado=resultado, respuesta=respuesta, secciones=secciones, version=actual.version
@@ -185,20 +189,25 @@ async def preguntar(p: Pregunta) -> tuple[Consulta, bool]:
         tokens_cache=tokens.cache,
         tokens_salida=tokens.salida,
     )
-    return _armar(fila, actual), True
+    return _armar(fila, actual, p.nivel), True
 
 
 _ID_EN_RUTA = re.compile(r"(?<=/)(?:[0-9a-f]{8}-[0-9a-f-]{27}|\d+)(?=/|$)", re.IGNORECASE)
 
 
+def _guardable(texto: str) -> str:
+    """Sin el carácter nulo, que Postgres no admite."""
+    return texto.replace("\x00", "")
+
+
 def _validar(p: Pregunta) -> Pregunta:
-    texto = p.texto.replace("\x00", "").strip()
+    texto = _guardable(p.texto).strip()
     if not LARGO_MINIMO <= len(texto) <= LARGO_MAXIMO:
         raise ErrorAyuda(
             422, "pregunta_invalida", f"Escribe una pregunta de {LARGO_MINIMO} a {LARGO_MAXIMO} caracteres."
         )
     # La pantalla de origen se guarda sin parámetros ni ids: dice dónde surgió la duda, no sobre qué cliente.
-    ruta = re.split(r"[?#]", (p.ruta or "").replace("\x00", ""), maxsplit=1)[0]
+    ruta = re.split(r"[?#]", _guardable(p.ruta or ""), maxsplit=1)[0]
     ruta = _ID_EN_RUTA.sub(":id", ruta)[:200] or None
     return Pregunta(**{**p.__dict__, "texto": texto, "ruta": ruta})
 
@@ -227,6 +236,8 @@ async def _reservar(p: Pregunta, *, hay_contenido: bool) -> _Reserva | AyudaCons
                 return previa
             if previa.resultado == "en_proceso" and previa.reservada_en > ahora - RESERVA_VIVA:
                 raise _en_proceso()
+            if previa.created_at <= ahora - CLAVE_RETOMABLE:
+                raise ErrorAyuda(409, "idempotency_key_vencida", "Esa pregunta ya venció. Envíala de nuevo.")
         if not hay_contenido:
             raise ErrorAyuda(503, "ayuda_sin_contenido", "La ayuda todavía no está lista.", reintentar_en=60)
         conversacion = previa.conversacion_id if previa is not None else p.conversacion_id
@@ -247,6 +258,7 @@ async def _reservar(p: Pregunta, *, hay_contenido: bool) -> _Reserva | AyudaCons
         fila.pregunta = p.texto
         fila.nivel = p.nivel
         fila.resultado = "en_proceso"
+        fila.intentos = (fila.intentos or 0) + 1
         fila.reservada_en = ahora
         session.add(fila)
         await session.flush()
@@ -264,6 +276,8 @@ async def _vueltas(session: AsyncSession, p: Pregunta, conversacion: uuid.UUID, 
             *de_la_conversacion,
             AyudaConsulta.resultado.not_in(SIN_TERMINAR),
             AyudaConsulta.pregunta.is_not(None),
+            # Lo que se respondió con un nivel que esta persona ya no tiene no vuelve a salir.
+            AyudaConsulta.nivel.in_([n for n in NIVELES if alcanza(p.nivel, n)]),
             AyudaConsulta.idempotency_key != p.clave,
         )
         .order_by(AyudaConsulta.created_at.desc())
@@ -273,7 +287,10 @@ async def _vueltas(session: AsyncSession, p: Pregunta, conversacion: uuid.UUID, 
 
 
 async def _comprobar_limites(session: AsyncSession, p: Pregunta, ahora: datetime, *, excepto: uuid.UUID | None) -> None:
-    """Cuenta en la base y sin los fallos: un error nuestro no le quita una pregunta a nadie (ADR-0240 §8)."""
+    """Cuenta en la base y sin los fallos: un error nuestro no le quita una pregunta a nadie (ADR-0240 §8).
+
+    Aparte, un techo de intentos con los fallos incluidos: quien los provoque no puede agotar el tope de todos.
+   """
     s = get_settings()
     del_negocio = AyudaConsulta.tenant_id == p.tenant_id
     for filtro, limite, ventana, code, mensaje in (
@@ -304,6 +321,16 @@ async def _comprobar_limites(session: AsyncSession, p: Pregunta, ahora: datetime
         total, mas_vieja = (await session.execute(select(func.count(), func.min(sub.c.created_at)))).one()
         if total >= limite:
             segundos = max(1, int((mas_vieja + ventana - ahora).total_seconds()) + 1)
+            raise ErrorAyuda(429, code, mensaje.format(minutos=-(-segundos // 60)), reintentar_en=segundos)
+        intentos, primera = (
+            await session.execute(
+                select(func.coalesce(func.sum(AyudaConsulta.intentos), 0), func.min(AyudaConsulta.created_at)).where(
+                    *filtro, AyudaConsulta.created_at > ahora - ventana
+                )
+            )
+        ).one()
+        if intentos >= limite * INTENTOS_POR_PREGUNTA:
+            segundos = max(1, int((primera + ventana - ahora).total_seconds()) + 1)
             raise ErrorAyuda(429, code, mensaje.format(minutos=-(-segundos // 60)), reintentar_en=segundos)
 
 
@@ -421,7 +448,7 @@ async def _responder(
     if datos.resultado == "fuera_de_tema":
         return "fuera_de_tema", TEXTO_FIJO["fuera_de_tema"], []
     citadas = list(dict.fromkeys(entregadas[n - 1].id for n in datos.secciones if 0 < n <= len(entregadas)))
-    respuesta = _sin_enlaces(datos.respuesta).strip()
+    respuesta = _sin_enlaces(_guardable(datos.respuesta)).strip()
     if datos.resultado != "respondida" or not citadas or not respuesta:
         return _sin_respuesta(p, actual)
     return "respondida", respuesta, citadas
@@ -455,9 +482,26 @@ def _sin_enlaces(respuesta: str) -> str:
 
 
 # ---------------------------------------------------------------------------- leer y calificar
-def _armar(fila: AyudaConsulta, actual: publicado.Contenido | None) -> Consulta:
-    """Las fuentes salen de la versión vigente: una sección que ya no existe no se enlaza."""
-    secciones = [actual.por_id[i] for i in fila.secciones if i in actual.por_id] if actual else []
+def _armar(fila: AyudaConsulta, actual: publicado.Contenido | None, nivel: Nivel) -> Consulta:
+    """Lo que esta persona puede ver hoy, no cuando preguntó.
+
+    Las fuentes salen de la versión vigente: no se enlaza una sección que ya no existe o que subió de nivel. Si a la
+    persona le bajaron el nivel, una respuesta dada con el anterior se cambia por el texto fijo.
+    """
+    if not alcanza(nivel, fila.nivel):
+        return Consulta(
+            id=fila.id,
+            conversacion_id=fila.conversacion_id,
+            pregunta=fila.pregunta,
+            respuesta=TEXTO_FIJO["requiere_administrador"],
+            resultado="requiere_administrador",
+            fuentes=[],
+            util=fila.util,
+            motivo_no_util=fila.motivo_no_util,
+            created_at=fila.created_at,
+        )
+    vigentes = [actual.por_id[i] for i in fila.secciones if i in actual.por_id] if actual else []
+    secciones = [s for s in vigentes if alcanza(nivel, s.acceso)]
     fuentes = {(s.slug, s.ancla): Fuente(s.titulo, s.pagina, s.slug, s.ancla) for s in reversed(secciones)}
     return Consulta(
         id=fila.id,
@@ -472,7 +516,9 @@ def _armar(fila: AyudaConsulta, actual: publicado.Contenido | None) -> Consulta:
     )
 
 
-async def conversacion(tenant_id: uuid.UUID, admin_id: uuid.UUID, conversacion_id: uuid.UUID) -> list[Consulta]:
+async def conversacion(
+    tenant_id: uuid.UUID, admin_id: uuid.UUID, conversacion_id: uuid.UUID, nivel: Nivel
+) -> list[Consulta]:
     """Las preguntas contestadas de una conversación propia, en orden. `ErrorAyuda` 404 si no hay o no es suya."""
     async with get_session() as session:
         filas = (
@@ -490,7 +536,7 @@ async def conversacion(tenant_id: uuid.UUID, admin_id: uuid.UUID, conversacion_i
     if not filas:
         raise ErrorAyuda(404, "not_found", "No encontrado.")
     actual = await publicado.vigente()
-    return [_armar(f, actual) for f in filas]
+    return [_armar(f, actual, nivel) for f in filas]
 
 
 async def calificar(

@@ -113,7 +113,7 @@ _ERRORES_PREGUNTA: dict[int | str, dict[str, Any]] = {
     200: {"description": "La clave ya se había respondido: devuelve esa respuesta.", "model": AyudaRespuesta},
     400: {"description": "`idempotency_key_requerida`, `idempotency_key_invalida` o `sin_negocio`."},
     404: {"description": "`not_found`: la conversación no existe o es de otra persona; o ayuda apagada."},
-    409: {"description": "`pregunta_en_proceso` (con `Retry-After`) o `idempotency_key_en_uso`."},
+    409: {"description": "`pregunta_en_proceso` (con `Retry-After`), `idempotency_key_en_uso` o `idempotency_key_vencida`: las dos últimas piden una clave nueva."},
     422: {"description": "`pregunta_invalida` o `validation_error`."},
     429: {"description": "`demasiadas_preguntas` o `demasiadas_preguntas_del_negocio`, con `Retry-After`."},
     503: {"description": "`ayuda_no_disponible` o `ayuda_sin_contenido`, con `Retry-After`. No cuenta para el límite."},
@@ -206,7 +206,9 @@ async def preguntar(
 )
 async def ver_conversacion(conversacion_id: uuid.UUID, principal: Sesion):
     try:
-        consultas = await svc.conversacion(_negocio(principal), principal.admin.id, conversacion_id)
+        consultas = await svc.conversacion(
+            _negocio(principal), principal.admin.id, conversacion_id, _nivel(principal)
+        )
     except svc.ErrorAyuda as exc:
         raise _error(exc) from exc
     return AyudaConversacion(conversacion_id=conversacion_id, preguntas=[_respuesta(c) for c in consultas])

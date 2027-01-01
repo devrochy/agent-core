@@ -3612,6 +3612,7 @@ class AyudaConsulta(Base):
     superficie: Mapped[str] = mapped_column(Text, nullable=False)  # panel | apk
     ruta: Mapped[str | None] = mapped_column(Text)
     tokens_entrada: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    intentos: Mapped[int] = mapped_column(Integer, nullable=False, default=1)  # veces que se llamó con esta clave
     tokens_cache: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # incluidos en `tokens_entrada`
     tokens_salida: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     util: Mapped[bool | None] = mapped_column(Boolean)

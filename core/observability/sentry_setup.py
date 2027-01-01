@@ -144,9 +144,27 @@ def _redact_meta_tokens(text: str) -> str:
     return _TELEGRAM_TOKEN_RE.sub("[redacted]", _META_TOKEN_RE.sub("[redacted]", text))
 
 
+def _sin_textos_de_ayuda(event: dict[str, Any]) -> None:
+    """Quita del evento lo que pueda llevar la pregunta o la respuesta del chat de ayuda (ADR-0240 §10).
+
+    La lista de claves no alcanza: el texto también va en los mensajes de las excepciones encadenadas. Quedan el tipo,
+    el archivo y la línea de cada una.
+    """
+    peticion = event.get("request") or {}
+    if "/api/v1/ayuda" not in str(peticion.get("url", "")):
+        return
+    for clave in ("data", "query_string"):
+        peticion.pop(clave, None)
+    for excepcion in (event.get("exception") or {}).get("values") or []:
+        excepcion["value"] = "[redacted]"
+        for marco in (excepcion.get("stacktrace") or {}).get("frames") or []:
+            marco.pop("vars", None)
+
+
 def _before_send(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] | None:
     import json
 
+    _sin_textos_de_ayuda(event)
     try:
         raw = json.dumps(event)
     except (TypeError, ValueError):

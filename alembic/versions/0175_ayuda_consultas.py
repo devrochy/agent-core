@@ -60,6 +60,7 @@ def _tabla() -> None:
           nivel text NOT NULL,
           superficie text NOT NULL,
           ruta text,
+          intentos integer NOT NULL DEFAULT 1,
           tokens_entrada integer NOT NULL DEFAULT 0,
           tokens_cache integer NOT NULL DEFAULT 0,
           tokens_salida integer NOT NULL DEFAULT 0,
@@ -79,6 +80,7 @@ def _tabla() -> None:
           CONSTRAINT ck_ayuda_consultas_nivel CHECK (nivel IN ('usuario', 'administrador')),
           CONSTRAINT ck_ayuda_consultas_superficie CHECK (superficie IN ('panel', 'apk')),
           CONSTRAINT ck_ayuda_consultas_ruta CHECK (ruta IS NULL OR length(ruta) <= 200),
+          CONSTRAINT ck_ayuda_consultas_intentos CHECK (intentos >= 1),
           CONSTRAINT ck_ayuda_consultas_tokens CHECK (
             tokens_salida >= 0 AND tokens_cache >= 0 AND tokens_entrada >= tokens_cache
           ),
@@ -163,7 +165,8 @@ def _permisos() -> None:
                 -- Quién preguntó, en qué negocio, con qué clave y cuándo no se reescribe.
                 GRANT SELECT, INSERT, UPDATE (
                   pregunta, respuesta, resultado, secciones, contenido_version, tokens_entrada, tokens_cache,
-                  tokens_salida, util, motivo_no_util, nivel, reservada_en, updated_at
+                  tokens_salida, util, motivo_no_util, nivel, intentos, reservada_en,
+                  updated_at
                 ) ON ayuda_consultas TO app_runtime;
 {ejecutar}
             END IF;
