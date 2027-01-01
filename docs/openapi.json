@@ -34516,6 +34516,238 @@
         }
       }
     },
+    "/api/v1/platform/ayuda/contenido": {
+      "get": {
+        "tags": [
+          "api",
+          "plataforma · ayuda"
+        ],
+        "summary": "Listar Versiones",
+        "description": "Las últimas 50 versiones publicadas, de la más nueva a la más vieja.",
+        "operationId": "listar_versiones_api_v1_platform_ayuda_contenido_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AyudaVersion"
+                  },
+                  "title": "Response Listar Versiones Api V1 Platform Ayuda Contenido Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "api",
+          "plataforma · ayuda"
+        ],
+        "summary": "Publicar",
+        "description": "Publica un paquete y lo deja vigente. Los demás procesos lo toman en menos de un minuto.",
+        "operationId": "publicar_api_v1_platform_ayuda_contenido_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Paquete"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaVersion"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Ese mismo contenido ya estaba publicado; queda vigente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaVersion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform/ayuda/contenido/{version}/activar": {
+      "post": {
+        "tags": [
+          "api",
+          "plataforma · ayuda"
+        ],
+        "summary": "Activar",
+        "description": "Vuelve a una versión publicada antes.",
+        "operationId": "activar_api_v1_platform_ayuda_contenido__version__activar_post",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaVersion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/platform/referidos/programa": {
       "get": {
         "tags": [
@@ -111213,6 +111445,135 @@
           "lock_version"
         ],
         "title": "TiendaSubdominioIn"
+      },
+      "SeccionDelPaquete": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "slug": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[a-z0-9-]+(/[a-z0-9-]+)*$",
+            "title": "Slug"
+          },
+          "ancla": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[\\w-]*$",
+            "title": "Ancla"
+          },
+          "pagina": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Pagina"
+          },
+          "titulo": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Titulo"
+          },
+          "acceso": {
+            "type": "string",
+            "enum": [
+              "usuario",
+              "administrador"
+            ],
+            "title": "Acceso",
+            "description": "Una sección `tecnico` invalida el paquete completo."
+          },
+          "texto": {
+            "type": "string",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Texto"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "ancla",
+          "pagina",
+          "titulo",
+          "acceso",
+          "texto"
+        ],
+        "title": "SeccionDelPaquete"
+      },
+      "Paquete": {
+        "properties": {
+          "formato": {
+            "type": "integer",
+            "const": 1,
+            "title": "Formato"
+          },
+          "sinonimos": {
+            "items": {
+              "items": {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Sinonimos"
+          },
+          "secciones": {
+            "items": {
+              "$ref": "#/components/schemas/SeccionDelPaquete"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Secciones"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "formato",
+          "secciones"
+        ],
+        "title": "Paquete",
+        "description": "Lo que genera `tools/generar_paquete_ayuda.py` en el repositorio de la wiki."
+      },
+      "AyudaVersion": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "secciones_total": {
+            "type": "integer",
+            "title": "Secciones Total"
+          },
+          "vigente": {
+            "type": "boolean",
+            "title": "Vigente"
+          },
+          "publicado_en": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Publicado En"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "secciones_total",
+          "vigente",
+          "publicado_en"
+        ],
+        "title": "AyudaVersion"
       }
     }
   }

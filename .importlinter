@@ -275,7 +275,7 @@ exhaustive = True
 layers =
     admin : api : composicion : main : metricas : plataforma : qa : tasks
     gateway : notifications : waweb
-    access : agents : alta_acceso : alta_negocio : billing : config_registro : coordinador : datos_cliente : feedback : kernel : leads : marketing : orchestrator : payments : presets : primeros_pasos : provisioning : pruebas : referrals : releases : scheduling : subscriptions
+    access : agents : alta_acceso : alta_negocio : ayuda : billing : config_registro : coordinador : datos_cliente : feedback : kernel : leads : marketing : orchestrator : payments : presets : primeros_pasos : provisioning : pruebas : referrals : releases : scheduling : subscriptions
     almacenamiento : config : config_limites : consentimiento : db : events : geocoding : horario_contacto : ia : llm : mcp : media : memory : observability : onboarding : plugin_manager : routing : search : security : shared : sync : tenants : tools
 ignore_imports =
     # Los cables del core con su composición (ADR-0238 y ADR-0239).

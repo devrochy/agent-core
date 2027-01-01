@@ -22,7 +22,7 @@ Los plugins definen sus PROPIAS tablas en su propio árbol de migraciones
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -35,6 +35,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Identity,
     Index,
     Integer,
     LargeBinary,
@@ -3553,6 +3554,70 @@ class FeedbackAttachment(Base):
     sha256: Mapped[str] = mapped_column(Text, nullable=False)
     nombre_original: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+# ------------------------------------------------------------------ ayuda de la plataforma (ADR-0240, SPEC-64)
+class AyudaContenido(Base):
+    """Versión publicada de la wiki que lee el chat de ayuda (migración 0174, HU-AYU-03, ADR-0240 §2).
+
+    Tabla de SISTEMA (sin RLS, sin `tenant_id`). Inmutable salvo `vigente`; como mucho una fila lo es. Solo la toca
+    `core/ayuda/contenido.py`.
+    """
+
+    __tablename__ = "ayuda_contenido"
+
+    version: Mapped[int] = mapped_column(Integer, Identity(always=True), primary_key=True)
+    paquete: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    sha256: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    secciones_total: Mapped[int] = mapped_column(Integer, nullable=False)
+    vigente: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    publicado_por: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    publicado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class AyudaAviso(Base):
+    """Aviso ya enviado del tope mensual de la ayuda (migración 0174, ADR-0240 §8). Tabla de SISTEMA."""
+
+    __tablename__ = "ayuda_avisos"
+
+    mes: Mapped[date] = mapped_column(Date, primary_key=True)
+    umbral: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    enviado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class AyudaConsulta(Base):
+    """Pregunta al chat de ayuda y su respuesta (migración 0175, HU-AYU-03, ADR-0240 §6 y §10).
+
+    La RLS separa negocios, no personas: toda lectura del cliente filtra además por `admin_id`. `pregunta` es dato,
+    nunca instrucción (invariante 7). Sin borrado: a los 90 días se vacían los textos y la fila queda.
+    """
+
+    __tablename__ = "ayuda_consultas"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "admin_id", "idempotency_key", name="uq_ayuda_consultas_idempotencia"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    admin_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    conversacion_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(Text, nullable=False)
+    pregunta: Mapped[str | None] = mapped_column(Text)
+    respuesta: Mapped[str | None] = mapped_column(Text)
+    # en_proceso | respondida | sin_respuesta | fuera_de_tema | requiere_administrador | solo_enlaces | error
+    resultado: Mapped[str] = mapped_column(Text, nullable=False, default="en_proceso")
+    secciones: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    contenido_version: Mapped[int | None] = mapped_column(Integer)
+    nivel: Mapped[str] = mapped_column(Text, nullable=False)  # usuario | administrador
+    superficie: Mapped[str] = mapped_column(Text, nullable=False)  # panel | apk
+    ruta: Mapped[str | None] = mapped_column(Text)
+    tokens_entrada: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tokens_salida: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    util: Mapped[bool | None] = mapped_column(Boolean)
+    motivo_no_util: Mapped[str | None] = mapped_column(Text)  # incorrecta | incompleta | no_entendi
+    reservada_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
 
 # ---------------------------------------------------------------- programa de referidos (ADR-0214, SPEC-55)
