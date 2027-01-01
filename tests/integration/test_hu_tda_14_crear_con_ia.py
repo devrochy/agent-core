@@ -309,9 +309,9 @@ async def test_diez_intentos_aunque_la_ia_no_responda(app_client, cola, ia) -> N
 async def test_doble_clic_genera_una_sola(app_client, cola, ia) -> None:
     h = await api_headers(app_client, await _negocio())
     await _guardar(app_client, h, 0)
-    clave = str(uuid.uuid4())
+    clave, otra = str(uuid.uuid4()), str(uuid.uuid4())
     uno, dos, tres = await asyncio.gather(
-        _pedir(app_client, h, clave=clave), _pedir(app_client, h, clave=clave), _pedir(app_client, h)
+        _pedir(app_client, h, clave=clave), _pedir(app_client, h, clave=clave), _pedir(app_client, h, clave=otra)
     )
     assert sorted(r.status_code for r in (uno, dos, tres)) == [200, 200, 202]
     assert len({r.json()["id"] for r in (uno, dos, tres)}) == 1 and len(cola) == 1
@@ -319,7 +319,8 @@ async def test_doble_clic_genera_una_sola(app_client, cola, ia) -> None:
     await _trabajar(cola)
     await _trabajar([repetida])  # el mismo mensaje dos veces
     assert len(ia.llamadas) == 1
-    r = await _pedir(app_client, h, clave=clave)  # la clave vieja devuelve la que ya terminó
+    ganadora = otra if tres.status_code == 202 else clave  # cualquiera de los tres pudo llegar primero
+    r = await _pedir(app_client, h, clave=ganadora)  # la clave vieja devuelve la que ya terminó
     assert r.status_code == 200 and r.json()["status"] == "lista" and cola == []
 
 

@@ -68,6 +68,7 @@ from pack_commerce.stock import fijar as fijar_stock
 from pack_commerce.tienda.ajustes_api import router as tienda_ajustes_router
 from pack_commerce.tienda.api import router as tienda_api_router
 from pack_commerce.tienda.generaciones_api import router as tienda_generaciones_router
+from pack_commerce.tienda.marca_api import router as tienda_marca_router
 from pack_commerce.tienda.publica import router as tienda_publica_router
 from pack_commerce.vivos import pedido_vivo
 
@@ -1140,7 +1141,7 @@ class CRMModule(BaseModule):
 
     def admin_api_routes(self) -> list[Any]:
         """API admin consumida por el panel nuevo (ADR-0079)."""
-        return [admin_api_router, tienda_api_router, tienda_generaciones_router, tienda_ajustes_router]
+        return [admin_api_router, tienda_api_router, tienda_generaciones_router, tienda_ajustes_router, tienda_marca_router]
 
     def public_routes(self) -> list[Any]:
         """La vitrina de la tienda (ADR-0057, ADR-0235 §4): `/api/pack/pack_commerce/tienda`, solo lectura."""

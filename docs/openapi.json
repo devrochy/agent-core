@@ -60599,6 +60599,338 @@
           }
         }
       }
+    },
+    "/api/v1/pack/commerce/tienda/marca": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Marca",
+        "description": "Costo, saldo, cuántas lecturas quedan hoy y lo que ya se leyó. Con `huella`, si ese archivo ya se leyó.",
+        "operationId": "ver_marca_api_v1_pack_commerce_tienda_marca_get",
+        "parameters": [
+          {
+            "name": "huella",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Huella"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaMarcaOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Leer Manual",
+        "description": "Pide leer un manual. No cambia la tienda: la marca se revisa y se confirma.",
+        "operationId": "leer_manual_api_v1_pack_commerce_tienda_marca_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_leer_manual_api_v1_pack_commerce_tienda_marca_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Ese manual ya se leyó o se repitió la clave: no se cobra otra vez.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. De la IA: `sin_tienda` · `estimado_cambio` (`error.details.estimado`) · `plan_limit_creditos` · `generacion_en_curso` · `imagenes_no_disponibles`."
+          },
+          "422": {
+            "description": "`validation_error` · `lectura_invalida`: las páginas no cuadran · `hoja_invalida`: una no es una imagen."
+          },
+          "429": {
+            "description": "`generaciones_al_tope`: ya se usaron las de hoy."
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/marca/{lectura_id}": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Lectura",
+        "operationId": "ver_lectura_api_v1_pack_commerce_tienda_marca__lectura_id__get",
+        "parameters": [
+          {
+            "name": "lectura_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lectura Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/marca/{lectura_id}/confirmada": {
+      "put": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Confirmar Marca",
+        "description": "Guarda la marca como la dejó el dueño. No cambia la tienda.",
+        "operationId": "confirmar_marca_api_v1_pack_commerce_tienda_marca__lectura_id__confirmada_put",
+        "parameters": [
+          {
+            "name": "lectura_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lectura Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarcaConfirmada"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada."
+          },
+          "422": {
+            "description": "`validation_error`: `error.fields` dice qué campo falla · `contraste_insuficiente`: además `error.details.colores = [{campo, actual, propuesto}]`."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -68384,17 +68716,6 @@
             "title": "Mostrar Agotados",
             "default": true
           },
-          "orden": {
-            "type": "string",
-            "enum": [
-              "recientes",
-              "nombre",
-              "precio_asc",
-              "precio_desc"
-            ],
-            "title": "Orden",
-            "default": "recientes"
-          },
           "mensaje_vacio": {
             "anyOf": [
               {
@@ -68408,6 +68729,17 @@
             ],
             "title": "Mensaje Vacio",
             "description": "Lo que se lee cuando no hay productos."
+          },
+          "orden": {
+            "type": "string",
+            "enum": [
+              "recientes",
+              "nombre",
+              "precio_asc",
+              "precio_desc"
+            ],
+            "title": "Orden",
+            "default": "recientes"
           }
         },
         "additionalProperties": false,
@@ -98511,6 +98843,61 @@
             "maxItems": 5,
             "title": "Colores",
             "description": "Colores de la marca, el principal primero."
+          },
+          "letra_titulos": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "inter",
+                  "lora",
+                  "montserrat",
+                  "nunito",
+                  "playfair",
+                  "poppins",
+                  "roboto"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Letra Titulos",
+            "description": "Las dos propuestas usan esta. Vacía: la elige la IA."
+          },
+          "letra_textos": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "inter",
+                  "lora",
+                  "montserrat",
+                  "nunito",
+                  "playfair",
+                  "poppins",
+                  "roboto"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Letra Textos"
+          },
+          "tono": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 0,
+            "title": "Tono",
+            "description": "Cómo deben sonar los textos de la tienda. No cambia la voz del agente.",
+            "default": ""
+          },
+          "principal_fijo": {
+            "type": "boolean",
+            "title": "Principal Fijo",
+            "description": "Las dos propuestas usan el primer color como principal.",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -112096,6 +112483,477 @@
           "tipo"
         ],
         "title": "TiendaSeccionRef"
+      },
+      "LetraLeida": {
+        "properties": {
+          "pedida": {
+            "type": "string",
+            "title": "Pedida",
+            "description": "La que nombra el manual."
+          },
+          "tipografia": {
+            "type": "string",
+            "enum": [
+              "sistema",
+              "inter",
+              "lora",
+              "montserrat",
+              "nunito",
+              "playfair",
+              "poppins",
+              "roboto"
+            ],
+            "title": "Tipografia",
+            "description": "La de la tienda: la misma o la más parecida."
+          },
+          "es_la_misma": {
+            "type": "boolean",
+            "title": "Es La Misma"
+          },
+          "pagina": {
+            "type": "integer",
+            "title": "Pagina"
+          },
+          "revisar": {
+            "type": "boolean",
+            "title": "Revisar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pedida",
+          "tipografia",
+          "es_la_misma",
+          "pagina",
+          "revisar"
+        ],
+        "title": "LetraLeida"
+      },
+      "MarcaConfirmada": {
+        "properties": {
+          "colores": {
+            "items": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Colores",
+            "description": "El principal primero."
+          },
+          "letra_titulos": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "inter",
+                  "lora",
+                  "montserrat",
+                  "nunito",
+                  "playfair",
+                  "poppins",
+                  "roboto"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Letra Titulos"
+          },
+          "letra_textos": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "inter",
+                  "lora",
+                  "montserrat",
+                  "nunito",
+                  "playfair",
+                  "poppins",
+                  "roboto"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Letra Textos"
+          },
+          "tono": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 0,
+            "title": "Tono",
+            "default": ""
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MarcaConfirmada",
+        "description": "La marca como la dejó el dueño: con esto se generan las propuestas."
+      },
+      "Body_leer_manual_api_v1_pack_commerce_tienda_marca_post": {
+        "properties": {
+          "datos": {
+            "type": "string",
+            "maxLength": 1000000,
+            "title": "Datos",
+            "description": "JSON: `{huella, modo, paginas: [{numero, texto}]}`."
+          },
+          "clave": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Clave",
+            "description": "Una por intento. Repetirla devuelve la misma lectura."
+          },
+          "confirmo_creditos": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Confirmo Creditos",
+            "description": "El estimado que se mostró. Si cambió, 409 `estimado_cambio`."
+          },
+          "hojas": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "contentMediaType": "application/octet-stream"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hojas",
+            "description": "Solo en `imagen`: JPEG de hasta 2 MB, cuatro páginas cada una."
+          }
+        },
+        "type": "object",
+        "required": [
+          "datos",
+          "clave",
+          "confirmo_creditos"
+        ],
+        "title": "Body_leer_manual_api_v1_pack_commerce_tienda_marca_post"
+      },
+      "TiendaMarcaOut": {
+        "properties": {
+          "estimado": {
+            "$ref": "#/components/schemas/TiendaMarcaEstimadoOut"
+          },
+          "ultima": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmada": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "La última que confirmó el dueño: con ella se llena la marca."
+          },
+          "ya_leida": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "La de la `huella` que se consulta: se usa sin leerla ni cobrarla."
+          }
+        },
+        "type": "object",
+        "required": [
+          "estimado",
+          "ultima",
+          "confirmada",
+          "ya_leida"
+        ],
+        "title": "TiendaMarcaOut"
+      },
+      "ColorLeido": {
+        "properties": {
+          "color": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Color"
+          },
+          "pagina": {
+            "type": "integer",
+            "title": "Pagina"
+          },
+          "revisar": {
+            "type": "boolean",
+            "title": "Revisar",
+            "description": "Salió de una imagen, de CMYK o sin que la IA lo señalara: hay que mirarlo."
+          }
+        },
+        "type": "object",
+        "required": [
+          "color",
+          "pagina",
+          "revisar"
+        ],
+        "title": "ColorLeido"
+      },
+      "MarcaLeida": {
+        "properties": {
+          "colores": {
+            "items": {
+              "$ref": "#/components/schemas/ColorLeido"
+            },
+            "type": "array",
+            "title": "Colores",
+            "description": "El principal primero."
+          },
+          "letra_titulos": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LetraLeida"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "letra_textos": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LetraLeida"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tono": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TonoLeido"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "logo_pagina": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Pagina",
+            "description": "Dónde está el logo. Lo recorta el dueño."
+          },
+          "sin_leer": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Sin Leer",
+            "description": "Páginas que la IA no pudo leer. Se puede pedir otra vez."
+          }
+        },
+        "type": "object",
+        "title": "MarcaLeida"
+      },
+      "TonoLeido": {
+        "properties": {
+          "texto": {
+            "type": "string",
+            "title": "Texto"
+          },
+          "cita": {
+            "type": "string",
+            "title": "Cita",
+            "description": "Lo que dice el manual."
+          },
+          "pagina": {
+            "type": "integer",
+            "title": "Pagina"
+          },
+          "revisar": {
+            "type": "boolean",
+            "title": "Revisar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "texto",
+          "cita",
+          "pagina",
+          "revisar"
+        ],
+        "title": "TonoLeido"
+      },
+      "TiendaMarcaEstimadoOut": {
+        "properties": {
+          "creditos_texto": {
+            "type": "integer",
+            "title": "Creditos Texto",
+            "description": "Lo que cuesta cerca de leer un manual con texto."
+          },
+          "creditos_hojas": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Creditos Hojas",
+            "description": "Lo que cuesta cerca de leer uno escaneado con 1, 2… hojas de cuatro páginas. Vacío: ahora no se puede."
+          },
+          "disponibles": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disponibles",
+            "description": "Créditos que quedan en el ciclo. Vacío: el plan no tiene tope."
+          },
+          "restantes_hoy": {
+            "type": "integer",
+            "title": "Restantes Hoy",
+            "description": "Cuántos se pueden leer hoy. El tope es 3 al día."
+          }
+        },
+        "type": "object",
+        "required": [
+          "creditos_texto",
+          "creditos_hojas",
+          "disponibles",
+          "restantes_hoy"
+        ],
+        "title": "TiendaMarcaEstimadoOut"
+      },
+      "TiendaMarcaLecturaOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "en_cola",
+              "corriendo",
+              "lista",
+              "fallida"
+            ],
+            "title": "Status"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "Los mismos de `…/tienda/generaciones`."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "creditos": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creditos",
+            "description": "Lo que costó de verdad."
+          },
+          "modo": {
+            "type": "string",
+            "enum": [
+              "texto",
+              "imagen"
+            ],
+            "title": "Modo"
+          },
+          "paginas": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Paginas",
+            "description": "Las que se leyeron."
+          },
+          "encontrada": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarcaLeida"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmada": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarcaConfirmada"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "error_code",
+          "created_at",
+          "creditos",
+          "modo",
+          "paginas",
+          "encontrada",
+          "confirmada"
+        ],
+        "title": "TiendaMarcaLecturaOut"
       }
     }
   }

@@ -17,7 +17,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, get_args
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+)
 
 from .colores import neutro, parecidos
 from .configuracion import (
@@ -41,6 +49,7 @@ from .configuracion import (
     Tipografia,
     Titulo,
     _limpio,
+    _texto_seguro,
 )
 from .contraste import color_cercano, contraste, cumple, mezclar
 
@@ -71,6 +80,10 @@ _LETRAS_DE: dict[str, tuple[Tipografia, Tipografia]] = {
 
 
 # ------------------------------------------------------------------ lo que responde el dueño
+Letra = Literal["inter", "lora", "montserrat", "nunito", "playfair", "poppins", "roboto"]
+Tono = Annotated[str, _limpio(0, 300), AfterValidator(_texto_seguro)]
+
+
 class RespuestasTienda(BaseModel):
     """Las cuatro preguntas y la marca. Son datos para la IA, no instrucciones."""
 
@@ -82,6 +95,12 @@ class RespuestasTienda(BaseModel):
     destacar: Annotated[str, _limpio(0, 300)] = Field(default="", description="Qué quiere que se vea primero.")
     logo: LogoId | None = Field(default=None, description="Un logo subido con `POST …/tienda/logo`. Vacío: el de la tienda.")
     colores: list[Color] = Field(default_factory=list, max_length=5, description="Colores de la marca, el principal primero.")
+
+    # Lo que deja el manual de marca (HU-TDA-16), ya confirmado por el dueño.
+    letra_titulos: Letra | None = Field(default=None, description="Las dos propuestas usan esta. Vacía: la elige la IA.")
+    letra_textos: Letra | None = None
+    tono: Tono = Field(default="", description="Cómo deben sonar los textos de la tienda. No cambia la voz del agente.")
+    principal_fijo: bool = Field(default=False, description="Las dos propuestas usan el primer color como principal.")
 
     def paleta(self) -> list[str]:
         return list(dict.fromkeys(self.colores)) or _COLORES_DE[self.estilo]
@@ -188,10 +207,15 @@ def entrada(c: Contexto) -> str:
                 "destacar": r.destacar,
                 "descripcion": c.descripcion[:1_000],
                 "voz_de_marca": c.voz[:1_000],
+                "tono": r.tono,
                 "idioma": c.idioma,
             },
             "estilo": r.estilo,
             "colores": c.colores(),
+            "ya_decidido": {
+                "letra_titulos": r.letra_titulos, "letra_textos": r.letra_textos,
+                "color_principal": "c1" if r.principal_fijo and r.colores else None,
+            },
             "categorias": [n[:60] for n in c.categorias[:MAX_CATEGORIAS]],
             "productos": {
                 alias: {
@@ -303,12 +327,13 @@ def _componer(d: DireccionIA, c: Contexto, numero: int, usados: set[tuple[str, s
     textos = _Textos(c.nombre)
     colores, productos = c.colores(), c.por_alias()
     todos = list(colores.values())
-    principal = colores.get(d.color_principal or "", todos[0])
+    fijo = c.respuestas.principal_fijo and bool(c.respuestas.colores)
+    principal = todos[0] if fijo else colores.get(d.color_principal or "", todos[0])
     acento = colores.get(d.color_acento or "", todos[-1])
     fondo = _de_lista(d.fondo, _FONDOS, "claro")
     # La portada va del color principal: con el mismo, las dos se parecen a primera vista. Si la marca tiene otro, se usa.
     vistos = [p for _, p in usados]
-    if any(parecidos(principal, v) for v in vistos):
+    if not fijo and any(parecidos(principal, v) for v in vistos):
         otro = next(
             (o for o in todos if not neutro(o) and se_nota(o, fondo) and not any(parecidos(o, v) for v in vistos)), None
         )
@@ -358,8 +383,8 @@ def _componer(d: DireccionIA, c: Contexto, numero: int, usados: set[tuple[str, s
         nombre=nombre,
         tema=TemaTienda(
             colores=paleta(fondo, principal, acento, todos),
-            tipografia_titulos=_de_lista(d.letra_titulos, letras, titulos),
-            tipografia_textos=_de_lista(d.letra_textos, letras, cuerpo),
+            tipografia_titulos=c.respuestas.letra_titulos or _de_lista(d.letra_titulos, letras, titulos),
+            tipografia_textos=c.respuestas.letra_textos or _de_lista(d.letra_textos, letras, cuerpo),
             bordes=_de_lista(d.bordes, ("rectos", "suaves", "redondos"), "suaves"),
         ),
         eslogan=textos.tomar("eslogan", d.eslogan, Linea),

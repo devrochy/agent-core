@@ -1,7 +1,8 @@
 """La tienda con IA: pedirla, hacerla en el worker, elegir una propuesta y volver atrás (HU-TDA-14, ADR-0235 §12).
 
-La misma tabla y la misma tarea sirven a los ajustes (`kind = 'ajustar'`, HU-TDA-17), que están en `ajustar.py`. Lo que se
-puede deshacer es una sola pila para los dos.
+La misma tabla y la misma tarea sirven a los ajustes (`kind = 'ajustar'`, HU-TDA-17, en `ajustar.py`) y a la lectura del
+manual de marca (`kind = 'marca'`, HU-TDA-16, en `leer_marca.py`). Lo que se puede deshacer es una sola pila para propuestas
+y ajustes; leer el manual no toca la tienda.
 
 - **Nada pisa el trabajo del dueño.** Generar deja dos versiones propuestas que no son el borrador ni se pueden publicar.
   Elegir una crea la versión del borrador, sobre lo que haya en ese momento, y guarda cuál reemplazó.
@@ -40,10 +41,12 @@ PACK_ID = "pack_commerce"
 TAREA = "pack_commerce.generar_tienda"
 CREAR = "crear"
 AJUSTAR = "ajustar"
+MARCA = "marca"
 TOPE_DIA = 5
 TOPE_AJUSTES = 20
+TOPE_LECTURAS = 3
 # Por tipo: cuántas respuestas de la IA y cuántos intentos caben en un día.
-_TOPES = {CREAR: (TOPE_DIA, 10), AJUSTAR: (TOPE_AJUSTES, 30)}
+_TOPES = {CREAR: (TOPE_DIA, 10), AJUSTAR: (TOPE_AJUSTES, 30), MARCA: (TOPE_LECTURAS, 6)}
 VENCE = timedelta(minutes=10)
 ACTIVAS = ("en_cola", "corriendo")
 
@@ -146,10 +149,10 @@ async def _restantes(session: Any, tenant_id: uuid.UUID, hoy: datetime, kind: st
     return max(0, min(tope - llamadas, maximo - intentos))
 
 
-async def _estimar(tenant_id: uuid.UUID, restantes: int) -> Estimado:
+async def _estimar(tenant_id: uuid.UUID, restantes: int, creditos: int | None = None) -> Estimado:
     from core.billing.creditos import ver_si_alcanza
 
-    creditos = creditos_estimados()
+    creditos = creditos_estimados() if creditos is None else creditos
     async with get_session() as session:
         saldo, cabe = await ver_si_alcanza(session, tenant_id, creditos)
     libres = None if saldo.disponible is None else int(saldo.disponible.to_integral_value(rounding=ROUND_DOWN))
@@ -290,11 +293,19 @@ async def crear(
 _AL_TOPE = {
     CREAR: "Ya usaste las propuestas de hoy. Mañana puedes pedir más.",
     AJUSTAR: "Ya usaste los ajustes de hoy. Mañana puedes pedir más.",
+    MARCA: "Ya usaste las lecturas de hoy. Mañana puedes leer otro manual.",
 }
 
 
 async def pedir(
-    tenant_id: uuid.UUID, kind: str, datos: dict[str, Any], *, clave: uuid.UUID, confirmo_creditos: int, autor: uuid.UUID | None
+    tenant_id: uuid.UUID,
+    kind: str,
+    datos: dict[str, Any],
+    *,
+    clave: uuid.UUID,
+    confirmo_creditos: int,
+    autor: uuid.UUID | None,
+    estimado: int | None = None,
 ) -> tuple[StorefrontGeneration, bool]:
     """Deja el trabajo listo para el worker. Repetir la clave, o pedir otro igual con uno en marcha, devuelve el que ya hay."""
     from core.billing.creditos import alcanza
@@ -307,7 +318,7 @@ async def pedir(
         hay = await _una(session, tenant_id, g.idempotency_key == clave) or await _una(
             session, tenant_id, g.status.in_(ACTIVAS)
         )
-        if hay is not None and (hay.kind != kind or (kind == AJUSTAR and hay.idempotency_key != clave)):
+        if hay is not None and (hay.kind != kind or (kind != CREAR and hay.idempotency_key != clave)):
             # Devolver la otra haría creer que esta quedó pedida.
             raise TiendaError(409, "generacion_en_curso", "La IA todavía está trabajando en tu tienda. Espera a que termine.")
         return hay
@@ -318,7 +329,7 @@ async def pedir(
         if hay := await _la_que_hay(session):
             return hay, False
     hoy = await _hoy(tenant_id)
-    estimado = creditos_estimados()
+    estimado = creditos_estimados() if estimado is None else estimado
     if confirmo_creditos != estimado:
         raise TiendaError(
             409, "estimado_cambio", "El costo cambió. Revísalo y confirma otra vez.", {"estimado": estimado}
@@ -367,6 +378,7 @@ async def encolar(tenant_id: uuid.UUID, generacion_id: uuid.UUID) -> None:
     except Exception as exc:
         log.error("tienda_generacion_sin_cola", tenant_id=str(tenant_id), error=type(exc).__name__)
         await _fallar(tenant_id, generacion_id, "cola")
+        await leer_marca.limpiar(tenant_id, generacion_id)
 
 
 # ------------------------------------------------------------------ hacerla (worker)
@@ -457,6 +469,8 @@ async def ejecutar(tenant_id: uuid.UUID, generacion_id: uuid.UUID) -> None:
             # Solo la clase: el error puede traer textos del negocio.
             log.error("tienda_generacion_error", tenant_id=str(tenant_id), error=type(exc).__name__)
             await _fallar(tenant_id, generacion_id, "interno")
+        finally:
+            await leer_marca.limpiar(tenant_id, generacion_id)
 
 
 async def _ejecutar(tenant_id: uuid.UUID, generacion_id: uuid.UUID) -> None:
@@ -483,6 +497,8 @@ async def _ejecutar(tenant_id: uuid.UUID, generacion_id: uuid.UUID) -> None:
     except (PlanNoIncluye, TiendaError):
         return await _fallar(tenant_id, generacion_id, "sin_derecho")
 
+    if g.kind == MARCA:
+        return await leer_marca.ejecutar(tenant_id, g)
     config = leer(base.config, base.schema_version)
     contexto: Any
     if ajuste := g.kind == AJUSTAR:
@@ -660,8 +676,12 @@ async def barrer(*, ahora: datetime) -> int:
         try:
             async with tenant_scope(tenant_id):
                 total += await vencer(tenant_id, ahora=ahora)
+                await leer_marca.barrer(tenant_id, ahora=ahora)
         except Exception as exc:
             log.warning("tienda_generaciones_barrido_fallo", tenant_id=str(tenant_id), error=type(exc).__name__)
     if total:
         log.info("tienda_generaciones_vencidas", total=total)
     return total
+
+
+from . import leer_marca  # noqa: E402  # usa este módulo: se importa cuando ya está completo

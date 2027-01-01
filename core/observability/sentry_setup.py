@@ -58,6 +58,14 @@ _EXTRA_DENYLIST = [
     "x-vista-previa",
     "previa",
     "turnstile_token",
+    # Manual de marca de la tienda (HU-TDA-16): el texto y las hojas del documento del negocio.
+    "lectura",
+    "leida",
+    "paginas",
+    "contenidos",
+    "hojas",
+    "limpias",
+    "textos",
     # Tools declarativas (HU-AOS-12): headers sensibles y los locales que los llevan (el spec
     # v2 todavía puede tener literales en `extensions.tools`; los secretos de la instalación
     # `core` se descifran en `valores`/`actuales`).
