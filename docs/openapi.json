@@ -112939,6 +112939,19 @@
                 "type": "null"
               }
             ]
+          },
+          "confirmada_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmada At",
+            "description": "Cuándo la confirmó el dueño."
           }
         },
         "type": "object",
@@ -112951,7 +112964,8 @@
           "modo",
           "paginas",
           "encontrada",
-          "confirmada"
+          "confirmada",
+          "confirmada_at"
         ],
         "title": "TiendaMarcaLecturaOut"
       }

@@ -107,7 +107,15 @@ async def resumen(tenant_id: uuid.UUID) -> ResumenMarca:
     async with get_session() as session:
         await gen._vencer(session, tenant_id, datetime.now(UTC))
         ultima = await gen._una(session, tenant_id, StorefrontGeneration.kind == gen.MARCA)
-        confirmada = await gen._una(session, tenant_id, *_leida(), StorefrontGeneration.result.has_key("confirmada"))
+        # La última que confirmó, no la última que se leyó: un manual de antes se puede volver a confirmar.
+        confirmada = (
+            await session.execute(
+                select(StorefrontGeneration)
+                .where(gen._de(tenant_id), *_leida(), StorefrontGeneration.result.has_key("confirmada_at"))
+                .order_by(StorefrontGeneration.result["confirmada_at"].astext.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
         restantes = await gen._restantes(session, tenant_id, hoy, gen.MARCA)
     texto = creditos_texto()
     e = await gen._estimar(tenant_id, restantes, texto)
@@ -338,7 +346,11 @@ async def _una_hoja(tenant_id: uuid.UUID, g: StorefrontGeneration, slug: str, i:
     except Exception as exc:  # una respuesta rota de la IA no tumba lo leído en las demás hojas
         log.warning("tienda_marca_hoja_fallida", tenant_id=str(tenant_id), error=type(exc).__name__)
         return _Hoja(paginas)
-    leida = await run_in_threadpool(marca.de_hoja, r.datos, contenido, paginas)
+    try:
+        leida = await run_in_threadpool(marca.de_hoja, r.datos, contenido, paginas)
+    except Exception as exc:  # ya se cobró: la hoja queda sin leer y lo demás sigue
+        log.warning("tienda_marca_hoja_fallida", tenant_id=str(tenant_id), error=type(exc).__name__)
+        return _Hoja(paginas, creditos=r.consumo.credits, respondio=True)
     return _Hoja(paginas, leida, r.consumo.credits, True)
 
 
@@ -395,6 +407,7 @@ async def confirmar(tenant_id: uuid.UUID, lectura_id: uuid.UUID, datos: MarcaCon
             raise TiendaError(404, "not_found", "Esa lectura no existe.")
         if g.status != "lista":
             raise TiendaError(409, "estado_invalido", "Esa lectura todavía no está lista.")
-        g.result = {**(g.result or {}), "confirmada": datos.model_dump(mode="json")}
+        cuando = datetime.now(UTC).isoformat(timespec="microseconds")
+        g.result = {**(g.result or {}), "confirmada": datos.model_dump(mode="json"), "confirmada_at": cuando}
         await session.flush()
         return g

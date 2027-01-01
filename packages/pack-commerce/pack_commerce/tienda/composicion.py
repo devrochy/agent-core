@@ -341,6 +341,8 @@ def _componer(d: DireccionIA, c: Contexto, numero: int, usados: set[tuple[str, s
             principal, acento = otro, principal
     while (fondo, principal) in usados:  # dos propuestas con los mismos colores no son dos propuestas
         fondo = _FONDOS[(_FONDOS.index(fondo) + 1) % len(_FONDOS)]
+    if fijo and not se_nota(principal, fondo):  # un color muy claro solo se ve sobre oscuro
+        fondo = next((f for f in _FONDOS if se_nota(principal, f) and (f, principal) not in usados), fondo)
     usados.add((fondo, principal))
     letras = get_args(Tipografia)
     titulos, cuerpo = _LETRAS_DE[c.respuestas.estilo]

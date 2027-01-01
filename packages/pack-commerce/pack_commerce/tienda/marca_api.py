@@ -5,12 +5,13 @@ Recibe las páginas, nunca el PDF. Pedir gasta créditos; consultar y confirmar,
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, File, Form, Query, Response, UploadFile
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
 from core.api.errors import ApiError
 from core.api.plan_limits import plan_limit_error
@@ -46,6 +47,7 @@ class TiendaMarcaLecturaOut(BaseModel):
     paginas: list[int] = Field(description="Las que se leyeron.")
     encontrada: MarcaLeida | None
     confirmada: MarcaConfirmada | None
+    confirmada_at: datetime | None = Field(description="Cuándo la confirmó el dueño.")
 
 
 class TiendaMarcaOut(BaseModel):
@@ -66,6 +68,7 @@ def _out(g: StorefrontGeneration) -> TiendaMarcaLecturaOut:
         paginas=g.input["paginas"],
         encontrada=svc.encontrada(g),
         confirmada=svc.confirmada(g),
+        confirmada_at=(g.result or {}).get("confirmada_at"),
     )
 
 
@@ -111,8 +114,9 @@ async def leer_manual(
     tenant_id = _tenant(principal)
     await _exigir_disponible(tenant_id)
     try:
-        lectura = LecturaIn.model_validate_json(datos)
-    except ValidationError as exc:
+        # El texto de un PDF puede traer medio carácter: JSON lo admite y UTF-8 no.
+        lectura = LecturaIn.model_validate_json(json.dumps(json.loads(datos), ensure_ascii=False).encode("utf-8", "replace"))
+    except (ValueError, RecursionError) as exc:
         raise ApiError(422, "lectura_invalida", "Las páginas no llegaron completas. Prueba otra vez con el manual.") from exc
     archivos = hojas or []
     if len(archivos) > MAX_HOJAS:

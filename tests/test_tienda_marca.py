@@ -198,6 +198,13 @@ def test_las_dos_propuestas_respetan_la_marca_confirmada() -> None:
     assert datos["ya_decidido"] == {"letra_titulos": "playfair", "letra_textos": "lora", "color_principal": "c1"}
 
 
+def test_un_principal_muy_claro_se_usa_donde_se_ve() -> None:
+    c = _contexto(colores=["#ffeb3b", "#7a3e1d"], principal_fijo=True)
+    partes = componer(RespuestaIA.model_validate({"direcciones": [IGUALES, IGUALES]}), c)
+    assert "#ffeb3b" in {p.tema.colores.primario for p in partes}
+    assert len({p.tema.colores.fondo for p in partes}) == 2
+
+
 def test_sin_manual_las_propuestas_siguen_como_antes() -> None:
     a, b = componer(RespuestaIA.model_validate({"direcciones": [IGUALES, IGUALES]}), _contexto())
     assert a.tema.tipografia_titulos == "poppins"
