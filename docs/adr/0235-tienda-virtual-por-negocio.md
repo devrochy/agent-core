@@ -660,7 +660,7 @@ Rutas nuevas en `…/tienda/marca`: pedir la lectura, consultarla y confirmar la
 
 ## Adenda 2026-12-31 — el asistente arma el carrito (HU-TDA-12)
 
-- **Estado de la adenda:** propuesta (2026-12-31). Cambia la adenda de HU-TDA-05 (el chat deja de ser ajeno a la compra) y precisa ADR-0118 §3 y ADR-0199 §14 dentro de la tienda.
+- **Estado de la adenda:** propuesta (2026-12-31). Cambia la adenda de HU-TDA-05 (el chat deja de ser ajeno a la compra) y precisa ADR-0117 §2, ADR-0118 §3 y ADR-0199 §14 dentro de la tienda.
 
 **Problema.** El chat de la tienda puede crear pedidos por su cuenta mientras el comprador llena el carrito: una misma compra puede acabar en dos pedidos. Y la adenda de HU-TDA-05 dejó al chat sin forma de hablar con la tienda. Quitarle herramientas no basta: una tarea abierta, una confirmación pendiente o una regla de enrutamiento llegan al mismo pedido por otro camino.
 
@@ -669,19 +669,20 @@ Rutas nuevas en `…/tienda/marca`: pedir la lectura, consultarla y confirmar la
 *De dónde viene la charla*
 
 - **El visitante de la tienda tiene identidad propia:** `web:tienda:<id>`. La arma el servidor cuando la página se abrió para una tienda. Un visitante no puede escribirla: su id no admite `:`. Así la charla es otra desde el primer mensaje, y un reintento o un mensaje recuperado conserva de dónde vino.
-- **El core solo conoce una «superficie» de la conversación,** sin saber qué es una tienda. Se calcula una vez por turno. El pack responde si en ella rige el carrito: tienda publicada, asistente encendido y `compra` distinta de `null`. Si no, el chat se comporta como hoy. Si la consulta falla, tampoco se crean pedidos.
+- **La página lo sabe por su dirección:** `asistente_url` lleva la tienda, y el servidor comprueba que sea del mismo negocio que la clave del chat. `/config` responde el origen de esa tienda. `widget.js` y el chat abierto directamente no la llevan y no cambian.
+- **El core solo conoce una «superficie» de la conversación,** sin saber qué es una tienda. Se calcula una vez, al recibir el mensaje o empezar el turno, y las herramientas la leen del contexto como ya leen el negocio: `ToolContext` no cambia. El pack declara qué acciones, procedimientos y playbook cambian en ella, con un método nuevo y opcional de `BaseModule`, y responde si en ella rige el carrito: tienda publicada, asistente encendido y `compra` distinta de `null`. Si no, el chat se comporta como hoy. Si la consulta falla, tampoco se crean pedidos.
 - **La renovación de identificadores** conserva el prefijo de la tienda.
 - La marca la declara el navegador. Mentir solo lleva al otro chat, que ya es público.
 
 *Qué se ofrece en la tienda*
 
 - **Las herramientas pueden depender de la superficie.** ADR-0199 §14 lo descartó por falta de un segundo caso; este lo es. `pedir_telefono` no cambia.
-- **No se ofrecen ni se ejecutan** `generar_cotizacion`, `aplicar_promocion`, `confirmar_cotizacion`, `crear_pedido` ni `agregar_item_pedido`. Depende de la superficie y no de lo que declare el agente: un traspaso a otro agente no lo evade.
+- **No se ofrecen ni se ejecutan** `generar_cotizacion`, `aplicar_promocion`, `confirmar_cotizacion`, `crear_pedido` ni `agregar_item_pedido`. Depende de la superficie y no de lo que declare el agente: un traspaso a otro agente no lo evade. Se niega donde la acción se ejecuta y no solo al ofrecerla, así que tampoco pasa un botón de confirmación tocado antes del turno.
 - **`tomar_pedido` no está disponible,** aunque el módulo de Comercio lo declara siempre activo. Vale para todas sus entradas: el modelo, las reglas del router, la pila, los encargos y el aviso que invita a abrirlo. `procedure/1` no cambia.
 - **Se conservan** consultar un pedido, pagarlo y comprobar una transferencia: cobrar lo ya pedido no es otra venta.
 - **Una tarea de `tomar_pedido` ya abierta** se cancela al empezar el turno, con su confirmación pendiente, si todavía no creó un pedido. Si ya lo creó, sigue hasta pagarse. La cotización abierta deja de mostrarse como vigente.
-- **`proponer_carrito` se concede a quien ya puede usar `crear_pedido`,** por herramienta o por procedimiento, sin publicar otra versión. Es una excepción a ADR-0118 §3 y solo en este sentido: un permiso mayor da uno menor, y nunca al revés. Si el dueño la deshabilita en el agente, no se ofrece. No entra a `flow.json` ni a los bloques fijos.
-- **El playbook `ventas` se reemplaza por `tienda`,** también si el negocio lo había personalizado, y el flujo de venta no se agrega al prompt. El resto del prompt es el mismo. Los dos juntos se contradirían.
+- **`proponer_carrito` se concede a quien ya puede usar `crear_pedido`,** por herramienta o por procedimiento, sin publicar otra versión. Es una excepción a ADR-0118 §3 y solo en este sentido: un permiso mayor da uno menor, y nunca al revés. La relación la declara la herramienta, con un campo opcional del SDK, y se calcula sobre lo que la versión del agente declara. Si el dueño la deshabilita en el agente, no se ofrece. No entra a `flow.json` ni a los bloques fijos.
+- **El playbook `ventas` se reemplaza por `tienda`,** también si el negocio lo había personalizado, y el flujo de venta no se agrega al prompt. El resto del prompt es el mismo. Los dos juntos se contradirían. Es una segunda compilación de la **misma versión** del agente: sale de la versión y del binario, tiene su propia caché y sigue a canary y rollback. Por eso no exige publicar otra versión, al contrario de lo que anotaba la historia.
 
 *La tarjeta*
 
