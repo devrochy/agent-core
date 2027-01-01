@@ -145,8 +145,11 @@ async def _por_pedir(direccion: Any, ctx: ToolContext, *, contar: bool) -> tuple
             log.info("ventas_direccion_incompleta_aceptada", faltan=list(faltan))
             return ()
         if contar and turno:
-            await redis.sadd(clave, turno)
-            await redis.expire(clave, _TTL_MARCA_S)
+            # Juntas: si Redis cae entre las dos, la marca quedaría sin vencimiento.
+            async with redis.pipeline(transaction=True) as pipe:
+                pipe.sadd(clave, turno)
+                pipe.expire(clave, _TTL_MARCA_S)
+                await pipe.execute()
     except RedisError as exc:
         log.warning("ventas_marca_direccion_fallo", error=type(exc).__name__)
     return faltan
