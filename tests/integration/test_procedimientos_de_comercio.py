@@ -697,6 +697,67 @@ async def test_con_los_datos_completos_o_un_si_no_hay_vuelta_de_mas(negocio, mon
     assert guion.avisos == []
 
 
+_RESUMEN_COPIADO = (
+    "Vamos con ese pedido.\n\nAntes de seguir, revisa que todo esté bien:\n\n• Hamburguesa: 2\n• Entrega: A domicilio\n\n"
+    "Si todo está bien, responde «Sí, confirmo»; si algo no, escríbeme qué cambiar."
+)
+
+
+async def test_si_copia_el_resumen_sin_abrir_el_pedido_lo_abre_en_el_mismo_turno(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Visto en test (2027-01-01, OC-0018): el resumen lo escribió el modelo y el primer «Sí, confirmo» no confirmaba nada."""
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    resultado, guion = await _turno(ctx, monkeypatch, "Otras dos hamburguesas a domicilio, a la Calle 1 # 2-3 en Bogotá, por transferencia", [
+        _RESUMEN_COPIADO,
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO}),
+        ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
+        ("actualizar_tarea", {"slots": {"delivery_method": "domicilio", "payment_method": "transferencia",
+                                        "address": "Calle 1 # 2-3", "municipality": "Bogotá"}}),
+        "Listo.",
+    ])
+    assert len(guion.avisos) == 1 and PEDIDO in guion.avisos[0] and not guion.pasos
+    assert resultado.confirmacion is not None and "• Dirección: Calle 1 # 2-3" in resultado.text
+    assert "revisa que todo" not in resultado.text and (await _tarea(ctx)).stage == "entrega"
+
+
+async def test_si_copia_el_resumen_despues_de_consultar_tambien_se_le_avisa(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    resultado, guion = await _turno(ctx, monkeypatch, "¿Qué hamburguesas tienen?", [
+        ("consultar_inventario", {"query": "hamburguesa"}), _RESUMEN_COPIADO, "Tenemos la hamburguesa de doble carne.",
+    ])
+    assert len(guion.avisos) == 1 and resultado.text == "Tenemos la hamburguesa de doble carne."
+    assert await _tarea(ctx) is None
+
+
+async def test_si_insiste_con_la_copia_o_falla_el_aviso_el_turno_no_se_pierde(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from core.shared.exceptions import LLMProviderError
+
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    for segunda in (_RESUMEN_COPIADO, "", LLMProviderError("caído"), TimeoutError()):
+        resultado, guion = await _turno(ctx, monkeypatch, "Otras dos hamburguesas", [_RESUMEN_COPIADO, segunda])
+        assert len(guion.avisos) == 1 and not guion.pasos and not resultado.escalated
+        assert resultado.text.startswith("Vamos con ese pedido.")
+
+
+async def test_el_aviso_por_la_copia_no_termina_en_una_persona(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """En la última vuelta no se avisa: si el modelo volviera a consultar, se agotaría el tope y escalaría."""
+    import dataclasses
+
+    from core.agents.turno import AgenteDelTurno
+
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    original = AgenteDelTurno.policies.fget
+    monkeypatch.setattr(
+        AgenteDelTurno, "policies", property(lambda self: dataclasses.replace(original(self), maxToolCallsPerTurn=2))
+    )
+    consulta = ("consultar_inventario", {"query": "hamburguesa"})
+    resultado, guion = await _turno(ctx, monkeypatch, "¿Qué tienen?", [consulta, _RESUMEN_COPIADO, consulta, "Hay."])
+    assert guion.avisos == [] and not resultado.escalated and resultado.text.startswith("Vamos con ese pedido.")
+
+
 async def test_si_el_mensaje_del_kernel_no_sale_el_si_no_confirma(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     from core.kernel.procedures.ejecucion import ContextoMotor
 

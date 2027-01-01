@@ -58,6 +58,8 @@ No hay un recorrido abierto. Si en cualquiera de sus mensajes el cliente ya pidi
 Guardaste {guardado} como {valor} y todavía falta {rotulo}. Si el cliente lo dijo ahí mismo, guárdalo también ahora en {dato} con actualizar_tarea, antes de responderle, y no se lo preguntes: ya lo dijo. Si ahí no está, sigue igual y pídeselo cuando toque; nunca lo adivines.
 ## datos_sin_guardar
 Todavía no le envíes esa respuesta: en este turno no guardaste nada y al pedido le faltan estos datos: {datos}. Si el cliente ya dio alguno en cualquiera de sus mensajes, guárdalos ahora todos en una sola llamada a actualizar_tarea y después respóndele. No le preguntes si esos datos están bien: el sistema se los muestra completos antes de cerrar el pedido. Si no ha dado ninguno, responde lo mismo que ibas a responder; nunca los adivines.
+## resumen_sin_recorrido
+Todavía no le envíes esa respuesta: escribiste tú el resumen para confirmar y no hay un recorrido abierto, así que el «sí» del cliente no registraría nada. Ese resumen solo lo envía el sistema; el que ves en la conversación es de algo anterior. Si el cliente pidió lo que se hace en uno de estos ({procedimientos}), ábrelo ahora con iniciar_procedimiento y guarda los datos que ya dio, también los que dijo antes si pidió usar los mismos. Si no pidió nada de eso, respóndele sin escribir un resumen ni pedirle que confirme.
 ## correo_dudoso
 El correo de {dato} parece tener el dominio mal escrito. Antes de seguir, pregúntale al cliente si quiso decir @{sugerido}. Si dice que sí, guarda el correo con @{sugerido}; si confirma que está bien como lo escribió, vuelve a guardarlo tal cual.
 ## accion_con_lo_confirmado
