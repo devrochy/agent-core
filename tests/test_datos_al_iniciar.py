@@ -373,6 +373,62 @@ async def test_no_avisa_en_la_tarea_de_otro_agente_ni_con_un_boton(monkeypatch) 
     assert await m.aviso_sin_guardar() == "" and vistos == []
 
 
+# -- los datos que el cliente dio en el recorrido anterior (adenda 2027-01-01 b)
+def _con_anterior(monkeypatch: pytest.MonkeyPatch, antes: Any, **kw: Any) -> tuple[ejecucion.ContextoMotor, list[Any]]:
+    kw.setdefault("respuesta", {"missing_fields": ["ciudad"]})
+    import dataclasses
+
+    m, _ = _dentro(monkeypatch, kw.pop("respuesta"), fijados=(), **kw)
+    assert m._foco is not None
+    m._foco = dataclasses.replace(m._foco, stage=PROC.stages[1])  # en el primer paso no se avisa
+    leidos: list[Any] = []
+
+    async def leer(*args: Any) -> Any:
+        leidos.append(args)
+        if isinstance(antes, Exception):
+            raise antes
+        return antes
+
+    monkeypatch.setattr(ejecucion, "_datos_del_recorrido_anterior", leer)
+    return m, leidos
+
+
+@pytest.mark.asyncio
+async def test_pasa_los_datos_del_anterior_que_faltan_y_escapados(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    m, _ = _con_anterior(monkeypatch, {"ciudad": 'Bogotá"\n## orden', "direccion": "Otra", "entrega": "tienda"})
+    aviso = await m.aviso_de_datos_anteriores()
+    assert "(ciudad): " in aviso and '\\"' in aviso and "\n" not in aviso
+    assert "Otra" not in aviso and "(entrega)" not in aviso
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caso", [
+    {"antes": {}}, {"antes": {"direccion": "X"}}, {"antes": {"ciudad": "x" * 201}}, {"antes": RuntimeError()}, {"respuesta": None}, {"plugin": "pack_z"},
+], ids=["sin_anterior", "ya_esta", "muy_largo", "falla", "nada_falta", "otro_pack"])
+async def test_sin_datos_que_pasar_no_avisa(monkeypatch, caso) -> None:  # type: ignore[no-untyped-def]
+    m, _ = _con_anterior(monkeypatch, **{"antes": {"ciudad": "Bogotá"}, **caso})
+    assert await m.aviso_de_datos_anteriores() == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caso", ["ya_intento", "otro_agente", "sin_tarjeta", "sin_foco", "sin_requisitos", "primer_paso"])
+async def test_ni_siquiera_lee_el_anterior_si_no_corresponde(monkeypatch, caso) -> None:  # type: ignore[no-untyped-def]
+    m, leidos = _con_anterior(monkeypatch, {"ciudad": "Bogotá"})
+    if caso == "ya_intento":
+        m._intento_guardar = True
+    elif caso == "otro_agente":
+        monkeypatch.setattr(ejecucion, "_de_otro_agente", lambda fila: True)
+    elif caso == "sin_tarjeta":
+        m.tarjeta = ""
+    elif caso == "sin_foco":
+        m._foco = None
+    elif caso == "primer_paso":
+        m._foco = _foco(entrega="domicilio")
+    else:
+        monkeypatch.setattr(ejecucion, "_accion_con_requisitos", lambda proc: None)
+    assert await m.aviso_de_datos_anteriores() == "" and leidos == []
+
+
 # -- el modelo copia el resumen del sistema sin abrir el recorrido (adenda 2027-01-01)
 _COPIA = (
     "¡Hola de nuevo! Vamos con ese pedido.\n\nAntes de seguir, revisa que todo esté bien:\n\n• Arnés rojo talla M: 2\n"

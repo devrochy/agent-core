@@ -38,6 +38,10 @@ _EXTRA_DENYLIST = [
     "code",
     "codigo",
     "content",
+    # Datos del pedido anterior que se le pasan al modelo (adenda 2027-01-01 b de ADR-0113).
+    "aviso",
+    "antes",
+    "slots",
     "fields",
     "effective_message",
     "attempt",

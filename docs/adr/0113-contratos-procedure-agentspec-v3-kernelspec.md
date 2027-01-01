@@ -1424,3 +1424,18 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Alternativas descartadas:** decirlo en la tarjeta de estado (cambia el prompt de todos los turnos para un caso que se reconoce sin modelo); rechazarlo en el verificador (al agotar los reintentos escala a una persona); quitar del historial los resúmenes del sistema (el modelo perdería lo que el cliente confirmó); que el servidor abra el recorrido (adivinaría qué se pidió).
 - **Límites:** un resumen escrito con otras palabras no se detecta. Con un recorrido en foco no aplica. Si abre el recorrido y el proveedor falla justo después, puede salir la copia. No se midió con un modelo real.
 - No cambia ningún contrato, el esquema, el prompt ni la versión de ningún procedimiento.
+
+## Adenda (2027-01-01, b): el segundo pedido de la conversación no vuelve a pedir los datos del primero
+
+**Estado:** propuesta; el dueño pidió el arreglo (2027-01-01). La aprueba al aceptar el PR.
+
+**Caso.** Prueba en vivo: con un pedido recién cerrado, el cliente pidió otro y el agente le pidió otra vez nombre, documento, teléfono, dirección y ciudad. El perfil no los tenía, y es lo correcto: un pedido solo los guarda para otra compra si el cliente lo acepta (ADR-0179 §10). La tarjeta los daba por faltantes y el modelo no buscó en la conversación.
+
+- **`next_step`** (`ContextoMotor.aviso_de_datos_anteriores`). Si el recorrido va a pedir datos personales que el cliente dio en el anterior, el último resultado del lote los lleva con su valor, escapado, y le pide al modelo guardarlos en vez de preguntarlos.
+- **Solo dentro del mismo tramo de conversación** (`episode_started_at`): el último recorrido del mismo procedimiento y del mismo agente que empezó y terminó en él. Tampoco si el cliente retiró el permiso de tratar sus datos o si se borró su memoria después. Pasada la pausa que cierra el tramo, o en otra conversación, se piden como siempre. No se escribe nada en el perfil ni cambia el permiso para guardarlos.
+- **Solo datos `pii`** que dijo el cliente, que el modelo puede guardar y que exigen la etapa o la acción por confirmar (`register_requisitos`; hoy, `tomar_pedido`). La entrega y la forma de pago se eligen en cada pedido.
+- **El motor no copia los datos.** Los guarda el modelo con `actualizar_tarea`, así que rige la comprobación de que el cliente los escribió. La dirección se confirma con el mensaje del kernel y el resumen muestra el resto antes de cerrar.
+- **No insiste:** si el modelo ya intentó guardar un dato personal en el turno, no hay aviso. Tampoco en el primer paso, en la tarea de otro agente ni si la lectura falla.
+- **Límites.** Es una indicación: decide el modelo, y no está medido con IA real. Si el cliente da otra dirección, el aviso le dice que no tome la ciudad anterior; lo que protege es el resumen.
+- **Alternativas descartadas:** guardar los datos en el perfil (requiere permiso); copiarlos al abrir el recorrido (el pedido puede ser para otra persona o a otro lugar, y se saltaría esa comprobación).
+- No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
