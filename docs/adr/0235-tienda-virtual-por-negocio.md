@@ -609,3 +609,51 @@ Rutas nuevas en `…/tienda/ajustes`: pedir, consultar, aplicar y descartar. Des
 - Aciertos, costo y tiempo se miden con IA real al terminar las historias de SPEC-63.
 
 Rutas nuevas en `…/tienda/marca`: pedir la lectura, consultarla y confirmar la marca. La de otro negocio responde 404.
+
+## Adenda 2026-12-31 — dominio propio y pie en Basic (HU-TDA-10)
+
+**Estado:** propuesta, pendiente de aceptación. El diseño lo aprobó el dueño el 2026-12-31.
+
+**Problema.** §2, §3 y §13 prevén el dominio propio, pero no dicen cómo se prueba de quién es, qué pasa mientras se activa o cuando falla, ni qué distingue a una tienda «sin marca»: hoy ninguna muestra «SolversHub».
+
+**Decisión.**
+
+*Cómo se conecta*
+
+- **Un solo registro CNAME** hacia la dirección propia de la tienda (`<subdominio>.solvershub.site`). Ese destino es la prueba de dueño: nadie más puede tenerlo, y el registro de otro negocio apunta a otra tienda.
+- **Primero el registro, después Cloudflare.** El hostname se crea en Cloudflare for SaaS solo cuando el CNAME ya apunta a la tienda. Un dominio inventado no gasta cupo ni llega al proveedor.
+- **Tres estados para el dueño:** falta el registro, preparando el certificado y activo. Solo el activo resuelve.
+- **El dominio es único entre activos.** Uno pendiente no bloquea a su verdadero dueño.
+- **Un dominio activo por tienda.** Al cambiarlo, el anterior sigue hasta que el nuevo quede activo.
+- **No se admiten** dominios raíz, comodines, direcciones IP ni nombres bajo los dominios de la plataforma. Cinco dominios distintos al día por negocio.
+- **Las llamadas a Cloudflare van en una tarea aparte,** repetible sin duplicar. El token solo alcanza dominios personalizados y Turnstile, vive en el entorno del servidor y nunca sale en registros ni respuestas.
+
+*Qué cambia al activarse*
+
+- La dirección de la tienda pasa a ser el dominio en factura, WhatsApp, regreso del pago y vista al compartir. La de `solvershub.site` redirige; **los pedidos ya hechos abren donde se compró**.
+- El origen se agrega al chat y el hostname a un widget de Turnstile, sin quitar los existentes. Solo queda activo si ambos pasos terminan. Aviso a la plataforma al llegar a 150 dominios.
+
+*Cuando algo cambia*
+
+- **Revisión cada hora.** Tras tres fallas seguidas deja de resolver, la tienda vuelve a su dirección, se avisa al dueño y se alerta a la plataforma. Un error de Cloudflare o de la red no cuenta como falla del dominio. Si se arregla, vuelve solo.
+- **Al bajar a Basic** sigue 30 días; después redirige a la dirección de siempre. Para Free o falta de pago rige la gracia actual de la tienda.
+- **Al quitarlo, cambiarlo o purgar el negocio** se retira de Cloudflare, del chat y de Turnstile. Si el proveedor falla, queda pendiente y se reintenta.
+
+*Marca*
+
+- **Basic lleva el pie «Creada con SolversHub»,** con enlace. Premium y Empresarial no, por `features.marca_propia`, con dominio propio o sin él. Lo decide el servidor: no es un ajuste de la tienda.
+- «Sin marca» cubre pie, título, ícono, vista al compartir, chat y enlaces. No oculta `solvershub.site` en los registros DNS ni en el código de la página.
+
+**Condición previa.** La documentación revisada no confirma que un túnel de Cloudflare sirva como destino (`fallback origin`) de dominios de otras zonas. Se comprueba con la cuenta del dueño y un dominio ajeno a `solvershub.site` **antes de programar la conexión**. También se comprueba que el CNAME pueda apuntar a la dirección de cada tienda. Si algo falla, esta adenda se corrige y se vuelve a presentar. El pie de Basic no depende de esto.
+
+**Alternativas descartadas.**
+
+- Un segundo registro TXT para probar el dueño: más seguro de explicar, pero duplica lo que el negocio debe configurar. Queda como salida si el destino por tienda no funciona.
+- Certificados propios en el servidor: evita el proveedor, pero expone la IP y obliga a operar la renovación.
+
+**Consecuencias.**
+
+- 100 dominios incluidos y USD 0,10 al mes por cada adicional; activar el servicio pide un medio de pago.
+- La regla final del túnel, hoy `404`, pasa a entregar los dominios desconocidos a la tienda, que responde 404 a los no conectados.
+- El tope práctico sigue por debajo de 200 dominios, por Turnstile.
+- Tabla nueva `pack_commerce_storefront_domains`, con `tenant_id`, RLS forzada y borrado lógico, y rutas en `…/tienda/dominio` para agregar, consultar y quitar. La de otro negocio responde 404.
