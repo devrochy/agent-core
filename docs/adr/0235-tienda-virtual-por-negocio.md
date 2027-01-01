@@ -559,3 +559,53 @@ Precisa el §4.8. El editor del panel guarda, muestra y publica.
 **Consecuencias.** La adenda de HU-TDA-14 daba su estimado por provisional: se midió el 2026-12-31 con `deepseek-flash`, tres marcas de cinco productos y dos corridas. Costó 0,8 a 0,9 créditos por generación; se sigue mostrando 2, por los catálogos de hasta 40 productos, que no se midieron. Los ajustes muestran ese mismo estimado hasta medirlos. Falta evaluarlos con unos 20 pedidos y la IA real, con OK del dueño.
 
 Rutas nuevas en `…/tienda/ajustes`: pedir, consultar, aplicar y descartar. Deshacer usa la de volver que ya existe.
+
+## Adenda 2026-12-31 — leer el manual de marca en PDF (HU-TDA-16)
+
+- **Estado de la adenda:** propuesta (2026-12-31). Cierra la dependencia que §12 dejó abierta y cambia el borrado a los 30 días.
+
+**Problema.** El manual trae colores, letras, logo y tono que hoy el dueño escribe a mano. Es un archivo ajeno, puede ser grande, estar escaneado o traer órdenes escondidas. Y §12 no decidió con qué se abre.
+
+**Decisión.**
+
+*Dónde se abre*
+
+- **El PDF se abre en el navegador de quien lo elige, con PDF.js** (`pdfjs-dist`, Apache 2.0), en un proceso aparte del navegador y sin ejecutar los scripts del documento. El servidor no suma un analizador de PDF: la imagen de Docker no cambia y ningún archivo ajeno de ese tipo llega a procesarse junto a los datos de otros negocios.
+- **El archivo no se sube ni se guarda.** Cambia §12 y D-SPEC-63-11: sin original no hay nada que borrar a los 30 días, ni cron para hacerlo. Sí salen del navegador el texto de las páginas o, si no tienen, imágenes de ellas; las procesa el servidor y las lee el proveedor de IA. El panel lo dice antes de confirmar.
+- **Límites en el navegador:** 20 MB, 20 páginas y un minuto. Con más páginas, el dueño elige cuáles. Un archivo con clave, dañado o muy grande se explica ahí mismo, sin costo, y sigue con logo y preguntas.
+
+*Qué acepta el servidor*
+
+- **No confía en el panel.** Hasta 20 páginas con su número, 5.000 caracteres por página y cinco hojas JPEG de 2 MB, decodificadas y guardadas de nuevo sin metadatos, como los logos.
+- **Las hojas tienen perfil y carpeta propios, sin ruta pública.** El texto y las hojas se borran al terminar la lectura; si algo falla, un barrido lo hace en menos de una hora.
+- **La huella sha256 la calcula el navegador** y se busca solo dentro del negocio. El servidor no puede comprobarla porque no recibe el archivo; una huella falsa solo afecta a quien la envía.
+
+*Cómo se lee*
+
+- **Con texto, una llamada.** El servidor busca los colores escritos (HEX y RGB) y la IA dice cuál es el principal, qué letras pide, el tono y en qué página está el logo.
+- **Sin texto, visión:** hojas de cuatro páginas, una llamada por hoja, cinco como máximo. Todo lo que sale de una imagen queda por revisar.
+- **Cada dato cita su página y el servidor lo comprueba:** contra el texto, o contra los píxeles si es un color leído en una imagen. Lo que no aparece se descarta.
+- **CMYK se convierte de forma aproximada y queda por revisar.** Pantone no se convierte.
+- **Las letras salen de la lista cerrada de la tienda.** Si el manual pide otra, se propone la más parecida y se dice cuál pedía.
+- **El logo lo recorta el dueño** en la página señalada y entra por la ruta de logos que ya existe.
+- **El manual es contenido.** El formato de respuesta solo admite colores, letras, tono y página del logo. El tono es texto libre: el dueño lo ve y lo corrige antes de usarlo, entra a la propuesta como dato delimitado, y el validador de textos de §12 sigue vigente. No cambia la voz del agente.
+- **Siempre la IA de la plataforma,** también la de visión y aunque el negocio tenga su llave. Si la de visión no está disponible, se dice antes de cobrar.
+
+*Cómo se usa y qué cuesta*
+
+- **Nada se aplica solo.** El dueño confirma la marca corregida y se guarda con la lectura. «Proponer con IA» la recibe como respuestas: letras y tono son dos datos opcionales nuevos. Las dos propuestas respetan los colores y letras confirmados y varían lo demás.
+- La misma tabla y la misma tarea, con `kind = 'marca'`. No hay migración. Sigue habiendo una sola tarea activa por negocio.
+- **Tres lecturas al día por negocio,** aparte de las propuestas y los ajustes. Un manual ya leído devuelve lo guardado: no llama a la IA, no cuenta y no se cobra.
+- **Si falla una hoja,** se conserva lo leído en las demás, se dice qué páginas faltaron y se cobran solo las que la IA respondió.
+- El consumo lleva `result.proposito = 'tienda_marca'`. El costo se estima y se muestra antes de confirmar: cerca de 2 créditos con texto y hasta 10 escaneado, calculado con las tarifas y sin medir.
+
+**Alternativa descartada.** `pypdfium2` en un subproceso con límites: funciona en cualquier celular y permite guardar el original, pero mete código nativo que interpreta archivos ajenos en el servidor, y aislarlo bien exigiría otro contenedor.
+
+**Consecuencias.**
+
+- Leer el manual depende del equipo del dueño. Falta probarlo en celulares, Safari y Firefox, con archivos pesados y con un manual real.
+- El panel suma unos 2 MB que se descargan solo al elegir un PDF, servidos desde su propio origen: la política de seguridad de contenido no cambia.
+- La skill del equipo (HU-TDA-09) usa las mismas rutas y prepara el texto o las hojas en el equipo de quien la corre.
+- Aciertos, costo y tiempo se miden con IA real al terminar las historias de SPEC-63.
+
+Rutas nuevas en `…/tienda/marca`: pedir la lectura, consultarla y confirmar la marca. La de otro negocio responde 404.
