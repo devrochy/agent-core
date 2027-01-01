@@ -39,6 +39,8 @@ CATALOGOS = {
     "planes": [PLAN, CAMBIO, CITA, PROMESA],
     "tienda": [PEDIDO, CITA, PROMESA],
     "tienda_pagos": [PEDIDO, PAGO, CITA, PROMESA],
+    # Ventas y Suscripciones en la misma conexión: «contra entrega» no es «contratar» (misma raíz de 5 letras).
+    "tienda_planes": [PEDIDO, PAGO, PLAN, CAMBIO, CITA],
 }
 
 
@@ -167,3 +169,35 @@ def test_pago_en_linea_no_se_solapa_con_tomar_pedido() -> None:
         assert ruta is None or ruta.procedure_id == PEDIDO, texto
     examples = _procedimientos()[PAGO].triggers.examples
     assert not any("quiero pagar" in e for e in examples)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "¿tienen contraentrega?",
+        "efectivo contra-entrega",
+        "contra reembolso",
+        "olvidé mi contraseña",
+        "al contrario, me gustó",
+        "va contra la pared",
+    ],
+)
+def test_contra_no_es_contratar(texto: str) -> None:
+    """Con raíces de 5 letras, «contra» y «contratar» son el mismo término si el léxico no los separa."""
+    planes = {p.procedure_id: p.score for p in _indices()["tienda_planes"].puntuar(texto)}
+    assert planes.get(PLAN, 0) < 0.45, planes
+
+
+@pytest.mark.parametrize("texto", ["pago contra entrega", "pago contra reembolso", "pago contraentrega"])
+def test_pago_contra_entrega_no_suma_mas_que_pago(texto: str) -> None:
+    """«pago» solo ya se parece por igual a pagar un pedido y a pagar un plan: «contra entrega» no desempata."""
+    indice = _indices()["tienda_planes"]
+    solo_pago = {p.procedure_id: p.score for p in indice.puntuar("pago")}
+    puntajes = indice.puntuar(texto)
+    assert {p.procedure_id: p.score for p in puntajes}.get(PLAN, 0) <= solo_pago[PLAN]
+    assert fuerte(puntajes, strong=0.80, margin=0.15) is None
+
+
+@pytest.mark.parametrize("texto", ["lo quiero contratar", "quiero el contrato del plan", "me interesa contratarlo"])
+def test_contratar_sigue_siendo_contratar(texto: str) -> None:
+    assert _indices()["tienda_planes"].puntuar(texto)[0].procedure_id == PLAN
