@@ -17,6 +17,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from _api_helpers import api_headers, uniq
@@ -171,7 +172,7 @@ async def test_la_serie_reconstruye_el_precio_vigente_de_cada_mes() -> None:
     ahora = REAL + timedelta(days=75)
     m = await _con(tid, mercado.mercado(ahora=ahora, meses=5))
     serie = {p.mes: p.mediana_publicado_m2 for p in _g(m, "Palogrande", "venta", "apartamento").tendencia}
-    mes_cambio = REAL.strftime("%Y-%m")
+    mes_cambio = REAL.astimezone(ZoneInfo("America/Bogota")).strftime("%Y-%m")  # el mes del negocio, no el de UTC
     for mes, valor in serie.items():
         if valor is None:
             continue

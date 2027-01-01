@@ -33,11 +33,20 @@ from . import aliados, stock
 # Registra los providers de búsqueda global del pack (ADR-0096).
 from . import search as _search  # noqa: F401
 from . import sync as _sync  # noqa: F401
+from .devoluciones import (
+    DevolucionInvalida,
+    MotivoDevolucion,
+    devolver,
+    devueltas,
+    huella,
+    ya_registrada,
+)
 from .estados_pedido import (
-    TIENDA,
     EstadoNoPermitido,
+    MotivoCancelacion,
     admite_confirmar,
     cambiar_estado,
+    cancelar,
     confirmar,
     sin_datos_del_comprador,
 )
@@ -48,11 +57,13 @@ from .models import (
     Inventory,
     Order,
     OrderItem,
+    OrderReturn,
+    OrderReturnItem,
     Product,
     ProductVariant,
     Promotion,
 )
-from .pagos_pedido import CON_MOTIVO, Accion, PagoNoPermitido, resolver_pago
+from .pagos_pedido import CON_MOTIVO, Accion, Cobro, MetodoCobrado, PagoNoPermitido, resolver_pago
 from .vencimiento import pago_en_la_pasarela
 from .vivos import pedido_vivo
 
@@ -1068,6 +1079,10 @@ class OrderLine(BaseModel):
     name: str
     quantity: int
     unit_price: float
+    id: uuid.UUID | None = Field(default=None, description="Identifica el renglón al devolver parte del pedido.")
+    returned_quantity: int | None = Field(
+        default=None, description="Unidades ya devueltas: quedan `quantity - returned_quantity`. Nulo en la lista de pedidos."
+    )
 
 
 class OrderOut(BaseModel):
@@ -1099,6 +1114,34 @@ class OrderOut(BaseModel):
     confirmed_at: datetime | None = None
     confirmed_by: uuid.UUID | None = None
     status_reason: str | None = Field(default=None, description="Por qué se canceló o venció.")
+    # HU-MOS-02: cómo se pagó.
+    paid_method: str | None = Field(default=None, description="Con qué se pagó, si se registró a mano; `payment_method` es lo acordado.")
+    paid_reference: str | None = None
+    paid_at: datetime | None = None
+    cash_received: float | None = Field(default=None, description="Efectivo que entregó el cliente.")
+    cash_change: float | None = Field(default=None, description="Cambio que se le devolvió. Lo calcula el servidor.")
+    # HU-MOS-03: quién lo canceló, cuándo y por qué (`status_reason` es el texto para mostrar).
+    cancel_reason: str | None = Field(default=None, description="Motivo del catálogo. Nulo si no se dio uno al cancelar.")
+    cancelled_by: uuid.UUID | None = None
+    cancelled_at: datetime | None = None
+
+
+class OrderReturnLine(BaseModel):
+    order_item_id: uuid.UUID
+    quantity: int
+    restocked: int | None = Field(
+        description="Unidades que volvieron al inventario. Menos que `quantity` si se vendió sin stock; nulo si no se sabe cuántas salieron."
+    )
+
+
+class OrderReturnOut(BaseModel):
+    id: uuid.UUID
+    reason: str
+    note: str | None
+    amount: float = Field(description="Lo que el cliente pagó por lo devuelto, con el descuento del pedido. No es un reembolso.")
+    created_by: uuid.UUID | None
+    created_at: datetime
+    items: list[OrderReturnLine]
 
 
 class OrderDetailOut(OrderOut):
@@ -1109,6 +1152,12 @@ class OrderDetailOut(OrderOut):
     delivery_city: str | None = None
     customer_visible: bool = Field(
         default=True, description="`false`: comprador de la tienda sin compra confirmada; su ficha de cliente todavía no se abre."
+    )
+    returns: list[OrderReturnOut] = Field(default=[], description="Devoluciones, de la más antigua a la más reciente.")
+    has_invoice: bool = Field(
+        default=False,
+        description="Tiene factura, emitida o en camino. Cancelar o devolver no la cambia: la nota crédito se hace por fuera. "
+        "También es `false` si no se pudo consultar.",
     )
 
 
@@ -1122,8 +1171,48 @@ class OrderStatusUpdate(BaseModel):
         return (v or "").strip() or None
 
 
+class _ConMotivo(BaseModel):
+    nota: str | None = Field(default=None, max_length=300, description="Obligatoria si el motivo es `otro`.")
+
+    @field_validator("nota")
+    @classmethod
+    def _sin_blancos(cls, v: str | None) -> str | None:
+        return (v or "").strip() or None
+
+
+class CancelarPedidoIn(_ConMotivo):
+    motivo: MotivoCancelacion | None = Field(default=None, description="Obligatorio.")
+
+
+class RenglonDevueltoIn(BaseModel):
+    order_item_id: uuid.UUID
+    quantity: int = Field(ge=1, le=100_000)
+
+
+class DevolucionIn(_ConMotivo):
+    motivo: MotivoDevolucion | None = Field(default=None, description="Obligatorio.")
+    items: list[RenglonDevueltoIn] = Field(min_length=1, max_length=200)
+
+
+def _exigir_motivo(motivo: str | None, nota: str | None) -> None:
+    if motivo is None:
+        raise ApiError.bad_request("Elige el motivo.", "missing_reason", {"motivo": "Elige el motivo."})
+    if motivo == "otro" and not nota:
+        raise ApiError.bad_request("Escribe el motivo.", "missing_note", {"nota": "Escribe el motivo."})
+
+
 class ConfirmarPedidoIn(BaseModel):
     reabrir: bool = Field(default=False, description="Si el pedido venció, volver a tomar su stock y confirmarlo.")
+
+
+def _cobro_out(o: Order) -> dict[str, Any]:
+    return {
+        "paid_method": o.paid_method,
+        "paid_reference": o.paid_reference,
+        "paid_at": o.paid_at,
+        "cash_received": float(o.cash_received) if o.cash_received is not None else None,
+        "cash_change": float(o.cash_change) if o.cash_change is not None else None,
+    }
 
 
 def _order_out(o: Order, customer_name: str | None, line_items: list[OrderLine]) -> OrderOut:
@@ -1153,6 +1242,10 @@ def _order_out(o: Order, customer_name: str | None, line_items: list[OrderLine])
         confirmed_at=o.confirmed_at,
         confirmed_by=o.confirmed_by,
         status_reason=o.status_reason,
+        cancel_reason=o.cancel_reason,
+        cancelled_by=o.cancelled_by,
+        cancelled_at=o.cancelled_at,
+        **_cobro_out(o),
     )
 
 
@@ -1303,6 +1396,7 @@ async def list_orders(
                 name=name_by_variant.get(i.variant_id, "Producto"),
                 quantity=i.quantity,
                 unit_price=float(i.unit_price or 0),
+                id=i.id,
             )
         )
 
@@ -1442,7 +1536,13 @@ async def _pedido_out(session: Any, tenant_id: uuid.UUID, order: Order) -> Order
     nombre = (
         await session.execute(select(Customer.name).where(Customer.id == order.customer_id, Customer.tenant_id == tenant_id))
     ).scalar_one_or_none()
-    lineas = [OrderLine(name=n, quantity=i.quantity, unit_price=float(i.unit_price or 0)) for i, n in filas]
+    ya_devueltas = await devueltas(session, tenant_id, [i.id for i, _ in filas])
+    lineas = [
+        OrderLine(
+            name=n, quantity=i.quantity, unit_price=float(i.unit_price or 0), id=i.id, returned_quantity=ya_devueltas.get(i.id, 0)
+        )
+        for i, n in filas
+    ]
     return _order_out(order, nombre, lineas)
 
 
@@ -1601,19 +1701,58 @@ async def ver_pedido(
         order = await pedido_vivo(session, order_id, principal.tenant_id)
         if order is None:
             raise ApiError.not_found("Pedido no encontrado.")
-        base = await _pedido_out(session, principal.tenant_id, order)
-        provisional = (
-            await session.execute(
-                select(Customer.provisional).where(Customer.id == order.customer_id, Customer.tenant_id == principal.tenant_id)
-            )
-        ).scalar_one_or_none()
-        return OrderDetailOut(
-            **base.model_dump(),
-            buyer_phone=order.buyer_phone,
-            buyer_email=order.buyer_email,
-            delivery_city=order.delivery_city,
-            customer_visible=not provisional,
+        detalle = await _detalle_out(session, principal.tenant_id, order)
+    return await _con_factura(detalle)
+
+
+async def _detalle_out(session: Any, tenant_id: uuid.UUID, order: Order) -> OrderDetailOut:
+    base = await _pedido_out(session, tenant_id, order)
+    provisional = (
+        await session.execute(
+            select(Customer.provisional).where(Customer.id == order.customer_id, Customer.tenant_id == tenant_id)
         )
+    ).scalar_one_or_none()
+    return OrderDetailOut(
+        **base.model_dump(),
+        buyer_phone=order.buyer_phone,
+        buyer_email=order.buyer_email,
+        delivery_city=order.delivery_city,
+        customer_visible=not provisional,
+        returns=await _devoluciones_out(session, tenant_id, order.id),
+    )
+
+
+async def _devoluciones_out(session: Any, tenant_id: uuid.UUID, order_id: uuid.UUID) -> list[OrderReturnOut]:
+    filas = (
+        await session.execute(
+            select(OrderReturn, OrderReturnItem)
+            .join(OrderReturnItem, OrderReturnItem.return_id == OrderReturn.id)
+            .where(OrderReturn.tenant_id == tenant_id, OrderReturnItem.tenant_id == tenant_id, OrderReturn.order_id == order_id)
+            .order_by(OrderReturn.created_at, OrderReturn.id, OrderReturnItem.id)
+        )
+    ).all()
+    salida: dict[uuid.UUID, OrderReturnOut] = {}
+    for d, renglon in filas:
+        if d.id not in salida:
+            salida[d.id] = OrderReturnOut(
+                id=d.id, reason=d.reason, note=d.note, amount=float(d.amount), created_by=d.created_by, created_at=d.created_at, items=[]
+            )
+        salida[d.id].items.append(
+            OrderReturnLine(
+                order_item_id=renglon.order_item_id,
+                quantity=renglon.quantity,
+                restocked=renglon.restocked,
+            )
+        )
+    return list(salida.values())
+
+
+async def _con_factura(detalle: OrderDetailOut) -> OrderDetailOut:
+    """Con la transacción del pedido ya cerrada: la consulta abre otra conexión."""
+    from core.datos_cliente.documento import documento_del_pedido
+
+    documento = await documento_del_pedido(detalle.id)
+    return detalle.model_copy(update={"has_invoice": documento is not None and documento.tipo == "factura"})
 
 
 @router.post("/orders/{order_id}/status", status_code=204)
@@ -1640,14 +1779,126 @@ async def update_order_status(
             )
         except EstadoNoPermitido as exc:
             raise ApiError(409, exc.code, exc.mensaje) from exc
-        rechazado = order.origin == TIENDA and order.status == "cancelado" and antes != "cancelado"
-    if rechazado:  # el pedido guarda el motivo, no quién lo cerró
+        cancelado = order.status == "cancelado" and antes != "cancelado"
+    if cancelado:
         await record_audit(
             f"admin:{getattr(principal.admin, 'email', '')}",
             "pedido.cancelar",
             input_data={"order_id": str(order_id), "antes": antes, "con_motivo": bool(payload.motivo)},
         )
     return Response(status_code=204)
+
+
+@router.post(
+    "/orders/{order_id}/cancel",
+    response_model=OrderDetailOut,
+    responses={
+        400: {"description": "`missing_reason` o `missing_note`, con el campo en `fields`."},
+        409: {"description": "`order_closed`, `order_delivered` (registra una devolución) o `idempotency_key_en_uso`."},
+    },
+)
+async def cancelar_pedido(
+    order_id: uuid.UUID,
+    payload: CancelarPedidoIn,
+    principal: Annotated[Principal, Depends(require("pack_commerce", write=True))],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
+) -> OrderDetailOut:
+    """Cancela un pedido sin entregar (HU-MOS-03): guarda quién, cuándo y por qué, y sus productos vuelven al inventario
+    una sola vez. No devuelve dinero ni cambia la factura. Repetirlo con la misma `Idempotency-Key` no cambia nada."""
+    from core.shared.audit import record_audit
+
+    _exigir_motivo(payload.motivo, payload.nota)
+    async with get_session() as session:
+        order = await pedido_vivo(session, order_id, principal.tenant_id, bloquear=True)
+        if order is None:
+            raise ApiError.not_found("Pedido no encontrado.")
+        antes = order.status
+        try:
+            nuevo = await cancelar(
+                session,
+                order,
+                payload.motivo,  # type: ignore[arg-type]
+                nota=payload.nota,
+                actor=getattr(principal.admin, "id", None),
+                clave=idempotency_key,
+            )
+        except EstadoNoPermitido as exc:
+            raise ApiError(409, exc.code, exc.mensaje) from exc
+        await session.flush()
+        detalle = await _detalle_out(session, principal.tenant_id, order)
+    if nuevo:
+        await record_audit(
+            f"admin:{getattr(principal.admin, 'email', '')}",
+            "pedido.cancelar",
+            input_data={"order_id": str(order_id), "antes": antes, "con_motivo": True, "motivo": payload.motivo},
+        )
+    return await _con_factura(detalle)
+
+
+@router.post(
+    "/orders/{order_id}/returns",
+    response_model=OrderDetailOut,
+    responses={
+        400: {
+            "description": "`missing_reason`, `missing_note`, `invalid_item` o `return_exceeds_quantity`, con el campo o el renglón en `fields`."
+        },
+        409: {"description": "`order_closed`, `not_returnable` (falta pagarlo o, si es contra entrega, entregarlo) o `idempotency_key_en_uso`."},
+    },
+)
+async def devolver_pedido(
+    order_id: uuid.UUID,
+    payload: DevolucionIn,
+    principal: Annotated[Principal, Depends(require("pack_commerce", write=True))],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
+) -> OrderDetailOut:
+    """Devuelve parte de un pedido pagado o, si es contra entrega, entregado (HU-MOS-03): las unidades vuelven al inventario y la devolución
+    queda en el pedido con su valor. El pedido conserva su estado, su pago y su factura; no se devuelve dinero. Repetirlo
+    con la misma `Idempotency-Key` no cambia nada."""
+    from core.shared.audit import record_audit
+
+    _exigir_motivo(payload.motivo, payload.nota)
+    cantidades: dict[uuid.UUID, int] = {}
+    for item in payload.items:
+        cantidades[item.order_item_id] = cantidades.get(item.order_item_id, 0) + item.quantity
+    devolucion = None
+    try:
+        async with get_session() as session:
+            order = await pedido_vivo(session, order_id, principal.tenant_id, bloquear=True)
+            if order is None:
+                raise ApiError.not_found("Pedido no encontrado.")
+            contenido = huella(order_id, cantidades, str(payload.motivo), payload.nota)
+            if not await ya_registrada(session, principal.tenant_id, idempotency_key, contenido):
+                devolucion = await devolver(
+                    session,
+                    order,
+                    cantidades,
+                    motivo=payload.motivo,  # type: ignore[arg-type]
+                    nota=payload.nota,
+                    actor=getattr(principal.admin, "id", None),
+                    clave=idempotency_key,
+                )
+            detalle = await _detalle_out(session, principal.tenant_id, order)
+    except EstadoNoPermitido as exc:
+        raise ApiError(409, exc.code, exc.mensaje) from exc
+    except DevolucionInvalida as exc:
+        raise ApiError.bad_request(exc.mensaje, exc.code, exc.campos) from exc
+    except IntegrityError as exc:  # la misma clave, a la vez, en otro pedido
+        if "uq_pack_commerce_order_returns_idem" not in str(exc.orig):
+            raise
+        raise ApiError(409, "idempotency_key_en_uso", "Esa clave ya se usó con otro contenido.") from exc
+    if devolucion is not None:
+        await record_audit(
+            f"admin:{getattr(principal.admin, 'email', '')}",
+            "pedido.devolver",
+            input_data={
+                "order_id": str(order_id),
+                "return_id": str(devolucion.id),
+                "motivo": payload.motivo,
+                "unidades": sum(cantidades.values()),
+                "valor": float(devolucion.amount),
+            },
+        )
+    return await _con_factura(detalle)
 
 
 @router.post(
@@ -1827,6 +2078,11 @@ class ComprobantesOut(BaseModel):
     payment_status_changed_at: datetime | None
     payment_status_reason: str | None
     items: list[ComprobanteOut]
+    paid_method: str | None = Field(default=None, description="Con qué se pagó, si se registró a mano; `payment_method` es lo acordado.")
+    paid_reference: str | None = None
+    paid_at: datetime | None = None
+    cash_received: float | None = Field(default=None, description="Efectivo que entregó el cliente.")
+    cash_change: float | None = Field(default=None, description="Cambio que se le devolvió. Lo calcula el servidor.")
 
 
 class EstadoDePagoIn(BaseModel):
@@ -1839,6 +2095,36 @@ class EstadoDePagoIn(BaseModel):
     )
     proof_id: uuid.UUID | None = Field(default=None, description="Comprobante que se confirma o rechaza.")
     nota: str = Field(default="", max_length=300)
+    metodo: MetodoCobrado | None = Field(
+        default=None,
+        description="Cómo pagó el cliente. Solo con `marcar_pagado`, sin `proof_id` y con la cabecera `Idempotency-Key`.",
+    )
+    referencia: str = Field(
+        default="", max_length=120, description="Número del recibo o de la transferencia. Obligatoria si no es efectivo."
+    )
+    recibido: Decimal | None = Field(
+        default=None, ge=0, max_digits=12, decimal_places=2, description="Lo que entregó el cliente. Obligatorio en efectivo."
+    )
+
+
+def _leer_cobro(payload: EstadoDePagoIn, clave: str | None) -> Cobro | None:
+    referencia = payload.referencia.strip() or None
+    if payload.metodo is None:
+        if referencia or payload.recibido is not None:
+            raise ApiError.bad_request("Indica cómo pagó el cliente.", "missing_method", {"metodo": "Obligatorio."})
+        return None
+    if payload.accion != "marcar_pagado" or payload.proof_id is not None:
+        raise ApiError.bad_request("El método solo se indica al marcar pagado un pedido sin comprobante.", "invalid_method")
+    if clave is None:
+        raise ApiError.bad_request("Falta la cabecera `Idempotency-Key`.", "missing_idempotency_key")
+    if payload.metodo == "efectivo":
+        if payload.recibido is None:
+            raise ApiError.bad_request("Escribe el valor recibido.", "missing_cash", {"recibido": "Obligatorio en efectivo."})
+    elif payload.recibido is not None:
+        raise ApiError.bad_request("El valor recibido solo aplica en efectivo.", "invalid_cash", {"recibido": "Solo en efectivo."})
+    elif referencia is None:
+        raise ApiError.bad_request("Escribe la referencia del pago.", "missing_reference", {"referencia": "Obligatoria."})
+    return Cobro(metodo=payload.metodo, clave=clave, referencia=referencia, recibido=payload.recibido)
 
 
 def _comprobante_out(p: Any, carpeta: str | None) -> ComprobanteOut:
@@ -1883,6 +2169,7 @@ async def _comprobantes_out(session: Any, order: Any) -> ComprobantesOut:
         payment_status_changed_at=order.payment_status_changed_at,
         payment_status_reason=order.payment_status_reason,
         items=[_comprobante_out(p, carpeta) for p in filas],
+        **_cobro_out(order),
     )
 
 
@@ -1911,16 +2198,30 @@ async def _comprobantes_en_revision(session: Any, order: Any) -> list[Any]:
     return list((await session.execute(consulta.order_by(PaymentProof.created_at.desc()))).scalars())
 
 
-@router.post("/orders/{order_id}/payment-status", response_model=ComprobantesOut)
+@router.post(
+    "/orders/{order_id}/payment-status",
+    response_model=ComprobantesOut,
+    responses={
+        400: {"description": "Faltan datos o sobran (`missing_reason`, `missing_reference`, `missing_cash`, `insufficient_cash`…)."},
+        409: {
+            "description": "El pedido no admite la acción (`already_paid`, `payment_in_review`, `proof_pending`, `order_closed`, "
+            "`idempotency_key_en_uso`…)."
+        },
+    },
+)
 async def cambiar_estado_de_pago(
     order_id: uuid.UUID,
     payload: EstadoDePagoIn,
     principal: Annotated[Principal, Depends(require("pack_commerce", write=True))],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", min_length=8, max_length=128)] = None,
 ) -> ComprobantesOut:
     """Revisión manual del pago. Queda quién, cuándo y la nota. Un pedido pagado no se vuelve a
     rechazar desde aquí (un reembolso no es un rechazo); rechazar un comprobante deja el pedido
     `rechazado` y el agente deja de presentarlo como pagado. Un pago en revisión se acepta, se registra
-    como devuelto o se marca que no llegó (ADR-0235 §7). 409 si el pedido no admite la acción."""
+    como devuelto o se marca que no llegó (ADR-0235 §7). 409 si el pedido no admite la acción.
+
+    `marcar_pagado` con `metodo` registra cómo pagó el cliente (HU-MOS-02): en efectivo el servidor calcula el cambio.
+    Repetirlo con la misma `Idempotency-Key` devuelve el pedido sin cobrarlo otra vez."""
     from datetime import UTC
 
     from core.shared.audit import record_audit
@@ -1928,6 +2229,7 @@ async def cambiar_estado_de_pago(
     from .models import PaymentProof
 
     nota = payload.nota.strip()
+    cobro = _leer_cobro(payload, idempotency_key)
     if payload.accion in CON_MOTIVO and not nota:
         raise ApiError.bad_request("Escribe el motivo.", "missing_reason")
     if payload.accion == "no_llego" and await pago_en_la_pasarela(order_id, principal.tenant_id):
@@ -1938,6 +2240,14 @@ async def cambiar_estado_de_pago(
         order = await pedido_vivo(session, order_id, principal.tenant_id, bloquear=True)
         if order is None:
             raise ApiError.not_found("Pedido no encontrado.")
+        if cobro is not None:
+            try:
+                if cobro.ya_registrado(order):
+                    return await _comprobantes_out(session, order)
+            except PagoNoPermitido as exc:
+                raise ApiError(409, exc.code, exc.mensaje) from exc
+            if await _comprobantes_en_revision(session, order):
+                raise ApiError(409, "proof_pending", "Hay un comprobante por revisar. Primero confírmalo o recházalo.")
         proof = None
         if payload.proof_id is not None:
             proof = (
@@ -1957,9 +2267,9 @@ async def cambiar_estado_de_pago(
         actor = getattr(principal.admin, "id", None)
         antes = order.payment_status
         try:
-            await resolver_pago(session, order, payload.accion, nota=nota, actor=actor)
+            await resolver_pago(session, order, payload.accion, nota=nota, actor=actor, cobro=cobro)
         except PagoNoPermitido as exc:
-            raise ApiError(400 if exc.code == "missing_reason" else 409, exc.code, exc.mensaje) from exc
+            raise ApiError(400 if exc.code in ("missing_reason", "insufficient_cash") else 409, exc.code, exc.mensaje) from exc
         acepta = payload.accion in ("confirmar", "marcar_pagado", "aceptar_pago")
         # Sin elegir comprobante, la decisión también cierra los que esperaban: si no, seguirían «en revisión».
         proofs = [proof] if proof is not None else await _comprobantes_en_revision(session, order)
@@ -1979,6 +2289,9 @@ async def cambiar_estado_de_pago(
             "antes": antes,
             "proof_id": str(payload.proof_id) if payload.proof_id else None,
             "con_motivo": bool(nota),
+            "metodo": payload.metodo,
+            "recibido": salida.cash_received if cobro else None,
+            "cambio": salida.cash_change if cobro else None,
         },
         output_data={"payment_status": salida.payment_status},
     )

@@ -47145,6 +47145,212 @@
         }
       }
     },
+    "/api/v1/pack/commerce/orders/{order_id}/cancel": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Cancelar Pedido",
+        "description": "Cancela un pedido sin entregar (HU-MOS-03): guarda quién, cuándo y por qué, y sus productos vuelven al inventario\nuna sola vez. No devuelve dinero ni cambia la factura. Repetirlo con la misma `Idempotency-Key` no cambia nada.",
+        "operationId": "cancelar_pedido_api_v1_pack_commerce_orders__order_id__cancel_post",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelarPedidoIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDetailOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`missing_reason` o `missing_note`, con el campo en `fields`."
+          },
+          "409": {
+            "description": "`order_closed`, `order_delivered` (registra una devolución) o `idempotency_key_en_uso`."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/orders/{order_id}/returns": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Devolver Pedido",
+        "description": "Devuelve parte de un pedido pagado o, si es contra entrega, entregado (HU-MOS-03): las unidades vuelven al inventario y la devolución\nqueda en el pedido con su valor. El pedido conserva su estado, su pago y su factura; no se devuelve dinero. Repetirlo\ncon la misma `Idempotency-Key` no cambia nada.",
+        "operationId": "devolver_pedido_api_v1_pack_commerce_orders__order_id__returns_post",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevolucionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDetailOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`missing_reason`, `missing_note`, `invalid_item` o `return_exceeds_quantity`, con el campo o el renglón en `fields`."
+          },
+          "409": {
+            "description": "`order_closed`, `not_returnable` (falta pagarlo o, si es contra entrega, entregarlo) o `idempotency_key_en_uso`."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pack/commerce/orders/{order_id}/confirm": {
       "post": {
         "tags": [
@@ -47471,7 +47677,7 @@
           "pack · comercio"
         ],
         "summary": "Cambiar Estado De Pago",
-        "description": "Revisión manual del pago. Queda quién, cuándo y la nota. Un pedido pagado no se vuelve a\nrechazar desde aquí (un reembolso no es un rechazo); rechazar un comprobante deja el pedido\n`rechazado` y el agente deja de presentarlo como pagado. Un pago en revisión se acepta, se registra\ncomo devuelto o se marca que no llegó (ADR-0235 §7). 409 si el pedido no admite la acción.",
+        "description": "Revisión manual del pago. Queda quién, cuándo y la nota. Un pedido pagado no se vuelve a\nrechazar desde aquí (un reembolso no es un rechazo); rechazar un comprobante deja el pedido\n`rechazado` y el agente deja de presentarlo como pagado. Un pago en revisión se acepta, se registra\ncomo devuelto o se marca que no llegó (ADR-0235 §7). 409 si el pedido no admite la acción.\n\n`marcar_pagado` con `metodo` registra cómo pagó el cliente (HU-MOS-02): en efectivo el servidor calcula el cambio.\nRepetirlo con la misma `Idempotency-Key` devuelve el pedido sin cobrarlo otra vez.",
         "operationId": "cambiar_estado_de_pago_api_v1_pack_commerce_orders__order_id__payment_status_post",
         "parameters": [
           {
@@ -47482,6 +47688,24 @@
               "type": "string",
               "format": "uuid",
               "title": "Order Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 8,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           },
           {
@@ -47537,6 +47761,12 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Faltan datos o sobran (`missing_reason`, `missing_reference`, `missing_cash`, `insufficient_cash`…)."
+          },
+          "409": {
+            "description": "El pedido no admite la acción (`already_paid`, `payment_in_review`, `proof_pending`, `order_closed`, `idempotency_key_en_uso`…)."
           },
           "422": {
             "description": "Validation Error",
@@ -68303,6 +68533,43 @@
         ],
         "title": "CanaryState"
       },
+      "CancelarPedidoIn": {
+        "properties": {
+          "nota": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nota",
+            "description": "Obligatoria si el motivo es `otro`."
+          },
+          "motivo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cliente_desistio",
+                  "sin_stock",
+                  "error_captura",
+                  "otro"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo",
+            "description": "Obligatorio."
+          }
+        },
+        "type": "object",
+        "title": "CancelarPedidoIn"
+      },
       "CanjeOut": {
         "properties": {
           "id": {
@@ -70351,6 +70618,65 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "paid_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Method",
+            "description": "Con qué se pagó, si se registró a mano; `payment_method` es lo acordado."
+          },
+          "paid_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Reference"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "cash_received": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Received",
+            "description": "Efectivo que entregó el cliente."
+          },
+          "cash_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Change",
+            "description": "Cambio que se le devolvió. Lo calcula el servidor."
           }
         },
         "type": "object",
@@ -75038,6 +75364,55 @@
         ],
         "title": "Devices"
       },
+      "DevolucionIn": {
+        "properties": {
+          "nota": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nota",
+            "description": "Obligatoria si el motivo es `otro`."
+          },
+          "motivo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "producto_danado",
+                  "producto_equivocado",
+                  "cliente_desistio",
+                  "otro"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo",
+            "description": "Obligatorio."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RenglonDevueltoIn"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "DevolucionIn"
+      },
       "DiscardIn": {
         "properties": {
           "reason": {
@@ -76468,6 +76843,47 @@
             "maxLength": 300,
             "title": "Nota",
             "default": ""
+          },
+          "metodo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "efectivo",
+                  "datafono",
+                  "transferencia"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metodo",
+            "description": "Cómo pagó el cliente. Solo con `marcar_pagado`, sin `proof_id` y con la cabecera `Idempotency-Key`."
+          },
+          "referencia": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Referencia",
+            "description": "Número del recibo o de la transferencia. Obligatoria si no es efectivo.",
+            "default": ""
+          },
+          "recibido": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recibido",
+            "description": "Lo que entregó el cliente. Obligatorio en efectivo."
           }
         },
         "type": "object",
@@ -87798,6 +88214,31 @@
           "unit_price": {
             "type": "number",
             "title": "Unit Price"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id",
+            "description": "Identifica el renglón al devolver parte del pedido."
+          },
+          "returned_quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Returned Quantity",
+            "description": "Unidades ya devueltas: quedan `quantity - returned_quantity`. Nulo en la lista de pedidos."
           }
         },
         "type": "object",
@@ -87973,6 +88414,101 @@
             ],
             "title": "Status Reason",
             "description": "Por qué se canceló o venció."
+          },
+          "paid_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Method",
+            "description": "Con qué se pagó, si se registró a mano; `payment_method` es lo acordado."
+          },
+          "paid_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Reference"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "cash_received": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Received",
+            "description": "Efectivo que entregó el cliente."
+          },
+          "cash_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Change",
+            "description": "Cambio que se le devolvió. Lo calcula el servidor."
+          },
+          "cancel_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Reason",
+            "description": "Motivo del catálogo. Nulo si no se dio uno al cancelar."
+          },
+          "cancelled_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
           }
         },
         "type": "object",
@@ -87991,6 +88527,102 @@
           "line_items"
         ],
         "title": "OrderOut"
+      },
+      "OrderReturnLine": {
+        "properties": {
+          "order_item_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Order Item Id"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "restocked": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restocked",
+            "description": "Unidades que volvieron al inventario. Menos que `quantity` si se vendió sin stock; nulo si no se sabe cuántas salieron."
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_item_id",
+          "quantity",
+          "restocked"
+        ],
+        "title": "OrderReturnLine"
+      },
+      "OrderReturnOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "amount": {
+            "type": "number",
+            "title": "Amount",
+            "description": "Lo que el cliente pagó por lo devuelto, con el descuento del pedido. No es un reembolso."
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OrderReturnLine"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "reason",
+          "note",
+          "amount",
+          "created_by",
+          "created_at",
+          "items"
+        ],
+        "title": "OrderReturnOut"
       },
       "OrderStatusUpdate": {
         "properties": {
@@ -98493,6 +99125,27 @@
         ],
         "title": "ReliabilityResponse"
       },
+      "RenglonDevueltoIn": {
+        "properties": {
+          "order_item_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Order Item Id"
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Quantity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_item_id",
+          "quantity"
+        ],
+        "title": "RenglonDevueltoIn"
+      },
       "ReportRow": {
         "properties": {
           "cartera": {
@@ -107801,6 +108454,101 @@
             "title": "Status Reason",
             "description": "Por qué se canceló o venció."
           },
+          "paid_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Method",
+            "description": "Con qué se pagó, si se registró a mano; `payment_method` es lo acordado."
+          },
+          "paid_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Reference"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "cash_received": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Received",
+            "description": "Efectivo que entregó el cliente."
+          },
+          "cash_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Change",
+            "description": "Cambio que se le devolvió. Lo calcula el servidor."
+          },
+          "cancel_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Reason",
+            "description": "Motivo del catálogo. Nulo si no se dio uno al cancelar."
+          },
+          "cancelled_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          },
           "buyer_phone": {
             "anyOf": [
               {
@@ -107840,6 +108588,21 @@
             "title": "Customer Visible",
             "description": "`false`: comprador de la tienda sin compra confirmada; su ficha de cliente todavía no se abre.",
             "default": true
+          },
+          "returns": {
+            "items": {
+              "$ref": "#/components/schemas/OrderReturnOut"
+            },
+            "type": "array",
+            "title": "Returns",
+            "description": "Devoluciones, de la más antigua a la más reciente.",
+            "default": []
+          },
+          "has_invoice": {
+            "type": "boolean",
+            "title": "Has Invoice",
+            "description": "Tiene factura, emitida o en camino. Cancelar o devolver no la cambia: la nota crédito se hace por fuera. También es `false` si no se pudo consultar.",
+            "default": false
           }
         },
         "type": "object",

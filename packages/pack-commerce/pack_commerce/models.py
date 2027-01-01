@@ -251,6 +251,21 @@ class Order(TenantMixin, Base):
     payment_status_changed_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     payment_status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     payment_status_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    # Pago registrado a mano (HU-MOS-02, `crm_0030`): con qué se pagó de verdad; `payment_method` es lo acordado.
+    paid_method: Mapped[str | None] = mapped_column(Text, default=None)  # efectivo|datafono|transferencia
+    paid_reference: Mapped[str | None] = mapped_column(Text, default=None)
+    cash_received: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), default=None)
+    cash_change: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), default=None)
+    # Quién y cuándo se pagó. Una devolución cambia `payment_status_changed_*`, no esto. Sin autor: pago automático.
+    paid_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    payment_idempotency_key: Mapped[str | None] = mapped_column(Text, default=None)
+    # Cancelación (HU-MOS-03, `crm_0031`): `status_reason` es lo que se lee. Sin motivo si la mandó una app anterior.
+    cancel_reason: Mapped[str | None] = mapped_column(Text, default=None)  # cliente_desistio|sin_stock|error_captura|otro
+    cancelled_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    cancel_idempotency_key: Mapped[str | None] = mapped_column(Text, default=None)
+    cancel_request_hash: Mapped[str | None] = mapped_column(Text, default=None)
     # Identidad del pago aplicado en quien lo cobró (`crm_0027`): otra identidad sobre un pagado es un segundo pago.
     pago_aplicado: Mapped[str | None] = mapped_column(Text, default=None)
     # Al vencer: nulo = preguntar a la pasarela; `sin_respuesta` = se sigue preguntando; `no_llego` = ya decidió alguien.
@@ -291,6 +306,34 @@ class OrderItem(TenantMixin, Base):
     stock_descontado: Mapped[int | None] = mapped_column(Integer, default=None)
     # Lo que devolvió al cerrarse el pedido (`crm_0027`); se vuelve a descontar si se reabre.
     stock_repuesto: Mapped[int | None] = mapped_column(Integer, default=None)
+
+
+class OrderReturn(TenantMixin, Base):
+    """Devolución de parte de un pedido (HU-MOS-03, `crm_0031`): inventario e historia. No es un reembolso."""
+
+    __tablename__ = "pack_commerce_order_returns"
+    __table_args__ = (Index("uq_pack_commerce_order_returns_idem", "tenant_id", "idempotency_key", unique=True),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    reason: Mapped[str] = mapped_column(Text)  # producto_danado|producto_equivocado|cliente_desistio|otro
+    note: Mapped[str | None] = mapped_column(Text, default=None)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    idempotency_key: Mapped[str] = mapped_column(Text)
+    request_hash: Mapped[str] = mapped_column(Text)
+
+
+class OrderReturnItem(TenantMixin, Base):
+    __tablename__ = "pack_commerce_order_return_items"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    return_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    order_item_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    quantity: Mapped[int] = mapped_column(Integer)
+    # Cuánto volvió al inventario; nulo si el renglón no guardó cuánto había descontado.
+    restocked: Mapped[int | None] = mapped_column(Integer, default=None)
 
 
 class OrderItemBatch(TenantMixin, Base):
@@ -405,7 +448,7 @@ class StorefrontVersion(TenantMixin, Base):
     base_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     first_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
-    # HU-TDA-14 (`crm_0030`). Una propuesta de la IA no se publica: se elige, y eso crea otra versión. `needs_*` dice qué
+    # HU-TDA-14 (`crm_0032`). Una propuesta de la IA no se publica: se elige, y eso crea otra versión. `needs_*` dice qué
     # exige publicarla y no cambia; lo demás anota que ya se cumplió.
     is_proposal: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     needs_preview: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -427,7 +470,7 @@ class StorefrontVersion(TenantMixin, Base):
 
 
 class StorefrontGeneration(TenantMixin, Base):
-    """Un trabajo de IA que propone la tienda (HU-TDA-14, `crm_0030`). Una activa por negocio.
+    """Un trabajo de IA que propone la tienda (HU-TDA-14, `crm_0032`). Una activa por negocio.
 
     `status`: en_cola|corriendo|lista|fallida. `called_at`: cuándo se llamó a la IA; cuenta para el tope diario."""
 

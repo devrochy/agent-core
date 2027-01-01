@@ -103,6 +103,7 @@ async def clientes_y_pedidos(tenant_id: uuid.UUID, entrada: EntradaDeEscenario) 
                     OrderItem(
                         tenant_id=tenant_id, order_id=orden.id, variant_id=variante.id, quantity=cantidad,
                         unit_price=variante.price,
+                        stock_descontado=0,  # estos pedidos no descuentan inventario: cancelarlos no repone ni avisa
                     )
                 )
             numeros.append(f"{orden.public_order_number} ({pedido['estado']}, {pedido['pago']})")

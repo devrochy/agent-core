@@ -112,14 +112,7 @@ async def reponer(session: Any, order_id: uuid.UUID) -> bool:
     que revisar el inventario.
     """
     for renglon, variante, cantidad in await _renglones(session, order_id, "stock_descontado"):
-        await session.execute(
-            text(
-                "insert into pack_commerce_inventory (id, tenant_id, variant_id, stock_quantity, source, last_synced_at) "
-                "values (gen_random_uuid(), :t, :v, :q, 'manual', now()) on conflict (tenant_id, variant_id) do update "
-                "set stock_quantity = pack_commerce_inventory.stock_quantity + :q, last_synced_at = now()"
-            ),
-            {"t": get_current_tenant_id(), "v": variante, "q": cantidad},
-        )
+        await _sumar(session, variante, cantidad)
         await _mover(session, renglon, "stock_repuesto = stock_descontado, stock_descontado = 0")
     sin_dato = await session.execute(
         text(
@@ -129,6 +122,39 @@ async def reponer(session: Any, order_id: uuid.UUID) -> bool:
         {"t": get_current_tenant_id(), "o": order_id},
     )
     return sin_dato.first() is None
+
+
+async def reponer_parte(session: Any, renglon: uuid.UUID, cantidad: int) -> int | None:
+    """Devuelve al inventario parte de un renglón de un pedido ya bloqueado, sin pasar de lo que descontó. `None` si el
+    renglón no tiene el dato. No toca `stock_repuesto`: si el pedido se cancela y se reabre, lo devuelto no se vuelve a
+    tomar."""
+    fila = (
+        await session.execute(
+            text("select variant_id, stock_descontado from pack_commerce_order_items where tenant_id = :t and id = :i"),
+            {"t": get_current_tenant_id(), "i": renglon},
+        )
+    ).one()
+    if fila.stock_descontado is None:
+        return None
+    vuelve = min(cantidad, fila.stock_descontado)
+    if vuelve > 0:
+        await _sumar(session, fila.variant_id, vuelve)
+        await session.execute(
+            text("update pack_commerce_order_items set stock_descontado = stock_descontado - :q where tenant_id = :t and id = :i"),
+            {"t": get_current_tenant_id(), "i": renglon, "q": vuelve},
+        )
+    return vuelve
+
+
+async def _sumar(session: Any, variante: uuid.UUID, cantidad: int) -> None:
+    await session.execute(
+        text(
+            "insert into pack_commerce_inventory (id, tenant_id, variant_id, stock_quantity, source, last_synced_at) "
+            "values (gen_random_uuid(), :t, :v, :q, 'manual', now()) on conflict (tenant_id, variant_id) do update "
+            "set stock_quantity = pack_commerce_inventory.stock_quantity + :q, last_synced_at = now()"
+        ),
+        {"t": get_current_tenant_id(), "v": variante, "q": cantidad},
+    )
 
 
 async def redescontar(session: Any, order_id: uuid.UUID) -> bool:

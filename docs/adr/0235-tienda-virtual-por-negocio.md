@@ -482,6 +482,12 @@ Precisa el §4.8. El editor del panel guarda, muestra y publica.
 
 `TiendaVersionDetalleOut` gana `logo_url`, un enlace firmado de vida corta, y `GET …/versiones` gana `publicadas`.
 
+## Adenda 2026-12-31 — agente y mostrador también mueven inventario al cerrar y reabrir (HU-MOS-03)
+
+- **Estado de la adenda:** propuesta con HU-MOS-03. Cambia §7.
+
+Termina la excepción de «los demás orígenes conservan sus saltos hasta HU-MOS-03». Los saltos siguen permitidos, pero cerrar un pedido del agente o del mostrador repone y reabrirlo descuenta otra vez. `POST /orders/{id}/status` puede responder 409 `out_of_stock` también en ellos. Un pago que llega a un pedido vencido del agente retoma el inventario o, si no alcanza, queda `en_revision` con aviso, como en la tienda. El aviso de «cancelaste un pedido pagado» sale para los tres. La regla completa está en la adenda de ADR-0230.
+
 ## Adenda 2026-12-31 — crear la tienda con IA (HU-TDA-14)
 
 - **Estado de la adenda:** aceptada (2026-12-31). Precisa §2, §4.8 y §12, y cierra lo que la adenda de HU-TDA-11 dejó para esta historia.

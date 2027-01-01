@@ -8,8 +8,8 @@ En las versiones, `is_proposal`, `needs_preview` y `needs_acceptance` se escribe
 
 Migración aditiva: tabla nueva y columnas con valor por defecto constante (no reescribe la tabla).
 
-Revision ID: crm_0030
-Revises: crm_0029
+Revision ID: crm_0032
+Revises: crm_0031
 Create Date: 2026-12-31
 """
 
@@ -20,8 +20,8 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from alembic import op
 
-revision = "crm_0030"
-down_revision = "crm_0029"
+revision = "crm_0032"
+down_revision = "crm_0031"
 branch_labels = None
 depends_on = None
 
@@ -119,7 +119,7 @@ def downgrade() -> None:
     conn = op.get_bind()
     conn.execute(sa.text("set local row_security = off"))
     if conn.execute(sa.text(f"select exists (select 1 from {_T})")).scalar():
-        raise RuntimeError(f"{_T} tiene generaciones: exportarlas antes de revertir crm_0030.")
+        raise RuntimeError(f"{_T} tiene generaciones: exportarlas antes de revertir crm_0032.")
     for columna in ("accepted_by", "accepted_at", "previewed_at", "needs_acceptance", "needs_preview", "is_proposal"):
         op.drop_column(_VERSIONES, columna)
     op.execute(f"drop policy if exists tenant_isolation on {_T}")

@@ -7,4 +7,4 @@
 - Publicar una versión con contenido de la IA exige haberla abierto en la vista previa y confirmar que se revisó.
 - El consumo de crear contenido con IA tiene renglón propio en el desglose de créditos (`generacion`), aparte de las respuestas del asistente. También separa lo ya consumido; el total no cambia.
 - `register_task(..., reentregar=False)`: una tarea que cobra no se repite si el worker se cae a mitad.
-- Migración `crm_0030`.
+- Migración `crm_0032`.
