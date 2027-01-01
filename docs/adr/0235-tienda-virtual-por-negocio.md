@@ -562,7 +562,7 @@ Rutas nuevas en `…/tienda/ajustes`: pedir, consultar, aplicar y descartar. Des
 
 ## Adenda 2026-12-31 — leer el manual de marca en PDF (HU-TDA-16)
 
-- **Estado de la adenda:** propuesta (2026-12-31). Cierra la dependencia que §12 dejó abierta y cambia el borrado a los 30 días.
+- **Estado de la adenda:** aceptada (2026-12-31). Cierra la dependencia que §12 dejó abierta y cambia el borrado a los 30 días.
 
 **Problema.** El manual trae colores, letras, logo y tono que hoy el dueño escribe a mano. Es un archivo ajeno, puede ser grande, estar escaneado o traer órdenes escondidas. Y §12 no decidió con qué se abre.
 
