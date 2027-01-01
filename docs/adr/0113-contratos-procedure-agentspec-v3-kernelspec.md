@@ -1410,3 +1410,17 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Regla.** También se quita una frase que solo dice el total de la confirmación («Total a pagar: $150.000.», «El total es de $150.000.») cuando abre el renglón o va después de otra frase. El resto del renglón se queda.
 - **No se toca** si es otro monto, si agrega algo («Total: $65.000 con domicilio», «Total: $65.000. Incluye el domicilio»), si el renglón compara precios, si contesta una pregunta del mismo renglón, si es el punto de una lista numerada o si es lo primero debajo de un «Resumen:».
 - No cambia ningún contrato ni ningún texto que lea el modelo.
+
+## Adenda (2027-01-01): si el modelo copia el resumen del sistema sin abrir el recorrido, se le avisa una vez
+
+**Estado:** propuesta; el dueño pidió el arreglo (2027-01-01). La aprueba al aceptar el PR. Completa la adenda del 2026-12-29.
+
+**Caso.** Prueba en vivo en test (OC-0018): el cliente pidió «otros dos arneses… con los mismos datos» en la conversación de un pedido anterior. El modelo escribió «Antes de seguir, revisa que todo esté bien: … responde «Sí, confirmo»» sin llamar ninguna acción. El primer «sí» no confirmaba nada: se abrió el pedido, el kernel preguntó la dirección y después el resumen verdadero. Tres confirmaciones. En el negocio de prueba hay tres mensajes así, todos copia literal de los rótulos de `confirmacion_boton`.
+
+- **Una vuelta más, dentro del turno** (`ContextoMotor.aviso_de_resumen_propio`, `loop.py`): se le dice al modelo que ese resumen no registra nada, qué recorridos puede abrir y que, si el cliente no pidió ninguno, responda sin resumen.
+- **Solo si** no hay un recorrido en foco, hay alguno que se pueda abrir, no se cerró ninguno en el turno, no quedó ninguna confirmación pedida, sobra una vuelta además de la del aviso y el texto trae el encabezado del resumen o el final de su instrucción («si algo no, escríbeme qué cambiar»). Se compara con los rótulos del playbook, sin tildes, mayúsculas ni signos. Vale también después de una consulta.
+- **Un solo aviso por turno**, contando el de datos sin guardar, con su mismo límite de presupuesto y de tiempo.
+- **Si abre el recorrido**, el kernel pide la confirmación como siempre. **Si responde sin el resumen**, sale esa respuesta. **Si insiste, o la vuelta falla**, sale la primera, como hasta ahora.
+- **Alternativas descartadas:** decirlo en la tarjeta de estado (cambia el prompt de todos los turnos para un caso que se reconoce sin modelo); rechazarlo en el verificador (al agotar los reintentos escala a una persona); quitar del historial los resúmenes del sistema (el modelo perdería lo que el cliente confirmó); que el servidor abra el recorrido (adivinaría qué se pidió).
+- **Límites:** un resumen escrito con otras palabras no se detecta. Con un recorrido en foco no aplica. Si abre el recorrido y el proveedor falla justo después, puede salir la copia. No se midió con un modelo real.
+- No cambia ningún contrato, el esquema, el prompt ni la versión de ningún procedimiento.

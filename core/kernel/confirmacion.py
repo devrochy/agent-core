@@ -14,6 +14,7 @@ respeta los topes de WhatsApp (1024 caracteres el cuerpo, 20 el título del bot�
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -325,6 +326,28 @@ def sin_resumen(r: Rotulos | None = None) -> Confirmacion:
     return Confirmacion(cuerpo=texto, payload="", titulo_boton="", texto=texto)
 
 
+def _letras(texto: str) -> str:
+    """Solo letras y números, sin tildes ni mayúsculas: «*Sí, confirmo*» y «si confirmo» son lo mismo."""
+    sin_tildes = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
+    return f" {' '.join(re.findall(r'[a-z0-9]+', sin_tildes.casefold()))} "
+
+
+@cache
+def _marcas_del_resumen() -> tuple[str, ...]:
+    """El encabezado del resumen y el final de sus instrucciones («si algo no, escríbeme qué cambiar»)."""
+    t = rotulos_del_playbook().textos
+    instrucciones = [t[f"instruccion_{x}"] for x in ("boton", "texto", "boton_documentos", "texto_documentos")]
+    frases = {t["encabezado"].split("{", 1)[0], *(i.rsplit(";", 1)[-1] for i in instrucciones)}
+    return tuple(sorted(m for m in map(_letras, frases) if len(m.split()) >= 4))  # una frase corta no identifica nada
+
+
+def imita_resumen(texto: str) -> bool:
+    """¿El texto del modelo copia el mensaje con el que el sistema pide confirmar? Ese mensaje solo lo arma `armar`; el
+    modelo lo lee en el historial y a veces escribe uno igual, que no registra nada (adenda 2027-01-01 de ADR-0113)."""
+    plano = _letras(texto)
+    return any(m in plano for m in _marcas_del_resumen())
+
+
 def datos_de_args(
     args: Mapping[str, Any], declaradas: Sequence[str], ocultas: frozenset[str] = frozenset()
 ) -> list[Dato]:
@@ -346,6 +369,6 @@ def datos_de_args(
 rotulos = rotulos_del_playbook
 
 __all__ = [
-    "Confirmacion", "Dato", "ResumenInvalido", "Rotulos", "armar", "datos_de_args", "limpiar", "parsear_rotulos",
+    "Confirmacion", "Dato", "ResumenInvalido", "Rotulos", "armar", "datos_de_args", "imita_resumen", "limpiar", "parsear_rotulos",
     "pregunta", "rotulos", "rotulos_del_playbook", "sin_resumen",
 ]

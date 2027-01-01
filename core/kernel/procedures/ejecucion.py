@@ -996,6 +996,7 @@ class ContextoMotor:
             if getattr(t, "plugin_id", "") == CORE_OWNER and t.name not in ACCIONES_CAPTAR_LEADS
         )
         self._foco = foco
+        self._foco_al_empezar = foco is not None
         self._seq_al_empezar = dict(seq_al_empezar or {})
         # Procedimientos con una tarea abierta: no son candidatos de `iniciar_procedimiento`.
         self._abiertas = frozenset(abiertas)
@@ -1356,6 +1357,24 @@ class ContextoMotor:
             return mensaje("datos_sin_guardar", datos=", ".join(f"{escapar(rotulos.get(n) or n)} ({n})" for n in faltan))
         except Exception as exc:
             log.warning("motor_aviso_sin_guardar_fallo", error=type(exc).__name__)
+            return ""
+
+    def aviso_de_resumen_propio(self, respuesta: str) -> str:
+        """Lo que se le dice al modelo si va a responder con una copia del resumen del sistema sin un recorrido abierto: el
+        cliente confirmaría algo que no existe (adenda 2027-01-01 de ADR-0113). "" si no aplica. Nunca lanza."""
+        from core.kernel.confirmacion import imita_resumen
+
+        try:
+            if self._foco is not None or self._sin_gobierno is not None or not imita_resumen(respuesta):
+                return ""
+            if self._foco_al_empezar:
+                return ""  # el recorrido se cerró en este turno: lo que resume ya se hizo
+            if comandos.INICIAR not in self._comandos_aplicables():
+                return ""
+            ids = [p.id for p in self._candidatos()[: comandos.MAX_CANDIDATOS]]
+            return mensaje("resumen_sin_recorrido", procedimientos=", ".join(ids))
+        except Exception as exc:
+            log.warning("motor_aviso_de_resumen_propio_fallo", error=type(exc).__name__)
             return ""
 
     def es_comando(self, nombre: str) -> bool:

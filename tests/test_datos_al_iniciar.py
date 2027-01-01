@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from agentcore_contracts import Procedure
 
+from core.kernel.confirmacion import Dato, armar, imita_resumen
 from core.kernel.procedures import comandos, ejecucion, registro
 from core.kernel.state import Proyeccion
 from core.kernel.tarjeta import renderizar_tarjeta
@@ -370,3 +371,56 @@ async def test_no_avisa_en_la_tarea_de_otro_agente_ni_con_un_boton(monkeypatch) 
     m.por_boton = False
     monkeypatch.setattr(ejecucion, "_de_otro_agente", lambda fila: True)
     assert await m.aviso_sin_guardar() == "" and vistos == []
+
+
+# -- el modelo copia el resumen del sistema sin abrir el recorrido (adenda 2027-01-01)
+_COPIA = (
+    "¡Hola de nuevo! Vamos con ese pedido.\n\nAntes de seguir, revisa que todo esté bien:\n\n• Arnés rojo talla M: 2\n"
+    "• Total: $150.000\n\nSi todo está bien, responde «Sí, confirmo»; si algo no, escríbeme qué cambiar."
+)
+
+
+@pytest.mark.parametrize("texto", [
+    _COPIA,
+    "**Antes de seguir, revisa que todo este bien**\n- Arnés: 2",
+    "Arnés: 2. Si todo está bien, toca *Confirmar*; si algo no, escríbeme qué cambiar.",
+], ids=["completa", "solo_encabezado", "solo_instruccion"])
+def test_reconoce_la_copia_del_resumen(texto: str) -> None:
+    assert imita_resumen(texto)
+    aviso = _sin_abrir().aviso_de_resumen_propio(texto)
+    assert "pack_x.pedir" in aviso and "iniciar_procedimiento" in aviso
+
+
+def test_reconoce_lo_que_arma_el_sistema() -> None:
+    armado = armar("Pedido", [Dato("total", 1000, es_monto=True)], "confirmar:x")
+    assert imita_resumen(armado.cuerpo) and imita_resumen(armado.texto)
+    con_documento = armar("Plan", [Dato("Términos", "https://a.co/t", documento_aceptado=True)], "confirmar:x")
+    assert imita_resumen(con_documento.cuerpo) and imita_resumen(con_documento.texto)
+
+
+@pytest.mark.parametrize("texto", [
+    "", "Hola, ¿en qué te ayudo?", "Tu pedido: 2 arneses, total $150.000. ¿Algo más?", "Sí, confirmo que tenemos la talla M.",
+    "Revisa que todo esté bien cuando te llegue.", "Si quieres cambiar algo, escríbeme.",
+    "¿Está bien este dato?\n• Dirección: Calle 1\n\nSi está bien, responde «sí»; si no, escríbeme el dato correcto.",
+])
+def test_una_respuesta_normal_no_es_una_copia(texto: str) -> None:
+    assert not imita_resumen(texto) and _sin_abrir().aviso_de_resumen_propio(texto) == ""
+
+
+@pytest.mark.parametrize("caso", [
+    {"foco": _foco()}, {"sin_gobierno": "pack_x.pedir"}, {"abiertas": frozenset({"pack_x.pedir"})}, {"procs": ()},
+], ids=["en_foco", "sin_gobierno", "ya_abierto", "sin_recorridos"])
+def test_sin_nada_que_abrir_la_copia_no_avisa(caso: dict[str, Any]) -> None:
+    assert _sin_abrir(**caso).aviso_de_resumen_propio(_COPIA) == ""
+
+
+def test_si_el_recorrido_se_cerro_en_este_turno_la_copia_no_avisa() -> None:
+    m = _sin_abrir()
+    m._foco_al_empezar = True
+    assert m.aviso_de_resumen_propio(_COPIA) == ""
+
+
+def test_un_fallo_al_mirar_la_copia_no_rompe_el_turno(monkeypatch: pytest.MonkeyPatch) -> None:
+    m = _sin_abrir()
+    monkeypatch.setattr(m, "_comandos_aplicables", lambda: 1 / 0)
+    assert m.aviso_de_resumen_propio(_COPIA) == ""
