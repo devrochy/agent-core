@@ -167,3 +167,20 @@ def test_un_empatado_que_el_agente_por_defecto_tambien_hace_no_le_quita_el_turno
 def test_un_empatado_sin_dueno_frena_como_antes() -> None:
     ruta = _con_puntajes(AGENTES["ventas"], (CAMBIAR, 0.54), ("otro.sin_dueno", 0.52), otros=(AGENTES["suscripciones"],))
     assert (ruta.agente.key, ruta.source) == ("ventas", "default")
+
+
+@pytest.mark.parametrize("dueno", [None, "ventas"])
+@pytest.mark.parametrize("por_defecto", ["ventas", "suscripciones"])
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Hola, quiero otros dos arneses acolchados reflectivos rojos talla M a domicilio, a Calle 10 # 20-30 en "
+        "Manizales, efectivo contra entrega, con los mismos datos",
+        "Quiero hacer un pedido: dos arneses rojos talla M a domicilio, a Calle 10 # 20-30 en Manizales, efectivo "
+        "contra entrega, con los mismos datos",
+        "quiero dos arneses a domicilio, pago contraentrega",
+    ],
+)
+def test_un_pedido_contra_entrega_lo_atiende_ventas(texto: str, por_defecto: str, dueno: str | None) -> None:
+    """Visto en test el 2026-12-31: «contra entrega» puntuaba como «contratar» y el pedido se iba a Suscripciones."""
+    assert _atiende(texto, por_defecto, dueno) == "ventas"
