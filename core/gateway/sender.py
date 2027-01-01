@@ -1015,14 +1015,13 @@ async def enviar_interactivo_una_vez(
 
     async with get_session() as session:
         previo = await session.scalar(
-            select(Message.id).where(
+            select(Message.status).where(
                 Message.tenant_id == get_current_tenant_id(),
                 Message.client_message_id == client_message_id,
-                Message.status != "failed",
             )
         )
-    if previo is not None:
-        return "ya_enviado"
+    if previo is not None:  # la clave es única también si falló: no se puede volver a usar
+        return "no_enviado" if previo == "failed" else "ya_enviado"
     try:
         enviado = await send_interactive_to_conversation(
             conversation_id, interactive, fallback_text="", sin_degradar=True, client_message_id=client_message_id

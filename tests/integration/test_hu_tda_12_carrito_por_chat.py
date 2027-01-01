@@ -215,6 +215,9 @@ async def test_la_misma_llamada_no_manda_dos_tarjetas_y_los_repetidos_se_suman(t
     assert (await _proponer(tienda, ctx, items, "k"))["status"] == "ya_enviado"
     [tarjeta] = await _tarjetas(ctx)
     assert [r["cantidad"] for r in tarjeta.interactive["datos"]["renglones"]] == [3]
+    # Si aquella falló, el cliente no la ve: no se le dice al agente que sí.
+    await _sql(tienda.tid, "update messages set status = 'failed' where conversation_id = :c", c=ctx.conversation_id)
+    assert (await _proponer(tienda, ctx, items, "k"))["error"] == "no_enviado"
 
 
 async def test_lo_que_no_se_puede_proponer_dice_por_que_y_no_cuantas_quedan(tienda) -> None:
