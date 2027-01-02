@@ -56,6 +56,7 @@ class PuertosDelCore:
         from core.referrals.purga import olvidar_negocio_purgado
 
         await olvidar_negocio_purgado(tenant_id)
+
     async def conversacion_para_aviso(self, customer_id: uuid.UUID, evento: str) -> Conversation | None:
         from core.composicion.core_handlers import destino_del_aviso
 
