@@ -3483,19 +3483,72 @@ async def entrada_sin_llm(conversation: Any, fields: Mapping[str, str]) -> None:
         log.warning("motor_entrada_sin_llm_fallo", error=type(exc).__name__)
 
 
+async def entrada_con_release(conversation: Any, fields: Mapping[str, str]) -> None:
+    """`entrada_sin_llm` con la release del turno ya fijada, como la verá el turno que sigue: la tarea puede ir en una
+    versión del procedimiento que solo trae su release, y con las definiciones del binario el botón «Confirmar» se
+    perdía. La asignación es la misma del turno (sticky, sin router): si la release cambia o se retiró, primero se
+    revalidan las tareas y eso vence la petición, así que un botón viejo no confirma nada.
+
+    Solo si hay una tarea abierta: sin ella no hay nada que fijar y el episodio y el dueño los abre el turno. Si no
+    queda una release vigente (no se pudo leer, no hay, o su agente está en pausa), el toque solo se anota."""
+    from core.db.session import get_session
+    from core.kernel.release_del_turno import fijar_release_del_turno
+    from core.shared import release_vigente
+
+    interactivo = (fields.get("interactive_id") or "").strip()[:256]
+    if not interactivo and (fields.get("media") or "[]") == "[]":
+        return
+    token = release_vigente.abrir()
+    try:
+        async with get_session() as s:
+            abiertas = await state.tareas_abiertas(s, tenant_id=conversation.tenant_id, conversation_id=conversation.id)
+        if abiertas:
+            await fijar_release_del_turno(conversation, enrutar=False)
+            if release_vigente.vigente() is None:
+                log.info("motor_entrada_sin_release", conversation_id=str(conversation.id))
+                await _anotar_toque(conversation, interactivo)
+                return
+        await entrada_sin_llm(conversation, fields)
+    except Exception as exc:
+        log.warning("motor_entrada_con_release_fallo", error=type(exc).__name__)
+        await _anotar_toque(conversation, interactivo)
+    finally:
+        release_vigente.cerrar(token)
+
+
+async def _anotar_toque(conversation: Any, interactivo: str) -> None:
+    """El payload para las reglas del router (HU-AOS-17) y la marca de que el mensaje fue un botón."""
+    if not interactivo:
+        return
+    from core.kernel.router import guardar_payload
+
+    await guardar_payload(conversation.tenant_id, conversation.id, interactivo)
+    await _marcar_interactivo(conversation.tenant_id, conversation.id)
+
+
+async def _permitidos_sin_llm(tenant_id: uuid.UUID) -> frozenset[str]:
+    """Las habilidades que gobiernan fuera del loop: con una release `release/2` fijada, las suyas (como el turno,
+    `contexto_del_motor`); sin ella, las del negocio. No se acota al agente en foco: el dueño de la tarea lo decide el
+    router, que aquí no corre."""
+    from core.shared import release_vigente
+
+    release = release_vigente.vigente()
+    if release is None or release.procedimientos_por_agente is None:
+        return frozenset(await registro.packs_permitidos(tenant_id))
+    from core.plugin_manager import plugin_manager
+
+    rotos = set(await plugin_manager.disabled_plugins_for_tenant(tenant_id))
+    return frozenset((packs_del_turno(release, None) | {CORE_OWNER}) - rotos)
+
+
 async def _entrada_sin_llm(conversation: Any, interactivo: str, media: list[Any]) -> None:
     from core.db.session import get_session
     from core.kernel.episodio import DEFAULT_IDLE_MINUTES, abrir_episodio
     from core.shared import release_vigente
 
     tenant_id, conversation_id = conversation.tenant_id, conversation.id
-    if interactivo:
-        # El payload del botón para las reglas del router (HU-AOS-17).
-        from core.kernel.router import guardar_payload
-
-        await guardar_payload(tenant_id, conversation_id, interactivo)
-        await _marcar_interactivo(tenant_id, conversation_id)
-    permitidos = frozenset(await registro.packs_permitidos(tenant_id))
+    await _anotar_toque(conversation, interactivo)
+    permitidos = await _permitidos_sin_llm(tenant_id)
     async with get_session() as s:
         # Primero el episodio (bloquea la conversación y expira lo viejo): un botón tras 12 h no
         # resucita una tarea vencida.

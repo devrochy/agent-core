@@ -28,6 +28,7 @@ from test_enrutamiento_especialistas import (
     _conversacion,
     _decision,
     _dueno,
+    _modules,
     _por_defecto,
     _publicar_release,
     _sql,
@@ -57,12 +58,57 @@ async def _pausar(tid: uuid.UUID, key: str, pausar: bool = True) -> None:
         await versiones.pausar_agente(tid, await _agente(tid, key), pausar=pausar, admin_id=None, motivo="prueba")
 
 
-async def _por_defecto_pausado_al_publicar(tid: uuid.UUID, cid: uuid.UUID) -> uuid.UUID:
-    """El camino real de la API que deja al de por defecto en pausa: pausar Agenda (no es el de por defecto) y
-    publicar una versión con Agenda por defecto. Devuelve la release nueva."""
-    await _pausar(tid, "agenda")
+async def _agenda_por_defecto_sin_promover(tid: uuid.UUID, cid: uuid.UUID) -> uuid.UUID:
+    """Una versión construida, sin publicar, con Agenda por defecto."""
+    from core.releases.build import construir
+    from core.shared.tenant import tenant_scope
+
     await _por_defecto(tid, cid, await _agente(tid, "agenda"))
-    return await _publicar_release(tid, cid)
+    async with tenant_scope(tid):
+        return (await construir(tid, cid, actor="test", modules=_modules())).release_id
+
+
+async def _por_defecto_pausado_al_publicar(tid: uuid.UUID, cid: uuid.UUID) -> uuid.UUID:
+    """Deja al de por defecto en pausa por la vía que sigue abierta a propósito: volver atrás. Se publica Agenda por
+    defecto, después Ventas, se pausa Agenda y se vuelve a la primera. Devuelve la release activa."""
+    from core.releases.promocion import rollback
+    from core.shared.tenant import tenant_scope
+
+    await _por_defecto(tid, cid, await _agente(tid, "agenda"))
+    con_agenda = await _publicar_release(tid, cid)
+    await _por_defecto(tid, cid, await _agente(tid, "ventas"))
+    async with tenant_scope(tid):
+        cambio = await rollback(tid, cid, actor="test")  # a la primera, con Ventas por defecto
+    assert cambio.to_release_id != con_agenda
+    await _pausar(tid, "agenda")
+    async with tenant_scope(tid):
+        await rollback(tid, cid, actor="test", to_release_id=con_agenda)
+    return con_agenda
+
+
+async def test_no_se_publica_una_version_con_el_de_por_defecto_en_pausa() -> None:
+    from core.releases import canary
+    from core.releases.promocion import ConflictoDeRelease, promover
+    from core.shared.tenant import tenant_scope
+
+    tid, cid, _ = await _con_dos_especialistas()
+    await _pausar(tid, "agenda")
+    nueva = await _agenda_por_defecto_sin_promover(tid, cid)
+    antes = await _sql(tid, "select active_release_id, canary_release_id from channel_connections where id = :c", c=cid)
+    async with tenant_scope(tid):
+        with pytest.raises(ConflictoDeRelease) as al_publicar:
+            await promover(tid, cid, nueva, actor="test")
+        with pytest.raises(ConflictoDeRelease) as al_probar:
+            await canary.iniciar(tid, cid, nueva, percent=10, actor="test")
+        with pytest.raises(ConflictoDeRelease) as forzado:  # saltar el gate no salta esto
+            await promover(tid, cid, nueva, actor="test", forzado_por_master="urgente")
+    assert {e.value.codigo for e in (al_publicar, al_probar, forzado)} == {"agente_por_defecto_pausado"}
+    assert "Reanúdalo" in str(al_publicar.value)
+    assert await _sql(tid, "select active_release_id, canary_release_id from channel_connections where id = :c", c=cid) == antes
+
+    await _pausar(tid, "agenda", pausar=False)
+    async with tenant_scope(tid):
+        assert (await promover(tid, cid, nueva, actor="test")).to_release_id == nueva
 
 
 async def _alertas(monkeypatch: Any) -> list[tuple[str, str]]:

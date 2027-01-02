@@ -292,8 +292,21 @@ def _slot_conflict(
     return None
 
 
+_MAX_DESCRIPCION = 300
+
+
 def _tipo_json(r: Any) -> dict[str, Any]:
-    return {"appointment_type_id": str(r.id), "name": r.name, "duration_minutes": r.duration_minutes}
+    """Un tipo de cita para el modelo. La descripción que escribió el negocio va en una línea y recortada, y solo si hay:
+    viaja en el resultado de la tool, no en el prompt (adenda 2026-11-27 de ADR-0117: el prefijo cacheable no cambia)."""
+    descripcion = " ".join(str(getattr(r, "description", None) or "").split())
+    if len(descripcion) > _MAX_DESCRIPCION:
+        descripcion = descripcion[: _MAX_DESCRIPCION - 1].rstrip() + "…"
+    return {
+        "appointment_type_id": str(r.id),
+        "name": r.name,
+        "duration_minutes": r.duration_minutes,
+        **({"description": descripcion} if descripcion else {}),
+    }
 
 
 class CalendarSkill(BaseSkill):

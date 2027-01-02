@@ -36,6 +36,7 @@ from core.releases.promocion import (
     _exigir_utilizable,
     _release,
     detener_canary,
+    exigir_por_defecto_despierto,
     gate_aprobado,
     promover_en,
 )
@@ -97,6 +98,7 @@ async def iniciar(
         if release_id == activa:
             raise ConflictoDeRelease("ya_activa", "Esa versión ya es la activa.")
         await _exigir_utilizable(session, tenant_id, release_id, connection_id)
+        await exigir_por_defecto_despierto(session, tenant_id, release_id)
         aprobado, gate, tocados = await gate_aprobado(session, tenant_id, release_id, activa, forzado=forzado)
         if not aprobado and gate == "pendiente":
             raise ConflictoDeRelease(
