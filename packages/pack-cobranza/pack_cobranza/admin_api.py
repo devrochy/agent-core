@@ -1637,6 +1637,8 @@ async def delete_portfolio(
         cartera = await _get_active(session, Cartera, cartera_id, tid)
         if cartera is None:
             raise ApiError.not_found("Cartera no encontrada.")
+        if motivo := await movimientos.motivo_para_no_eliminar(session, cartera):
+            raise ApiError(409, "cartera_con_deuda", motivo)
         cartera.deleted_at = datetime.now(UTC)
         _audit(session, tid, "cartera", cartera.id, "eliminar", despues={"nombre": cartera.nombre})
     return Response(status_code=204)
@@ -1972,6 +1974,8 @@ async def delete_client(
         cliente = await _get_active(session, Cliente, client_id, tid)
         if cliente is None:
             raise ApiError.not_found("Cliente no encontrado.")
+        if motivo := await movimientos.motivo_para_no_eliminar(session, cliente):
+            raise ApiError(409, "cliente_con_deuda", motivo)
         cliente.deleted_at = datetime.now(UTC)
         _audit(session, tid, "cliente", cliente.id, "eliminar", despues={"nombre": cliente.nombre})
     return Response(status_code=204)
