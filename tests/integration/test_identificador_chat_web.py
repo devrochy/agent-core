@@ -183,3 +183,35 @@ async def test_el_visitante_sigue_leyendo_su_conversacion(app_client, negocio) -
     r = await app_client.get(url, headers={"Origin": ORIGEN, "X-Visitor-Id": n["visitante"]})
     assert r.status_code == 200, r.text
     assert [m["content"] for m in r.json()["items"]] == ["hola desde el negocio"]
+
+
+async def test_sin_agente_que_conteste_no_dice_que_esta_escribiendo(app_client, negocio) -> None:
+    """A-62: con el chat en pausa o escalado el globo «escribiendo» duraba 90 segundos."""
+    n = negocio
+    tid, conv = n["tid"], n["web"]["conv"]
+    await _sql(
+        tid,
+        "insert into messages (id, tenant_id, conversation_id, direction, sender_type, content) "
+        "values (:i, :t, :c, 'inbound', 'customer', '¿siguen ahí?')",
+        i=uuid.uuid4(), t=tid, c=conv,
+    )
+
+    async def estado() -> tuple[bool, bool]:
+        r = await app_client.get(
+            f"/api/v1/public/web-chat/{n['key']}/messages",
+            headers={"Origin": ORIGEN, "X-Visitor-Id": n["visitante"]},
+        )
+        assert r.status_code == 200, r.text
+        return r.json()["typing"], r.json()["waiting_for_person"]
+
+    assert await estado() == (True, False)
+    # Los tres frenos: la conversación en pausa, la conversación escalada y el cliente en pausa.
+    for poner, quitar, fila in (
+        ("update conversations set bot_paused = true", "update conversations set bot_paused = false", conv),
+        ("update conversations set status = 'escalated'", "update conversations set status = 'open'", conv),
+        ("update customers set bot_paused = true", "update customers set bot_paused = false", n["web"]["cliente"]),
+    ):
+        await _sql(tid, f"{poner} where id = :i and tenant_id = :t", i=uuid.UUID(fila), t=tid)
+        assert await estado() == (False, True), poner
+        await _sql(tid, f"{quitar} where id = :i and tenant_id = :t", i=uuid.UUID(fila), t=tid)
+    assert await estado() == (True, False)
