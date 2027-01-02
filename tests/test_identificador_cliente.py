@@ -10,6 +10,7 @@ from core.shared.identificador_cliente import identificador_visible
     ("externo", "visible"),
     [
         ("web:cf7834ced6544a9190c389b73865c13f", "web:cf78"),
+        ("web:tienda:cf7834ced6544a9190c389b73865c13f", "web:cf78"),
         ("whatsapp:+573001234567", "whatsapp:+573001234567"),
         ("waweb:1", "waweb:1"),
         ("ana@ejemplo.co", "ana@ejemplo.co"),

@@ -23,7 +23,7 @@ from core.gateway.connection_types import (
 META = CapacidadesCanal(botones=True, lista=True, plantilla_aprobada=True, ventana_24h=True)
 PLAYGROUND = CapacidadesCanal(botones=True, lista=True)
 # Chat web (ADR-0172, C3): botones, listas y notas de voz (ADR-0234); sin ventana ni plantilla.
-WEB = CapacidadesCanal(botones=True, lista=True, voz=True, voz_solo_a_audio=True)
+WEB = CapacidadesCanal(botones=True, lista=True, voz=True, voz_solo_a_audio=True, accion_de_pagina=True)
 
 
 def test_todo_tipo_de_conexion_con_canal_declara_sus_capacidades() -> None:
@@ -119,6 +119,7 @@ def test_canales_con_solo_lista_canales_de_clientes() -> None:
     assert canales_con("botones") == ["whatsapp", "telegram", "web"]
     assert canales_con("voz") == ["whatsapp", "telegram", "web"]
     assert canales_con("pedir_contacto") == ["telegram"]
+    assert canales_con("accion_de_pagina") == ["web"]
     # Atado a `core/gateway/avisos_canal.py` (`conversacion_de_whatsapp`, los avisos por evento solo buscan
     # conversaciones `whatsapp`) y al catálogo de mensajes: si otro canal gana plantilla aprobada, este test obliga
     # a revisar los avisos por evento (D2) antes de que el catálogo diga que salen por ahí.
@@ -139,7 +140,7 @@ def test_la_tabla_cubre_los_canales_que_guardan_las_conversaciones() -> None:
 def test_el_modulo_no_deja_capacidades_sin_campo() -> None:
     assert set(CapacidadesCanal.__dataclass_fields__) == {
         "botones", "lista", "plantilla_aprobada", "ventana_24h", "respuesta_numerica", "voz",
-        "voz_solo_a_audio", "pedir_contacto",
+        "voz_solo_a_audio", "pedir_contacto", "accion_de_pagina",
     }
     assert ct.SOLO_TEXTO is SOLO_TEXTO
 

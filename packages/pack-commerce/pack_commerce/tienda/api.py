@@ -27,7 +27,7 @@ from core.security import rate_limit
 from core.shared.tenant import tenant_slug
 from pack_commerce.models import StorefrontVersion
 
-from . import direccion, logo, servicio, vista_previa
+from . import colores, direccion, logo, servicio, vista_previa
 from .configuracion import ConfigTienda, leer
 
 router = APIRouter(prefix="/api/v1/pack/commerce/tienda", tags=["pack · comercio"])
@@ -48,6 +48,10 @@ _409_DIRECCION: dict[str, Any] = {
     "description": _409["description"]
     + " De la dirección: `subdominio_no_disponible` (`error.details.alternativas`) · `direcciones_al_tope` · "
     "`ya_tiene_direccion`."
+}
+_409_PUBLICAR: dict[str, Any] = {
+    "description": _409_DIRECCION["description"]
+    + " Con contenido de la IA: `propuesta_sin_elegir` · `falta_vista_previa` · `falta_confirmar`."
 }
 _429: dict[str, Any] = {"description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."}
 _422_DIRECCION: dict[str, Any] = {
@@ -72,6 +76,8 @@ class TiendaVersionOut(BaseModel):
     created_by: uuid.UUID | None
     created_at: datetime
     first_published_at: datetime | None
+    falta_ver: bool = Field(default=False, description="Tiene contenido de la IA y nadie la abrió en la vista previa.")
+    falta_aceptar: bool = Field(default=False, description="Al publicarla hay que mandar `confirmo_revision`.")
 
 
 class TiendaVersionDetalleOut(TiendaVersionOut):
@@ -114,6 +120,9 @@ class TiendaVistaPreviaOut(BaseModel):
 class TiendaLogoOut(BaseModel):
     logo: str = Field(description="Va en `config.marca.logo`.")
     url: str = Field(description="Enlace firmado de vida corta, para verlo en el editor.")
+    colores: list[str] = Field(
+        default_factory=list, max_length=5, description="Los de la imagen, el principal primero. Vacío si no se pudieron leer."
+    )
 
 
 class _Entrada(BaseModel):
@@ -137,6 +146,10 @@ class TiendaPublicarIn(_Entrada):
     lock_version: int = Field(ge=1)
     subdominio: _Subdominio | None = Field(
         default=None, description="Dirección para la primera publicación. Sin él, sale del nombre de la marca."
+    )
+    confirmo_revision: bool = Field(
+        default=False,
+        description="«Revisé la tienda y puedo usar esta marca». Obligatorio si la versión tiene `falta_aceptar`.",
     )
 
 
@@ -301,7 +314,10 @@ async def subir_logo(archivo: Annotated[UploadFile, File()], principal: _Editor)
         raise ApiError.bad_request(str(exc), exc.codigo) from exc
     except logo.DemasiadosLogos as exc:
         raise ApiError(409, "logos_al_tope", f"Ya subiste {logo.MAX_LOGOS} logos. Usa uno de los anteriores.") from exc
-    return TiendaLogoOut(logo=ref.key.rsplit("/", 1)[-1].split(".")[0], url=ref.url)
+    logo_id = ref.key.rsplit("/", 1)[-1].split(".")[0]
+    encontrado = logo.abrir(slug, logo_id)
+    tonos = await run_in_threadpool(colores.del_logo, encontrado[0]) if encontrado else []
+    return TiendaLogoOut(logo=logo_id, url=ref.url, colores=tonos)
 
 
 @router.get("/versiones", response_model=TiendaVersionesOut)
@@ -382,7 +398,7 @@ async def cambiar_subdominio(payload: TiendaSubdominioIn, principal: _Editor) ->
 @router.post(
     "/publicar",
     response_model=TiendaOut,
-    responses={404: _404, 409: _409_DIRECCION, 422: _422_DIRECCION, 429: _429},
+    responses={404: _404, 409: _409_PUBLICAR, 422: _422_DIRECCION, 429: _429},
 )
 async def publicar(payload: TiendaPublicarIn, principal: _Editor) -> TiendaOut:
     """Publica una versión. La primera vez, la tienda toma su dirección. Con una anterior, la tienda vuelve a como estaba. Ninguna versión se borra."""
@@ -396,8 +412,10 @@ async def publicar(payload: TiendaPublicarIn, principal: _Editor) -> TiendaOut:
             lock_version=payload.lock_version,
             autor=principal.admin.id,
             subdominio=payload.subdominio,
+            confirmo_revision=payload.confirmo_revision,
         )
-    await _auditar(principal, "tienda.publicar", estado, version_id=str(payload.version_id))
+    datos = {"confirmo_revision": True} if payload.confirmo_revision else {}
+    await _auditar(principal, "tienda.publicar", estado, version_id=str(payload.version_id), **datos)
     return await _tienda_out(_tenant(principal), estado)
 
 

@@ -20,10 +20,11 @@ omite: `core/mcp/declarative.py` solo resuelve referencias en headers (incluirla
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
 from agentcore_contracts import AgentSpecV3, KernelSpec
+from agentcore_sdk.modulo import ReglasDeSuperficie
 from pydantic import ValidationError
 
 from core.agents.credenciales import referencias_en_body, referencias_en_url
@@ -137,6 +138,15 @@ class AgenteDelTurno:
                 }
             )
         return salida
+
+    def en_superficie(self, reglas: ReglasDeSuperficie | None) -> AgenteDelTurno:
+        """La misma versión con los playbooks que pide la página donde vive el chat (ADR-0235, HU-TDA-12)."""
+        cambios = reglas.playbooks if reglas is not None else {}
+        if not any(p.name in cambios for p in self.v3.playbooks):
+            return self
+        v3 = self.v3.model_copy(deep=True)
+        v3.playbooks = [p.model_copy(update={"name": cambios.get(p.name, p.name)}) for p in v3.playbooks]
+        return replace(self, v3=v3)
 
     def tamano_en_bytes(self) -> int:
         """Bytes aproximados para el tope de la caché de compilados."""

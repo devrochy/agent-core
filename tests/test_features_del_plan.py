@@ -14,6 +14,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -56,6 +57,9 @@ async def test_marca_propia_del_negocio_sigue_al_plan(monkeypatch) -> None:
     assert await marca_propia_del_negocio(tid) is False
 
 
+_SIN_PAGINA: Any = SimpleNamespace(headers={})  # el chat fuera de una página propia del negocio
+
+
 async def test_config_publica_del_widget_expone_marca_propia(monkeypatch) -> None:
     import json
 
@@ -72,9 +76,10 @@ async def test_config_publica_del_widget_expone_marca_propia(monkeypatch) -> Non
     monkeypatch.setattr(web_chat.chat_web_audio, "disponible", _sin_audio)
     monkeypatch.setattr(web_chat, "_resolve_by_key", resolver)
     estado = _con_plan(monkeypatch, "premium")
-    r = await web_chat.web_chat_config("clave-publica")
+    r = await web_chat.web_chat_config("clave-publica", _SIN_PAGINA)
     assert json.loads(r.body) == {
         "enabled": True,
+        "origen_pagina": None,
         "allowed_origins": ["https://a.test"],
         "turnstile": False,
         "turnstile_site_key": "",
@@ -83,7 +88,7 @@ async def test_config_publica_del_widget_expone_marca_propia(monkeypatch) -> Non
         "audio_max_segundos": 60,
     }
     estado["plan"] = "basic"
-    assert json.loads((await web_chat.web_chat_config("clave-publica")).body)["marca_propia"] is False
+    assert json.loads((await web_chat.web_chat_config("clave-publica", _SIN_PAGINA)).body)["marca_propia"] is False
 
 
 async def test_config_publica_muestra_la_marca_si_falla_el_billing(monkeypatch) -> None:
@@ -100,7 +105,7 @@ async def test_config_publica_muestra_la_marca_si_falla_el_billing(monkeypatch) 
 
     monkeypatch.setattr(web_chat, "_resolve_by_key", resolver)
     monkeypatch.setattr(service, "get_active_subscription", rota)
-    r = await web_chat.web_chat_config("clave-publica")
+    r = await web_chat.web_chat_config("clave-publica", _SIN_PAGINA)
     assert r.status_code == 200 and json.loads(r.body)["marca_propia"] is False
 
 

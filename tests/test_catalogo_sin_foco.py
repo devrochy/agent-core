@@ -23,6 +23,9 @@ def test_solo_consultar_inventario_es_siempre_disponible_en_comercio() -> None:
     from pack_commerce.skills import CatalogSkill, OrderSkill
 
     siempre = {
-        t.name for skill in (CatalogSkill(), OrderSkill()) for t in skill.get_tools() if t.always_available
+        t.name
+        for skill in (CatalogSkill(), OrderSkill())
+        for t in skill.get_tools()
+        if t.always_available and not t.solo_en_superficie
     }
     assert siempre == {"consultar_inventario"}

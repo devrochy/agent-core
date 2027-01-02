@@ -180,10 +180,12 @@ class PedidoCreado(BaseModel):
 
 
 # ------------------------------------------------------------------ ¿se puede comprar?
-async def compra(tenant_id: uuid.UUID, config: ConfigTienda, *, fresca: bool = True) -> CompraPublica | None:
+async def compra(
+    tenant_id: uuid.UUID, config: ConfigTienda, *, fresca: bool = True, estricto: bool = False
+) -> CompraPublica | None:
     """Cómo se compra en esta tienda, o `None` si hoy es solo vitrina. La misma respuesta decide lo que se muestra y si se
-    acepta un pedido enviado directo. Con `fresca=False`, si el WhatsApp atiende puede ser de hace un minuto. Dentro del
-    `tenant_scope` del negocio."""
+    acepta un pedido enviado directo. Con `fresca=False`, si el WhatsApp atiende puede ser de hace un minuto. Con
+    `estricto`, no poder comprobarlo es un error y no un «no». Dentro del `tenant_scope` del negocio."""
     from core.billing.enforcement import is_tenant_operational
     from core.billing.features_del_plan import tienda_del_negocio
     from core.payments.tipos_servicio import listar
@@ -205,7 +207,7 @@ async def compra(tenant_id: uuid.UUID, config: ConfigTienda, *, fresca: bool = T
     minimo = await _minimo_en_linea(pack) if PAGO_EN_LINEA in activos else None
     if minimo is not None:
         metodos.append("pago_en_linea")
-    if TRANSFERENCIA in activos and await transferencia.disponible(tenant_id, fresca=fresca):
+    if TRANSFERENCIA in activos and await transferencia.disponible(tenant_id, fresca=fresca, estricto=estricto):
         metodos.append("transferencia")
     if not metodos:
         return None

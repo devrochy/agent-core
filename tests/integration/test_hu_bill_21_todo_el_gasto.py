@@ -145,6 +145,7 @@ async def test_sin_cobro_doble_con_filas_v1_y_v2_mezcladas(corte: datetime) -> N
         "stt": Decimal("0.5") + Decimal("0.8"),  # fee de messages antes + fila después
         "vision": Decimal("1.0") + Decimal("1.4"),
         "tts": Decimal("10.8"),
+        "generacion": Decimal("0"),
         "template_sent": Decimal("0.6"),
         "playground": Decimal("0"),
     }

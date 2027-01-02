@@ -5,8 +5,9 @@ guarda el mensaje del cliente y la respuesta como el consumidor y el envío), to
 pack-commerce, pagos de pack-payments con la pasarela simulada de los journeys y la base de
 prueba. Gherkin de la HU:
 
-- **Pedido con entrega:** a domicilio, sin dirección (o sin confirmarla) la tarea no pasa a
-  confirmar.
+- **Pedido con entrega:** a domicilio, sin dirección la tarea no pasa a confirmar; la dirección se confirma en
+  el resumen del pedido (`tomar_pedido` 1.5.0). Las pruebas de la confirmación aparte corren con el 1.4.0
+  congelado (`_con_la_direccion_aparte`): lo llevan los agentes publicados antes.
 Los recorridos de plan (elegir, cotizar, inscribir, Free sin link, datos del negocio
 vendedor) salieron de commerce con SPEC-43/HU-COM-17: ahora viven en `pack_subscriptions.contratar_plan` y los
 cubre `test_procedimiento_contratar_plan`.
@@ -207,10 +208,27 @@ async def _auditoria(ctx: Any, accion: str) -> list[Any]:
     )
 
 
+def _con_la_direccion_aparte(monkeypatch: Any) -> None:
+    """El agente se publicó con `tomar_pedido` 1.4.0, que pide confirmar la dirección antes del resumen."""
+    from agentcore_contracts import Procedure
+
+    from core.kernel.procedures import registro
+    from core.shared import release_vigente
+
+    crudo = json.loads((RAIZ / "tests/fixtures/procedures_congeladas/tomar_pedido_1_4_0.json").read_text(encoding="utf-8"))
+    viejo = Procedure.model_validate(crudo)
+    del_agente, definicion = release_vigente.procedimientos_del_agente, registro.definicion
+    monkeypatch.setattr(release_vigente, "procedimientos_del_agente", lambda: {**(del_agente() or {}), PEDIDO: viejo})
+    monkeypatch.setattr(
+        registro, "definicion",
+        lambda pid, version, *a: viejo if (pid, version) == (viejo.id, viejo.version) else definicion(pid, version, *a),
+    )
+
+
 # ---------------------------------------------------------------- Gherkin
 
 
-async def test_pedido_a_domicilio_no_pasa_a_confirmar_sin_la_direccion_confirmada(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+async def test_pedido_a_domicilio_se_confirma_una_sola_vez_con_la_direccion_en_el_resumen(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     tid, pagos = negocio
     ctx = await _cliente(tid, pagos)
     _, guion = await _turno(ctx, monkeypatch, "Quiero dos hamburguesas a domicilio, pago por transferencia", [
@@ -226,19 +244,12 @@ async def test_pedido_a_domicilio_no_pasa_a_confirmar_sin_la_direccion_confirmad
     resultado, guion = await _turno(ctx, monkeypatch, "Calle 1 # 2-3, en Bogotá", [
         ("actualizar_tarea", {"slots": {"address": "Calle 1 # 2-3", "municipality": "Bogotá"}}),
         ("confirmar_cotizacion", {}),
-        "¿Confirmas la dirección?",
-    ])
-    assert "no corresponde a la etapa" in guion.resultados[-1]  # dirección sin confirmar
-    assert (await _tarea(ctx)).stage == "entrega"
-    assert resultado.confirmacion is not None and "Calle 1 # 2-3" in resultado.text
-
-    resultado, _ = await _turno(ctx, monkeypatch, "Sí, confirmo", [
-        ("confirmar_tarea", {}),
-        ("confirmar_cotizacion", {}),
         "Te muestro el total.",
     ])
-    assert (await _tarea(ctx)).stage == "confirmar"
+    assert resultado.confirmacion is not None and "¿Está bien este dato?" not in resultado.text
+    assert "• Dirección: Calle 1 # 2-3" in resultado.text
     assert "Hamburguesa: 2" in resultado.text and "Total: $50.000" in resultado.text
+    assert (await _tarea(ctx)).stage == "confirmar" and await _peticiones_de_direccion(ctx) == 0
 
     await _turno(ctx, monkeypatch, "Sí, confirmo", [
         ("confirmar_tarea", {}),
@@ -370,17 +381,13 @@ async def test_la_ciudad_dicha_con_la_direccion_se_guarda_sin_volver_a_preguntar
     ciudad. El aviso de lo que falta pide guardar lo ya dicho; con eso el resumen sale en el mismo turno y la muestra."""
     tid, pagos = negocio
     ctx = await _cliente(tid, pagos, con_datos=False)
-    resultado, _ = await _turno(ctx, monkeypatch, "Dos hamburguesas a la Calle 1 # 2-3, en Bogotá. Transferencia. Ana Ruiz, "
+    resultado, guion = await _turno(ctx, monkeypatch, "Dos hamburguesas a la Calle 1 # 2-3, en Bogotá. Transferencia. Ana Ruiz, "
                                 "documento 1000000002, cel 3001234567", [
         ("iniciar_procedimiento", {"procedure_id": PEDIDO}),
         ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
         ("actualizar_tarea", {"slots": {"delivery_method": "domicilio", "payment_method": "transferencia",
                                         "address": "Calle 1 # 2-3, Bogotá", "full_name": "Ana Ruiz",
                                         "id_document": "1000000002", "phone": "3001234567"}}),
-        "Anotado.",
-    ])
-    assert resultado.confirmacion is not None  # la dirección
-    resultado, guion = await _turno(ctx, monkeypatch, "Sí, confirmo", [
         ("confirmar_cotizacion", {}),
         ("actualizar_tarea", {"slots": {"municipality": "Bogotá"}}),
         ("confirmar_cotizacion", {}),
@@ -468,8 +475,6 @@ async def test_lo_dicho_antes_de_abrir_el_pedido_se_guarda_y_lo_demas_se_pide_de
             "full_name": "Ana Ruiz", "id_document": "1000000002", "phone": "3001234567"}}),
         "Anotado.",
     ])
-    assert resultado.confirmacion is not None  # la dirección
-    resultado, _ = await _turno(ctx, monkeypatch, "Sí, confirmo", ["Te muestro el total."])
     # Nada quedó por preguntar: el resumen sale enseguida.
     assert resultado.confirmacion is not None and "Ciudad: Bogotá" in resultado.text
 
@@ -491,27 +496,26 @@ async def test_la_ciudad_dentro_de_la_direccion_se_avisa_al_guardar(negocio, mon
     assert _valor(await _tarea(ctx), "municipality") == "Bogotá"
 
 
-async def test_solo_la_direccion_se_confirma_antes_de_pedir_el_resto(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    """Límite conocido: si contesta solo la dirección, su confirmación sale antes; el resto se pide después del sí."""
+async def test_si_da_solo_la_direccion_se_pide_el_resto_sin_confirmarla(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     tid, pagos = negocio
     ctx = await _cliente(tid, pagos, con_datos=False)
-    resultado, _ = await _turno(ctx, monkeypatch, "Dos hamburguesas a domicilio, transferencia, Calle 1 # 2-3", [
+    resultado, guion = await _turno(ctx, monkeypatch, "Dos hamburguesas a domicilio, transferencia, Calle 1 # 2-3", [
         ("iniciar_procedimiento", {"procedure_id": PEDIDO, "datos": {
             "delivery_method": "domicilio", "payment_method": "transferencia"}}),
         ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
         ("actualizar_tarea", {"slots": {"address": "Calle 1 # 2-3"}}),
-        "Anotado.",
+        ("confirmar_cotizacion", {}),
+        "¿Me das el resto?",
     ])
-    assert resultado.confirmacion is not None and "Calle 1 # 2-3" in resultado.text
-    resultado, guion = await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "¿Me das el resto?"])
-    assert "municipality" in guion.resultados[-1] and resultado.confirmacion is None
+    assert "municipality" in guion.resultados[-1]
+    assert resultado.confirmacion is None and resultado.text == "¿Me das el resto?"
 
 
 async def _con_un_pedido_hecho(negocio, monkeypatch) -> Any:  # type: ignore[no-untyped-def]
     """Un pedido a domicilio terminado, de alguien que no aceptó guardar sus datos: su perfil sigue vacío."""
     tid, pagos = negocio
     ctx = await _cliente(tid, pagos, con_datos=False)
-    await _turno(ctx, monkeypatch, "Una hamburguesa a domicilio, transferencia. Calle 1 # 2-3, Bogotá. Ana Ruiz, 1000000002, 3001234567", [
+    resultado, _ = await _turno(ctx, monkeypatch, "Una hamburguesa a domicilio, transferencia. Calle 1 # 2-3, Bogotá. Ana Ruiz, 1000000002, 3001234567", [
         ("iniciar_procedimiento", {"procedure_id": PEDIDO, "datos": {
             "delivery_method": "domicilio", "payment_method": "transferencia"}}),
         ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 1}]}),
@@ -519,7 +523,6 @@ async def _con_un_pedido_hecho(negocio, monkeypatch) -> Any:  # type: ignore[no-
                                         "id_document": "1000000002", "phone": "3001234567"}}),
         "Anotado.",
     ])
-    resultado, _ = await _turno(ctx, monkeypatch, "Sí", ["Te muestro el total."])
     assert resultado.confirmacion is not None and "Ana Ruiz" in resultado.text
     _, guion = await _turno(ctx, monkeypatch, "Sí, confirmo", [
         ("confirmar_tarea", {}),
@@ -559,13 +562,11 @@ async def test_el_segundo_pedido_no_vuelve_a_pedir_los_datos_del_primero(negocio
     assert "payment_method" not in aviso  # la forma de pago se elige en cada pedido
     assert "anterior" not in json.dumps([f.output for f in await _auditoria(ctx, "generar_cotizacion")])
 
-    # La dirección la confirma el cliente y el resumen muestra todo antes de cerrar.
+    # El resumen muestra todo, también la dirección, antes de cerrar.
     resultado, _ = await _turno(ctx, monkeypatch, "Transferencia", [
         ("actualizar_tarea", {"slots": {"payment_method": "transferencia"}}), "Anotado.",
     ])
     assert resultado.confirmacion is not None and "• Dirección: Calle 1 # 2-3" in resultado.text
-    resultado, _ = await _turno(ctx, monkeypatch, "sí", ["Te muestro el total."])
-    assert resultado.confirmacion is not None
     assert "Ana Ruiz" in resultado.text and "1000000002" in resultado.text and "Hamburguesa: 2" in resultado.text
 
 
@@ -641,6 +642,7 @@ async def test_sin_un_pedido_en_este_tramo_se_piden_como_siempre(negocio, monkey
 
 
 async def _esperando_la_direccion(negocio, monkeypatch) -> Any:  # type: ignore[no-untyped-def]
+    _con_la_direccion_aparte(monkeypatch)
     tid, pagos = negocio
     ctx = await _cliente(tid, pagos, con_datos=False)
     resultado, _ = await _turno(ctx, monkeypatch, "Dos hamburguesas a domicilio, transferencia, Calle 1 # 2-3 en Bogotá", [
@@ -850,7 +852,7 @@ async def test_si_copia_el_resumen_sin_abrir_el_pedido_lo_abre_en_el_mismo_turno
     ])
     assert len(guion.avisos) == 1 and PEDIDO in guion.avisos[0] and not guion.pasos
     assert resultado.confirmacion is not None and "• Dirección: Calle 1 # 2-3" in resultado.text
-    assert "revisa que todo" not in resultado.text and (await _tarea(ctx)).stage == "entrega"
+    assert "Vamos con ese pedido" not in resultado.text and (await _tarea(ctx)).stage == "confirmar"
 
 
 async def test_si_copia_el_resumen_despues_de_consultar_tambien_se_le_avisa(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -928,6 +930,96 @@ async def test_si_pasa_a_recoger_no_se_vuelve_a_pedir_la_direccion(negocio, monk
         ("actualizar_tarea", {"slots": {"delivery_method": "recoger", "full_name": "Ana Gómez"}}), "Listo, para recoger.",
     ])
     assert "¿Está bien este dato?" not in resultado.text and await _peticiones_de_direccion(ctx) == 1
+
+
+async def _domicilio_hasta_el_resumen(negocio, monkeypatch) -> Any:  # type: ignore[no-untyped-def]
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    resultado, _ = await _turno(ctx, monkeypatch, "Dos hamburguesas a domicilio, transferencia, Calle 1 # 2-3 en Bogotá", [
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO, "datos": {
+            "delivery_method": "domicilio", "payment_method": "transferencia"}}),
+        ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
+        ("actualizar_tarea", {"slots": {"address": "Calle 1 # 2-3", "municipality": "Bogotá"}}),
+        "Anotado.",
+    ])
+    assert resultado.confirmacion is not None and "• Dirección: Calle 1 # 2-3" in resultado.text
+    return ctx
+
+
+_CREAR = ("crear_pedido", {"payment_method": "transferencia", "delivery_method": "domicilio", "customer_data": {"full_name": "Ana"}})
+
+
+async def test_corregir_la_direccion_del_resumen_saca_otro_resumen(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """El cliente confirma siempre la dirección que vio: la corrección no cierra el pedido, aunque diga «sí» en el mismo mensaje."""
+    ctx = await _domicilio_hasta_el_resumen(negocio, monkeypatch)
+    resultado, _ = await _turno(ctx, monkeypatch, "Sí, pero mándalo a la Calle 9 # 8-7", [
+        ("actualizar_tarea", {"slots": {"address": "Calle 9 # 8-7"}}), ("confirmar_cotizacion", {}), _CREAR, "Cambiada.",
+    ])
+    assert resultado.confirmacion is not None and "• Dirección: Calle 9 # 8-7" in resultado.text
+    assert "Calle 1 # 2-3" not in resultado.text and "Total: $50.000" in resultado.text
+    assert (await _tarea(ctx)).stage == "confirmar"
+    await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), _CREAR, "Listo."])
+    assert [f.delivery_address for f in await _pedidos(ctx)] == ["Calle 9 # 8-7"]
+
+
+async def _pedidos(ctx: Any) -> list[Any]:
+    return list(await _filas(ctx, "select delivery_address from pack_commerce_orders where tenant_id = :t and customer_id = :c",
+                             c=ctx.customer_id))
+
+
+@pytest.mark.parametrize(("mensaje", "cambio", "linea", "direccion"), [
+    ("Mejor mándalo a la Calle 9 # 8-7", {"address": "Calle 9 # 8-7"}, "• Dirección: Calle 9 # 8-7", "Calle 9 # 8-7"),
+    ("Perdón, la ciudad es Medellín", {"municipality": "Medellín"}, "• Ciudad: Medellín", "Calle 1 # 2-3"),
+])
+async def test_cambiar_un_dato_ya_confirmado_el_resumen_saca_otro_resumen(  # type: ignore[no-untyped-def]
+    negocio, monkeypatch, mensaje, cambio, linea, direccion
+) -> None:
+    """Entre el «sí» y crear el pedido: nada sale a una dirección que el cliente no vio en el resumen."""
+    ctx = await _domicilio_hasta_el_resumen(negocio, monkeypatch)
+    await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "Un momento."])
+    assert (await _tarea(ctx)).stage == "pagar"
+    resultado, _ = await _turno(ctx, monkeypatch, mensaje, [("actualizar_tarea", {"slots": cambio}), _CREAR, "Cambiado."])
+    assert await _pedidos(ctx) == [] and (await _tarea(ctx)).stage == "confirmar"
+    assert resultado.confirmacion is not None and linea in resultado.text
+    await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), _CREAR, "Listo."])
+    assert [f.delivery_address for f in await _pedidos(ctx)] == [direccion]
+
+
+async def test_cambiar_el_pago_ya_confirmado_el_resumen_no_crea_el_pedido(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Dado antes de cotizar, cambiarlo también invalida la cotización: se vuelve a `armar`, como siempre."""
+    ctx = await _domicilio_hasta_el_resumen(negocio, monkeypatch)
+    await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "Un momento."])
+    crear = (_CREAR[0], {**_CREAR[1], "payment_method": "efectivo_contraentrega"})
+    await _turno(ctx, monkeypatch, "Mejor pago en efectivo", [
+        ("actualizar_tarea", {"slots": {"payment_method": "efectivo_contraentrega"}}), crear, "Cambiado.",
+    ])
+    assert await _pedidos(ctx) == [] and (await _tarea(ctx)).stage == "armar"
+
+
+async def test_repetir_la_direccion_y_luego_cambiarla_tambien_saca_otro_resumen(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    ctx = await _domicilio_hasta_el_resumen(negocio, monkeypatch)
+    await _turno(ctx, monkeypatch, "Sí", [
+        ("confirmar_cotizacion", {}), ("actualizar_tarea", {"slots": {"address": "Calle 1 # 2-3"}}), "Un momento.",
+    ])
+    assert (await _tarea(ctx)).stage == "pagar"
+    resultado, _ = await _turno(ctx, monkeypatch, "Mejor mándalo a la Calle 9 # 8-7", [
+        ("actualizar_tarea", {"slots": {"address": "Calle 9 # 8-7"}}), _CREAR, "Cambiada.",
+    ])
+    assert await _pedidos(ctx) == [] and (await _tarea(ctx)).stage == "confirmar"
+    assert resultado.confirmacion is not None and "• Dirección: Calle 9 # 8-7" in resultado.text
+
+
+@pytest.mark.parametrize("datos", [
+    {"address": "Calle 1 # 2-3", "municipality": "Bogotá"},  # lo mismo otra vez
+    {"email": "ana@example.com"},  # un dato opcional que no estaba
+])
+async def test_repetir_o_agregar_un_dato_no_vuelve_a_pedir_el_si(negocio, monkeypatch, datos) -> None:  # type: ignore[no-untyped-def]
+    ctx = await _domicilio_hasta_el_resumen(negocio, monkeypatch)
+    await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "Un momento."])
+    await _turno(ctx, monkeypatch, "Calle 1 # 2-3, Bogotá. ana@example.com", [
+        ("actualizar_tarea", {"slots": datos}), _CREAR, "Listo.",
+    ])
+    assert [f.delivery_address for f in await _pedidos(ctx)] == ["Calle 1 # 2-3"]
 
 
 async def test_un_procedimiento_congelado_sin_esos_datos_sigue_como_antes() -> None:
@@ -1026,6 +1118,7 @@ async def test_una_direccion_sin_confirmar_atascada_se_desatasca(negocio, monkey
     mensaje del kernel y un "sí" a ese mensaje lo confirma."""
     from core.kernel.procedures.ejecucion import ContextoMotor
 
+    _con_la_direccion_aparte(monkeypatch)
     tid, pagos = negocio
     ctx = await _cliente(tid, pagos)
 
@@ -1440,10 +1533,10 @@ async def test_un_edificio_sin_apartamento_se_pregunta_y_se_confirma_una_vez(neg
     resultado, _ = await _turno(ctx, monkeypatch, respuesta, [
         ("actualizar_tarea", {"slots": {"address": completa}}), "Anotado.",
     ])
-    assert resultado.confirmacion is not None and f"• Dirección: {completa}" in resultado.text
-    resultado, _ = await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "Te muestro el total."])
-    assert await _peticiones_de_direccion(ctx) == 1 and (await _tarea(ctx)).stage == "confirmar"
-    assert f"Dirección: {completa}" in resultado.text and "Total: $50.000" in resultado.text
+    assert resultado.confirmacion is not None and "Total: $50.000" in resultado.text
+    assert f"• Dirección: {completa}" in resultado.text and await _peticiones_de_direccion(ctx) == 0
+    await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "Sigo con tu pedido."])
+    assert (await _tarea(ctx)).stage == "pagar"  # un solo «sí»
 
 
 async def test_el_modelo_no_puede_inventar_el_apartamento(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -1488,7 +1581,6 @@ async def test_si_el_cliente_no_da_el_apartamento_se_pregunta_dos_veces_y_el_ped
     assert _valor(await _tarea(ctx), "address") is None
     resultado, _ = await _turno(ctx, monkeypatch, "Sí", [guarda, "Listo."])
     assert resultado.confirmacion is not None and f"• Dirección: {_SIN_APTO}" in resultado.text
-    resultado, _ = await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "Te muestro el total."])
     assert "Total: $50.000" in resultado.text  # el requisito de la confirmación no la vuelve a pedir
 
 
@@ -1500,6 +1592,7 @@ async def test_con_una_release_anterior_el_apartamento_se_pide_antes_del_resumen
     async def la_acepta(valor: Any, ctx: Any, datos: dict[str, Any]) -> ResolverResult:
         return ResolverResult(ok=True)
 
+    _con_la_direccion_aparte(monkeypatch)
     nombre = "pack_commerce.direccion_de_entrega"
     monkeypatch.setitem(mcp_host._resolvers, nombre, Resolver(name=nombre, validar=la_acepta, candidatos=None, plugin_id="pack_commerce"))
     tid, pagos = negocio

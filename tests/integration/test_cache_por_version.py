@@ -310,7 +310,7 @@ async def test_dos_agentes_con_el_mismo_contenido_compilan_vistas_distintas(nego
         assert uno.spec().agente.key != dos.spec().agente.key and dos.spec().agente.key == "gemelo"
     finally:
         release.componentes = tuple(c for c in release.componentes if c is not gemelo)
-        release._compilados.pop(gemelo.version_id, None)
+        release._compilados.pop((gemelo.version_id, ""), None)
 
 
 # ---------------------------------------------------------------- métrica

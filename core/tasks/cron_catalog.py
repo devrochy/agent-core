@@ -321,6 +321,9 @@ CATALOGO: dict[str, CronMeta] = dict(
         _m("pack_commerce.olvidar_compradores_de_la_tienda", "Comercio y CRM", "Compradores que no confirmaron",
            "Borra los datos de quien compró en la tienda virtual hace más de 15 días y cuyo pedido nunca se confirmó.",
            "20 8 * * *"),
+        _m("pack_commerce.cerrar_generaciones_de_tienda", "Comercio y CRM", "Tiendas con IA sin terminar",
+           "Cierra las propuestas de tienda que la IA no terminó en 10 minutos, para que el negocio pueda pedir otra.",
+           "*/10 * * * *"),
         # ---- Captar leads (core, ADR-0193): solo en negocios con config de Captar leads. Sus parámetros
         # (horas de espera, recordatorios) se editan en la config de Captar leads (parte 3), no en un pack.
         _m("core.leads_follow_up", "Comercio y CRM", "Seguimiento de leads",

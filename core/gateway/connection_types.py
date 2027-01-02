@@ -421,15 +421,20 @@ class CapacidadesCanal:
     # Botón que le pide al cliente compartir su teléfono (`interactive.type == "contacto"`, ADR-0199 §10). Lo usa la
     # tool del core `pedir_telefono`; solo Telegram lo tiene (`request_contact` del teclado de respuesta).
     pedir_contacto: bool = False
+    # Botón que hace algo en la página donde está el chat (`interactive.type == "accion_de_pagina"`, ADR-0235): no vuelve
+    # al agente. Solo el chat web.
+    accion_de_pagina: bool = False
 
     def admite(self, tipo_interactivo: object) -> bool:
-        """¿Admite este `interactive.type` (`button` | `list` | `contacto`)?"""
+        """¿Admite este `interactive.type` (`button` | `list` | `contacto` | `accion_de_pagina`)?"""
         if tipo_interactivo == "button":
             return self.botones
         if tipo_interactivo == "list":
             return self.lista
         if tipo_interactivo == "contacto":
             return self.pedir_contacto
+        if tipo_interactivo == "accion_de_pagina":
+            return self.accion_de_pagina
         return False
 
 
@@ -463,7 +468,9 @@ CAPACIDADES_POR_TIPO: dict[str, CapacidadesCanal] = {
     # Meta. No tiene ventana ni plantilla: `send_interactive_to_conversation` guarda el interactivo y el visitante
     # lo toca en el navegador; el toque entra por `POST /api/v1/public/web-chat/{key}/tap` con el payload firmado.
     # La nota de voz se queda guardada y el widget la pide por `GET /audio/{id}` (ADR-0234).
-    "webchat": CapacidadesCanal(botones=True, lista=True, voz=True, voz_solo_a_audio=True),
+    "webchat": CapacidadesCanal(
+        botones=True, lista=True, voz=True, voz_solo_a_audio=True, accion_de_pagina=True
+    ),
     "email_smtp": SOLO_TEXTO,
     # Playground (canal `test`, SPEC-40 B1): el navegador pinta los botones; sin proveedor, ventana ni plantilla.
     # `lista=True` porque hoy acepta lo mismo que Meta (`interactivo_valido`); el panel (B2) decide cómo lo pinta.

@@ -211,6 +211,11 @@ class MCPTool:
     # efectos externos). Solo una tool marcada puede responder una consulta entre agentes
     # (fail-closed: sin la marca, no se ofrece). La declara quien la escribe.
     solo_lectura: bool = False
+    # ADR-0235 (HU-TDA-12): la única página del chat web donde existe (`BaseModule.superficies_de_chat`); "" = en todas.
+    solo_en_superficie: str = ""
+    # Con ella, quien ya puede usar esta otra acción también puede usar la tool, sin publicar otra versión del agente
+    # (excepción a ADR-0118 §3): un permiso mayor da uno menor. Solo cuenta junto a `solo_en_superficie`.
+    concedida_por: str = ""
     # HU-ARCH-14 (D-SPEC-02-3): la tool escribe en tablas del negocio o en un sistema externo.
     # En el canal `test` el host NO ejecuta el handler: usa `simular` o falla cerrado.
     side_effects: bool = False

@@ -29,7 +29,7 @@ from sqlalchemy import func, select
 
 from core.agents import procedencia
 from core.agents.compiler import aviso_no_disponible
-from core.agents.flow import confirmed_actions_v2, render_flow, resolve_flow
+from core.agents.flow import confirmed_actions_v2, flujo_en_superficie, render_flow, resolve_flow
 from core.agents.horario_agente import con_horario_del_agente
 from core.agents.responses import load_response
 from core.agents.turno import del_turno, enabled_packs, pack_de_la_tool, packs_que_gobiernan
@@ -61,6 +61,7 @@ from core.kernel.procedures.ejecucion import (
     contexto_del_motor,
 )
 from core.kernel.release_del_turno import con_release, fijar_release_del_turno
+from core.kernel.superficie import de_cliente
 from core.llm import resolve_provider
 from core.llm.difficulty_router import (
     DIFFICULTY_SCORE_THRESHOLD,
@@ -110,7 +111,7 @@ from core.orchestrator.verificador import (
     registrar_veredicto,
     verificar_seguro,
 )
-from core.shared import release_vigente
+from core.shared import release_vigente, superficie
 from core.shared.audit import record_audit
 from core.shared.crypto import get_secret_box
 from core.shared.exceptions import BusinessError, LLMProviderError, PluginError
@@ -336,7 +337,8 @@ async def process_conversation(conversation_id: uuid.UUID, latest_message: str) 
     """Un turno. Si revienta entre llamadas al LLM, el costo ya gastado igual llega al usage_ledger."""
     costo = _CostoDelTurno()
     try:
-        resultado = await _procesar_turno(conversation_id, latest_message, costo)
+        with superficie.en(None):  # la fija el turno al cargar al cliente
+            resultado = await _procesar_turno(conversation_id, latest_message, costo)
         if resultado is not None and (agente := release_vigente.agente_del_turno()) is not None:
             resultado.agent_id = agente.agent_id
         return resultado
@@ -365,6 +367,8 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
 
     if customer is None or await conversacion_bloqueada(conversation, customer):
         return None
+    # La página desde la que escribe, si cambia lo que el agente puede hacer (ADR-0235, HU-TDA-12).
+    superficie.fijar(await de_cliente(customer.external_id if conversation.channel == "web" else None))
 
     # ---------------- 0. Release del turno, sticky por episodio (ADR-0117 §4). El turno ejecuta la versión congelada
     # del agente en foco y el KernelSpec de la release sobre `AgentSpecV3` (ADR-0206 §1, HU-AOS-90).
@@ -443,6 +447,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     from core.mcp.declarative import tools_for_spec
 
     candidate_tools = [*candidate_tools, *tools_for_spec(spec)]
+    candidate_tools = [t for t in candidate_tools if _en_esta_superficie(t)]
 
     # Prerequisito operativo (ADR-0072): una tool que necesita una conexión activa
     # (p. ej. google_calendar) no se ofrece si el tenant no la tiene conectada. Se
@@ -453,15 +458,20 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     candidate_tools = [t for t in candidate_tools if await _connections_ok(t, connected_types)]
 
     no_disponible = ""
+    sueltas: tuple[str, ...] = ()  # herramientas de etapas que la superficie quita del texto
     if compilado is None:
+        spec = spec.en_superficie(superficie.reglas())
         flow = await resolve_flow(spec, available={t.name for t in candidate_tools})
+        if flow is not None:
+            flow, sueltas = flujo_en_superficie(flow, superficie.reglas())
     elif compilado.flujo is None:
         flow = None
     else:
         # El flujo fijo es el de la release completa; lo que falta en este turno (salud, conexión o
         # desactivado) va como aviso al bloque dinámico, calculado antes del motor (HU-AOS-35).
         disponibles = {t.name for t in candidate_tools}
-        if any(nombre in disponibles for nombre in compilado.flujo.tool_names):
+        sueltas = compilado.sueltas
+        if any(nombre in disponibles for nombre in (*compilado.flujo.tool_names, *sueltas)):
             flow = copy.deepcopy(compilado.flujo)  # lo compilado es de todos los turnos de la release
             no_disponible = aviso_no_disponible(flow, disponibles, app_settings.language if app_settings else None)
         else:
@@ -471,7 +481,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             compilado = None
     if flow is not None:
         by_name = {t.name: t for t in candidate_tools}
-        active_tools = [by_name[name] for name in flow.tool_names if name in by_name]
+        active_tools = [by_name[name] for name in dict.fromkeys((*flow.tool_names, *sueltas)) if name in by_name]
         # Las tools del core (memoria, perfil, escalamiento, correo, suscripciones)
         # se ofrecen aunque ninguna sección las nombre (HU-FWK-01, ADR-0109).
         en_flujo = {t.name for t in active_tools}
@@ -480,7 +490,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     else:
         selected_names = select_relevant_skills(latest_message, recent_context, available_skills)
         active_tools = mcp_host.get_skill_tools(selected_names)
-        active_tools = [*active_tools, *tools_for_spec(spec)]
+        active_tools = [t for t in (*active_tools, *tools_for_spec(spec)) if _en_esta_superficie(t)]
         flow_summary = ""
 
     active_tools = [t for t in active_tools if await _connections_ok(t, connected_types)]
@@ -519,6 +529,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
         disabled=disabled_for_tenant, herramientas_base=active_tools, candidatas=candidate_tools,
         texto_cliente=latest_message, confirmar_tambien=frozenset(confirmed_actions_v2(spec)),
         en_prueba=is_panel_test(conversation),
+        concedidas_por_otra=frozenset(t.name for t in active_tools if getattr(t, "concedida_por", "")),
     )
     if motor is not None:
         motor.ejecutor = _ejecutor_del_motor(conversation, customer, spec)
@@ -1730,6 +1741,10 @@ def _entrada_auditable(tool_call: LLMToolCall, ya_confirmada: bool) -> dict[str,
     return {"keys": sorted(tool_call.arguments)[:40], "args_hash": hash_de_argumentos(tool_call.name, tool_call.arguments)}
 
 
+def _en_esta_superficie(tool: Any) -> bool:
+    return superficie.admite_herramienta(tool.name, getattr(tool, "solo_en_superficie", ""))
+
+
 def _por_procedimiento() -> frozenset[str]:
     """Acciones de los procedimientos que la versión del agente en foco declara (ADR-0118 §3): los
     publicados y los abiertos del flujo. Vacío con `release/1` (regla transitoria) o sin foco."""
@@ -1752,7 +1767,23 @@ def _concedida(  # type: ignore[no-untyped-def]
     (ADR-0118 §3). Sin agente en foco no hay versión publicada que conceda: el spec v2 es mutable."""
     if release_vigente.agente_del_turno() is None:
         return False
-    return es_declarativa or tool_name in de_procedimientos or any(b.tool == tool_name for b in spec.tools)
+    return (
+        es_declarativa
+        or tool_name in de_procedimientos
+        or any(b.tool == tool_name for b in spec.tools)
+        or _concedida_por_otra(spec, tool_name, de_procedimientos)
+    )
+
+
+def _concedida_por_otra(spec, tool_name: str, de_procedimientos: frozenset[str]) -> bool:  # type: ignore[no-untyped-def]
+    """Una tool que solo existe en una superficie también la usa quien ya puede usar `concedida_por`, que es más
+    (ADR-0235, excepción a ADR-0118 §3). Se mira lo que la versión declara, no lo que hoy se ofrece."""
+    tool = mcp_host.get_tool(tool_name)
+    mayor = getattr(tool, "concedida_por", "")
+    if not mayor or not getattr(tool, "solo_en_superficie", ""):
+        return False
+    binding = next((b for b in spec.tools if b.tool == mayor), None)
+    return binding.enabled if binding is not None else mayor in de_procedimientos
 
 
 def _solo_las_concedidas(spec, tools: list[Any]) -> list[Any]:  # type: ignore[no-untyped-def]
@@ -1799,6 +1830,9 @@ async def _tool_denial(
     from core.plugin_manager import plugin_manager
 
     tool = mcp_host.get_tool(tool_name)
+    if not superficie.admite_herramienta(tool_name, getattr(tool, "solo_en_superficie", "")):
+        # También un botón tocado antes del turno, el motor o un encargo: todos ejecutan por aquí (ADR-0235).
+        return f"La herramienta '{tool_name}' no está disponible en esta página."
     declarative_names = {t.name for t in tools_for_spec(spec)}
     if tool is None and tool_name not in declarative_names:
         # No es una tool registrada ni declarativa del tenant: no debe ejecutarse

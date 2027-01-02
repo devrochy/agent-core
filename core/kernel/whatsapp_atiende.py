@@ -66,10 +66,11 @@ _CONEXIONES = text(
 
 
 async def whatsapp_que_atiende(
-    tenant_id: uuid.UUID, *, accion: str, mensaje: str, ahora: datetime | None = None
+    tenant_id: uuid.UUID, *, accion: str, mensaje: str, ahora: datetime | None = None, estricto: bool = False
 ) -> list[WhatsAppQueAtiende]:
     """Las conexiones de WhatsApp cuyo agente contestaría `mensaje` ahora y puede usar `accion`; la principal primero. Dentro del
-    `tenant_scope` del negocio. Un error al revisar una conexión la descarta."""
+    `tenant_scope` del negocio. Un error al revisar una conexión la descarta; con `estricto` se propaga, para quien
+    necesita distinguir «nadie atiende» de «no se pudo saber»."""
     if get_current_tenant_id() != tenant_id:
         raise PermissionError("whatsapp_que_atiende: fuera del tenant_scope del negocio")
     from core.db.models import AppSettings
@@ -96,6 +97,8 @@ async def whatsapp_que_atiende(
         try:
             agentes = await _agentes(tenant_id, conexion, accion, mensaje, escalation_cfg, ahora)
         except Exception as exc:
+            if estricto:
+                raise
             log.warning("whatsapp_atiende_fallo", connection_id=str(conexion.id), error=type(exc).__name__)
             continue
         if agentes:

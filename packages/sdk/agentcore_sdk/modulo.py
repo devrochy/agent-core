@@ -8,6 +8,7 @@ from __future__ import annotations
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Protocol
 
 from agentcore_contracts import Procedure
@@ -90,6 +91,19 @@ class PackProfile(BaseModel):
     etiqueta: str
     resumen: dict[str, Any] | None = None
     edit: PackProfileEdit | None = None
+
+
+@dataclass(frozen=True)
+class ReglasDeSuperficie:
+    """Lo que cambia para el agente cuando el chat vive en una página del pack (ADR-0235, HU-TDA-12)."""
+
+    # No se ofrecen ni se ejecutan, las declare quien las declare.
+    acciones_cerradas: frozenset[str] = frozenset()
+    # Procedimientos que no se pueden empezar por ninguna entrada. El valor es el dato que, si ya está, deja terminar
+    # una tarea abierta («ya creó el pedido»); sin él, la tarea se cancela al empezar el turno.
+    procedimientos_cerrados: Mapping[str, str] = field(default_factory=dict)
+    # Playbook del agente → el que lo reemplaza, aunque el negocio lo haya personalizado.
+    playbooks: Mapping[str, str] = field(default_factory=dict)
 
 
 class BaseModule(ABC):
@@ -241,6 +255,21 @@ class BaseModule(ABC):
         su factura (`tipo_documento`, `id_document`, `email`). Corre bajo el `tenant_scope` del negocio y no escribe.
         Default: ninguna."""
         return frozenset()
+
+    # Páginas propias del pack donde vive el chat web y que cambian lo que el agente puede hacer (ADR-0235, HU-TDA-12).
+    superficies_de_chat: ClassVar[tuple[str, ...]] = ()
+
+    async def origen_de_superficie(self, nombre: str, referencia: str) -> str | None:
+        """Hook opcional: el origen (`https://…`) de la página `referencia` si es de este negocio. Corre bajo su
+        `tenant_scope` y no escribe. Un fallo se propaga: la petición falla y se repite, no se abre el otro chat.
+        Default: ninguno."""
+        return None
+
+    async def reglas_de_superficie(self, nombre: str) -> ReglasDeSuperficie | None:
+        """Hook opcional: qué cambia para el agente en esa página, o `None` si hoy no cambia nada. Corre bajo el
+        `tenant_scope` del negocio, una vez por turno, y no escribe. Si no puede comprobarlo responde las reglas, no
+        `None`: lo que cierran no se abre por un fallo. Default: `None`."""
+        return None
 
     async def documento_del_pedido(self, order_id: uuid.UUID, *, enlace_s: int | None = None) -> DocumentoDelPedido | None:
         """Hook opcional (ADR-0235 §11): la factura de un pedido, para quien lo compró en la tienda. Corre bajo el

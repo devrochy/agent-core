@@ -125,7 +125,7 @@ async def test_publicar_encendido_abre_el_chat_sin_borrar_sitios(app_client) -> 
     esperados = ["https://mi-web.example", f"https://{n}.solvershub.site", LANDING]
     assert await _origenes(tid) == (esperados, esperados)
     assert d["asistente_visible"] is True
-    assert await _chat(app_client, n) == f"{LANDING}/w/{clave}?embed=1"
+    assert await _chat(app_client, n) == f"{LANDING}/w/{clave}?embed=1&tienda={n}"
     assert await _sitios_auditados(tid) == [esperados[1:]]
     # La landing arma con esta lista quién puede incrustar la página.
     assert (await app_client.get(f"{CHAT}/{clave}/config")).json()["allowed_origins"] == esperados

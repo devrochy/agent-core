@@ -407,6 +407,18 @@ def dependientes(tarea: Proyeccion, seq_anterior: int, excluir: frozenset[str] =
     return salida
 
 
+def repite_lo_confirmado(proc: Procedure, tarea: Proyeccion, nombre: str, nuevo: Any) -> bool:
+    """El mismo valor de un dato que ya entró en una confirmación de acción con resultado en la tarea (el resumen del
+    pedido, adenda 2027-01-02 de ADR-0113). No se vuelve a escribir: con un `seq` nuevo parecería posterior al «sí» y
+    cambiarlo después no lo invalidaría (`dependientes`). Un dato `confirm` no aplica: reescribirlo ya le quita su sí."""
+    meta = tarea.slots.get(nombre)
+    slot = proc.slots.get(nombre)
+    if slot is None or slot.confirm or not isinstance(meta, Mapping) or meta.get("value") is None or meta["value"] != nuevo:
+        return False
+    puertas = {f"action:{a}" for a in acciones_de_puerta(proc)}
+    return any(tarea.slots[n].get("source") in puertas for n in dependientes(tarea, int(meta.get("seq") or 0)))
+
+
 def etapa_de_retroceso(proc: Procedure, tarea: Proyeccion) -> Stage | None:
     """La primera etapa del camino, ANTES de la vigente, cuyas condiciones de datos (`exitWhen`
     `slots` y `confirmed`) ya no se cumplen; None si todas siguen cumpliéndose. Las salidas por

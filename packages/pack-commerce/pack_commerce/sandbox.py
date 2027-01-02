@@ -66,6 +66,11 @@ async def _calcular_cotizacion(arguments: dict[str, Any]) -> tuple[dict[str, Any
     return ({"items": rows, "subtotal": round(subtotal, 2)}, rows)
 
 
+async def simular_proponer_carrito(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    """La prueba del panel no es una página de la tienda: la tool no se ofrece ahí y, si llega, no envía nada."""
+    return {"error": "solo_en_la_tienda", "mensaje": "El carrito solo existe en la tienda."}
+
+
 async def simular_generar_cotizacion(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     from .skills import _plugin_config
 
@@ -114,7 +119,7 @@ async def renglones_de_cotizacion_simulada(
 ) -> tuple[list[tuple[str, str, int]], float, float] | None:
     """(renglones, descuento, total) de la cotización simulada en curso, para el resumen que confirma el cliente."""
     quote = await (await _sandbox(context)).leer("quotes", str(quote_id))
-    if quote is None or quote["status"] != "draft":
+    if quote is None or quote["status"] not in ("draft", "aceptada"):  # aceptada: cambió un dato tras el «sí»
         return None
     renglones = [
         (r["product_name"], " ".join(str(v) for v in (r["attributes"] or {}).values()), int(r["quantity"]))
@@ -147,7 +152,9 @@ async def simular_confirmar_cotizacion(arguments: dict[str, Any], context: ToolC
         return {"error": "Esta cotización ya se convirtió en un pedido."}
     quote["status"] = "aceptada"
     await sandbox.guardar("quotes", quote["quote_id"], quote)
-    return {"quote_id": quote["quote_id"], "status": "aceptada", "total": quote["total"]}
+    return {
+        "quote_id": quote["quote_id"], "status": "aceptada", "total": quote["total"], "resumen_confirmado": "confirmado",
+    }
 
 
 # ---------------------------------------------------------------- pedido
