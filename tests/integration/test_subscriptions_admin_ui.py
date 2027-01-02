@@ -394,7 +394,8 @@ async def test_reenviar_link_sin_whatsapp_devuelve_el_link_y_no_envia(app_client
     assert r.status_code == 200, r.text
     assert r.json() == {"enviado": False, "link": "https://pago.test/abc", "motivo": "sin_conversacion_whatsapp"}
     assert await _eventos(tid, "subscription.charge_reminder") == []
-    [fila] = await _auditoria(tid, "subs_link_reenviado")
+    assert await _auditoria(tid, "subs_link_reenviado") == []  # el historial no dice que se reenvió
+    [fila] = await _auditoria(tid, "subs_link_sin_enviar")
     assert fila.output == {"enviado": False} and fila.actor == "admin:admin@local"
 
 

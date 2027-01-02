@@ -14,7 +14,7 @@ El filtro por tenant habilitado es explícito (`_tenant_ids`, ADR-0019).
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy import delete, func, select, text, update
@@ -22,7 +22,7 @@ from sqlalchemy import delete, func, select, text, update
 from core.db.session import get_session
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
-from core.shared.tiempo_negocio import hoy_del_negocio
+from core.shared.tiempo_negocio import hoy_del_negocio, zona_del_negocio
 from core.tasks.cron_negocio import debe_correr, registrar
 from core.tasks.decorators import register_cron
 from pack_cobranza.models import (
@@ -170,11 +170,13 @@ async def snapshot_cartera(session, tenant_id: uuid.UUID, cartera: Cartera, hoy:
 
     Reutilizado por el cron `cierre_diario` y por el botón "Generar cierre" del panel.
     """
-    d = hoy or date.today()
-    desde = datetime(d.year, d.month, d.day, tzinfo=UTC)
+    # El día es el del negocio: en UTC, lo cobrado en Colombia después de las 7 p. m. caía en el cierre de mañana.
+    zona = await zona_del_negocio(tenant_id)
+    d = hoy or datetime.now(zona).date()
+    desde, hasta = (datetime.combine(x, time.min, tzinfo=zona).astimezone(UTC) for x in (d, d + timedelta(days=1)))
     tid = tenant_id
     prestamo_ids = (await session.execute(select(Prestamo.id).where(Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id))).scalars().all()
-    cobrado = await total_cobrado(session, tid, desde=desde, prestamos=prestamo_ids)
+    cobrado = await total_cobrado(session, tid, desde=desde, hasta=hasta, prestamos=prestamo_ids)
     prestado = await _suma(session, select(func.coalesce(func.sum(Prestamo.valor), 0)).where(Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id, Prestamo.fecha_otorgado == d, Prestamo.deleted_at.is_(None)))
     visitas = (await session.execute(select(Visita).where(Visita.tenant_id == tid, Visita.cartera_id == cartera.id, Visita.fecha == d, Visita.deleted_at.is_(None)))).scalars().all()
     apertura = (await session.execute(select(CarteraApertura).where(CarteraApertura.tenant_id == tid, CarteraApertura.cartera_id == cartera.id, CarteraApertura.fecha == d).order_by(CarteraApertura.created_at.desc()).limit(1))).scalar_one_or_none()

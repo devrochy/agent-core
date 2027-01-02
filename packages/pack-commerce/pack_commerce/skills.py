@@ -33,6 +33,7 @@ from core.shared.logger import get_logger
 from core.shared.tenant import current_tenant_slug, get_current_tenant_id
 from core.shared.test_mode import is_panel_test
 from pack_commerce import sandbox as sandbox_prueba
+from pack_commerce.compras import es_compra
 from pack_commerce.datos import A_LEGADO, ACCION_POR_ENTREGA
 from pack_commerce.estados_pedido import TIENDA, admite_confirmar
 from pack_commerce.foto_pedido import descripcion_de_variante, texto_descripcion
@@ -188,7 +189,7 @@ async def classify_customer(customer_id) -> str:  # type: ignore[no-untyped-def]
                 select(Order.created_at)
                 .where(
                     Order.customer_id == customer_id,
-                    Order.status != "expirado",
+                    es_compra(),
                     Order.tenant_id == get_current_tenant_id(),
                     Order.deleted_at.is_(None),
                 )

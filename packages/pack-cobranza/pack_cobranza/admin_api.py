@@ -38,7 +38,10 @@ from core.db.models import (
     TenantUser,
 )
 from core.db.session import get_owned, get_session
+from core.security.roles import actua_como_master
 from core.shared.audit import record_audit
+from core.shared.cuenta_actual import cuenta_actual
+from core.shared.logger import get_logger
 from core.shared.tiempo_negocio import a_local, zona_del_negocio
 from pack_cobranza import en_campo, movimientos, rutas
 from pack_cobranza.acceso import adoptar_legado
@@ -582,6 +585,7 @@ class Alerts(BaseModel):
 
 # Los wrappers de dispositivos y alertas conviven una release con las pantallas viejas del panel; las
 # nuevas usan `/api/v1/access/*` (ADR-0174). Fecha orientativa del retiro.
+log = get_logger(__name__)
 _SUNSET = "Thu, 31 Dec 2026 23:59:59 GMT"
 
 
@@ -755,6 +759,12 @@ async def audit_log(
             .scalars()
             .all()
         )
+        ids = {r.actor_id for r in filas if r.actor_id is not None}
+        personas = {
+            # Una cuenta de plataforma no deja su nombre ni su correo a la vista del negocio.
+            a.id: "Soporte de la plataforma" if actua_como_master(a) else (a.nombre or "").strip() or a.email
+            for a in ((await session.execute(select(Admin).where(Admin.id.in_(ids)))).scalars().all() if ids else ())
+        }
         entidades = sorted(
             e
             for (e,) in (
@@ -788,7 +798,7 @@ async def audit_log(
                 operacion=r.operacion,
                 antes=r.valores_antes,
                 despues=r.valores_despues,
-                actor=r.actor_rol or "—",
+                actor=personas.get(r.actor_id) or r.actor_rol or "—",
                 motivo=r.motivo or "",
             )
             for r in filas
@@ -852,6 +862,7 @@ def _audit(
             valores_despues=despues,
             motivo=motivo,
             actor_rol="admin",
+            actor_id=cuenta_actual(),
         )
     )
 
@@ -1763,9 +1774,41 @@ async def delete_collector(
         gestor = await _get_active(session, Gestor, collector_id, tid)
         if gestor is None:
             raise ApiError.not_found("Gestor no encontrado.")
+        admin_id, alta = gestor.admin_id, gestor.created_at
         gestor.deleted_at = datetime.now(UTC)
         _audit(session, tid, "gestor", gestor.id, "eliminar", despues={"correo": gestor.correo})
+    if admin_id is not None and es_owner_o_master(principal) and await _solo_era_gestor(admin_id, tid, alta):
+        # La cuenta se creó con el gestor: se da de baja con él (ADR-0198) y se recupera desde Equipo.
+        from core.admin.collaborators_service import delete_collaborator
+
+        if motivo := await delete_collaborator(
+            actor=principal.admin, admin_id=admin_id, current_tenant_id=tid, reason="Gestor eliminado en Cobranza"
+        ):
+            log.info("cobranza_gestor_eliminado_cuenta_activa", admin_id=str(admin_id), motivo=motivo)
     return Response(status_code=204)
+
+
+async def _solo_era_gestor(admin_id: uuid.UUID, tid: uuid.UUID, alta: datetime) -> bool:
+    """La cuenta nació con el gestor, es colaboradora solo de este negocio y nadie le dio otro permiso ni otro perfil.
+
+    Ante la duda (un pack que no responde) la cuenta se conserva."""
+    from core.admin.collaborators_service import target_allowed_for_owner
+    from core.plugin_manager import plugin_manager
+
+    async with get_session() as session:
+        cuenta = await session.get(Admin, admin_id)
+    if cuenta is None or abs(alta - cuenta.created_at) > timedelta(minutes=1):
+        return False
+    if not await target_allowed_for_owner(admin_id, tid) or await _filas_explicitas(admin_id, tid):
+        return False
+    try:
+        for modulo in plugin_manager.list_modules():
+            if (await modulo.collaborator_profiles(tid, [admin_id])).get(admin_id):
+                return False
+    except Exception:
+        log.warning("cobranza_gestor_perfiles_fallo", admin_id=str(admin_id), exc_info=True)
+        return False
+    return True
 
 
 # ------------------------------------------------------- CRUD de clientes
@@ -3008,9 +3051,10 @@ class PortfolioConfig(BaseModel):
 
 
 def _config_values(cfg: CarteraConfig | None) -> dict[str, Any]:
+    """Sin configuración guardada, los valores por defecto del modelo: son los que aplican y los que el panel reenvía."""
     values: dict[str, Any] = {}
     for nombre, tipo in CARTERA_CONFIG_FIELDS:
-        actual = getattr(cfg, nombre, None) if cfg is not None else None
+        actual = getattr(cfg, nombre, None) if cfg is not None else CarteraConfig.__table__.c[nombre].default.arg
         if tipo == "bool":
             values[nombre] = bool(actual) if actual is not None else False
         elif nombre == "radio_zona_m":
