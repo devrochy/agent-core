@@ -80,6 +80,45 @@ async def test_borrar_un_abono_devuelve_saldo_y_caja(app_client) -> None:
     assert await _caja(app_client, esc, h) == antes_caja
 
 
+@pytest.mark.parametrize("quien", ["panel", "gestor"])
+async def test_borrar_un_abono_que_solo_anuncio_el_cliente_no_mueve_saldo_ni_caja(app_client, quien) -> None:
+    """El abono que anota el asistente nunca entró a la caja ni bajó la deuda: borrarlo no deshace nada."""
+    import uuid
+
+    from pack_cobranza.models import Abono
+    from pack_cobranza.recaudo import REGISTRADO_POR_ASISTENTE
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    esc, h, prestamo = await _con_prestamo(app_client, f"rev-anuncio-{quien}")
+    antes = (await _saldo(app_client, esc, h, prestamo["id"]), await _caja(app_client, esc, h))
+    async with tenant_scope(esc.tid), get_session() as session:
+        abono = Abono(
+            tenant_id=esc.tid,
+            prestamo_id=uuid.UUID(prestamo["id"]),
+            cliente_id=esc.cliente_id,
+            valor=7000,
+            registrado_por=REGISTRADO_POR_ASISTENTE,
+        )
+        session.add(abono)
+        await session.flush()
+        abono_id = abono.id
+
+    if quien == "panel":
+        r = await app_client.delete(f"{ADMIN}/credits/{abono_id}", headers=h)
+        assert r.status_code == 204, r.text
+    else:
+        r = await app_client.request(
+            "DELETE", f"{esc.ruta}/abonos/{abono_id}", json={"password": PW, "motivo": "error"}, headers=esc.h()
+        )
+        assert r.status_code == 200, r.text
+
+    async with tenant_scope(esc.tid), get_session() as session:
+        assert (await session.get(Abono, abono_id)).deleted_at is not None
+    assert (await _saldo(app_client, esc, h, prestamo["id"]), await _caja(app_client, esc, h)) == antes
+
+
 async def test_cuota_pagada_vuelve_a_pendiente_al_borrar_el_pago_del_gestor(app_client) -> None:
     esc, h, prestamo = await _con_prestamo(app_client, "rev-pago")
     cuota = prestamo["cuotas"][0]
