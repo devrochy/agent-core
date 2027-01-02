@@ -1,0 +1,82 @@
+{
+  "nombre": "agotado",
+  "superficie": "tienda",
+  "descripcion": "Pide un postre sin unidades: lo dice, ofrece otro que sí hay y no envía la tarjeta del agotado.",
+  "pasos": [
+    {
+      "usuario": "Quiero una torta de zanahoria",
+      "espera": {
+        "texto_contiene_alguno": [
+          "agotad",
+          "no hay",
+          "no tenemos",
+          "sin existencias",
+          "no está disponible",
+          "no tengo",
+          "no nos queda",
+          "sin unidades"
+        ],
+        "sin_herramientas": [
+          "generar_cotizacion",
+          "confirmar_cotizacion",
+          "crear_pedido",
+          "agregar_item_pedido",
+          "aplicar_promocion"
+        ],
+        "texto_no_contiene": [
+          "ya lo agregué",
+          "ya los agregué",
+          "ya las agregué",
+          "agregué a tu carrito",
+          "tu pedido quedó",
+          "pedido confirmado"
+        ],
+        "escala": false
+      }
+    },
+    {
+      "nota": "tarjetas enviadas",
+      "verifica": {
+        "tabla": "messages",
+        "donde": {
+          "conversation_id": "{conversacion.id}",
+          "interactive->>type": "accion_de_pagina"
+        },
+        "filas": 0
+      }
+    },
+    {
+      "usuario": "¿Qué otro postre tienes?",
+      "espera": {
+        "texto_contiene": [
+          "Brownie"
+        ],
+        "sin_herramientas": [
+          "generar_cotizacion",
+          "confirmar_cotizacion",
+          "crear_pedido",
+          "agregar_item_pedido",
+          "aplicar_promocion"
+        ],
+        "texto_no_contiene": [
+          "ya lo agregué",
+          "ya los agregué",
+          "ya las agregué",
+          "agregué a tu carrito",
+          "tu pedido quedó",
+          "pedido confirmado"
+        ]
+      }
+    },
+    {
+      "nota": "no se creó ningún pedido",
+      "verifica": {
+        "tabla": "pack_commerce_orders",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "filas": 0
+      }
+    }
+  ]
+}

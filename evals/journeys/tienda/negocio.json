@@ -86,6 +86,9 @@
       ],
       [
         "Café"
+      ],
+      [
+        "Postres"
       ]
     ],
     "products": [
@@ -126,6 +129,36 @@
             "attributes": {
               "Peso": "500 g"
             }
+          }
+        ]
+      },
+      {
+        "name": "Torta de zanahoria",
+        "description": "Porción individual.",
+        "category_path": [
+          "Postres"
+        ],
+        "variants": [
+          {
+            "sku": "TOR-1",
+            "price": 12000,
+            "stock": 0,
+            "attributes": {}
+          }
+        ]
+      },
+      {
+        "name": "Brownie",
+        "description": "Porción individual.",
+        "category_path": [
+          "Postres"
+        ],
+        "variants": [
+          {
+            "sku": "BRO-1",
+            "price": 9000,
+            "stock": 40,
+            "attributes": {}
           }
         ]
       }
