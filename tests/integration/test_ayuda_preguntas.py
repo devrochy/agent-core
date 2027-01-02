@@ -233,6 +233,8 @@ async def test_repregunta_con_lo_anterior(negocio, modelo):
         {"resultado": "respondida", "respuesta": "Inventado.", "secciones": [55]},
         {"resultado": "respondida", "respuesta": "  ", "secciones": [1]},
         {"resultado": "sin_respuesta", "respuesta": "Inventado.", "secciones": [1]},
+        {"resultado": "sin_respondida", "respuesta": "", "secciones": []},
+        {"resultado": None, "respuesta": "Inventado.", "secciones": [1]},
     ],
 )
 async def test_sin_cita_valida_no_se_muestra(negocio, modelo, respuesta):
@@ -249,6 +251,16 @@ async def test_fuera_de_tema_y_enlaces_del_modelo(negocio, modelo):
     modelo.respuesta = {"resultado": "respondida", "respuesta": "Ve a [aquí](https://malo.test) o https://malo.test/x", "secciones": [1]}
     consulta, _ = await _preguntar(negocio)
     assert consulta.respuesta == "Ve a aquí o"
+
+
+def test_solo_quedan_las_direcciones_de_la_guia():
+    from core.ayuda.buscador import Seccion
+    from core.ayuda.consultas import _sin_enlaces
+
+    guia = [Seccion("a", "a", "", "Planes", "Planes", "usuario", "Mira https://sitio.test/precios. Usa `https://` adelante.")]
+    assert _sin_enlaces("Entra a https://sitio.test/precios. Ahí eliges.", guia) == "Entra a https://sitio.test/precios. Ahí eliges."
+    assert _sin_enlaces("Empieza por `https://`.", guia) == "Empieza por `https://`."
+    assert _sin_enlaces("Ve a https://sitio.test/precios/otra y https://malo.test", guia) == "Ve a  y "
 
 
 async def test_lo_de_administrador_no_se_revela(negocio, modelo):

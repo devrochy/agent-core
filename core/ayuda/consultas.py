@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import ColumnElement, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -124,6 +124,12 @@ class RespuestaDelModelo(BaseModel):
     resultado: Literal["respondida", "sin_respuesta", "fuera_de_tema"]
     respuesta: str = Field(default="", max_length=6000)
     secciones: list[int] = Field(default_factory=list, max_length=50)
+
+    @field_validator("resultado", mode="before")
+    @classmethod
+    def _etiqueta_desconocida(cls, valor: object) -> object:
+        """El modelo a veces escribe «sin_respondida»: lo que no se reconoce es «no lo encontré», no un fallo."""
+        return valor if valor in ("respondida", "fuera_de_tema") else "sin_respuesta"
 
 
 @dataclass
@@ -448,7 +454,7 @@ async def _responder(
     if datos.resultado == "fuera_de_tema":
         return "fuera_de_tema", TEXTO_FIJO["fuera_de_tema"], []
     citadas = list(dict.fromkeys(entregadas[n - 1].id for n in datos.secciones if 0 < n <= len(entregadas)))
-    respuesta = _sin_enlaces(_guardable(datos.respuesta)).strip()
+    respuesta = _sin_enlaces(_guardable(datos.respuesta), entregadas).strip()
     if datos.resultado != "respondida" or not citadas or not respuesta:
         return _sin_respuesta(p, actual)
     return "respondida", respuesta, citadas
@@ -473,12 +479,17 @@ def _sin_respuesta(p: Pregunta, actual: publicado.Contenido) -> tuple[Resultado,
 
 
 _ENLACE = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
-_URL = re.compile(r"<?\bhttps?://[^\s>)]+>?", re.IGNORECASE)
+_URL = re.compile(r"<?\bhttps?://\w[^\s>)`*]*>?", re.IGNORECASE)
 
 
-def _sin_enlaces(respuesta: str) -> str:
-    """Los enlaces los arma el servidor con las secciones que entregó; uno escrito por el modelo no se muestra."""
-    return _URL.sub("", _ENLACE.sub(r"\1", respuesta))
+def _sin_enlaces(respuesta: str, entregadas: list[Seccion]) -> str:
+    """Los enlaces los arma el servidor; en el texto solo queda una dirección que esté tal cual en lo entregado."""
+    de_la_guia = {_direccion(u) for s in entregadas for u in _URL.findall(s.texto)}
+    return _URL.sub(lambda m: m[0] if _direccion(m[0]) in de_la_guia else "", _ENLACE.sub(r"\1", respuesta))
+
+
+def _direccion(url: str) -> str:
+    return url.strip("<>").rstrip(".,;:!?»\"'")
 
 
 # ---------------------------------------------------------------------------- leer y calificar
