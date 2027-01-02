@@ -2517,7 +2517,10 @@ class ContextoMotor:
                 errores = [mensaje("dato_bloqueado", dato=n) for n in cambian]
                 return ResultadoComando(False, errores, list(foco.stage.actions))
             por_confirmar: str | None = None
+            ya_vistos = {n for n, v in validos.items() if motor.repite_lo_confirmado(proc, foco.tarea, n, v)}
             for nombre, v in validos.items():
+                if nombre in ya_vistos:
+                    continue
                 fila = await _registrar(
                     s, foco.fila, "slot_set",
                     {"slot": nombre, "value": v, "source": "llm", "data_class": proc.slots[nombre].dataClass}, "llm",

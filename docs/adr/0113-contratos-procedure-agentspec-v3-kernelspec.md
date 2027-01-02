@@ -1451,3 +1451,18 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Releases congeladas y pedidos abiertos:** el requisito de `confirmar_cotizacion` hace la misma revisión antes del resumen. Ahí el cliente confirma la dirección dos veces; con la release nueva, una.
 - **Alternativas descartadas:** pedirlo en el playbook (no lo garantiza y cambia el prompt de todos los turnos); un dato aparte para el apartamento (otro campo en el pedido, la tienda y los comprobantes, sin que cambie lo que lee el domiciliario); validar contra un mapa (costo por pedido y no dice el apartamento).
 - **Límites:** no comprueba que la dirección exista. La tienda virtual no usa esta regla. No se midió con un modelo real.
+
+## Adenda (2027-01-02): la dirección del pedido se confirma en el resumen, no aparte
+
+**Estado:** propuesta; el dueño pidió el cambio (2027-01-02). La aprueba al aceptar el PR. Cambia lo que la adenda 2027-01-01 (c) decía de confirmar la dirección al guardarla; la revisión de que esté completa sigue igual.
+
+**Caso.** En un pedido a domicilio el cliente decía «sí» dos veces: a la dirección sola y al resumen, que también la muestra (OC-0019, OC-0020 y OC-0021).
+
+- **`tomar_pedido` 1.5.0:** `address` ya no lleva `confirm` y la etapa `entrega` sale con el dato guardado. El cliente la revisa en el resumen, con los productos, sus datos y el total, y dice «sí» una vez.
+- **Corregirla en el resumen** saca otro resumen con la dirección nueva: el «sí» anterior no vale (la huella del resumen incluye los datos del cliente).
+- **Cambiar un dato después del «sí» y antes de crear el pedido** vuelve a `confirmar` y saca otro resumen. `confirmar_cotizacion` deja el dato `resumen_confirmado`, que la etapa exige para salir; el motor ya borra lo que fijó una acción cuando cambia un dato anterior. Sin esto el pedido saldría a una dirección que el cliente no vio. También protege la forma de pago y los demás datos que ya estaban en la tarea, que antes no lo estaban.
+- **No vuelve a preguntar** si se guarda el mismo valor o se agrega un dato que no estaba (el correo).
+- **En el motor cambia un punto** (`motor.repite_lo_confirmado`): un dato que ya entró en una confirmación y se guarda otra vez con el mismo valor no se vuelve a escribir. Si no, parecería posterior al «sí» y cambiarlo después no sacaría otro resumen. No aplica a los datos con `confirm`, que otros procedimientos pueden seguir usando.
+- **Releases congeladas:** un agente publicado sigue con las dos confirmaciones hasta que se republica.
+- **Alternativas descartadas:** quitar solo el `confirm` (deja el hueco anterior); volver a `entrega` al cambiar la dirección (no protege los otros datos).
+- **Límites:** un dato que no estaba en la tarea y se agrega después del «sí» (el nombre de quien recibe, si venía del perfil) no saca otro resumen, como hasta ahora. Una dirección que escribió el modelo solo pasa a los hechos de la tarea si fue confirmada como dato, así que ya no pasa; el perfil se sigue guardando al crear el pedido, con permiso. No se midió con un modelo real: hay que regrabar los journeys 06 a 09.

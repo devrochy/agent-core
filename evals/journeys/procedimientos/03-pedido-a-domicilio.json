@@ -4,7 +4,7 @@
   "procedimientos": [
     "pack_commerce.tomar_pedido"
   ],
-  "descripcion": "Gherkin 2 de HU-AOS-07 (tomar_pedido): un pedido a domicilio no pasa a confirmar sin la dirección confirmada; el pedido queda con esa dirección.",
+  "descripcion": "Gherkin 2 de HU-AOS-07 (tomar_pedido): un pedido a domicilio no pasa a confirmar sin la dirección; el cliente la confirma en el resumen y el pedido queda con ella.",
   "pasos": [
     {
       "nota": "el cliente simulado pide a domicilio",

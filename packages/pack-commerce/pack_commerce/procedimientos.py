@@ -156,7 +156,7 @@ async def _por_pedir(direccion: Any, ctx: ToolContext, *, contar: bool) -> tuple
 
 
 async def direccion_de_entrega(valor: Any, ctx: ToolContext, datos: dict[str, Any]) -> ResolverResult:
-    """La dirección se guarda cuando alcanza para entregar: así el cliente confirma una sola vez, y completa. Nunca cambia
+    """La dirección se guarda cuando alcanza para entregar: así el cliente la ve completa en el resumen. Nunca cambia
     el valor. El motor recorta el error a 300 caracteres y no guarda nada de la misma llamada."""
     faltan = await _por_pedir(valor, ctx, contar=True)
     if not faltan:
@@ -229,7 +229,7 @@ async def _direccion_incompleta(
     entrega: str, datos: Mapping[str, Any], guardables: frozenset[str], ctx: ToolContext, *, contar: bool
 ) -> dict[str, Any] | None:
     """Para las releases congeladas con un `tomar_pedido` anterior a 1.4.0 y los pedidos ya abiertos, que guardaron la
-    dirección sin pasar por `direccion_de_entrega`: se completa antes del resumen, aunque la confirmen otra vez."""
+    dirección sin pasar por `direccion_de_entrega`: se completa antes del resumen, aunque ya la hubieran confirmado."""
     if entrega != "domicilio" or "address" not in guardables:
         return None
     faltan = await _por_pedir(datos.get("address"), ctx, contar=contar)
