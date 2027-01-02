@@ -1774,41 +1774,9 @@ async def delete_collector(
         gestor = await _get_active(session, Gestor, collector_id, tid)
         if gestor is None:
             raise ApiError.not_found("Gestor no encontrado.")
-        admin_id, alta = gestor.admin_id, gestor.created_at
         gestor.deleted_at = datetime.now(UTC)
         _audit(session, tid, "gestor", gestor.id, "eliminar", despues={"correo": gestor.correo})
-    if admin_id is not None and es_owner_o_master(principal) and await _solo_era_gestor(admin_id, tid, alta):
-        # La cuenta se creó con el gestor: se da de baja con él (ADR-0198) y se recupera desde Equipo.
-        from core.admin.collaborators_service import delete_collaborator
-
-        if motivo := await delete_collaborator(
-            actor=principal.admin, admin_id=admin_id, current_tenant_id=tid, reason="Gestor eliminado en Cobranza"
-        ):
-            log.info("cobranza_gestor_eliminado_cuenta_activa", admin_id=str(admin_id), motivo=motivo)
     return Response(status_code=204)
-
-
-async def _solo_era_gestor(admin_id: uuid.UUID, tid: uuid.UUID, alta: datetime) -> bool:
-    """La cuenta nació con el gestor, es colaboradora solo de este negocio y nadie le dio otro permiso ni otro perfil.
-
-    Ante la duda (un pack que no responde) la cuenta se conserva."""
-    from core.admin.collaborators_service import target_allowed_for_owner
-    from core.plugin_manager import plugin_manager
-
-    async with get_session() as session:
-        cuenta = await session.get(Admin, admin_id)
-    if cuenta is None or abs(alta - cuenta.created_at) > timedelta(minutes=1):
-        return False
-    if not await target_allowed_for_owner(admin_id, tid) or await _filas_explicitas(admin_id, tid):
-        return False
-    try:
-        for modulo in plugin_manager.list_modules():
-            if (await modulo.collaborator_profiles(tid, [admin_id])).get(admin_id):
-                return False
-    except Exception:
-        log.warning("cobranza_gestor_perfiles_fallo", admin_id=str(admin_id), exc_info=True)
-        return False
-    return True
 
 
 # ------------------------------------------------------- CRUD de clientes
