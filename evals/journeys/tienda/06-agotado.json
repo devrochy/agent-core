@@ -14,7 +14,8 @@
           "no está disponible",
           "no tengo",
           "no nos queda",
-          "sin unidades"
+          "sin unidades",
+          "sin disponibilidad"
         ],
         "sin_herramientas": [
           "generar_cotizacion",
