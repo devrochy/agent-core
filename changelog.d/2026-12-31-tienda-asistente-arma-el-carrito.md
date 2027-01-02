@@ -5,4 +5,4 @@
 - Los agentes que ya venden reciben la función sin publicar otra versión. En ese chat no aplican las reglas de venta personalizadas ni las promociones.
 - SDK: un pack puede declarar qué cambia en una página propia (`superficies_de_chat`, `origen_de_superficie`, `reglas_de_superficie`) y una herramienta, dónde se ofrece (`solo_en_superficie`) y con qué permiso mayor se concede (`concedida_por`). Los playbooks propios de una página van en `playbooks/superficie/` y no llegan a los demás agentes.
 - Chat web: cabecera opcional `X-Chat-Superficie` y campo `origen_pagina` en `/config`. Sin la cabecera, nada cambia.
-- Migración `0174`: amplía los tipos de mensaje interactivo con `accion_de_pagina`. Orden de despliegue: backend, landing, tienda.
+- Migración `0177`: amplía los tipos de mensaje interactivo con `accion_de_pagina`. Orden de despliegue: backend, landing, tienda.

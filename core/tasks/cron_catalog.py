@@ -389,6 +389,10 @@ CATALOGO: dict[str, CronMeta] = dict(
         _m("core.cron_runs_retention", "Plataforma", "Mantenimiento del historial de crons",
            "Borra el historial de ejecuciones de más de 30 días y cierra las que quedaron colgadas.",
            "20 4 * * *"),
+        _m("core.ayuda_retencion", "Plataforma", "Retención de las preguntas de ayuda",
+           "Vacía el texto de las preguntas y respuestas del chat de ayuda de más de 90 días.", "30 4 * * *"),
+        _m("core.ayuda_aviso_tope", "Plataforma", "Aviso del tope de la ayuda",
+           "Escribe al equipo cuando el chat de ayuda llega al 80 % y al 100 % de su tope del mes.", "15 * * * *"),
         *(
             _m(f"{m.id}.{t.nombre}", t.modulo, t.etiqueta, t.descripcion, t.horario, sensitive=t.sensible,
                writes_to_customers=t.escribe_a_clientes, ambito="negocio", configurable=t.configurable, pack=m.id)
