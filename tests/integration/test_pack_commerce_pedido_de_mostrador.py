@@ -116,6 +116,39 @@ async def test_idempotencia_misma_clave_un_solo_pedido(app_client) -> None:
     assert c.status_code == 409 and c.json()["error"]["code"] == "idempotency_key_en_uso"
 
 
+async def test_suprimir_al_titular_borra_la_huella_de_su_pedido(app_client) -> None:
+    """La huella sale del nombre y el teléfono: con ella se podría confirmar de quién fue el pedido."""
+    from pack_commerce.suprimir import suprimir_titular
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid = await _negocio()
+    v = await _variante(tid, stock=5)
+    h = _h(await api_headers(app_client, tid))
+    cuerpo = _cuerpo(v, 1, customer={"name": "Ana", "phone": "+573001112233"})
+    pedido = await app_client.post(URL, json=cuerpo, headers=h)
+    # Otro cliente del mismo negocio: su pedido no se toca.
+    otro = await app_client.post(URL, json=_cuerpo(v, 1), headers=_h(h))
+    assert pedido.status_code == otro.status_code == 201, pedido.text + otro.text
+
+    async def _huella(oid: str) -> str | None:
+        async with tenant_scope(tid), get_session() as s:
+            sql = text("select custom->>'huella' from pack_commerce_orders where id = :o and tenant_id = :t")
+            return (await s.execute(sql, {"o": oid, "t": tid})).scalar_one()
+
+    assert await _huella(pedido.json()["id"])
+    async with tenant_scope(tid), get_session() as s:
+        cerrar = text("update pack_commerce_orders set status = 'entregado' where tenant_id = :t")
+        await s.execute(cerrar, {"t": tid})
+    async with tenant_scope(tid):
+        await suprimir_titular(tid, uuid.UUID(pedido.json()["customer_id"]))
+    assert await _huella(pedido.json()["id"]) is None and await _huella(otro.json()["id"])
+    # Un reintento tardío no crea otro pedido ni devuelve el que ya no tiene dueño.
+    tarde = await app_client.post(URL, json=cuerpo, headers=h)
+    assert tarde.status_code == 409 and await _stock(tid, v) == 3
+
+
 async def test_sin_stock_rechaza_y_no_cambia_nada(app_client) -> None:
     tid = await _negocio()
     v = await _variante(tid, stock=1)
