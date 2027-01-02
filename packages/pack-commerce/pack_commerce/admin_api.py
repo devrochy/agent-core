@@ -1447,38 +1447,10 @@ class OrderCreateIn(BaseModel):
     sell_without_stock: bool = False
 
 
-async def _contacto_al_perfil(
-    session: Any, tenant_id: uuid.UUID, cliente: Customer, telefono: str | None, correo: str | None, nombre: str | None = None
-) -> None:
-    """Guarda en el perfil el teléfono y el correo que escribió el cajero. Lo que el cliente ya tenía no se pisa."""
-    from core.memory import facts
-
-    actuales = cliente.attributes or {}
-    valores = {"name": nombre, "phone": telefono, "email": correo}
-    faltan = {k: v for k, v in valores.items() if v and not actuales.get(k)}
-    if faltan:
-        await facts.escribir_hechos(
-            session, tenant_id=tenant_id, customer_id=cliente.id, namespace=facts.PERFIL, valores=faltan, source="human"
-        )
-
-
-async def _completar_contacto(session: Any, tenant_id: uuid.UUID, cliente: Customer, telefono: str | None, correo: str | None) -> None:
-    """Como `_contacto_al_perfil`, pero sin el dato que ya identifica a otro cliente del negocio."""
-    from core.leads.alta import cliente_por_contacto
-
-    async def suyo(tel: str | None, mail: str | None) -> bool:
-        otro = await cliente_por_contacto(session, tenant_id, tel, mail)
-        return otro is None or otro.id == cliente.id
-
-    await _contacto_al_perfil(
-        session, tenant_id, cliente, telefono if await suyo(telefono, None) else None, correo if await suyo(None, correo) else None
-    )
-
-
 async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: MostradorClienteIn) -> uuid.UUID:
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    from core.leads.alta import cliente_por_contacto
+    from core.leads.alta import cliente_por_contacto, completar_contacto, guardar_contacto
 
     if c.customer_id is not None:
         existe = (
@@ -1508,7 +1480,7 @@ async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: Mostrador
             raise ApiError.bad_request("Teléfono o correo inválido.", "cliente_invalido", {"customer.phone": "Inválido."})
         cliente = await cliente_por_contacto(session, tenant_id, telefono, correo)
         if cliente is not None:
-            await _completar_contacto(session, tenant_id, cliente, telefono, correo)
+            await completar_contacto(session, tenant_id, cliente, telefono, correo)
             return cliente.id
         nuevo = Customer(
             tenant_id=tenant_id,
@@ -1527,12 +1499,12 @@ async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: Mostrador
             except IntegrityError:
                 creado = False
         if creado:
-            await _contacto_al_perfil(session, tenant_id, nuevo, telefono, correo, nombre)
+            await guardar_contacto(session, tenant_id, nuevo, telefono, correo, nombre)
             return nuevo.id
         existente = await cliente_por_contacto(session, tenant_id, telefono, correo)
         if existente is None:
             raise ApiError.bad_request("No se pudo crear el cliente.", "cliente_invalido")
-        await _completar_contacto(session, tenant_id, existente, telefono, correo)
+        await completar_contacto(session, tenant_id, existente, telefono, correo)
         return existente.id
     # Genérico «mostrador / sin datos»: uno por negocio, sin carrera entre dos cajeros (ON CONFLICT).
     await session.execute(
