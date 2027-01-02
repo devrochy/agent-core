@@ -284,10 +284,10 @@ async def purge_tenant_redis(tenant_id: uuid.UUID | str) -> int:
     """
     tid = uuid.UUID(str(tenant_id))  # normaliza (MATCH distingue mayúsculas)
     if await _resolve_tenant_if_exists(tid) is None:
-        from core.referrals.purga import olvidar_negocio_purgado
+        from core.shared.puertos import puertos
 
         # También pudo quedar a medias; repetirlo no cambia nada. Antes de Redis: no depende de que responda.
-        await olvidar_negocio_purgado(tid)
+        await puertos().olvidar_negocio_purgado(tid)
     borradas = await _limpiar_redis_de_inexistente(tid, reintento=True)
     log.info("tenant_purge_redis_retry_done", tenant_id=str(tid), keys_deleted=borradas)
     return borradas
@@ -310,9 +310,9 @@ async def _olvidar_en_referidos(tenant_id: uuid.UUID) -> bool:
     """Lo que el negocio purgado dejó en otros por el programa de referidos (ADR-0214 §1). El negocio ya no existe:
     un fallo no revierte nada, se alerta y lo repite `agent-core tenant purge-redis <tenant_id>`."""
     try:
-        from core.referrals.purga import olvidar_negocio_purgado
+        from core.shared.puertos import puertos
 
-        await olvidar_negocio_purgado(tenant_id)
+        await puertos().olvidar_negocio_purgado(tenant_id)
         return True
     except asyncio.CancelledError:
         # La base ya está purgada y tampoco se alcanzó a limpiar Redis: que no quede a medias en silencio.
