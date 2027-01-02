@@ -12,6 +12,10 @@ Excepción (adenda 2026-12-22 de ADR-0050): si el modelo ya preguntó por su cue
 llamada ejecuta cuando la tool define `ya_preguntada` y reconoce en ese mensaje la misma acción con los mismos datos. Un
 mensaje del cliente confirma UNA acción: su id queda en `CLAVE_USADO`.
 
+Y si el modelo preguntó sin llamar la acción (adenda 2027-01-01 de ADR-0050), el bucle se lo avisa en ese mismo turno
+(`accion_sin_llamar`). Desde ahí y hasta el final del turno las llamadas solo abren o renuevan el pendiente (`solo_abrir`):
+la orden vino del sistema, así que nunca ejecuta, ni con un pendiente que ya se podía contestar.
+
 El historial que relee el modelo es solo texto (ADR-0130): el pendiente vigente entra al bloque
 dinámico para que pueda repetir los argumentos. Los rótulos viven en el playbook del kernel
 `confirmacion-pendiente` (invariante 3) y cada valor se escapa como dato (invariante 7).
@@ -35,6 +39,7 @@ from core.db.models import Conversation
 from core.db.session import get_session
 from core.kernel.procedures.textos import secciones
 from core.kernel.tarjeta import RotulosInvalidos
+from core.mcp.types import MCPTool
 from core.shared.logger import get_logger
 from core.shared.texto_seguro import MAX_VALOR_CHARS, escapar
 
@@ -46,7 +51,7 @@ _ENTREGADO = frozenset({"sent", "delivered", "read"})
 _MAX_MENSAJES = 12
 _TIMEOUT_YA_PREGUNTADA_S = 5
 PLAYBOOK = "confirmacion-pendiente"
-CLAVES = ("confirmacion_accion", "encabezado", "aviso", "linea", "sin_argumentos")
+CLAVES = ("confirmacion_accion", "sin_llamar", "encabezado", "aviso", "linea", "sin_argumentos")
 _NOMBRE = re.compile(r"^[a-zA-Z0-9_]{1,80}$")
 
 
@@ -76,6 +81,22 @@ def textos() -> dict[str, str]:
 
 def mensaje_al_modelo(accion: str) -> str:
     return textos()["confirmacion_accion"].format(accion=accion)
+
+
+def accion_sin_llamar(respuesta: str, tools: Collection[MCPTool], llamadas: Collection[str]) -> str:
+    """La acción por la que el modelo le pregunta al cliente sin haberla llamado en el turno, o "". Puro.
+
+    Cada tool declara cómo se ve su pregunta (`MCPTool.pregunta_propia`). Con dos candidatas no se adivina."""
+    nombres = [
+        t.name
+        for t in tools
+        if t.sensible and t.pregunta_propia is not None and t.name not in llamadas and t.pregunta_propia.search(respuesta or "")
+    ]
+    return nombres[0] if len(nombres) == 1 else ""
+
+
+def aviso_sin_llamar(accion: str) -> str:
+    return textos()["sin_llamar"].format(accion=accion)
 
 
 async def leer_entrantes(session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID) -> Entrantes:
@@ -207,15 +228,18 @@ async def resolver_llamada(
     argumentos: Mapping[str, Any],
     ya_preguntada: Callable[[str], Awaitable[bool]] | None = None,
     si_de: uuid.UUID | None = None,
+    solo_abrir: bool = False,
 ) -> bool:
     """True si esta llamada ya está confirmada (consume el pendiente). Si no, deja el pendiente al día.
 
     `si_de`: el «sí» con el que el sistema (no el modelo) hace la llamada; solo vale si sigue siendo lo último que
     escribió el cliente («sí» y enseguida «no, espera» no ejecuta).
 
+    `solo_abrir`: la llamada la pidió el sistema (`accion_sin_llamar`): deja el pendiente al día y nunca confirma.
+
     Con la fila bloqueada y tocando solo sus claves: dos turnos a la vez no ejecutan la acción dos
     veces ni pisan el resto del estado de la conversación."""
-    contestado = await _contestado(tenant_id, conversation_id, tool, ya_preguntada)
+    contestado = None if solo_abrir else await _contestado(tenant_id, conversation_id, tool, ya_preguntada)
     async with get_session() as session:
         conversacion = (
             await session.execute(
@@ -247,7 +271,7 @@ async def resolver_llamada(
             and not otra_espera
             and not await _lo_uso_una_tarea(session, tenant_id, conversation_id, contestado)
         )
-        if sin_usar and (por_pendiente or por_pregunta):
+        if not solo_abrir and sin_usar and (por_pendiente or por_pregunta):
             estado.pop(CLAVE, None)
             estado[CLAVE_USADO] = ultimo
             conversacion.state = estado

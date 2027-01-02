@@ -227,3 +227,21 @@ La compuerta no cambia: todo pasa por `confirmacion_pendiente.resolver_llamada`,
 **Cierra** el riesgo que quedaba abierto arriba (el pendiente guarda la posición y no la hora) para las dos acciones.
 
 **Sigue abierto** el riesgo de la adenda anterior: lo que el equipo escribe desde su celular no se guarda, y un «sí» dirigido a esa persona puede contestar la última pregunta del agente. Ahora pesa más, porque el modelo no lee la conversación antes de ejecutar.
+
+## Adenda (2027-01-01): el agente preguntó sin llamar la acción
+
+**Estado:** propuesta; el dueño pidió quitar la segunda pregunta al cancelar una cita (2027-01-01). La aprueba al aceptar el PR.
+
+**Caso.** En dos pruebas con IA real en test, el agente canceló una cita de dos formas. En una llamó `cancel_calendar_event`, preguntó y ejecutó con el «sí». En la otra escribió «¿Confirmas que cancelo tu cita…?» sin llamarla: el «sí» del cliente abrió el pendiente y se le preguntó otra vez.
+
+**Decisión.** Una tool `sensible` puede declarar cómo se ve esa pregunta (`MCPTool.pregunta_propia`, un patrón). Si la respuesta final del modelo la contiene y no llamó la acción en el turno, el bucle le da un aviso interno, una sola vez por turno, para que la llame. El pendiente queda abierto, el modelo escribe la pregunta con lo que llamó y el «sí» siguiente pasa por la compuerta de siempre.
+
+**Candado.** Desde el aviso hasta el final del turno, `resolver_llamada(solo_abrir=True)` abre o renueva el pendiente y nunca confirma, tampoco para una acción que permitiría el recorrido en foco: la llamada la pidió el sistema, no el cliente.
+
+**Lo que no cambia.** Lo irreversible lo sigue confirmando el sistema: `ya_preguntada` y `pregunta` siguen siendo solo para `write`. El texto del modelo nunca cuenta como confirmación; un patrón que acierta de más abre una pregunta, no ejecuta. Las reglas para confirmar un pendiente son las mismas de antes.
+
+**Alcance.** Solo `cancel_calendar_event`, sin tarea del motor en foco. Funciona con los agentes ya publicados y no cambia el prompt ni el esquema de las tools. El aviso vive en el playbook del kernel `confirmacion-pendiente`.
+
+**Límite.** Cuesta hasta dos llamadas más al modelo, solo en ese turno, y necesita el motor de procedimientos (todo negocio lo tiene, ADR-0191). El modelo puede ignorar el aviso, o repetir la llamada con otros argumentos: entonces se pregunta dos veces, como antes.
+
+**Alternativas descartadas.** Aceptar el «sí» a la pregunta del modelo (`ya_preguntada`) para algo irreversible; reforzar el playbook, que ya lo dice y falló una de dos veces; un procedimiento `cancelar_cita`, que sigue siendo el destino y exige publicar cada agente.
