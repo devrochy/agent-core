@@ -20,6 +20,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from core.db.session import get_session
 from core.shared.tenant import tenant_scope
@@ -29,6 +30,17 @@ from pack_calendar.models import Appointment, AppointmentType, CalendarBlock
 def _instante(en_dias: Any, hora: Any, zona: ZoneInfo) -> datetime:
     dia = date.today() + timedelta(days=int(en_dias or 0))
     return datetime.combine(dia, time.fromisoformat(str(hora or "09:00")), tzinfo=zona)
+
+
+async def _guardar(session: Any, fila: Any) -> bool:
+    """`False` si choca con algo que el negocio ya tiene a esa hora: lo suyo manda y el resto del lote sigue."""
+    try:
+        async with session.begin_nested():
+            session.add(fila)
+            await session.flush()
+    except IntegrityError:
+        return False
+    return True
 
 
 async def sembrar_agenda(
@@ -95,9 +107,10 @@ async def sembrar_agenda(
                     created_by="panel",
                     timezone=nombre_zona,
                 )
-                session.add(cita)
+                if not await _guardar(session, cita):
+                    pasos.append(f"cita {titulo} omitida: ese horario ya está ocupado")
+                    continue
                 if creados is not None:
-                    await session.flush()
                     creados.append(("cita", cita.id))
                 pasos.append(f"cita {titulo} creada")
 

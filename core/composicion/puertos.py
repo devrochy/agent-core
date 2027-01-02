@@ -6,6 +6,7 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from core.db.models import Conversation
     from core.mcp.types import BaseSkill
     from core.media.meta_media import DownloadedMedia
     from core.shared.recifrado import Conteo
@@ -55,6 +56,10 @@ class PuertosDelCore:
         from core.referrals.purga import olvidar_negocio_purgado
 
         await olvidar_negocio_purgado(tenant_id)
+    async def conversacion_para_aviso(self, customer_id: uuid.UUID, evento: str) -> Conversation | None:
+        from core.composicion.core_handlers import destino_del_aviso
+
+        return (await destino_del_aviso(customer_id, evento))[0]
 
     def skill_del_core(self) -> BaseSkill:
         from core.composicion.core_skill import CoreSkill

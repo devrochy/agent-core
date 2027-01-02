@@ -34,11 +34,9 @@ _ESTADO = {
 }
 
 
-def _fecha(valor: datetime | None, estado: str | None = None) -> str | None:
-    if valor is None:
-        return None
-    texto = valor.strftime("%Y-%m-%d %H:%M")
-    return f"{texto} · {_ESTADO.get(estado or '', estado)}" if estado else texto
+def _fecha(cita: Appointment | None) -> str | None:
+    """Fecha y hora de la cita en la zona en que se agendó, como en la ficha."""
+    return f"{_ficha.hora_local(cita)} · {_ESTADO.get(cita.status, cita.status)}" if cita is not None else None
 
 
 async def _resolver(customer_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, Any]]:
@@ -88,8 +86,8 @@ async def _resolver(customer_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, 
                 conteo[str(cita.appointment_type_id)] = conteo.get(str(cita.appointment_type_id), 0) + 1
         tipo_id = max(conteo, key=conteo.get, default=None) if conteo else None
         out[customer_id] = {
-            "proxima_cita": _fecha(proxima.start_at, proxima.status) if proxima else None,
-            "ultima_cita": _fecha(ultima.start_at, ultima.status) if ultima else None,
+            "proxima_cita": _fecha(proxima),
+            "ultima_cita": _fecha(ultima),
             "citas": len(propias) or None,
             "canceladas": sum(1 for c in propias if c.status == "cancelled") or None,
             "no_asistio": sum(1 for c in propias if c.status == "no_show") or None,

@@ -25,6 +25,7 @@ from core.api.deps import Principal, get_principal, require
 from core.api.errors import ApiError
 from core.db.models import Customer
 from core.db.session import get_owned, get_session
+from core.shared.personas import nombres_de_personas
 from core.shared.tenant import tenant_slug
 from core.shared.test_mode import TEST_CHANNEL
 
@@ -1103,6 +1104,7 @@ class OrderOut(BaseModel):
     # HU-MOS-01: de dónde viene el pedido y quién lo creó a mano (nulo si lo creó el agente).
     origin: str = "agente"
     created_by: uuid.UUID | None = None
+    created_by_name: str | None = Field(default=None, description="Nombre de quien lo creó, para mostrar.")
     # HU-TDA-13: el pedido contra entrega de la tienda espera que el negocio lo confirme.
     awaiting_confirmation: bool = Field(
         default=False, description="El negocio debe confirmarlo o rechazarlo antes de `expires_at`; si no, vence."
@@ -1123,6 +1125,7 @@ class OrderOut(BaseModel):
     # HU-MOS-03: quién lo canceló, cuándo y por qué (`status_reason` es el texto para mostrar).
     cancel_reason: str | None = Field(default=None, description="Motivo del catálogo. Nulo si no se dio uno al cancelar.")
     cancelled_by: uuid.UUID | None = None
+    cancelled_by_name: str | None = Field(default=None, description="Nombre de quien lo canceló, para mostrar.")
     cancelled_at: datetime | None = None
 
 
@@ -1140,6 +1143,7 @@ class OrderReturnOut(BaseModel):
     note: str | None
     amount: float = Field(description="Lo que el cliente pagó por lo devuelto, con el descuento del pedido. No es un reembolso.")
     created_by: uuid.UUID | None
+    created_by_name: str | None = Field(default=None, description="Nombre de quien la registró, para mostrar.")
     created_at: datetime
     items: list[OrderReturnLine]
 
@@ -1215,7 +1219,9 @@ def _cobro_out(o: Order) -> dict[str, Any]:
     }
 
 
-def _order_out(o: Order, customer_name: str | None, line_items: list[OrderLine]) -> OrderOut:
+def _order_out(
+    o: Order, customer_name: str | None, line_items: list[OrderLine], personas: dict[uuid.UUID, str]
+) -> OrderOut:
     confirmable = admite_confirmar(o) and o.confirmed_at is None
     return OrderOut(
         id=o.id,
@@ -1233,6 +1239,7 @@ def _order_out(o: Order, customer_name: str | None, line_items: list[OrderLine])
         line_items=line_items,
         origin=o.origin,
         created_by=o.created_by,
+        created_by_name=personas.get(o.created_by) if o.created_by else None,
         awaiting_confirmation=confirmable and o.status == "abierto",
         can_reopen_and_confirm=confirmable
         and o.status == "expirado"
@@ -1244,6 +1251,7 @@ def _order_out(o: Order, customer_name: str | None, line_items: list[OrderLine])
         status_reason=o.status_reason,
         cancel_reason=o.cancel_reason,
         cancelled_by=o.cancelled_by,
+        cancelled_by_name=personas.get(o.cancelled_by) if o.cancelled_by else None,
         cancelled_at=o.cancelled_at,
         **_cobro_out(o),
     )
@@ -1386,6 +1394,7 @@ async def list_orders(
             if customer_ids
             else {}
         )
+        personas = await nombres_de_personas(session, (i for o in orders for i in (o.created_by, o.cancelled_by)))
 
     response.headers["X-Total-Count"] = str(total)
     name_by_variant = {v.id: p.name for v, p in variants}
@@ -1400,7 +1409,7 @@ async def list_orders(
             )
         )
 
-    return [_order_out(o, nombres.get(o.customer_id), items_by_order.get(str(o.id), [])) for o in orders]
+    return [_order_out(o, nombres.get(o.customer_id), items_by_order.get(str(o.id), []), personas) for o in orders]
 
 
 # --------------------------------------------------------- pedido de mostrador (HU-MOS-01, ADR-0230)
@@ -1441,7 +1450,7 @@ class OrderCreateIn(BaseModel):
 async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: MostradorClienteIn) -> uuid.UUID:
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    from core.leads.alta import cliente_por_contacto
+    from core.leads.alta import cliente_por_contacto, completar_contacto, guardar_contacto
 
     if c.customer_id is not None:
         existe = (
@@ -1471,6 +1480,7 @@ async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: Mostrador
             raise ApiError.bad_request("Teléfono o correo inválido.", "cliente_invalido", {"customer.phone": "Inválido."})
         cliente = await cliente_por_contacto(session, tenant_id, telefono, correo)
         if cliente is not None:
+            await completar_contacto(session, tenant_id, cliente, telefono, correo)
             return cliente.id
         nuevo = Customer(
             tenant_id=tenant_id,
@@ -1485,12 +1495,16 @@ async def _cliente_de_mostrador(session: Any, tenant_id: uuid.UUID, c: Mostrador
             try:
                 session.add(nuevo)
                 await session.flush()
-                return nuevo.id
+                creado = True
             except IntegrityError:
-                pass
+                creado = False
+        if creado:
+            await guardar_contacto(session, tenant_id, nuevo, telefono, correo, nombre)
+            return nuevo.id
         existente = await cliente_por_contacto(session, tenant_id, telefono, correo)
         if existente is None:
             raise ApiError.bad_request("No se pudo crear el cliente.", "cliente_invalido")
+        await completar_contacto(session, tenant_id, existente, telefono, correo)
         return existente.id
     # Genérico «mostrador / sin datos»: uno por negocio, sin carrera entre dos cajeros (ON CONFLICT).
     await session.execute(
@@ -1543,7 +1557,8 @@ async def _pedido_out(session: Any, tenant_id: uuid.UUID, order: Order) -> Order
         )
         for i, n in filas
     ]
-    return _order_out(order, nombre, lineas)
+    personas = await nombres_de_personas(session, (order.created_by, order.cancelled_by))
+    return _order_out(order, nombre, lineas, personas)
 
 
 @router.post(
@@ -1731,11 +1746,13 @@ async def _devoluciones_out(session: Any, tenant_id: uuid.UUID, order_id: uuid.U
             .order_by(OrderReturn.created_at, OrderReturn.id, OrderReturnItem.id)
         )
     ).all()
+    personas = await nombres_de_personas(session, (d.created_by for d, _ in filas))
     salida: dict[uuid.UUID, OrderReturnOut] = {}
     for d, renglon in filas:
         if d.id not in salida:
             salida[d.id] = OrderReturnOut(
-                id=d.id, reason=d.reason, note=d.note, amount=float(d.amount), created_by=d.created_by, created_at=d.created_at, items=[]
+                id=d.id, reason=d.reason, note=d.note, amount=float(d.amount), created_by=d.created_by,
+                created_by_name=personas.get(d.created_by) if d.created_by else None, created_at=d.created_at, items=[],
             )
         salida[d.id].items.append(
             OrderReturnLine(
