@@ -2162,7 +2162,10 @@ async def generar_liquidacion(cartera_id: str, request: Request, authorization: 
             liq = (await session.execute(select(Liquidacion).where(Liquidacion.tenant_id == tenant_id, Liquidacion.cartera_id == cid, Liquidacion.deleted_at.is_(None)).order_by(Liquidacion.created_at.desc()).limit(1))).scalar_one_or_none()
             if liq is not None and body.get("comentario"):
                 liq.comentario = str(body["comentario"])
-            data = _liquidacion_public(liq, await detalle_de_liquidacion(session, tenant_id, liq, await zona_del_negocio(tenant_id))) if liq is not None else None
+            # Los movimientos llevan el nombre del cliente: sin «Ver cartera» van solo los totales, como en las lecturas.
+            ve_cartera = await _exigir_permiso(session, tenant_id, payload, "ver_cartera") is None
+            movs = await detalle_de_liquidacion(session, tenant_id, liq, await zona_del_negocio(tenant_id)) if liq is not None and ve_cartera else None
+            data = _liquidacion_public(liq, movs) if liq is not None else None
     return JSONResponse(data, status_code=201)
 
 
