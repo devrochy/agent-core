@@ -1714,7 +1714,11 @@ class OrderSkill(BaseSkill):
             quote.status = "aceptada"
             total = _float(quote.total)
 
-        resultado: dict[str, Any] = {"quote_id": quote_id, "status": "aceptada", "total": round(total, 2)}
+        # `resumen_confirmado` es el dato que cierra la etapa `confirmar` de `tomar_pedido` (1.5.0): si después cambia
+        # otro dato, el motor lo borra y el cliente ve el resumen de nuevo antes de crear el pedido.
+        resultado: dict[str, Any] = {
+            "quote_id": quote_id, "status": "aceptada", "total": round(total, 2), "resumen_confirmado": "confirmado",
+        }
         return resultado
 
     @staticmethod

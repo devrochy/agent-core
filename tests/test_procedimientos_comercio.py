@@ -38,6 +38,12 @@ def _pedido() -> Procedure:
     return _procs()["pack_commerce.tomar_pedido"]
 
 
+def _pedido_con_la_direccion_aparte() -> Procedure:
+    """`tomar_pedido` 1.4.0: lo llevan congelado los agentes publicados antes de 1.5.0."""
+    ruta = Path(__file__).parent / "fixtures" / "procedures_congeladas" / "tomar_pedido_1_4_0.json"
+    return Procedure.model_validate(json.loads(ruta.read_text(encoding="utf-8")))
+
+
 def _dato(valor: Any, seq: int, *, fuente: str = "llm", confirmado: bool = False) -> dict[str, Any]:
     return {"value": valor, "source": fuente, "seq": seq, "confirmed": confirmado, "data_class": "public"}
 
@@ -73,7 +79,7 @@ def test_el_manifiesto_congela_los_procedimientos_que_se_registran() -> None:
 
     modulos = {m.id: m for m in plugin_manager.scan()}
     comercio = manifiesto_de_pack(modulos["pack_commerce"])
-    assert comercio.version == "4.25.0"  # 4.25: el asistente arma el carrito en la tienda y crear la tienda con IA; 4.24: dirección completa para el domicilio; 4.23: cancelar y devolver; 4.22: pago manual con método; 4.21: vista previa de la tienda; 4.20: transferencia por WhatsApp; 4.19: comprobantes sin leer y cuánto falta; 4.18.1: la ciudad dentro de la dirección; 4.18: factura en la página del pedido; 4.17: pago en línea y estado del pedido en la tienda; 4.16: carrito y pedido público de la tienda (HU-TDA-07); 4.15: versiones livianas de la foto del producto (HU-CRM-30); 4.14.1: «al cerrar el pedido» no es una afirmación; 4.14: `tomar_pedido` pide los datos del cliente antes del resumen; 4.13.1: resumen de la cotización simulada; 4.13: declara qué superpoderes activa el servidor solo; 4.12: `consultar_inventario` se ofrece sin foco; 4.11: se retiran el shim `payment-forms` y los campos viejos de pago de la config (HU-PAG-08); 4.10: el tipo declara `pack_invoicing` como transversal (HU-FAC-01); 4.9: formas de pago y cuentas desde los tipos del negocio (ADR-0220); 4.8: foto del pedido en order.paid y order.delivered (HU-FAC-06); 4.7: transversales declaradas en el tipo (HU-AOS-94); 4.6: tipo de agente y efecto de cada acción (HU-AOS-92); 4.5: ventas.md remite a Captar leads (HU-AOS-70); 4.4: intake al core (ADR-0193 §5); 4.3: pago_en_linea sin mensualidad; 4.1–4.2: segundo comprobante (SPEC-48); 4.0.0: leads al core (ADR-0193)
+    assert comercio.version == "4.27.0"  # 4.27: el asistente arma el carrito en la tienda y crear la tienda con IA; 4.26: la dirección se confirma en el resumen; 4.25: avisa si la forma de pago pedida no está activa; 4.24: dirección completa para el domicilio; 4.22: pago manual con método; 4.21: vista previa de la tienda; 4.20: transferencia por WhatsApp; 4.19: comprobantes sin leer y cuánto falta; 4.18.1: la ciudad dentro de la dirección; 4.18: factura en la página del pedido; 4.17: pago en línea y estado del pedido en la tienda; 4.16: carrito y pedido público de la tienda (HU-TDA-07); 4.15: versiones livianas de la foto del producto (HU-CRM-30); 4.14.1: «al cerrar el pedido» no es una afirmación; 4.14: `tomar_pedido` pide los datos del cliente antes del resumen; 4.13.1: resumen de la cotización simulada; 4.13: declara qué superpoderes activa el servidor solo; 4.12: `consultar_inventario` se ofrece sin foco; 4.11: se retiran el shim `payment-forms` y los campos viejos de pago de la config (HU-PAG-08); 4.10: el tipo declara `pack_invoicing` como transversal (HU-FAC-01); 4.9: formas de pago y cuentas desde los tipos del negocio (ADR-0220); 4.8: foto del pedido en order.paid y order.delivered (HU-FAC-06); 4.7: transversales declaradas en el tipo (HU-AOS-94); 4.6: tipo de agente y efecto de cada acción (HU-AOS-92); 4.5: ventas.md remite a Captar leads (HU-AOS-70); 4.4: intake al core (ADR-0193 §5); 4.3: pago_en_linea sin mensualidad; 4.1–4.2: segundo comprobante (SPEC-48); 4.0.0: leads al core (ADR-0193)
     assert comercio.manifest["provides"]["procedures"] == de_pack.crudos("pack_commerce")
     assert manifiesto_de_pack(modulos["pack_payments"]).manifest["provides"]["procedures"] == []
 
@@ -215,8 +221,27 @@ def test_la_direccion_sin_confirmar_devuelve_a_la_entrega() -> None:
         "delivery_method": _dato("domicilio", 3), "payment_method": _dato("transferencia", 4),
         "address": _dato("Otra 9", 8),
     }, "pack_commerce.tomar_pedido")
-    destino = motor.etapa_de_retroceso(_pedido(), tarea)
+    destino = motor.etapa_de_retroceso(_pedido_con_la_direccion_aparte(), tarea)
     assert destino is not None and destino.id == "entrega"
+    # Desde 1.5.0 la dirección no se confirma aparte: la muestra el resumen.
+    assert motor.etapa_de_retroceso(_pedido(), tarea) is None
+
+
+def test_cambiar_un_dato_tras_el_resumen_devuelve_a_confirmar() -> None:
+    tarea = _tarea("pagar", {
+        "quote_id": _dato("q", 2, fuente="action:generar_cotizacion"),
+        "delivery_method": _dato("domicilio", 3), "payment_method": _dato("transferencia", 4),
+        "address": _dato("Otra 9", 9), "resumen_confirmado": _dato("confirmado", 7, fuente="action:confirmar_cotizacion"),
+    }, "pack_commerce.tomar_pedido")
+    assert motor.etapa_de_retroceso(_pedido(), tarea) is None
+    assert motor.dependientes(tarea, 5, frozenset({"address"})) == ["resumen_confirmado"]
+    # Guardar lo mismo no lo hace posterior al «sí»; otro valor, o un dato que se guardó después, sí se escribe.
+    assert motor.repite_lo_confirmado(_pedido(), tarea, "payment_method", "transferencia")
+    assert not motor.repite_lo_confirmado(_pedido(), tarea, "payment_method", "pago_en_linea")
+    assert not motor.repite_lo_confirmado(_pedido(), tarea, "address", "Otra 9")
+    sin = {k: v for k, v in tarea.slots.items() if k != "resumen_confirmado"}
+    destino = motor.etapa_de_retroceso(_pedido(), _tarea("pagar", sin, "pack_commerce.tomar_pedido"))
+    assert destino is not None and destino.id == "confirmar"
 
 
 def test_tras_el_efecto_de_riesgo_alto_los_datos_se_congelan() -> None:
