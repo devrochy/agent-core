@@ -1,6 +1,6 @@
 ## Permisos del gestor de cobranza: lo que faltaba (2027-01-02)
 
-- **El gestor trabaja en la app.** Su cuenta ya no hereda la lectura de Cobranza en el panel; si el dueño quiere dársela, la otorga en Equipo (ADR-0240). Los colaboradores de oficina no cambian.
+- **El gestor trabaja en la app.** Su cuenta ya no hereda la lectura de Cobranza en el panel; si el dueño quiere dársela, la otorga en Equipo (ADR-0241). Los colaboradores de oficina no cambian.
 - En Clientes, cada cuenta ve solo las columnas de los módulos a los que tiene acceso.
 - Generar el enlace de pago de una cuota pide el permiso «Registrar pago».
 - Al editar un cliente sin el permiso «Ver cartera», la respuesta trae solo lo editado.

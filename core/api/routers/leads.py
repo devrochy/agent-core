@@ -352,7 +352,7 @@ class ImportacionLeadsOut(BaseModel):
 
 
 async def _providers(principal: Principal) -> tuple[set[str], list[LeadProvider]]:
-    """Packs del negocio cuyos datos puede ver esta cuenta, con sus proveedores (ADR-0240)."""
+    """Packs del negocio cuyos datos puede ver esta cuenta, con sus proveedores (ADR-0241)."""
     try:
         enabled = await packs_visibles(principal.admin, await packs_del_negocio())
     except Exception:

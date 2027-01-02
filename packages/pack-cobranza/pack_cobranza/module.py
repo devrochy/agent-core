@@ -148,7 +148,7 @@ class CobranzaModule(BaseModule):
 
     async def hereda_lectura(self, tenant_id: Any, admin_id: Any) -> bool:
         """Quien tiene perfil de gestor trabaja desde la app, con sus carteras y sus permisos: en el panel no hereda la
-        lectura de Cobranza (ADR-0240). Vuelve a heredarla cuando el dueño le quita el perfil en Equipo (`baja`);
+        lectura de Cobranza (ADR-0241). Vuelve a heredarla cuando el dueño le quita el perfil en Equipo (`baja`);
         eliminarlo desde Gestores no se la devuelve."""
         from sqlalchemy import select
 

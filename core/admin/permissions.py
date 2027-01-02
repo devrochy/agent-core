@@ -14,7 +14,7 @@ acceso efectivo combinando, por orden de prioridad:
    `colaborador` → `read`, salvo en las secciones de plataforma (`tenants`) y en
    las de gestión de cuentas (`collaborators`), que exigen owner o master, y en las
    `OPT_IN_SECTIONS` (`observability`, ADR-0169), que el colaborador no hereda. Un pack
-   puede decir que una cuenta concreta no hereda sus secciones (`hereda_lectura`, ADR-0240).
+   puede decir que una cuenta concreta no hereda sus secciones (`hereda_lectura`, ADR-0241).
 
 El catálogo de secciones vive en código (no en tabla): las del core más una por
 pack (el `id` del plugin) y sus sub-secciones (ADR-0063). La resolución es una función
@@ -132,7 +132,7 @@ def acceso_por_rol(
 ) -> str | None:
     """Default que hereda el rol del `tenant_user` en el tenant activo (ADR-0047 §3).
 
-    `sin_herencia`: packs que esta cuenta no hereda como colaboradora (`packs_sin_herencia`, ADR-0240)."""
+    `sin_herencia`: packs que esta cuenta no hereda como colaboradora (`packs_sin_herencia`, ADR-0241)."""
     if tenant_id is None or section in GLOBAL_ONLY_SECTIONS:
         return None
     if role == "owner":

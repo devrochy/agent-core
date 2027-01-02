@@ -1,6 +1,6 @@
-# ADR-0240 — Un perfil con entrada propia no hereda la lectura de su pack
+# ADR-0241 — Un perfil con entrada propia no hereda la lectura de su pack
 
-- **Estado:** propuesto (se acepta con el merge del PR)
+- **Estado:** aceptado (aprobado por el dueño el 2027-01-02)
 - **Fecha:** 2027-01-02
 - **Enmienda:** ADR-0047 §3 (qué hereda un colaborador), ADR-0136 §2 (qué tapa «revocar») y ADR-0056 (qué packs combinan datos en Clientes).
 

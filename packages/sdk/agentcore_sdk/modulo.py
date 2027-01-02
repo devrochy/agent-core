@@ -222,7 +222,7 @@ class BaseModule(ABC):
         return None
 
     async def hereda_lectura(self, tenant_id: uuid.UUID, admin_id: uuid.UUID) -> bool:
-        """Hook opcional (ADR-0240): si esta cuenta, colaboradora del negocio, hereda la lectura de las secciones
+        """Hook opcional (ADR-0241): si esta cuenta, colaboradora del negocio, hereda la lectura de las secciones
         de este pack por su rol. `False` cuando el pack le da su propia entrada con alcance propio (p. ej. el perfil de
         campo de cobranza): en el panel solo ve lo que el dueño le otorgue de forma explícita. El core lo llama bajo el
         `tenant_scope` del negocio con un timeout corto; el pack filtra por `tenant_id` y no escribe nada.

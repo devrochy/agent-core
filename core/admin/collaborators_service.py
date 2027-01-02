@@ -396,7 +396,7 @@ async def grant_permission(
 async def _sin_herencia_para_guardar(
     admin_id: uuid.UUID, tenant_id: uuid.UUID | None, secciones: Iterable[str]
 ) -> frozenset[str]:
-    """Packs que la cuenta no hereda, antes de abrir la escritura (ADR-0240). Si un pack no responde, el error sube y no
+    """Packs que la cuenta no hereda, antes de abrir la escritura (ADR-0241). Si un pack no responde, el error sube y no
     se guarda nada: con una respuesta supuesta quedarían permisos que el dueño no pidió."""
     role = await _tenant_user_role(admin_id, tenant_id)
     return await packs_sin_herencia(tenant_id, admin_id, role, secciones, estricto=True)
@@ -412,7 +412,7 @@ async def _hay_acceso_que_tapar(
 ) -> bool:
     """¿Denegar en este alcance necesita una fila `none`? Sí si el rol hereda la sección (la misma
     regla que la resolución, ADR-0169 §1) o, en una sección que no hereda (opt-in o de un pack en
-    `sin_herencia`, ADR-0240), si una fila global (de un master), suya o del pack completo,
+    `sin_herencia`, ADR-0241), si una fila global (de un master), suya o del pack completo,
     le da acceso en todos los negocios: el `none` del negocio la tapa (`resolver_explicito`)."""
     if section in OWNER_ONLY_SECTIONS:
         return False

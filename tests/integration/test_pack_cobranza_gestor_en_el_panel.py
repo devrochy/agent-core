@@ -1,4 +1,4 @@
-"""Quien tiene perfil de gestor no hereda la lectura de Cobranza en el panel (ADR-0240).
+"""Quien tiene perfil de gestor no hereda la lectura de Cobranza en el panel (ADR-0241).
 
 Trabaja desde la app, con sus carteras y su matriz de permisos. En el panel ve Cobranza solo si el dueño se la otorga.
 Un colaborador de oficina no cambia. Requiere el stack local.

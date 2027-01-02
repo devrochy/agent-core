@@ -3,7 +3,7 @@
 `master` (admin de plataforma), `owner`, `gestor` o `colaborador`. Los tres primeros salen del core; `gestor`
 lo aporta el pack de cobranza por el hook `PackModule.rol_de_acceso` (el core no importa del pack).
 
-También, qué packs no le heredan la lectura a un colaborador (`PackModule.hereda_lectura`, ADR-0240).
+También, qué packs no le heredan la lectura a un colaborador (`PackModule.hereda_lectura`, ADR-0241).
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ async def packs_sin_herencia(
     *,
     estricto: bool = False,
 ) -> frozenset[str]:
-    """Packs cuyas secciones esta cuenta no hereda por su rol (ADR-0240). Solo aplica a `colaborador`.
+    """Packs cuyas secciones esta cuenta no hereda por su rol (ADR-0241). Solo aplica a `colaborador`.
 
     `secciones` acota a los packs de esas secciones. Si un pack falla o tarda de más, al leer se responde que no
     hereda (ante la duda, no se abre el acceso); con `estricto` el error sube, para no guardar permisos calculados
