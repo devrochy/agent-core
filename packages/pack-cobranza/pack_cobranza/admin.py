@@ -64,7 +64,7 @@ from pack_cobranza.models import (
     SyncEvento,
     Visita,
 )
-from pack_cobranza.movimientos import marcar_pago_de_cuota
+from pack_cobranza.movimientos import marcar_pago_de_cuota, motivo_para_no_eliminar
 from pack_cobranza.permisos import GESTOR_PERMISOS
 
 log = get_logger(__name__)
@@ -947,6 +947,12 @@ async def entity_delete(request: Request, entity: str, record_id: str) -> Redire
         async with get_session() as session:
             obj = await get_owned(session, _MODELS[entity], rid)
             if obj is not None:
+                if motivo := await motivo_para_no_eliminar(session, obj):
+                    from urllib.parse import quote
+
+                    return RedirectResponse(
+                        f"/cobranza/{entity}?flash={quote(motivo)}&flash_type=danger", status_code=303
+                    )
                 obj.deleted_at = datetime.now(UTC)
                 if hasattr(obj, "estado"):
                     obj.estado = "eliminado"
