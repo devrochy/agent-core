@@ -108,7 +108,7 @@ def _exigir_scope(tenant_id: uuid.UUID) -> None:
 # ------------------------------------------------------------------ derivación (pura)
 def _playbooks_de_packs() -> set[str]:
     """Nombres de los playbooks que publica algún pack (los del core no están aquí)."""
-    from core.agents.playbooks import CORE_PLAYBOOKS, playbook_roots
+    from core.shared.playbooks import CORE_PLAYBOOKS, playbook_roots
 
     return {f.stem for root in playbook_roots() if root != CORE_PLAYBOOKS for f in root.glob("*.md")}
 
@@ -128,7 +128,7 @@ def _es_tool_de_suscripcion(nombre: str, owner: str) -> bool:
 
 def _es_de_captar_leads(nombre: str) -> bool:
     """Captar leads es del core pero no esencial: solo la llevan las plantillas que la declaran (ADR-0193 §2)."""
-    from core.leads.tools import es_de_captar_leads
+    from core.shared.captar_leads import es_de_captar_leads
 
     return es_de_captar_leads(nombre)
 

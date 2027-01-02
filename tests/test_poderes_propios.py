@@ -103,7 +103,7 @@ def test_conserva_las_esenciales_del_core_y_nada_de_otro_pack(catalogo: Any, key
 
 def test_agenda_capta_leads_del_core_sin_nada_de_commerce(catalogo: Any) -> None:
     """ADR-0193 §2: Agenda ya no toma `crear_lead` de commerce; lleva Captar leads del core."""
-    from core.leads.tools import ACCIONES_CAPTAR_LEADS
+    from core.shared.captar_leads import ACCIONES_CAPTAR_LEADS
 
     tools = _tools_de("agenda", catalogo)
     assert not {t for t in tools if catalogo[t].owner == "pack_commerce"}
@@ -113,7 +113,7 @@ def test_agenda_capta_leads_del_core_sin_nada_de_commerce(catalogo: Any) -> None
 
 @pytest.mark.parametrize(("key", "capta"), [("ventas", True), ("agenda", True), ("suscripciones", True), ("cobranza", False)])
 def test_captar_leads_solo_en_las_plantillas_que_la_declaran(catalogo: Any, key: str, capta: bool) -> None:
-    from core.leads.tools import ACCIONES_CAPTAR_LEADS
+    from core.shared.captar_leads import ACCIONES_CAPTAR_LEADS
 
     tools = _tools_de(key, catalogo, proveedor="pack_subscriptions")
     assert (ACCIONES_CAPTAR_LEADS <= tools) is capta

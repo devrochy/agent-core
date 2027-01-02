@@ -120,8 +120,8 @@ async def _mensaje(conv: Any, direccion: str, texto: str, *, quien: str) -> uuid
 
 async def _uso(conv: Any, chat: Chat, agente: Agente, release_id: uuid.UUID, tokens: tuple[int, int], costo: str) -> None:
     """Consumo del turno como lo deja el runtime, pero a cargo de la plataforma (`credits = 0`)."""
-    from core.billing.tarifario import TARIFARIO_VIGENTE, trm_vigente
     from core.db.models import UsageLedger
+    from core.ia.tarifario import TARIFARIO_VIGENTE, trm_vigente
 
     async with get_session() as session:
         session.add(
@@ -369,7 +369,7 @@ async def conversacion_con_turnos(ctx: Contexto) -> Resultado:
             f"Turno 3: traspaso de {chat.ventas.nombre} a {chat.agenda.nombre}",
         ],
         conteos={"turnos": len(turnos), "conversaciones": 1},
-        ruta=f"/conversaciones/{conv.id}",
+        ruta=f"/conversations/{conv.id}",
     )
 
 
@@ -431,7 +431,7 @@ async def escalacion_en_curso(ctx: Contexto) -> Resultado:
             "«Tomar pedido» cerrado al pasar a una persona, con una acción fallida",
         ],
         conteos={"conversaciones": 1, "escalaciones": 1, "tareas": 2},
-        ruta=f"/conversaciones/{conv.id}",
+        ruta=f"/conversations/{conv.id}",
     )
 
 
@@ -494,7 +494,7 @@ async def calidad_con_muestra(ctx: Contexto) -> Resultado:
             "Un veredicto de consistencia de la versión activa (sin LLM)",
         ],
         conteos={"turnos": turnos, "escalados": escalados, "rechazos": rechazos, "recorridos": terminados},
-        ruta="/agentes/calidad",
+        ruta="/agents/quality",
     )
 
 
@@ -588,7 +588,7 @@ async def version_candidata(ctx: Contexto) -> Resultado:
     return Resultado(
         detalle=[f"Versión {numero} candidata en el chat web: el asistente se llama «{nombre}»", "No se publicó"],
         conteos={"versiones": 1},
-        ruta=f"/conexiones/{chat.connection_id}/versiones",
+        ruta=f"/connections/{chat.connection_id}/versions",
     )
 
 
@@ -626,5 +626,5 @@ async def canary_en_curso(ctx: Contexto) -> Resultado:
             f"Muestra parcial: {MUESTRA_ESTABLE} conversaciones en la versión activa y {MUESTRA_CANARY} en la de prueba",
         ],
         conteos={"versiones": 1, "conversaciones": MUESTRA_ESTABLE + MUESTRA_CANARY},
-        ruta=f"/conexiones/{chat.connection_id}/versiones",
+        ruta=f"/connections/{chat.connection_id}/versions",
     )

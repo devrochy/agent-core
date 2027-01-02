@@ -22,13 +22,13 @@ from typing import Any
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from core.admin.roles import actua_como_master
 from core.db.models import Admin, Notification, NotificationState, PushToken
 from core.db.session import get_session
 from core.events.outbox import emit_domain
 from core.notifications import feed
 from core.notifications.push import enviar_push
 from core.notifications.spec import NotificationSpec
+from core.security.roles import actua_como_master
 from core.shared.events import ON_NOTIFICATION_CREATED
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id, tenant_scope

@@ -9,7 +9,7 @@ en este orden, para que un 422 no deje nada guardado:
 1. `preparar_declarativas` valida el contrato y el linter (literales en headers sensibles, dominios internos,
    nombres de acciones del binario, https con secretos), que cada referencia a un secreto tenga su valor nuevo o
    uno ya configurado que cubra los dominios de la tool, y que cada valor nuevo lo use alguna tool.
-2. `guardar_secretos_declarativos` (`core/agents/secretos.py`) cifra los valores nuevos en la instalación `core`.
+2. `guardar_secretos_declarativos` (`core/security/secretos.py`) cifra los valores nuevos en la instalación `core`.
 3. `versiones.guardar_borrador` guarda el borrador (vuelve a validar, ya con los secretos).
 
 **Dominios de un secreto que se escribe:** los que ya tenía más los `allowedDomains` de las tools de este agente que
@@ -32,16 +32,16 @@ from pydantic import SecretStr
 
 from core.agents.contrato_v3 import revisar_spec
 from core.agents.credenciales import referencias_de_tool, referencias_en_url
-from core.agents.secretos import (
+from core.agents.turno import declarativas_omitidas
+from core.agents.versiones import ErroresDeContrato
+from core.kernel.procedures import Catalogo, Issue
+from core.mcp.types import public_fqdn
+from core.security.secretos import (
     SECRET_NAME_RE,
     SecretoDeclarativo,
     SecretoInvalido,
     validar_secretos,
 )
-from core.agents.turno import declarativas_omitidas
-from core.agents.versiones import ErroresDeContrato
-from core.kernel.procedures import Catalogo, Issue
-from core.mcp.types import public_fqdn
 
 CONTRATO = "agentspec/3"
 

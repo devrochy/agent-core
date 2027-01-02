@@ -77,7 +77,6 @@ from core.admin.meta_templates_service import (
 )
 from core.admin.permissions import OWNER_GRANTABLE_SECTIONS
 from core.admin.permissions import catalog as sections_catalog
-from core.admin.roles import actua_como_master, es_master, es_tester
 from core.admin.settings_service import (
     format_business_ranges,
     parse_business_ranges,
@@ -134,6 +133,7 @@ from core.llm.difficulty_router import (
 )
 from core.mcp.host import mcp_host
 from core.plugin_manager import plugin_manager
+from core.security.roles import actua_como_master, es_master, es_tester
 from core.shared.crypto import get_secret_box
 from core.shared.identificador_cliente import identificador_visible
 from core.shared.logger import get_logger
@@ -181,10 +181,10 @@ async def leads_global(request: Request) -> HTMLResponse:
     """
     from sqlalchemy import select as _select
 
-    from core.admin.lead_registry import lead_registry
     from core.admin.permissions import require_section
     from core.db.models import Customer
     from core.db.session import get_session
+    from core.shared.lead_registry import lead_registry
     from core.shared.tenant import get_current_tenant_id
 
     ctx = await _base_context(request, "leads")
@@ -1154,6 +1154,7 @@ async def dashboard(request: Request):
                 select(func.count(Conversation.id)).where(
                     Conversation.tenant_id == my_tenant,
                     Conversation.started_at >= week_ago,
+                    Conversation.deleted_at.is_(None),
                     Conversation.channel != TEST_CHANNEL,
                 )
             )
@@ -1177,6 +1178,7 @@ async def dashboard(request: Request):
                 select(func.count(Escalation.id)).where(
                     Escalation.tenant_id == my_tenant,
                     Escalation.status == "pendiente",
+                    Escalation.deleted_at.is_(None),
                 )
             )
         ).scalar() or 0
@@ -1204,6 +1206,7 @@ async def dashboard(request: Request):
                 .where(
                     Conversation.tenant_id == my_tenant,
                     Conversation.channel != TEST_CHANNEL,
+                    Conversation.deleted_at.is_(None),
                 )
                 .order_by(Conversation.started_at.desc())
                 .limit(8)
@@ -1252,7 +1255,7 @@ async def conversations_list(request: Request):
             await session.execute(
                 select(Conversation, Customer)
                 .join(Customer, Customer.id == Conversation.customer_id)
-                .where(Conversation.channel != TEST_CHANNEL)
+                .where(Conversation.channel != TEST_CHANNEL, Conversation.deleted_at.is_(None))
                 .order_by(Conversation.started_at.desc())
                 .limit(100)
             )
@@ -1368,6 +1371,7 @@ async def escalations_list(request: Request):
                 select(Escalation, Conversation, Customer)
                 .join(Conversation, Conversation.id == Escalation.conversation_id)
                 .join(Customer, Customer.id == Conversation.customer_id)
+                .where(Escalation.deleted_at.is_(None))
                 .order_by(Escalation.created_at.desc())
                 .limit(100)
             )

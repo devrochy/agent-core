@@ -1,12 +1,15 @@
 """Rutas públicas de la tienda: configuración publicada, catálogo, fotos y compra (HU-TDA-02, 03 y 07, ADR-0235 §3-6).
 
-Sin sesión. Solo `POST …/pedidos` escribe. Reglas de esta superficie:
+Sin sesión. Solo `POST …/pedidos` crea pedidos, y `POST …/pedidos/pago` pide su link de pago. Reglas de esta superficie:
 
 - **El negocio sale solo de la dirección.** `resolver_tienda` es el único punto que la traduce, con
   `storefront_resolve` (HU-TDA-04). La dirección no es el slug: los archivos se abren con el slug del negocio resuelto.
 - **Una dirección anterior sigue abriendo**, para no romper una foto ya compartida; `/resolver` dice a cuál ir.
+- **Pausada, solo responde por los pedidos ya hechos** (`…/pedidos/estado` y `…/pago`), y solo con su token.
 - **Un solo 404.** Dirección inexistente, tienda en borrador, pausada o retirada, negocio suspendido o sin Comercio y
   tienda apagada en la plataforma responden igual, y todos suman al mismo cupo de fallos de la IP.
+- **Con `X-Vista-Previa`, las rutas de lectura abren la versión que dice el token** (HU-TDA-11), publicada o no: sin compra
+  ni chat y sin caché. Un token alterado o vencido da el mismo 404. Las rutas de compra y de pedidos no lo miran.
 - **La mora no cierra la vitrina** (D-SPEC-63-5): quien la retira, a los 30 días, es el cron.
 - **Cada visita se cuenta por tienda e IP.** La tienda llama desde un solo servidor: debe reenviar
   `X-Forwarded-For` completa, o todas las visitas compartirían un cupo.
@@ -19,7 +22,8 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Annotated, Any
 
@@ -42,7 +46,16 @@ from core.shared.tenant import tenant_scope, tenant_slug
 from pack_commerce.foto_pedido import moneda_del_negocio
 from pack_commerce.fotos import key_foto_valida
 
-from . import catalogo, checkout, direccion, logo, servicio
+from . import (
+    catalogo,
+    checkout,
+    direccion,
+    logo,
+    pedido_publico,
+    servicio,
+    transferencia,
+    vista_previa,
+)
 from .configuracion import ConfigTienda, leer
 
 log = get_logger(__name__)
@@ -82,6 +95,8 @@ _PEDIDOS = 10  # intentos de compra por tienda e IP en diez minutos
 _PEDIDOS_VENTANA_S = 600
 _TURNO_S = 45  # más que Turnstile (8 s) y la transacción
 _FALLOS = 30  # direcciones que no abren, por IP
+_DESCARGAS = 30  # facturas pedidas por tienda e IP en diez minutos
+_PAGOS = 20  # links pedidos por tienda e IP en diez minutos: cada uno habla con la pasarela
 _CONOCIDA_S = 900
 
 CACHE_CATALOGO = "public, max-age=60"
@@ -98,6 +113,8 @@ class TiendaAbierta:
     subdominio: str  # el vigente, aunque se haya entrado por uno anterior
     config: ConfigTienda
     asistente_url: str | None = None
+    pausada: bool = False
+    previa: bool = False
 
 
 class TiendaPublica(BaseModel):
@@ -138,10 +155,13 @@ def subdominio_de(host: str) -> str | None:
     return nombre if direccion.ETIQUETA.fullmatch(nombre) else None
 
 
-async def resolver_tienda(subdominio: str, *, con_chat: bool = False) -> TiendaAbierta | None:
+async def resolver_tienda(
+    subdominio: str, *, con_chat: bool = False, admite_pausada: bool = False
+) -> TiendaAbierta | None:
     """La tienda publicada de esa dirección, o `None` si por cualquier motivo no se puede mostrar.
 
-    `con_chat` busca además la página del asistente: solo la pide `/resolver`, no cada foto."""
+    `con_chat` busca además la página del asistente: solo la pide `/resolver`, no cada foto.
+    `admite_pausada` es para quien ya compró: pausar deja de vender, pero su pedido sigue en pie."""
     from core.agents.instalaciones_agente import packs_del_negocio
 
     if not get_settings().tienda_enabled:
@@ -152,12 +172,13 @@ async def resolver_tienda(subdominio: str, *, con_chat: bool = False) -> TiendaA
                 text("select tenant_id, status, subdominio from storefront_resolve(:s)"), {"s": subdominio}
             )
         ).one_or_none()
-    if fila is None or fila.status != "publicada":
+    abiertas = ("publicada", "pausada") if admite_pausada else ("publicada",)
+    if fila is None or fila.status not in abiertas:
         return None
     tenant_id = fila.tenant_id
     async with tenant_scope(tenant_id):
         estado = await servicio.estado(tenant_id)
-        if estado.tienda is None or estado.tienda.status != "publicada" or estado.publicada is None:
+        if estado.tienda is None or estado.tienda.status not in abiertas or estado.publicada is None:
             return None
         if PACK_ID not in await packs_del_negocio(tenant_id):
             return None
@@ -168,7 +189,42 @@ async def resolver_tienda(subdominio: str, *, con_chat: bool = False) -> TiendaA
             subdominio=fila.subdominio,
             config=leer(estado.publicada.config, estado.publicada.schema_version),
             asistente_url=await servicio.url_del_chat(tenant_id, estado) if con_chat else None,
+            pausada=estado.tienda.status == "pausada",
         )
+
+
+async def resolver_previa(token: str) -> TiendaAbierta | None:
+    """La versión de un enlace de vista previa, o `None` si no se puede mostrar."""
+    from core.agents.instalaciones_agente import packs_del_negocio
+
+    permiso = vista_previa.leer(token)
+    if permiso is None or not get_settings().tienda_enabled:
+        return None
+    async with tenant_scope(permiso.tenant_id):
+        async with get_session() as session:
+            activo = await session.execute(
+                text("select 1 from tenants where id = :t and status = 'active' and deleted_at is null"),
+                {"t": permiso.tenant_id},
+            )
+            if activo.scalar_one_or_none() is None:
+                return None
+        version = await servicio.version(permiso.tenant_id, permiso.version_id)
+        if version is None or version.storefront_id != permiso.tienda_id:
+            return None
+        if PACK_ID not in await packs_del_negocio(permiso.tenant_id):
+            return None
+    return TiendaAbierta(
+        tenant_id=permiso.tenant_id,
+        tienda_id=permiso.tienda_id,
+        version_id=permiso.version_id,
+        subdominio=vista_previa.SUBDOMINIO,
+        config=leer(version.config, version.schema_version),
+        previa=True,
+    )
+
+
+def _cache(t: TiendaAbierta, publicada: str) -> str:
+    return "no-store" if t.previa else publicada
 
 
 def _origen(ip: str) -> str:
@@ -180,34 +236,59 @@ def _origen(ip: str) -> str:
     return str(ipaddress.IPv6Network((v6, 64), strict=False).network_address)
 
 
-async def _abrir(request: Request, host: str, *, cupo: str, limite: int, con_chat: bool = False) -> TiendaAbierta:
-    """Cuenta la visita antes de tocar la base y abre la tienda, o levanta 429 o el 404 único."""
+def _cupo_de_fallos(origen: str) -> rate_limit.Bucket:
+    return rate_limit.Bucket(f"rl:tienda:fallos:{origen}", _FALLOS, _VENTANA_S)
+
+
+async def _abrir(
+    request: Request, host: str, *, cupo: str, limite: int, con_chat: bool = False, admite_pausada: bool = False,
+    previa: str | None = None,
+) -> TiendaAbierta:
+    """Cuenta la visita antes de tocar la base y abre la tienda, o levanta 429 o el 404 único.
+
+    `previa` es el token de una vista previa: manda sobre la dirección."""
     ip = _origen(client_ip(request))
-    subdominio = subdominio_de(host)
-    fallos = rate_limit.Bucket(f"rl:tienda:fallos:{ip}", _FALLOS, _VENTANA_S)
+    subdominio = vista_previa.SUBDOMINIO if previa else subdominio_de(host)
+    fallos = _cupo_de_fallos(ip)
     # Lo que no puede ser una dirección no entra a la clave: el texto es del visitante.
     visita = rate_limit.Bucket(f"rl:tienda:{cupo}:{subdominio or '!'}:{ip}", limite, _VENTANA_S)
-    conocida = f"rl:tienda:conocida:{subdominio}" if subdominio else None
+    conocida = f"rl:tienda:conocida:{subdominio}" if subdominio and not previa else None
     if await rate_limit.hit(visita, guards=(fallos,), known_key=conocida, name="tienda"):
         raise _demasiadas()
-    tienda = await resolver_tienda(subdominio, con_chat=con_chat) if subdominio else None
-    if tienda is None or conocida is None:
+    if previa:
+        tienda = await resolver_previa(previa)
+    elif subdominio:
+        tienda = await resolver_tienda(subdominio, con_chat=con_chat, admite_pausada=admite_pausada)
+    else:
+        tienda = None
+    if tienda is None:
         # Con el cupo lleno, 429 también aquí: una tienda recién cerrada sigue «conocida» y un 404 la delataría.
         raise _demasiadas() if await rate_limit.hit(fallos, name="tienda_fallos") else _no_existe()
-    await rate_limit.remember(conocida, _CONOCIDA_S, name="tienda")
+    if conocida and not tienda.pausada:
+        await rate_limit.remember(conocida, _CONOCIDA_S, name="tienda")
     return tienda
 
 
-async def _por_ruta(request: Request, subdominio: str) -> TiendaAbierta:
-    return await _abrir(request, subdominio, cupo="leer", limite=_LECTURAS)
+_Previa = Annotated[
+    str | None, Header(alias="X-Vista-Previa", description="Token de una vista previa: abre esa versión sin publicarla.")
+]
 
 
-async def _por_ruta_foto(request: Request, subdominio: str) -> TiendaAbierta:
-    return await _abrir(request, subdominio, cupo="fotos", limite=_FOTOS)
+async def _por_ruta(request: Request, subdominio: str, previa: _Previa = None) -> TiendaAbierta:
+    return await _abrir(request, subdominio, cupo="leer", limite=_LECTURAS, previa=previa)
+
+
+async def _por_ruta_foto(request: Request, subdominio: str, previa: _Previa = None) -> TiendaAbierta:
+    return await _abrir(request, subdominio, cupo="fotos", limite=_FOTOS, previa=previa)
 
 
 async def _por_ruta_cotizar(request: Request, subdominio: str) -> TiendaAbierta:
     return await _abrir(request, subdominio, cupo="cotizar", limite=_COTIZACIONES)
+
+
+async def _por_ruta_comprar(request: Request, subdominio: str) -> TiendaAbierta:
+    """Como `_por_ruta`, sin la cabecera de vista previa: con ese token no se compra."""
+    return await _abrir(request, subdominio, cupo="leer", limite=_LECTURAS)
 
 
 _Tienda = Annotated[TiendaAbierta, Depends(_por_ruta)]
@@ -218,15 +299,20 @@ _404: dict[int | str, dict[str, Any]] = {404: {"description": "`not_found`: no h
 # ------------------------------------------------------------------ rutas
 @router.get("/resolver", response_model=TiendaPublica, responses=_404)
 async def resolver(
-    request: Request, response: Response, host: Annotated[str, Query(min_length=1, max_length=260)]
+    request: Request,
+    response: Response,
+    host: Annotated[str, Query(min_length=1, max_length=260)],
+    previa: _Previa = None,
 ) -> TiendaPublica:
     """La configuración publicada de la tienda de `host`. No incluye las secciones que el dueño ocultó."""
-    t = await _abrir(request, host, cupo="leer", limite=_LECTURAS, con_chat=True)
-    anterior = subdominio_de(host) != t.subdominio
-    response.headers["Cache-Control"] = "no-store" if anterior else CACHE_CATALOGO
+    t = await _abrir(request, host, cupo="leer", limite=_LECTURAS, con_chat=True, previa=previa)
+    anterior = not t.previa and subdominio_de(host) != t.subdominio
+    response.headers["Cache-Control"] = "no-store" if anterior else _cache(t, CACHE_CATALOGO)
     visibles = [b for b in t.config.bloques if b.visible]
-    async with tenant_scope(t.tenant_id):
-        compra = await checkout.compra(t.tenant_id, t.config)
+    compra = None
+    if not t.previa:
+        async with tenant_scope(t.tenant_id):
+            compra = await checkout.compra(t.tenant_id, t.config, fresca=False)
     return TiendaPublica(
         subdominio=t.subdominio,
         tienda_id=t.tienda_id,
@@ -270,7 +356,7 @@ async def ver_catalogo(
         except catalogo.CursorInvalido as exc:
             raise HTTPException(400, detail="cursor_invalido", headers={"Cache-Control": "no-store"}) from exc
         moneda = await moneda_del_negocio()
-    response.headers["Cache-Control"] = CACHE_CATALOGO
+    response.headers["Cache-Control"] = _cache(t, CACHE_CATALOGO)
     return catalogo.CatalogoPublico(moneda=moneda, categorias=visibles, productos=productos, siguiente=siguiente)
 
 
@@ -283,7 +369,7 @@ async def ver_producto(t: _Tienda, producto_id: uuid.UUID, response: Response) -
         if producto is None:
             raise _no_existe()
         moneda = await moneda_del_negocio()
-    response.headers["Cache-Control"] = CACHE_CATALOGO
+    response.headers["Cache-Control"] = _cache(t, CACHE_CATALOGO)
     return catalogo.ProductoDetallePublico(moneda=moneda, producto=producto)
 
 
@@ -311,7 +397,7 @@ async def ver_foto(
         key = await catalogo.clave_de_foto(t.tenant_id, producto_id)
         slug = await tenant_slug(t.tenant_id)
     etag = f'"{hashlib.sha256((key or "").encode()).hexdigest()[:24]}"'
-    cabeceras = {"Cache-Control": CACHE_FOTO, "ETag": etag, "X-Content-Type-Options": "nosniff"}
+    cabeceras = {"Cache-Control": _cache(t, CACHE_FOTO), "ETag": etag, "X-Content-Type-Options": "nosniff"}
     if key and request.headers.get("if-none-match") == etag:  # cada foto subida estrena clave: no hay que leerla
         return Response(status_code=304, headers=cabeceras)
     foto = await run_in_threadpool(_leer_foto, key, slug) if key and slug else None
@@ -338,7 +424,7 @@ async def ver_logo(request: Request, t: Annotated[TiendaAbierta, Depends(_por_ru
     logo_id = t.config.marca.logo
     if logo_id is None:
         raise _no_existe()
-    cabeceras = {"Cache-Control": CACHE_FOTO, "ETag": f'"{logo_id}"', "X-Content-Type-Options": "nosniff"}
+    cabeceras = {"Cache-Control": _cache(t, CACHE_FOTO), "ETag": f'"{logo_id}"', "X-Content-Type-Options": "nosniff"}
     if request.headers.get("if-none-match") == cabeceras["ETag"]:
         return Response(status_code=304, headers=cabeceras)
     async with tenant_scope(t.tenant_id):
@@ -353,8 +439,8 @@ async def ver_logo(request: Request, t: Annotated[TiendaAbierta, Depends(_por_ru
 _SOLO_VITRINA = {"code": "compra_no_disponible", "message": "Esta tienda no está recibiendo pedidos en este momento."}
 
 
-async def _compra_abierta(t: TiendaAbierta) -> checkout.CompraPublica:
-    como = await checkout.compra(t.tenant_id, t.config)
+async def _compra_abierta(t: TiendaAbierta, *, fresca: bool = True) -> checkout.CompraPublica:
+    como = None if t.previa else await checkout.compra(t.tenant_id, t.config, fresca=fresca)
     if como is None:
         raise ApiError(409, **_SOLO_VITRINA)
     return como
@@ -369,7 +455,7 @@ async def cotizar(
     """Precios y disponibilidad vigentes del carrito. No aparta unidades ni guarda nada."""
     response.headers["Cache-Control"] = "no-store"
     async with tenant_scope(t.tenant_id):
-        checkout.exigir_unidades(carrito, await _compra_abierta(t))
+        checkout.exigir_unidades(carrito, await _compra_abierta(t, fresca=False))
         return await checkout.cotizar(t.tenant_id, t.subdominio, carrito.renglones)
 
 
@@ -382,7 +468,7 @@ async def cotizar(
         200: {"model": checkout.PedidoCreado, "description": "Reintento con la misma `Idempotency-Key`: el pedido ya creado."},
         403: {"description": "`turnstile_failed`: falta la verificación o ya se usó. Pide otra y repite con la misma clave."},
         409: {
-            "description": "`compra_no_disponible`, `aviso_cambio`, `en_curso` (repite en un momento), `idempotency_key_en_uso`, "
+            "description": "`compra_no_disponible`, `metodo_no_disponible`, `bajo_el_minimo`, `aviso_cambio`, `en_curso` (repite en un momento), `idempotency_key_en_uso`, "
             "o `renglones_no_disponibles` y `cambio_el_precio`, con la cotización nueva en `details.cotizacion`."
         },
         413: {"description": "`cuerpo_muy_grande`."},
@@ -393,7 +479,7 @@ async def cotizar(
 async def crear_pedido(
     request: Request,
     response: Response,
-    t: _Tienda,
+    t: Annotated[TiendaAbierta, Depends(_por_ruta_comprar)],
     pedido: checkout.PedidoIn,
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")],
 ) -> checkout.PedidoCreado:
@@ -408,7 +494,8 @@ async def crear_pedido(
         # Antes que lo demás: a quien ya compró se le responde su pedido aunque la tienda haya cerrado las compras.
         ya = await checkout.existente(t.tenant_id, t.tienda_id, idempotency_key, pedido)
         if ya is None:
-            checkout.validar(pedido, await _compra_abierta(t))
+            como = await _compra_abierta(t)
+            checkout.validar(pedido, como)
             turno = f"tienda:pedir:{t.tienda_id}:{idempotency_key}"
             # El token de Turnstile sirve una vez: sin este turno, un doble clic recibiría un rechazo en vez de su pedido.
             if not await rate_limit.acquire_slot(turno, _TURNO_S, name="tienda_pedir"):
@@ -419,7 +506,7 @@ async def crear_pedido(
                     if not await checkout.exigir_turnstile(t.subdominio, pedido.turnstile_token, ip):
                         raise ApiError(403, "turnstile_failed", "No pudimos verificar que eres una persona. Intenta de nuevo.")
                     creado, nuevo = await checkout.crear(
-                        t.tenant_id, t.tienda_id, t.subdominio, idempotency_key, pedido, checkout.origen_de(t.tienda_id, _origen(ip))
+                        t.tenant_id, t.tienda_id, t.subdominio, idempotency_key, pedido, checkout.origen_de(t.tienda_id, _origen(ip)), como
                     )
                     if nuevo:
                         return creado
@@ -428,3 +515,119 @@ async def crear_pedido(
                 await rate_limit.release_slot(turno, name="tienda_pedir")
     response.status_code = 200
     return ya
+
+
+# ------------------------------------------------------------------ el pedido ya hecho
+_Token = Annotated[str, Header(alias="X-Pedido-Token", description="`token` que devolvió crear el pedido.")]
+
+
+async def _por_ruta_pedido(request: Request, subdominio: str) -> TiendaAbierta:
+    return await _abrir(request, subdominio, cupo="leer", limite=_LECTURAS, admite_pausada=True)
+
+
+_TiendaDelPedido = Annotated[TiendaAbierta, Depends(_por_ruta_pedido)]
+
+
+@asynccontextmanager
+async def _sin_delatar(request: Request, t: TiendaAbierta) -> AsyncIterator[None]:
+    """Con una tienda pausada, un token que no abre nada recibe lo mismo que una dirección que no existe, cupo incluido."""
+    try:
+        yield
+    except ApiError as exc:
+        if t.pausada and exc.status_code == 404:
+            lleno = await rate_limit.hit(_cupo_de_fallos(_origen(client_ip(request))), name="tienda_fallos")
+            raise (_demasiadas() if lleno else _no_existe()) from None
+        raise
+
+
+_404_PEDIDO: dict[int | str, dict[str, Any]] = {
+    404: {"description": "`not_found`: no hay tienda en esa dirección · `pedido_no_encontrado`: ese token no abre un pedido de esta tienda."}
+}
+
+
+@router.get("/{subdominio}/pedidos/estado", response_model=pedido_publico.PedidoPublico, responses=_404_PEDIDO)
+async def ver_pedido(request: Request, t: _TiendaDelPedido, response: Response, token: _Token = "") -> pedido_publico.PedidoPublico:
+    """En qué va el pedido. No cambia nada: volver de la pasarela no es un pago."""
+    response.headers["Cache-Control"] = "no-store"
+    async with _sin_delatar(request, t), tenant_scope(t.tenant_id):
+        return await pedido_publico.ver(t.tenant_id, token)
+
+
+@router.post(
+    "/{subdominio}/pedidos/pago",
+    response_model=pedido_publico.PagoDelPedido,
+    responses={
+        **_404_PEDIDO,
+        409: {
+            "description": "`no_se_puede_pagar`: pagado, vencido, cerrado o sin pago en línea · `pago_recibido`: ya hay un pago, se está "
+            "confirmando · `pago_en_proceso`: el banco no ha respondido · `sin_tiempo` · `en_curso`: repite en un momento."
+        },
+        429: {"description": "`rate_limited`."},
+        503: {"description": "`pasarela_no_disponible`: el pedido sigue apartado, se puede repetir."},
+    },
+)
+async def pagar_pedido(request: Request, t: _TiendaDelPedido, response: Response, token: _Token = "") -> pedido_publico.PagoDelPedido:
+    """La página de la pasarela para pagar el pedido. Repetirlo devuelve el mismo link mientras sirva."""
+    response.headers["Cache-Control"] = "no-store"
+    async with tenant_scope(t.tenant_id):
+        async with _sin_delatar(request, t):
+            order = await pedido_publico.pagable(t.tenant_id, token)
+        cupo = rate_limit.Bucket(f"rl:tienda:pagar:{t.tienda_id}:{_origen(client_ip(request))}", _PAGOS, _PEDIDOS_VENTANA_S)
+        if await rate_limit.hit(cupo, name="tienda_pagar", fail_closed=True):
+            raise _demasiadas(_PEDIDOS_VENTANA_S)
+        turno = f"tienda:pagar:{order.id}"
+        # Dos a la vez crearían dos links en la pasarela y uno quedaría huérfano.
+        if not await rate_limit.acquire_slot(turno, pedido_publico.TURNO_S, name="tienda_pagar"):
+            raise ApiError(409, "en_curso", "Estamos abriendo el pago. Espera un momento.", headers={"Retry-After": "2"})
+        try:
+            return await pedido_publico.pedir_link(t.tenant_id, order, t.subdominio)
+        finally:
+            await rate_limit.release_slot(turno, name="tienda_pagar")
+
+
+@router.post(
+    "/{subdominio}/pedidos/documento",
+    response_model=pedido_publico.DescargaDelDocumento,
+    responses={
+        **_404_PEDIDO,
+        409: {"description": "`documento_no_disponible`: no hay factura o todavía no está lista."},
+        429: {"description": "`rate_limited`."},
+    },
+)
+async def descargar_documento(
+    request: Request, t: _TiendaDelPedido, response: Response, token: _Token = ""
+) -> pedido_publico.DescargaDelDocumento:
+    """Un enlace corto al PDF de la factura del pedido. Es `POST` porque cada llamada firma uno nuevo."""
+    response.headers["Cache-Control"] = "no-store"
+    async with tenant_scope(t.tenant_id):
+        # La llave primero: contar antes distinguiría una tienda pausada de una dirección que no existe.
+        async with _sin_delatar(request, t):
+            order = await pedido_publico.del_token(t.tenant_id, token)
+        cupo = rate_limit.Bucket(f"rl:tienda:documento:{t.tienda_id}:{_origen(client_ip(request))}", _DESCARGAS, _PEDIDOS_VENTANA_S)
+        if await rate_limit.hit(cupo, name="tienda_documento"):
+            raise _demasiadas(_PEDIDOS_VENTANA_S)
+        return await pedido_publico.descargar(order)
+
+
+@router.post(
+    "/{subdominio}/pedidos/codigo",
+    response_model=transferencia.EnlaceDeWhatsApp,
+    responses={
+        **_404_PEDIDO,
+        409: {
+            "description": "`no_se_puede_transferir`: pagado, vencido, cerrado o con otra forma de pago · `whatsapp_no_disponible`: el "
+            "negocio no está atendiendo; el pedido sigue apartado hasta que venza."
+        },
+        429: {"description": "`rate_limited`."},
+    },
+)
+async def pedir_codigo(request: Request, t: _TiendaDelPedido, response: Response, token: _Token = "") -> transferencia.EnlaceDeWhatsApp:
+    """El enlace de WhatsApp para pagar el pedido por transferencia. Pídelo al tocar el botón. Repetirlo da el mismo código."""
+    response.headers["Cache-Control"] = "no-store"
+    async with tenant_scope(t.tenant_id):
+        async with _sin_delatar(request, t):
+            order = await pedido_publico.del_token(t.tenant_id, token)
+        cupo = rate_limit.Bucket(f"rl:tienda:codigo:{t.tienda_id}:{_origen(client_ip(request))}", _PAGOS, _PEDIDOS_VENTANA_S)
+        if await rate_limit.hit(cupo, name="tienda_codigo", fail_closed=True):
+            raise _demasiadas(_PEDIDOS_VENTANA_S)
+        return await transferencia.enlace_de_whatsapp(t.tenant_id, order)

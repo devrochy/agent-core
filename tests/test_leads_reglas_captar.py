@@ -17,11 +17,12 @@ from typing import Any
 
 import pytest
 
-from core.agents.playbooks import load_core_playbook
 from core.leads import servicio, tools
 from core.leads.tools import LeadSkill
 from core.llm import prompt_builder
 from core.mcp.types import ToolContext
+from core.shared.captar_leads import ACCIONES_CAPTAR_LEADS
+from core.shared.playbooks import load_core_playbook
 
 ENCABEZADO = "## Captar leads"
 
@@ -55,7 +56,7 @@ def test_el_playbook_tiene_las_reglas_del_gherkin() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool", sorted(tools.ACCIONES_CAPTAR_LEADS))
+@pytest.mark.parametrize("tool", sorted(ACCIONES_CAPTAR_LEADS))
 async def test_entra_con_cualquier_accion_de_captar_leads(tool: str) -> None:
     bloques = await prompt_builder.bloques_fijos(
         _spec([{"tool": tool, "enabled": True}]), _ctx(), tenant_slug=""

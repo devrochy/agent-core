@@ -20,11 +20,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import Any, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-if TYPE_CHECKING:
-    from core.agents.turno import AgenteDelTurno
 
 from core.shared.logger import get_logger
 
@@ -42,9 +39,20 @@ PLAYBOOK_RECEPCION = "recepcion-coordinador"
 VERSION_RECEPCION = "coordinador@recepcion"
 
 
-def tiene_captar_leads(spec: AgenteDelTurno) -> bool:
+class AgenteDelPrompt(Protocol):
+    """Lo que el prompt lee del agente del turno (`core.agents.turno.AgenteDelTurno`)."""
+
+    @property
+    def version(self) -> str: ...
+    @property
+    def tools(self) -> list[Any]: ...
+    @property
+    def playbooks(self) -> list[Any]: ...
+
+
+def tiene_captar_leads(spec: AgenteDelPrompt) -> bool:
     """True si el agente tiene encendida alguna acción de Captar leads (binding `enabled`)."""
-    from core.leads.tools import es_de_captar_leads
+    from core.shared.captar_leads import es_de_captar_leads
 
     return any(t.enabled and es_de_captar_leads(t.tool) for t in spec.tools)
 
@@ -153,7 +161,7 @@ def _next_days_line(today: date, lang: str) -> str:
 
 
 async def _render_playbook(
-    spec: AgenteDelTurno,
+    spec: AgenteDelPrompt,
     ref_name: str,
     vars_: dict[str, str],
     tenant_slug: str | None,
@@ -161,7 +169,7 @@ async def _render_playbook(
     estricto: bool = False,
 ) -> str | None:
     """Carga el playbook y sustituye placeholders. None si no está en el índice."""
-    from core.agents.playbooks import load_playbook
+    from core.shared.playbooks import load_playbook
 
     content = await load_playbook(spec, ref_name, tenant_slug=tenant_slug, overrides=overrides, estricto=estricto)
     if content is None:
@@ -221,7 +229,7 @@ def bloque_dinamico(ctx: PromptContext) -> str:
     return "\n\n".join(dynamic_parts)
 
 
-async def build_system_blocks(spec: AgenteDelTurno, ctx: PromptContext) -> list[str]:
+async def build_system_blocks(spec: AgenteDelPrompt, ctx: PromptContext) -> list[str]:
     """Ensambla los bloques del system prompt desde el spec + playbooks + turno."""
     # Override por tenant (ADR-0026): se resuelve UNA VEZ acá, no dentro de
     # cada llamada a load_playbook -- este loop puede pedir 4-6 playbooks por
@@ -252,7 +260,7 @@ async def build_system_blocks(spec: AgenteDelTurno, ctx: PromptContext) -> list[
 
 
 async def bloques_fijos(
-    spec: AgenteDelTurno,
+    spec: AgenteDelPrompt,
     ctx: PromptContext,
     *,
     tenant_slug: str | None,
@@ -275,11 +283,11 @@ async def bloques_fijos(
     # La vista de recepción del Coordinador (ADR-0205 §5) lleva su propio playbook del kernel, que ya dice cómo
     # registrar al cliente con `crear_lead` (no tiene `actualizar_lead`, que pide el de Captar leads).
     if str(spec.version).startswith(VERSION_RECEPCION):
-        from core.agents.playbooks import load_core_playbook
+        from core.shared.playbooks import load_core_playbook
 
         blocks.append(load_core_playbook(PLAYBOOK_RECEPCION).strip())
     elif tiene_captar_leads(spec):
-        from core.agents.playbooks import load_core_playbook
+        from core.shared.playbooks import load_core_playbook
 
         blocks.append(load_core_playbook(PLAYBOOK_CAPTAR_LEADS).strip())
 

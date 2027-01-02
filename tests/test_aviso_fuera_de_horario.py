@@ -7,9 +7,9 @@ import uuid
 
 import pytest
 
-from core.agents.playbooks import load_core_playbook
 from core.kernel import fuera_de_horario as fh
 from core.kernel.tarjeta import RotulosInvalidos
+from core.shared.playbooks import load_core_playbook
 
 ES = "¡Hola! Ahora estamos fuera de nuestro horario de atención. Te respondemos apenas volvamos."
 

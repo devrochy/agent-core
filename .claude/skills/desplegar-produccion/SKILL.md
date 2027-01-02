@@ -2,7 +2,7 @@
 name: desplegar-produccion
 description: >
   Guía el despliegue a PRODUCCIÓN en Coolify, que ejecuta el dueño: preflight de solo lectura,
-  respaldo, orden de los recursos (API → worker/beat → panel/landing), comandos listos para
+  respaldo, orden de los recursos (API → worker/beat → conector → panel/landing), comandos listos para
   copiar, verificación posterior y rollback. Úsala cuando el dueño diga "vamos a desplegar a
   producción", "subir a prod" o "aplicar la release". Claude prepara y verifica; no despliega.
   Complementa a `release` (PR develop → main, CHANGELOG, tag).
@@ -26,6 +26,7 @@ en cualquier momento: `$S inventario`.
 | --- | --- | --- | --- |
 | `p-api` | app (en Coolify se llama `agent-core-test`) | `ggzjdyc7zsemt6kzafx5rg7m` | `127.0.0.1:3003`, `main` |
 | `p-worker` / `p-beat` | Celery | `wv6kycjeae0lmfj11dprkasq` / `hwh7s5gscnn1k3yqf88xceja` | `main` |
+| `p-conector` | WhatsApp por QR (`agent-core-prod-connector`) | `g89hlzoxtt3tpioezrmono22` | `main` |
 | `p-panel` | panel-web | `5tunkm0hek7kjn7zzgggqc5b` | `main` |
 | `p-landing` | solvershub-landing | `fupeqdguanrrt61pncihbwzf` | `main` |
 
@@ -89,12 +90,16 @@ Claude puede vigilar sin token: `$S esperar p-api` y `$S estado p-api`. **Cuando
 # 2. worker y beat al MISMO commit (el beat en una sola instancia)
 curl -s -X POST "http://127.0.0.1:8000/api/v1/applications/wv6kycjeae0lmfj11dprkasq/start" -H "$H" -H "Accept: application/json"
 curl -s -X POST "http://127.0.0.1:8000/api/v1/applications/hwh7s5gscnn1k3yqf88xceja/start" -H "$H" -H "Accept: application/json"
-# 3. panel y landing, solo si cambiaron
+# 3. conector de WhatsApp por QR, al MISMO commit (no mientras un negocio se esté vinculando)
+curl -s -X POST "http://127.0.0.1:8000/api/v1/applications/g89hlzoxtt3tpioezrmono22/start" -H "$H" -H "Accept: application/json"
+# 4. panel y landing, solo si cambiaron
 curl -s -X POST "http://127.0.0.1:8000/api/v1/applications/5tunkm0hek7kjn7zzgggqc5b/start" -H "$H" -H "Accept: application/json"
 curl -s -X POST "http://127.0.0.1:8000/api/v1/applications/fupeqdguanrrt61pncihbwzf/start" -H "$H" -H "Accept: application/json"
 ```
 
 Notas que ya costaron incidentes:
+- Nunca dos conectores a la vez con la misma sesión: comprobar con `docker ps` que no convivan el
+  contenedor viejo y el nuevo (`docs/despliegue-coolify.md` › Conector de WhatsApp Web).
 - `restart` **reconstruye desde la rama**, no reinicia; para cambios de env también hay redeploy (`/start`).
 - Un build puede fallar por timeouts de red (pip/GitHub): `$S fallo p-api`; el contenedor
   viejo sigue sirviendo, reintentar.
@@ -108,8 +113,8 @@ Notas que ya costaron incidentes:
 $S verificar-prod
 ```
 
-Lee: `environmentName=production`; healthy / Up y 0 reinicios; **app, worker y beat en el mismo
-commit**; migración de `agent_core_prod` = head de `origin/main` y versiones de packs; 0 tablas
+Lee: `environmentName=production`; healthy / Up y 0 reinicios; **app, worker, beat y conector en el
+mismo commit**; migración de `agent_core_prod` = head de `origin/main` y versiones de packs; 0 tablas
 con RLS sin FORCE; `app.solvershub.site/healthz` y `www` por HTTP (un cero en el log del túnel no
 prueba nada: mirar la respuesta). Dentro del contenedor de la API, el dueño corre:
 

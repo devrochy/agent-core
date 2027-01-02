@@ -515,7 +515,7 @@ async def recover_orphaned_conversations(*, periodico: bool = False) -> None:
                                        m.media_type, m.media_transcription
                                 FROM messages m
                                 JOIN conversations c ON c.id = m.conversation_id
-                                WHERE c.status = 'open' AND c.bot_paused = false
+                                WHERE c.status = 'open' AND c.bot_paused = false AND c.deleted_at IS NULL
                                   AND m.tenant_id = :tid AND c.tenant_id = :tid
                                   AND (CAST(:desde AS timestamptz) IS NULL
                                        OR m.created_at > CAST(:desde AS timestamptz))

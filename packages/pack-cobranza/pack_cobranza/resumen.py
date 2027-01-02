@@ -18,7 +18,8 @@ from core.admin.resumen_registry import (
     resumen_registry,
 )
 from core.db.session import get_session
-from pack_cobranza.models import Cuota, Pago, Promesa
+from pack_cobranza.models import Cuota, Promesa
+from pack_cobranza.recaudo import total_cobrado
 
 PLUGIN_ID = "pack_cobranza"
 SECCION = "pack_cobranza:resumen"
@@ -31,19 +32,7 @@ def _tasa(cumplidas: float, incumplidas: float) -> float | None:
 
 async def kpis(tenant_id: uuid.UUID, p: PeriodoResumen) -> list[Kpi]:
     async def recaudo(desde: datetime, hasta: datetime) -> float:
-        return float(
-            (
-                await session.execute(
-                    select(func.coalesce(func.sum(Pago.valor), 0)).where(
-                        Pago.tenant_id == tenant_id,
-                        Pago.deleted_at.is_(None),
-                        Pago.fecha_hora >= desde,
-                        Pago.fecha_hora < hasta,
-                    )
-                )
-            ).scalar()
-            or 0
-        )
+        return float(await total_cobrado(session, tenant_id, desde=desde, hasta=hasta))
 
     async def cumplimiento(desde: datetime, hasta: datetime) -> float | None:
         filas = dict(

@@ -51,7 +51,6 @@ from core.kernel.procedures.ejecucion import entrada_sin_llm
 from core.memory.working import get_redis
 from core.orchestrator.debounce import schedule_debounce
 from core.orchestrator.loop import process_conversation
-from core.orchestrator.retencion_streams import recortar_dlq, recortar_inbound
 from core.orchestrator.ruta_de_conversacion import (
     actualizar_ruta,
     buscar_conversacion_abierta,
@@ -59,6 +58,7 @@ from core.orchestrator.ruta_de_conversacion import (
 from core.orchestrator.turn_gate import TurnQueueTimeout, run_turn
 from core.shared.events import ON_CONVERSATION_STARTED, ON_MESSAGE_RECEIVED, event_bus
 from core.shared.logger import get_logger
+from core.shared.retencion_streams import DEAD_LETTER_STREAM, recortar_dlq, recortar_inbound
 from core.shared.telefono import telefono_de_whatsapp
 from core.shared.tenant import get_current_tenant_id, tenant_scope
 
@@ -78,7 +78,6 @@ def consumer_name() -> str:
 
 CONSUMER = consumer_name()
 MAX_DELIVERIES = 3
-DEAD_LETTER_STREAM = "agent_core:inbound:dlq"
 # Campo de las entradas que siembra el escenario «Mensajes fallidos» del centro de pruebas (HU-QA-13):
 # se ven en la bandeja del negocio de prueba, pero no cuentan como fallos reales para las alertas.
 MARCA_ESCENARIO = "qa_escenario"

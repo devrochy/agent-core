@@ -305,7 +305,7 @@ async def test_alta_automatica_premium_con_preset_e_invitacion(vendedores, corre
     """Gherkin «Alta automática»: por el despachador real del outbox, en menos de 2 minutos."""
     from core.admin.invitations_service import SIN_CONTRASENA
     from core.agents.instalaciones_agente import packs_del_negocio
-    from core.events.core_handlers import ensure_core_handlers
+    from core.composicion.core_handlers import ensure_core_handlers
     from core.shared.tenant import tenant_scope
     from core.tasks.domain_events_dispatch import dispatch_due_events
 
@@ -354,7 +354,7 @@ async def test_alta_automatica_premium_con_preset_e_invitacion(vendedores, corre
     assert (invitacion.role, invitacion.estado, invitacion.admin_id) == ("owner", "pendiente", owner.id)
     assert invitacion.token_nonce and invitacion.expires_at > datetime.now(UTC) + timedelta(days=6)
     [correo] = [c for c in correos if c["to"] == email]
-    assert f"/invitacion#{invitacion.id}." in correo["body"]
+    assert f"/invitation#{invitacion.id}." in correo["body"]
     assert registro.detalle["invitacion"]["correo"] == "enviado"
     assert registro.invitation_id == invitacion.id
     # HU-REF-05: el alta avisa por el outbox, en el tenant del negocio nuevo y sin datos personales.
@@ -368,7 +368,7 @@ async def test_alta_automatica_premium_con_preset_e_invitacion(vendedores, corre
 
 async def test_solo_vendedores_el_evento_de_otro_negocio_no_crea_nada(vendedores, correos) -> None:
     """Gherkin «Solo vendedores»."""
-    from core.events.core_handlers import ensure_core_handlers
+    from core.composicion.core_handlers import ensure_core_handlers
     from core.provisioning.consumer import id_del_negocio
     from core.tasks.domain_events_dispatch import dispatch_due_events
 
@@ -391,9 +391,9 @@ async def test_solo_vendedores_el_evento_de_otro_negocio_no_crea_nada(vendedores
 
 async def test_idempotencia_el_mismo_evento_dos_veces_crea_un_solo_negocio(vendedores, correos) -> None:
     """Gherkin «Idempotencia»: entrega repetida (at-least-once) y redespacho del outbox."""
+    from core.composicion.core_handlers import ensure_core_handlers
     from core.db.models import DomainEvent, ProvisioningRequest, Tenant
     from core.db.session import get_session
-    from core.events.core_handlers import ensure_core_handlers
     from core.shared.tenant import tenant_scope
     from core.tasks.domain_events_dispatch import dispatch_due_events
 
@@ -654,7 +654,7 @@ async def test_correo_ajeno_sin_cuenta_el_enlace_solo_va_por_correo(vendedores, 
     assert registro.estado == "completado", registro.motivo
     assert registro.detalle["owner"]["creada"] is True
     [correo] = [c for c in correos if c["to"] == email]
-    assert f"/invitacion#{registro.invitation_id}." in correo["body"]
+    assert f"/invitation#{registro.invitation_id}." in correo["body"]
     assert "Pizzería" not in correo["subject"]
     [aviso] = avisos
     assert aviso["event"] == "provisioning.invitation"
@@ -662,7 +662,7 @@ async def test_correo_ajeno_sin_cuenta_el_enlace_solo_va_por_correo(vendedores, 
     assert aviso["context"]["invitacion"] == {"correo": email[0] + "***@correo-prueba.co"}
     assert "{invitacion.enlace}" not in aviso["texto"]
     plano = str(aviso)
-    assert "/invitacion#" not in plano and email not in plano
+    assert "/invitation#" not in plano and email not in plano
     assert registro.detalle["invitacion"]["whatsapp"] == "texto"
 
 
@@ -708,7 +708,7 @@ async def test_dos_altas_con_el_mismo_correo_solo_la_primera_lleva_enlace(vended
     [inv_dos] = await _invitaciones(dos.negocio_tenant_id)
     assert inv_uno.token_nonce and inv_dos.token_nonce is None
     cuerpos = [c["body"] for c in correos if c["to"] == email]
-    assert sum("/invitacion#" in c for c in cuerpos) == 1
+    assert sum("/invitation#" in c for c in cuerpos) == 1
 
 
 async def test_el_aviso_es_el_mismo_aunque_el_alta_quede_en_revision(vendedores, correos, avisos) -> None:

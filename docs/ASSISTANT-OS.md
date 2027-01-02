@@ -315,5 +315,5 @@ flowchart TD
 - `yopoldo` leído de la BD de test `agent_core` (tenant `a12fea12-…`, spec activo,
   `app_settings`, `plugin_configs`, `tenant_subscriptions`, conteos de uso).
 - Playbooks del core en `core/playbooks/`; de packs en `packages/pack-*/playbooks/`.
-- Tools y config en `core/tools/core_skill.py`, `packages/pack-*/pack_*/{skills,config}.py`.
+- Tools y config en `core/composicion/core_skill.py`, `packages/pack-*/pack_*/{skills,config}.py`.
 - Sin secretos transcritos: solo estructura y valores no sensibles.

@@ -23,13 +23,13 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import select, text
 
-from core.admin.roles import es_master
 from core.api.deps import Principal, get_principal
 from core.api.errors import ApiError
 from core.db.models import Referral, Tenant
 from core.db.session import get_session
 from core.referrals.anulacion import ANULA_POR_MASTER, anular_en_sesion
 from core.referrals.consumidores import MARCA_REVERSA_TRAS_OTORGAR
+from core.security.roles import es_master
 from core.shared.tenant import tenant_scope
 
 router = APIRouter(prefix="/admin/platform/referidos", tags=["admin · plataforma"])

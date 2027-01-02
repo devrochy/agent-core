@@ -46,6 +46,17 @@ MENSAJES = {
     "dato_no_dicho": ("dato",),
     "confirmacion_vencida": ("accion",),
     "confirmacion_repedida": (),
+    # Adenda 2026-12-28 de ADR-0113: lo que no se guarda al abrir el recorrido.
+    "dato_despues_de_iniciar": ("dato",),
+    # Adenda 2026-12-28 (b): consultó lo del primer paso sin abrir el recorrido que el cliente ya pidió.
+    "recorrido_sin_abrir": ("procedimientos",),
+    # Adenda 2026-12-28 (c): guardó un dato que puede traer otro adentro (la ciudad en la dirección).
+    "dato_dentro_de_otro": ("guardado", "valor", "rotulo", "dato"),
+    # Adenda 2026-12-29: iba a responder sin guardar lo que el cliente acaba de dar.
+    "datos_sin_guardar": ("datos",),
+    "datos_del_anterior": ("datos",),
+    # Adenda 2027-01-01: escribió él el resumen del sistema, sin un recorrido abierto.
+    "resumen_sin_recorrido": ("procedimientos",),
     # Smoke de test 2026-10-20: correo con el dominio mal escrito.
     "correo_dudoso": ("dato", "sugerido"),
     # Adenda 2026-11-22 de ADR-0113: la acción confirmada corre con los args que vio el cliente.
@@ -90,7 +101,7 @@ def parsear_mensajes(contenido: str) -> dict[str, str]:
 
 @cache
 def mensajes() -> dict[str, str]:
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_mensajes(load_core_playbook("motor"))
 
@@ -153,7 +164,7 @@ def parsear_lexico(contenido: str) -> frozenset[str]:
 
 @cache
 def lexico_si() -> frozenset[str]:
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_lexico(load_core_playbook("confirmacion"))
 

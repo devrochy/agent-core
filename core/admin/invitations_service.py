@@ -34,9 +34,9 @@ from core.admin.collaborators_service import (
     scope_del_negocio,
     validar_pack_roles,
 )
-from core.admin.roles import actua_como_master
 from core.db.models import Admin, AdminPermission, Tenant, TenantInvitation, TenantUser
 from core.db.session import get_session
+from core.security.roles import actua_como_master
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)
@@ -394,7 +394,7 @@ def url_del_panel() -> str:
 def enlace_de_invitacion(token: str) -> str:
     """El token va en el fragmento (`#`): el navegador no lo manda al servidor, así que no
     queda en los logs del proxy. La página del panel lo lee y llama a `accept-invitation`."""
-    return f"{url_del_panel()}/invitacion#{token}"
+    return f"{url_del_panel()}/invitation#{token}"
 
 
 async def crear_invitacion_owner(

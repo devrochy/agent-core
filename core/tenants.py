@@ -256,8 +256,7 @@ async def _limpiar_redis(
         borradas += int(await r.unlink(*suyas[i : i + _REDIS_LOTE]))
     # Sus entradas de la DLQ (texto y teléfono de sus clientes, ADR-0053): no esperan
     # a que venza la retención de la DLQ.
-    from core.orchestrator.consumer import DEAD_LETTER_STREAM
-    from core.orchestrator.retencion_streams import borrar_dlq_del_tenant
+    from core.shared.retencion_streams import DEAD_LETTER_STREAM, borrar_dlq_del_tenant
 
     borradas += await borrar_dlq_del_tenant(r, DEAD_LETTER_STREAM, tid)
     return borradas

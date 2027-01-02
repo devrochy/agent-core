@@ -25,7 +25,6 @@ from sqlalchemy import text
 
 from core import almacenamiento
 from core.admin.permissions import effective_access
-from core.admin.roles import actua_como_master
 from core.agents.sincronizar_pagos import sincronizar_tras_cambio_de_pagos
 from core.api.deps import Principal, require, require_owner_or_master
 from core.api.errors import ApiError
@@ -48,6 +47,7 @@ from core.payments.tipos import (
     qr_key_valida,
     tipos_del_agente,
 )
+from core.security.roles import actua_como_master
 from core.shared.tenant import current_tenant_slug
 
 router = APIRouter(tags=["tipos de pago"])

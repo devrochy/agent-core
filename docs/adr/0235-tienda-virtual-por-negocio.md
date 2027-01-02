@@ -377,3 +377,113 @@ Otro salto responde 409. La regla vive en una función que usan la API y la ruta
 - **Suprimir a un titular** borra su contacto de los pedidos cerrados y deja los montos. Un pedido en curso se conserva y se informa.
 
 **Consecuencias.** El KPI «Pedidos» incluye los de tienda sin confirmar; «Por despachar» no. `TRUSTED_PROXY_CIDRS` debe acotarse antes de abrir la compra: es un paso del despliegue. Volver a la imagen anterior con compras hechas mostraría a los compradores provisionales como clientes: antes hay que pausar las tiendas. Al subir, las llaves de Turnstile se ponen cuando la API y los workers ya corren esta versión: la anterior confirmaría un pedido sin convertir al comprador en cliente.
+
+## Adenda 2026-12-28 — pago en línea y estado del pedido (HU-TDA-08)
+
+- **Estado de la adenda:** aceptada por el dueño el 2026-12-28. Precisa §3, §4, §6 y §9, y reemplaza un punto de la adenda del 2026-12-27.
+
+**Problema.** El pedido con pago en línea necesita una página de pago que se pueda pedir más de una vez sin cobrar dos veces. PSE tarda en responder: quien vuelve y pulsa «pagar» otra vez podría pagar dos. Y quien ya compró no puede quedarse sin su pedido porque el dueño pausó la tienda.
+
+**Decisión.**
+
+- **Crear el pedido no habla con la pasarela.** El pedido nace por pagar y aparta stock 75 minutos. Se agrega `POST /{subdominio}/pedidos/pago`, con el token en `X-Pedido-Token`: es el único punto que entrega un link, en el primer intento y en los reintentos.
+- **Antes de entregar un link se le pregunta a la pasarela por los anteriores.** Con un pago en proceso responde 409 `pago_en_proceso`; con uno hecho, 409 `pago_recibido`, y queda aplicado. Si la pasarela no responde en 30 segundos, 503 y ningún link. Preferimos frenar un reintento a cobrar dos veces.
+- **`GET /{subdominio}/pedidos/estado` no cambia nada.** Devuelve una `situacion` calculada, los renglones, el total y si se puede pagar. No trae dirección, documento, teléfono ni correo. Volver de la pasarela se muestra como `por_pagar` hasta que el pago se confirme.
+- **Reemplaza «sin contra entrega no hay compra»:** hay compra si el negocio ofrece contra entrega o pago en línea. El pago en línea se ofrece con su tipo activo, una cuenta que declare su mínimo y moneda COP. `/resolver` publica ese mínimo y el servidor lo vuelve a exigir al crear.
+- **Una tienda pausada responde por los pedidos ya hechos,** en esas dos rutas y solo con su token. Con otro token da el mismo 404 de una dirección que no existe. Retirada, o con el negocio suspendido, no responde.
+- **La mora no impide pagar un pedido existente:** el plan se valida al crear. Apagar el pago en línea sí deja de entregar links; un link ya entregado sigue cobrando y ese pago se aplica.
+- **El link nuevo exige 15 minutos por delante,** así que el primer clic se puede hacer hasta 45 minutos después de pedir. Con el link ya creado se paga hasta el minuto 60. Reabrir un pedido descarta su link.
+- **El negocio recibe un aviso cuando le pagan** un pedido de la tienda. El de pedido nuevo le dice que no despache hasta entonces.
+- **Marcar pagado a mano no apaga el link:** si después entra el pago en línea, el negocio recibe un aviso para que devuelva uno de los dos. Y si el negocio cambia de cuenta de cobro, el link de la anterior ya no se entrega.
+- **El tope de pedidos sin confirmar cuenta también los que están por pagar:** apartan el mismo stock.
+
+**Consecuencias.** Un negocio con más de mil transacciones en el rango consultado puede recibir `desconocido` y frenar reintentos: se ve en `tienda_pasarela_sin_respuesta` y en las quejas de «intenta de nuevo». Queda por verificar en el sandbox de Wompi si un link admite otro intento tras un rechazo; si no, un reintento necesitará un link nuevo.
+
+## Adenda 2026-12-29 — transferencia con el agente por WhatsApp (HU-TDA-15)
+
+- **Estado de la adenda:** aceptada por el dueño (2026-12-29). Precisa §2, §5, §7, §8, §10 y §11.
+
+**Problema.** §10 deja abierto lo que pasa en los bordes. Leer una foto tarda y el pedido puede vencer mientras tanto. Un comprobante en revisión aparta stock sin límite, así que unas fotos cualquiera podrían vaciar la tienda. Quien robe el mensaje recibiría la factura de otro. Y ofrecer transferencia con un agente que no va a contestar deja al comprador sin salida.
+
+**Decisión.**
+
+*El código*
+
+- **Se deriva del id del pedido con HMAC,** como el token público, y en la base queda solo su huella (`link_code_hash`). Pedirlo dos veces da el mismo: el mensaje que ya va en camino no se invalida. Reemplaza «recargar emite otro».
+- **Solo lo entrega `POST /{subdominio}/pedidos/codigo`,** con `X-Pedido-Token` y al tocar el botón. Responde el enlace de WhatsApp completo. Consultar el estado nunca lo trae, y el número del negocio para transferir solo sale por esta ruta.
+- Emitir y vincular exigen lo mismo: transferencia, pedido abierto, pago pendiente o rechazado y datos del comprador sin suprimir. Vincular lo revalida con el pedido bloqueado.
+
+*Vincular*
+
+- **`vincular_pedido_de_tienda` está en todas las etapas de `comprobar_transferencia`,** no solo en la primera, junto con `consultar_estado_pedido`. Si la conversación ya hablaba de otro pedido, el motor cambia de pedido y retrocede. `order_id` lo sigue fijando `consultar_estado_pedido`: `procedure/1` admite un solo origen por dato.
+- Mira los últimos 5 mensajes entrantes y toma el código más reciente. Solo por WhatsApp.
+- **Una conversación tiene un solo pedido vinculado sin pagar.** Para vincular otro, el anterior debe pagarse, vencer o cancelarse.
+- Un código inventado, de otro negocio o ya usado en otra conversación recibe la misma respuesta. Eso se comprueba antes que el vencimiento. El límite de intentos cuenta solo los fallidos: nadie puede agotar el cupo de los demás con códigos buenos.
+- La respuesta incluye forma de entrega y ciudad, para que quien recibió el enlace de otra persona note que el pedido no es suyo. No incluye nombre, dirección, teléfono ni documento.
+
+*Plazos*
+
+- **Al vincular, el plazo pasa a ser al menos 30 minutos desde ese momento,** una vez. No se suman 30 a lo que quedaba.
+- **Antes de leer una foto nueva, el plazo pasa a ser al menos 10 minutos,** con el pedido bloqueado, hasta 5 fotos por pedido. El tope limita la prórroga y la lectura; el comprobante se guarda siempre.
+- **Las 24 horas para corregir** corren desde el primer rechazo y una sola vez (`transfer_rejected_at`). `extended_at` de §2 no se crea: la prórroga de 30 minutos la marca `linked_at`. Las 24 horas las dan una persona, o la lectura cuando la cuenta y la fecha son correctas y falta dinero. Cualquier otra foto rechazada no da plazo.
+- **«No llegó el pago» pone el plazo en ahora.** Si no, tras las 24 horas de un rechazo el pedido retendría stock hasta un día más.
+- Un comprobante en revisión no vence, como pide D-SPEC-63-10. Lo limitan el vínculo único por conversación y el tope de pedidos sin confirmar, y el negocio recibe un aviso.
+
+*Comprobantes*
+
+- **Solo valen las fotos enviadas después de vincular.**
+- **La misma referencia en otro pedido va a revisión.** Hoy solo se compara el archivo, y otra captura de la misma transferencia pasaría como nueva. Vale para todos los orígenes.
+- Un pago aprobado por la lectura en un pedido de la tienda avisa al negocio y le recuerda verificar en su banco.
+
+*Factura, cuota y supresión*
+
+- **La factura va al chat solo si el número de WhatsApp coincide con `buyer_phone`.** Si no, o si WhatsApp no entrega el número (`@lid`), queda en la página del pedido.
+- **Un pedido vinculado no cuenta dos veces:** al pagarse, el comprador deja de ser provisional sin sumar en el plan; ya suma quien escribió.
+- **Suprimir a quien vinculó no borra al comprador:** se desvincula y conserva los datos de la compra. Suprimir al comprador incluye sus comprobantes, con la foto.
+
+*Cuándo se ofrece*
+
+- **Una función del core responde si el WhatsApp del negocio atiende ahora,** y devuelve número y agente. Refleja lo que frena un mensaje entrante: suscripción, interruptor global, bot del negocio, conexión activa, pública, conectada y sin pausa (en Meta, la de la cuenta), horario del agente si bloquea, créditos y cupo de clientes. Mira al agente que el router elegiría para el mensaje escrito, que puede no ser el de por defecto, en la release y en la canary si hay: debe estar sin pausa y tener la tool. Un número de prueba de Twilio no sirve.
+- Comercio agrega dos condiciones: que ese agente tenga una cuenta de transferencia, y que el mensaje escrito no contenga una palabra de escalamiento del negocio.
+- **Con varias conexiones, la principal si atiende; si no, la primera que atienda.** Un pedido ya vinculado sigue solo en la suya.
+- `/resolver` la consulta con una caché de un minuto y sin candados. Crear el pedido y pedir el código la revisan sin caché. Ante un error, no se ofrece.
+- Si deja de atender después de crear el pedido, la página lo dice y conserva el contacto del negocio.
+
+*Contrato*
+
+- `situacion` gana `por_transferir` y `comprobante_rechazado`. `PedidoPublico` gana `transferencia`, que dice si se puede escribir y si ya se vinculó.
+
+**Consecuencias.** `/resolver` deja ver si el negocio ofrece transferencia en ese momento, no por qué dejó de hacerlo. Un comprador cuyo código usó otra persona no puede recuperarlo: hace otro pedido, y el negocio cancela el primero. Una conversación ya escalada, en pausa o con otro especialista no se puede prever: la atiende una persona. Queda por comprobar con un journey que el agente vincule cuando estaba en medio de otra tarea, como tomar un pedido; si no lo hace, se ajusta antes de encender la forma de pago. Los agentes actuales no la ofrecen hasta republicarse.
+
+## Adenda 2026-12-30 — vista previa de una versión (HU-TDA-11)
+
+- **Estado de la adenda:** aceptada por el dueño (2026-12-30). Precisa §3 y §4.8.
+
+Precisa el §4.8. El editor del panel guarda, muestra y publica.
+
+- **La vista previa es la tienda real, no una copia en el panel.** Así no hay dos formas de pintar la misma configuración.
+- **Muestra una versión guardada.** Las versiones no se editan y publicar exige el `version_id`, así que se puede publicar justo la que se vio. El servidor no registra que alguien la haya abierto: exigirlo, si hace falta para lo que genere la IA, se decide en HU-TDA-14, y pedir el enlace seguirá sin escribir nada.
+- **Va por una dirección reservada, `vista-previa`,** porque una tienda sin publicar no tiene dirección. El enlace es `<TIENDA_URL con vista-previa>/<token>`. Desde ahora ningún negocio puede tomar ese nombre.
+- **El token firma propósito, negocio, tienda, versión y vencimiento (una hora)** con la firma de `core.almacenamiento`. Todo uso nuevo de esa firma lleva un prefijo de propósito, para que un token no sirva en lugar de otro. No se guarda ni se revoca. En cada visita se vuelve a comprobar que la tienda esté encendida en la plataforma, que el negocio esté activo y con Comercio, y que la versión siga siendo suya.
+- **Abre también una tienda pausada o retirada.** Es una excepción al §3: sirve para revisar antes de reanudar. Un negocio sin plan puede mostrar así su catálogo, de a una hora por enlace y sin vender.
+- **No hay rutas públicas nuevas.** Las cinco de lectura aceptan la cabecera `X-Vista-Previa`, que manda sobre la dirección. Las de compra y de pedidos no la leen.
+- **Solo lectura:** sin compra ni chat, y todo con `no-store`. Un token alterado, vencido o de una versión que ya no está da el 404 único y suma al cupo de fallos de la IP.
+- **Dónde queda el token:** no en los registros de la API, y Sentry lo tapa. Sí en la dirección, así que puede quedar en el historial del navegador y en los registros de la tienda y de Cloudflare. Por eso dura poco.
+- **Quien puede leer la tienda en el panel puede pedir el enlace** (`POST …/tienda/versiones/{id}/vista-previa`). No exige plan ni suscripción al día: guardar un borrador tampoco.
+- **Se abre en otra pestaña.** Incrustarla en el panel obligaría a relajar `frame-ancestors 'none'` en la aplicación donde se paga.
+
+*Lo que debe cumplir la aplicación de la tienda*
+
+- Es la única excepción a «la aplicación no interpreta dominios»: reconoce el host **exacto** que sale de `TIENDA_URL`, o el primer segmento en los hosts por ruta. Nunca por prefijo, para no romper un dominio propio.
+- Toma el token solo de la ruta, nunca de una cabecera del visitante, y revisa su forma antes de llamar a la API: pedir `/favicon.ico` no debe gastar el cupo de fallos.
+- Sirve esas páginas con `Referrer-Policy: no-referrer` y `noindex`.
+
+*Despliegue:* backend, tienda y panel, en ese orden; si el panel sale antes, su botón abre un enlace muerto. En producción necesita el comodín `*.solvershub.site`.
+
+`TiendaVersionDetalleOut` gana `logo_url`, un enlace firmado de vida corta, y `GET …/versiones` gana `publicadas`.
+
+## Adenda 2026-12-31 — agente y mostrador también mueven inventario al cerrar y reabrir (HU-MOS-03)
+
+- **Estado de la adenda:** propuesta con HU-MOS-03. Cambia §7.
+
+Termina la excepción de «los demás orígenes conservan sus saltos hasta HU-MOS-03». Los saltos siguen permitidos, pero cerrar un pedido del agente o del mostrador repone y reabrirlo descuenta otra vez. `POST /orders/{id}/status` puede responder 409 `out_of_stock` también en ellos. Un pago que llega a un pedido vencido del agente retoma el inventario o, si no alcanza, queda `en_revision` con aviso, como en la tienda. El aviso de «cancelaste un pedido pagado» sale para los tres. La regla completa está en la adenda de ADR-0230.

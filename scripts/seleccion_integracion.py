@@ -8,7 +8,7 @@ los módulos que la PR toca.
 
 Un módulo se menciona cuando un test contiene `core.<módulo>` / `core/<módulo>` (o el nombre
 del paquete de un pack o canal). Si un módulo lo mencionan más de `MAX_TESTS_POR_MODULO`
-archivos es transversal (db, config, security…) y se corre todo, como antes de la adenda.
+archivos es transversal (db, shared) y se corre todo lo marcado.
 
 Solo usa la librería estándar: corre antes de preparar el entorno de Python.
 """
@@ -23,15 +23,17 @@ RAIZ = Path(__file__).resolve().parent.parent
 TESTS = RAIZ / "tests" / "integration"
 NUCLEO = TESTS / "nucleo_aislamiento.txt"
 
-# Un módulo que citan más tests que esto es transversal: no se puede acotar por rutas.
-MAX_TESTS_POR_MODULO = 60
+# Un módulo que citan más tests que esto es transversal: no se puede acotar por rutas. Con 465 archivos, los
+# módulos grandes (commerce, admin, gateway) van de 100 a 135 y db y shared pasan de 400 (adenda 2026-12-31).
+MAX_TESTS_POR_MODULO = 150
 
-# Cambios que afectan a todos los tests o a la base: se corre toda la integración.
+# Cambios que afectan a todos los tests o a la base: se corre toda la integración. Los `packages/*.lock.json` no
+# cuentan: solo los leen scripts y tests unitarios, y el pack que cambió ya trae sus tests.
 _COMPLETA = re.compile(
     r"^(alembic/|alembic\.ini$|pyproject\.toml$|uv\.lock$|\.github/|docker/postgres/"
     r"|scripts/init_db\.py$|scripts/install_plugins\.sh$|scripts/seleccion_integracion\.py$|tests/conftest\.py$"
     r"|tests/integration/(conftest\.py|_[^/]*\.py|nucleo_aislamiento\.txt)$"
-    r"|packages/contracts/|packages/[^/]+\.json$|plugins/|cli/)"
+    r"|packages/contracts/|packages/sdk/|packages/(?![^/]+\.lock\.json$)[^/]+\.json$|plugins/|cli/)"
 )
 _TEST = re.compile(r"^tests/integration/(test_[^/]+\.py)$")
 _CORE = re.compile(r"^core/([^/.]+)(?:/|\.py$)")

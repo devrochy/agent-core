@@ -450,6 +450,85 @@ async def test_confirmacion_de_accion_atada_a_sus_argumentos_y_avance(negocios: 
     assert p.slots["reference"] == {**p.slots["reference"], "value": "REF-1", "source": "action:crear_pedido_m"}
 
 
+async def _resumen_enviado(conv: Any, monkeypatch) -> tuple[uuid.UUID, str]:  # type: ignore[no-untyped-def]
+    """La tarea en `confirmar` con el resumen de la cotización A ya enviado. Devuelve (tarea, botón)."""
+    task = await _tarea(conv, "confirmar")
+    await _turno(conv, _Guion([("aceptar_m", {"cotizacion": "A"}), "¿Confirmas la cotización A?"]), monkeypatch)
+    boton = await _boton(conv, task)
+    await _mensaje(conv, "outbound", "Antes de seguir, revisa que todo esté bien: cotización A", datetime.now(UTC))
+    return task, boton
+
+
+@pytest.mark.parametrize("texto", ["No, mejor no la agendes. Cancela, ya no quiero la cita", "No", "ya no la quiero"])
+async def test_el_boton_viejo_no_ejecuta_lo_que_el_cliente_rechazo(negocios: dict[str, uuid.UUID], monkeypatch, texto: str) -> None:  # type: ignore[no-untyped-def]
+    """El modelo contesta «listo, cancelado» sin llamar `cancelar_tarea` (test, 2026-12-31): el botón del
+    resumen que el cliente rechazó no puede valer."""
+    conv = await _conversacion(negocios["a"], cuando=datetime.now(UTC) - timedelta(minutes=5))
+    task, boton = await _resumen_enviado(conv, monkeypatch)
+    await _mensaje(conv, "inbound", texto, datetime.now(UTC))
+    r = await _turno(conv, _Guion(["Listo, no agendo nada."]), monkeypatch, texto)
+    assert r.text == "Listo, no agendo nada."  # la respuesta del modelo sale: el kernel no repite el resumen
+    await _mensaje(conv, "outbound", "Listo, no agendo nada.", datetime.now(UTC))
+
+    await _mensaje(conv, "inbound", "Confirmar", datetime.now(UTC))
+    await _entrada(conv, {"interactive_id": boton})
+    assert "confirmed" not in await _tipos(conv, task)
+    guion = _Guion([("aceptar_m", {"cotizacion": "A"}), "¿La confirmo?"])
+    await _turno(conv, guion, monkeypatch, "Confirmar")
+    assert "aceptar_m" not in LLAMADAS and "confirmation_required" in _resultado_de_tool(guion, 1)
+
+    # Si cambió de opinión, el resumen nuevo trae un botón que sí vale.
+    await _entrada(conv, {"interactive_id": await _boton(conv, task)})
+    await _turno(conv, _Guion([("aceptar_m", {"cotizacion": "A"}), "Listo."]), monkeypatch, "Confirmar")
+    assert LLAMADAS == ["aceptar_m"]
+
+
+async def test_un_si_despues_de_rechazar_no_confirma_lo_rechazado(negocios: dict[str, uuid.UUID], monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """«Cancela» → «¿seguro que la cancelo?» → «Sí, confirmo»: ese sí es para cancelar."""
+    conv = await _conversacion(negocios["a"], cuando=datetime.now(UTC) - timedelta(minutes=5))
+    await _resumen_enviado(conv, monkeypatch)
+    await _mensaje(conv, "inbound", "cancela", datetime.now(UTC))
+    await _turno(conv, _Guion(["¿Seguro que la cancelo?"]), monkeypatch, "cancela")
+    await _mensaje(conv, "outbound", "¿Seguro que la cancelo?", datetime.now(UTC))
+    await _mensaje(conv, "inbound", "Sí, confirmo", datetime.now(UTC))
+    guion = _Guion([("confirmar_tarea", {}), ("aceptar_m", {"cotizacion": "A"}), "Hecho."])
+    await _turno(conv, guion, monkeypatch, "Sí, confirmo")
+    assert "aceptar_m" not in LLAMADAS and "confirmation_required" in _resultado_de_tool(guion, 2)
+
+
+async def test_cancelar_varios_turnos_despues_tambien_vence_el_boton(negocios: dict[str, uuid.UUID], monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    conv = await _conversacion(negocios["a"], cuando=datetime.now(UTC) - timedelta(minutes=5))
+    task, boton = await _resumen_enviado(conv, monkeypatch)
+    for cliente, agente in (("¿a qué hora abren?", "A las 8. ¿Algo más?"), ("mejor cancélala", "Listo.")):
+        await _mensaje(conv, "inbound", cliente, datetime.now(UTC))
+        await _turno(conv, _Guion([agente]), monkeypatch, cliente)
+        await _mensaje(conv, "outbound", agente, datetime.now(UTC))
+    await _entrada(conv, {"interactive_id": boton})
+    assert "confirmed" not in await _tipos(conv, task)
+
+
+@pytest.mark.parametrize("texto", ["¿puedo cancelar después?", "¿No incluye el secado?", "Gracias, a qué hora abren?"])
+async def test_preguntar_algo_no_vence_el_boton(negocios: dict[str, uuid.UUID], monkeypatch, texto: str) -> None:  # type: ignore[no-untyped-def]
+    conv = await _conversacion(negocios["a"], cuando=datetime.now(UTC) - timedelta(minutes=5))
+    task, boton = await _resumen_enviado(conv, monkeypatch)
+    await _mensaje(conv, "inbound", texto, datetime.now(UTC))
+    await _turno(conv, _Guion(["Claro que sí."]), monkeypatch, texto)
+    await _entrada(conv, {"interactive_id": boton})
+    assert "confirmed" in await _tipos(conv, task)
+
+
+async def test_un_no_a_otra_pregunta_no_vence_el_boton(negocios: dict[str, uuid.UUID], monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """«¿Algo más?» → «No» → toca «Confirmar» en el resumen de dos turnos atrás."""
+    conv = await _conversacion(negocios["a"], cuando=datetime.now(UTC) - timedelta(minutes=5))
+    task, boton = await _resumen_enviado(conv, monkeypatch)
+    for cliente, agente in (("¿a qué hora abren?", "A las 8. ¿Algo más?"), ("No", "Perfecto.")):
+        await _mensaje(conv, "inbound", cliente, datetime.now(UTC))
+        await _turno(conv, _Guion([agente]), monkeypatch, cliente)
+        await _mensaje(conv, "outbound", agente, datetime.now(UTC))
+    await _entrada(conv, {"interactive_id": boton})
+    assert "confirmed" in await _tipos(conv, task)
+
+
 async def test_cierre_por_evento_del_outbox_solo_del_pedido_de_la_tarea(negocios: dict[str, uuid.UUID]) -> None:
     from core.events.outbox import emit_domain
     from core.tasks.domain_events_dispatch import entregar_evento

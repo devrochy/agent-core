@@ -33,3 +33,13 @@ Cambios compatibles con el consumidor actual; `snapshot` se mantiene en `"order/
 - Cambia `pack_commerce/foto_pedido.py` (conversación vacía, descuento del pedido, métodos nuevos) y una regla de `pack_invoicing/handler.py` para `channel = mostrador`.
 - Se agregan pruebas de contrato: foto de un pedido de mostrador con descuento, sin conversación y con método presencial; y la regla de consumidor final inmediato (con y sin permiso del negocio).
 - Se implementa en HU-MOS-01 (agent-core#1099); HU-MOS-02 extiende el pago manual.
+
+## Adenda 2026-12-31 — pago manual con método (HU-MOS-02)
+
+Amplía el punto 3. `payment-status` con `marcar_pagado` recibe cómo pagó el cliente (`metodo`, `referencia`, `recibido`).
+
+1. **`payment_method` de `order/1` es el método con el que se pagó**, si alguien lo registró; si no, el acordado. Vale para cualquier origen: un pago en línea acordado y cobrado por transferencia pide aprobación (ADR-0221 §12). El pedido conserva los dos datos: `payment_method` (acordado) y `paid_method` (real).
+2. **Excepción: la contraentrega** conserva `efectivo_contraentrega` aunque se cobre antes. Su factura sale una sola vez, de `order.delivered`. Límite conocido: si se cobró por transferencia, se factura al entregar sin aprobación, igual que hoy.
+3. **Con `metodo` solo se paga un pedido `pendiente` o `rechazado`.** Responde 409 si ya está pagado (`already_paid`), si hay un pago en revisión (`payment_in_review`, que se resuelve por ADR-0235 §7) o un comprobante por revisar (`proof_pending`, SPEC-48). `Idempotency-Key` es obligatoria y un reintento devuelve 200 sin cambiar nada.
+4. **Sin `metodo` nada cambia**, ni siquiera el 200 al repetir sobre un pedido pagado: lo usan el panel y la app publicados.
+5. **Quién cobró y cuándo** quedan en `paid_by` y `paid_at`. `payment_status_changed_by/at` guarda solo el último cambio, y una devolución lo pisaría.

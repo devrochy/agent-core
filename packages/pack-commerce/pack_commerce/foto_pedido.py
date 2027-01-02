@@ -18,7 +18,8 @@ from typing import Any
 import structlog
 from sqlalchemy import select
 
-from core.db.models import Conversation
+from core.db.models import Conversation, Customer
+from core.shared.telefono import telefono_de_whatsapp
 from pack_commerce.models import Order, OrderItem, Product, ProductVariant, Quote
 
 log = structlog.get_logger()
@@ -37,6 +38,19 @@ def texto_descripcion(nombre_producto: str | None, atributos: dict | None) -> st
     nombre = (nombre_producto or "").strip() or "Producto"
     extra = ", ".join(f"{k}: {v}" for k, v in sorted((atributos or {}).items()) if str(v).strip())
     return f"{nombre} ({extra})" if extra else nombre
+
+
+async def _es_su_numero(session: Any, order: Order) -> bool:
+    """¿Quien escribe por WhatsApp tiene el teléfono de la compra? Sin número (`@lid`) no se sabe: no."""
+    externo = (
+        await session.execute(
+            select(Customer.external_id).where(
+                Customer.id == order.customer_id, Customer.tenant_id == order.tenant_id, Customer.channel == "whatsapp"
+            )
+        )
+    ).scalar_one_or_none()
+    telefono = telefono_de_whatsapp(externo) if externo else None
+    return telefono is not None and telefono == order.buyer_phone
 
 
 async def descripcion_de_variante(session, variant_id: uuid.UUID, tenant_id: uuid.UUID) -> str:  # type: ignore[no-untyped-def]
@@ -70,6 +84,14 @@ async def moneda_del_negocio() -> str:
     except Exception:
         log.warning("foto_pedido_moneda_respaldo")
         return MONEDA_POR_DEFECTO
+
+
+def _metodo_para_facturar(order: Order) -> str:
+    """Con qué se pagó, si alguien lo registró; si no, lo acordado (adenda de ADR-0231). Una contraentrega conserva el suyo
+    aunque se cobre antes: su factura sale una sola vez, de `order.delivered`."""
+    if order.payment_method == "efectivo_contraentrega":
+        return order.payment_method
+    return order.paid_method or order.payment_method
 
 
 async def construir_foto(session, order: Order) -> dict[str, Any]:  # type: ignore[no-untyped-def]
@@ -122,16 +144,21 @@ async def construir_foto(session, order: Order) -> dict[str, Any]:  # type: igno
         ).scalar_one_or_none()
     elif order.origin == "mostrador":
         canal = "mostrador"  # ADR-0231: sin conversación, el canal es el mostrador
+    # A quién se le entrega la factura. Un pedido de la tienda lo pudo pagar otra persona, y la factura trae los datos de quien
+    # compró: va al chat solo si es su mismo número. Si no, queda en la página del pedido (ADR-0235 §11).
+    cliente, conversacion = order.customer_id, order.conversation_id
+    if order.buyer_customer_id and conversacion is not None and not await _es_su_numero(session, order):
+        cliente, conversacion = order.buyer_customer_id, None
     return {
         "snapshot": SNAPSHOT,
         "order_id": str(order.id),
         "public_order_number": order.public_order_number,
-        "customer_id": str(order.customer_id),
+        "customer_id": str(cliente),
         # De quién son los datos fiscales, si no son los de `customer_id` (ADR-0235 §11). Nulo fuera de la tienda.
         "fiscal_customer_id": str(order.buyer_customer_id) if order.buyer_customer_id else None,
-        "conversation_id": str(order.conversation_id) if order.conversation_id is not None else "",
+        "conversation_id": str(conversacion) if conversacion is not None else "",
         "channel": canal or "",
-        "payment_method": order.payment_method,
+        "payment_method": _metodo_para_facturar(order),
         "currency": await moneda_del_negocio(),
         "subtotal": str(subtotal),
         "discount": str(descuento),

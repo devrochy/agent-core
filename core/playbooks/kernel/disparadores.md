@@ -11,6 +11,8 @@ ahora
 ante
 como
 con
+contra
+contrario
 cual
 cuando
 de
@@ -101,6 +103,8 @@ apartamento: apartamentos, apto, aptos, apartaestudio, apartaestudios
 arrendar: arriendo, arriendan, alquilar, alquiler, alquilan, renta, rentar
 aldia: ponerme al dia, me pongo al dia, pongo al dia, atrasado, atrasada, lo atrasado, deuda, debo, saldo pendiente, saldo, mora, lo que debo
 fecha: lunes, martes, miercoles, jueves, viernes, sabado, domingo, manana, quincena, fin de mes, otra semana, proxima semana, semana que viene, el 15, el 30
+efectivo: contra entrega, contraentrega, contra reembolso, contrareembolso
+clave: contrasena, contrasenas
 ## conectores
 y
 e

@@ -9,6 +9,8 @@ from __future__ import annotations
 from pack_invoicing.estados import EMITIENDO, PENDIENTE_APROBACION
 
 TRANSFERENCIA = "transferencia"
+CANAL_TIENDA = "tienda"
+EN_PAGINA = "en_pagina"  # estado de entrega: se descarga desde la página del pedido
 MODO_AUTOMATICO = "automatico"
 
 

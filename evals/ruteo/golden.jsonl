@@ -95,3 +95,11 @@
 {"catalogo": "tienda_pagos", "texto": "cuál es el estado de mi pago", "esperado": "pack_commerce.pago_en_linea"}
 {"catalogo": "tienda_pagos", "texto": "hola", "esperado": null}
 {"catalogo": "tienda_pagos", "texto": "¿aceptan tarjeta?", "esperado": null}
+{"catalogo": "tienda_planes", "texto": "quiero hacer un pedido", "esperado": "pack_commerce.tomar_pedido"}
+{"catalogo": "tienda_planes", "texto": "quiero pedir dos hamburguesas contra entrega", "esperado": "pack_commerce.tomar_pedido"}
+{"catalogo": "tienda_planes", "texto": "quiero pedir a domicilio, pago contra entrega", "esperado": "pack_commerce.tomar_pedido"}
+{"catalogo": "tienda_planes", "texto": "me lo mandan a la casa contraentrega", "esperado": "pack_commerce.tomar_pedido"}
+{"catalogo": "tienda_planes", "texto": "lo quiero contratar", "esperado": "pack_subscriptions.contratar_plan"}
+{"catalogo": "tienda_planes", "texto": "quiero contratar el plan básico", "esperado": "pack_subscriptions.contratar_plan"}
+{"catalogo": "tienda_planes", "texto": "pago contra entrega", "esperado": null}
+{"catalogo": "tienda_planes", "texto": "olvidé mi contraseña", "esperado": null}

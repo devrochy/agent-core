@@ -180,9 +180,9 @@ async def preparar(tenant_id: uuid.UUID, slug: str) -> str | None:
     """Deja el negocio de prueba listo para el Agent OS. Devuelve None si quedó listo o el motivo
     si no (nunca lanza: los datos y las cuentas del tester sirven igual). 409 si ya hay una
     corrida en curso para ese negocio (`QaError`)."""
-    from core.admin.roles import testers_habilitados
     from core.plugin_manager import plugin_manager
     from core.qa.service import QaError
+    from core.security.roles import testers_habilitados
 
     if not testers_habilitados():
         return "Los datos de prueba solo existen en el entorno de test (QA_TESTERS_ENABLED)."

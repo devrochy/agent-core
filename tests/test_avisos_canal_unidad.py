@@ -158,7 +158,7 @@ def test_nadie_fuera_de_la_ruta_master_escribe_la_bandera() -> None:
 
     raiz = Path(__file__).resolve().parent.parent
     permitidos = {"core/gateway/avisos_bandera.py", "core/api/routers/platform.py"}
-    lectores = {"core/events/core_handlers.py", "core/provisioning/owner.py"}
+    lectores = {"core/composicion/core_handlers.py", "core/provisioning/owner.py"}
     for ruta in (raiz / "core").rglob("*.py"):
         rel = ruta.relative_to(raiz).as_posix()
         texto = ruta.read_text(encoding="utf-8")
@@ -470,7 +470,7 @@ def test_los_textos_por_canal_se_validan_al_guardar() -> None:
 
 @pytest.mark.asyncio
 async def test_el_handler_con_la_bandera_apagada_no_busca_fuera_de_whatsapp(monkeypatch) -> None:
-    import core.events.core_handlers as handlers
+    import core.composicion.core_handlers as handlers
 
     buscadas: list[str] = []
 
@@ -483,7 +483,7 @@ async def test_el_handler_con_la_bandera_apagada_no_busca_fuera_de_whatsapp(monk
     async def _no_deberia(*_a, **_k):
         buscadas.append("fuera de whatsapp")
 
-    monkeypatch.setattr(handlers, "_whatsapp_conversation_for", _sin_whatsapp)
+    monkeypatch.setattr("core.gateway.avisos_canal.conversacion_de_whatsapp", _sin_whatsapp)
     monkeypatch.setattr(avisos_bandera, "habilitada_actual", _apagada)
     monkeypatch.setattr(ac, "conversacion_de_texto_para", _no_deberia)
     async with tenant_scope(TENANT):
@@ -493,7 +493,7 @@ async def test_el_handler_con_la_bandera_apagada_no_busca_fuera_de_whatsapp(monk
 
 @pytest.mark.asyncio
 async def test_el_handler_con_la_bandera_encendida_busca_web_messenger_e_instagram(monkeypatch) -> None:
-    import core.events.core_handlers as handlers
+    import core.composicion.core_handlers as handlers
 
     vistas: list[tuple[str, str]] = []
     conversacion = _conversacion("web")
@@ -522,7 +522,7 @@ async def test_el_handler_con_la_bandera_encendida_busca_web_messenger_e_instagr
         async def __aexit__(self, *a):
             return False
 
-    monkeypatch.setattr(handlers, "_whatsapp_conversation_for", _sin_whatsapp)
+    monkeypatch.setattr("core.gateway.avisos_canal.conversacion_de_whatsapp", _sin_whatsapp)
     monkeypatch.setattr(handlers, "get_session", lambda: _Sesion2())
     monkeypatch.setattr(avisos_bandera, "habilitada_actual", _encendida)
     monkeypatch.setattr(ac, "conversacion_de_texto_para", _busca)

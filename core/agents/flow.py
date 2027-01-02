@@ -125,7 +125,7 @@ def _assert_safe_slug(slug: str) -> None:
     Reutiliza `_validate_slug` de onboarding (misma regla que el alta), porque
     `tenant_flow_path`/`seed_tenant_flow` son API de lectura/escritura a
     filesystem: mismo criterio ya aplicado a los playbooks (ADR-0026,
-    `core/agents/playbooks.py::_SAFE_PLAYBOOK_NAME`).
+    `core/shared/playbooks.py::_SAFE_PLAYBOOK_NAME`).
     """
     from core.onboarding import _validate_slug
 

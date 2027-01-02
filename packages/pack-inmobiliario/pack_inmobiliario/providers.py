@@ -12,7 +12,9 @@ from typing import Any
 
 from sqlalchemy import Select, select
 
-from core.admin.lead_registry import (
+from core.db.models import Admin
+from core.db.session import get_session
+from core.shared.lead_registry import (
     Cursor,
     LeadColumn,
     LeadFilter,
@@ -21,10 +23,13 @@ from core.admin.lead_registry import (
     antes_del_cursor,
     lead_registry,
 )
-from core.db.models import Admin
-from core.db.session import get_session
 from core.shared.tenant import get_current_tenant_id
-from pack_inmobiliario.models import ETAPAS_OPORTUNIDAD, Oportunidad, OportunidadEvento
+from pack_inmobiliario.models import (
+    ETAPAS_CERRADAS,
+    ETAPAS_OPORTUNIDAD,
+    Oportunidad,
+    OportunidadEvento,
+)
 
 PLUGIN_ID = "pack_inmobiliario"
 SOURCE = "pack_inmobiliario.oportunidad"
@@ -154,6 +159,24 @@ async def _timeline(customer_id: uuid.UUID, cursor: Cursor | None, limit: int) -
     return eventos
 
 
+async def _impide_eliminar(customer_id: uuid.UUID) -> str | None:
+    """Una oportunidad abierta sigue en el embudo (ADR-0236)."""
+    async with get_session() as session:
+        fila = (
+            await session.execute(
+                select(Oportunidad.id)
+                .where(
+                    Oportunidad.tenant_id == get_current_tenant_id(),
+                    Oportunidad.customer_id == customer_id,
+                    Oportunidad.deleted_at.is_(None),
+                    Oportunidad.etapa.not_in(ETAPAS_CERRADAS),
+                )
+                .limit(1)
+            )
+        ).first()
+    return "tiene una oportunidad abierta" if fila else None
+
+
 lead_registry.register(
     PLUGIN_ID,
     columns=[
@@ -168,5 +191,6 @@ lead_registry.register(
     timeline=_timeline,
     agent_key="inmobiliaria",
     agent_name="Inmobiliaria",
+    impide_eliminar=_impide_eliminar,
     relacion=LeadRelacion(con_datos=_con_datos),
 )

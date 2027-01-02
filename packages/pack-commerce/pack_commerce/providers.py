@@ -15,9 +15,12 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import Select, and_, case, func, literal, select, union, union_all
+from sqlalchemy import Select, and_, case, func, literal, or_, select, union, union_all
 
-from core.admin.lead_registry import (
+from core.db.models import Customer
+from core.db.session import get_session
+from core.leads import servicio as leads_core
+from core.shared.lead_registry import (
     Cursor,
     LeadColumn,
     LeadFilter,
@@ -26,9 +29,6 @@ from core.admin.lead_registry import (
     antes_del_cursor,
     lead_registry,
 )
-from core.db.models import Customer
-from core.db.session import get_session
-from core.leads import servicio as leads_core
 from core.shared.tenant import get_current_tenant_id
 from pack_commerce import ficha as _ficha
 from pack_commerce.models import Order, Quote
@@ -290,6 +290,25 @@ async def _timeline(customer_id: uuid.UUID, cursor: Cursor | None, limit: int) -
     return eventos
 
 
+async def _impide_eliminar(customer_id: uuid.UUID) -> str | None:
+    """Un pedido sin entregar sigue en curso (ADR-0236)."""
+    async with get_session() as session:
+        fila = (
+            await session.execute(
+                select(Order.id)
+                .where(
+                    Order.tenant_id == get_current_tenant_id(),
+                    # Un pedido de la tienda vinculado a otro WhatsApp guarda aparte a quien compró.
+                    or_(Order.customer_id == customer_id, Order.buyer_customer_id == customer_id),
+                    Order.deleted_at.is_(None),
+                    Order.status.in_(("abierto", "despachado")),
+                )
+                .limit(1)
+            )
+        ).first()
+    return "tiene un pedido sin entregar" if fila else None
+
+
 lead_registry.register(
     PLUGIN_ID,
     columns=[
@@ -308,6 +327,7 @@ lead_registry.register(
     agent_key="ventas",
     agent_name="Ventas",
     icon="shopping-cart",
+    impide_eliminar=_impide_eliminar,
     relacion=LeadRelacion(con_datos=_con_datos, ficha=_ficha.ficha, detalle=_ficha.detalle),
 )
 

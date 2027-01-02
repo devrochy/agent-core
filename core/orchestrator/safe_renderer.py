@@ -26,11 +26,22 @@ from typing import Any
 
 from core.orchestrator import cierre_repetido
 from core.orchestrator.verificador.evidencia import URL_RE
+from core.plugin_manager import plugin_manager
+from core.releases.packs import es_de_plataforma
 from core.scheduling import RESPALDA_AGENDA
 
 SAFE_APPEND_KEY = "_safe_append"
 IMAGE_URL_KEY = "_image_url"
 TOOL_NAME_KEY = "_tool_name"
+# El `_safe_append` de esa tool cuenta un cambio que el cliente ya no puede deshacer leyendo el chat (se movió o se canceló
+# su cita): sale aunque el turno termine en un asesor, sin presupuesto o pidiendo otra confirmación.
+AVISO_OBLIGATORIO_KEY = "_aviso_obligatorio"
+
+
+def objetos_de_cierre() -> frozenset[str]:
+    """Lo que dejan hecho las acciones de todos los packs de la plataforma («visita», «pedido»), los use o no el negocio.
+    Un plugin propio de un negocio no cuenta: cambiaría las respuestas de los demás."""
+    return frozenset(o for m in plugin_manager.list_modules() if es_de_plataforma(m) for o in m.objetos_de_cierre)
 
 
 @dataclass
@@ -49,6 +60,13 @@ def extract_safe_extras(tool_results: list[dict[str, Any]]) -> SafeExtras:
         if isinstance(image, str) and image.strip():
             extras.image_url = image.strip()
     return extras
+
+
+def con_avisos_obligatorios(texto: str, tool_results: list[dict[str, Any]]) -> str:
+    """El texto de una salida que no lleva la respuesta del modelo, con los avisos obligatorios del turno delante."""
+    avisos = extract_safe_extras([r for r in tool_results if r.get(AVISO_OBLIGATORIO_KEY) is True]).safe_appends
+    nuevos = [a for a in dict.fromkeys(avisos) if a not in texto]
+    return "\n\n".join([*nuevos, texto] if texto else nuevos)
 
 
 def apply_safe_extras(response_text: str, extras: SafeExtras, *, por_enlace: bool = False) -> str:
@@ -79,7 +97,9 @@ def apply_safe_extras(response_text: str, extras: SafeExtras, *, por_enlace: boo
         return response_text
     texto = _sin_lineas_huerfanas(response_text, pending).rstrip()
     intactas = [a for a in extras.safe_appends if a in response_text]
-    return cierre_repetido.unir(texto, pending, intactas=intactas, al_final=extras.image_url is not None)
+    return cierre_repetido.unir(
+        texto, pending, objetos=objetos_de_cierre(), intactas=intactas, al_final=extras.image_url is not None
+    )
 
 
 def _sin_lineas_con_enlaces(texto: str, appends: list[str]) -> str:
@@ -124,6 +144,9 @@ def _sin_lineas_huerfanas(texto: str, appends: list[str]) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lineas))
 
 
+_RESERVADAS = frozenset({SAFE_APPEND_KEY, IMAGE_URL_KEY, TOOL_NAME_KEY, RESPALDA_AGENDA, AVISO_OBLIGATORIO_KEY})
+
+
 def strip_reserved_keys(result: dict[str, Any]) -> dict[str, Any]:
     """Lo que ve el LLM: el resultado SIN las claves reservadas (no puede parafrasearlas)."""
-    return {k: v for k, v in result.items() if k not in (SAFE_APPEND_KEY, IMAGE_URL_KEY, TOOL_NAME_KEY, RESPALDA_AGENDA)}
+    return {k: v for k, v in result.items() if k not in _RESERVADAS}

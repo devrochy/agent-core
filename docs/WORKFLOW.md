@@ -93,7 +93,7 @@ instalación *es* el producto:
 
 ```bash
 git clone <repo> /tmp/verificar && cd /tmp/verificar
-python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+python3 -m venv .venv && .venv/bin/pip install -e packages/contracts -e packages/sdk -e ".[dev]"
 .venv/bin/agent-core init --non-interactive --name "Verificar"
 docker compose up -d && .venv/bin/agent-core doctor
 .venv/bin/agent-core tenant create --non-interactive --name "Cliente de prueba" --packs pack_commerce
@@ -120,12 +120,15 @@ Antes del merge, en este orden:
 
 | Evento | Nivel | Qué corre |
 |---|---|---|
-| PR → develop | rápido | ruff, basedpyright, import-linter, unitarios, gitleaks sobre los commits de la PR y, si la PR toca `core/`, `packages/`, `plugins/`, `alembic/`, `cli/`, `tests/integration/`, `pyproject.toml`, `uv.lock` o `.github/`, el subconjunto `pytest tests/integration -m aislamiento` |
+| PR → develop | rápido | ruff, basedpyright, import-linter, unitarios, gitleaks sobre los commits de la PR y, si la PR toca `core/`, `packages/`, `plugins/`, `alembic/`, `cli/`, `tests/integration/`, `pyproject.toml`, `uv.lock` o `.github/`, el núcleo de aislamiento más los tests de lo que toca (`scripts/seleccion_integracion.py`); un cambio transversal corre `-m aislamiento` |
 | push → develop (post-merge) | completo | lo anterior, más la integración completa, el gate de evals y journeys y gitleaks sobre toda la historia |
 | PR → main / push → main | completo | lo del push a develop, más el drift de `docs/openapi.json` |
 
 - **Jobs en paralelo.** `rapido` e `integracion` corren a la vez y ninguno espera a otro (el replay de evals es el último paso de `integracion`). El nivel (rápido o completo) sale del evento, y si la PR toca rutas de integración lo decide el primer paso de `integracion`; no hay un job aparte, porque ese job hacía una cola de runner propia. Con un solo runner igual hacen cola; por eso conviene tener `solvershub-ci-2` en línea (ver abajo). Los unitarios corren con `pytest -n 4`: un `parametrize` con ids aleatorios (`uuid4()`) rompe la colección en xdist; usa `uuid5` o ids fijos.
-- **Integración en paralelo.** `pytest tests/integration -n 3 --dist loadfile`. Cada worker usa su propia base (`agent_core_gwN`, clonada de la migrada) y su Redis (`/N+1`): ver `tests/integration/_aislamiento_xdist.py`. En local, sin `-n`, nada cambia; con `-n 3` hace falta el stack del CI (el rol de `MIGRATIONS_DATABASE_URL` debe poder crear bases y la plantilla no debe tener conexiones abiertas). Un test nuevo no debe depender de datos que deje otro archivo, ni asumir que una tabla está vacía: el reparto entre workers cambia qué archivos corrieron antes en la misma base. Un test que haga `alembic downgrade` debe vaciar o sembrar lo que la migración revisa (ver `test_la_migracion_0096_sube_y_baja`).
+- **Integración en paralelo.** `pytest tests/integration -n 5 --dist loadfile`. Cada worker usa su propia base (`agent_core_gwN`, clonada de la migrada) y su Redis (`/N+1`): ver `tests/integration/_aislamiento_xdist.py`. En local, sin `-n`, nada cambia; con `-n 3` hace falta el stack del CI (el rol de `MIGRATIONS_DATABASE_URL` debe poder crear bases y la plantilla no debe tener conexiones abiertas). Un test nuevo no debe depender de datos que deje otro archivo, ni asumir que una tabla está vacía: el reparto entre workers cambia qué archivos corrieron antes en la misma base. Un test que haga `alembic downgrade` debe vaciar o sembrar lo que la migración revisa (ver `test_la_migracion_0096_sube_y_baja`).
+- **Capas del core.** import-linter falla si un módulo importa de una capa más alta (ADR-0237). En local: `PYTHONPATH="$(printf '%s:' packages/pack-*/ packages/channel-*/ packages/contracts packages/sdk)" lint-imports`. No agregues líneas a `ignore_imports`.
+- **Packs con el SDK.** Las pruebas de un pack migrado viven en `packages/<pack>/tests` y corren solas en segundos: `pytest packages/pack-personal/tests` (ADR-0238). En un entorno que ya existía hay que instalar el SDK una vez: `pip install -e packages/sdk`.
+- **Lo que la PR ya probó no se repite.** Si el push a develop tiene el mismo árbol de git que probó la PR, `rapido` salta lint, tipos, capas y unitarios, e `integracion` corre solo los tests que la PR no corrió (`scripts/ci_verificado.py`). El aviso «Integración reutilizada» del run lo indica. Para aprovecharlo, mergea con la rama al día.
 - **Duraciones de la integración.** Cada corrida sube el artifact `integracion-junit` y imprime los 40 tests más lentos (`--durations=40`).
 - **Despliegue a test.** Una PR verde en develop **no** garantiza que pase la integración completa. No se despliega a test hasta que el CI del push a develop esté en verde.
 - **Tests nuevos de aislamiento.** Un test de integración nuevo que proteja el aislamiento entre tenants (RLS, `tenant_id` explícito, IDOR, webhooks multi-tenant) lleva `pytest.mark.aislamiento`.

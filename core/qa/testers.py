@@ -22,10 +22,10 @@ from typing import Any
 from sqlalchemy import delete, select, update
 
 from core.admin.invitations_service import SIN_CONTRASENA, partes_del_token, url_del_panel
-from core.admin.roles import ROL_TESTER, testers_habilitados
 from core.db.models import Admin, AdminSession, QaTesterInvitation
 from core.db.session import get_session
 from core.qa.service import QaError
+from core.security.roles import ROL_TESTER, testers_habilitados
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)
@@ -46,7 +46,7 @@ def _firma(invitation_id: uuid.UUID, nonce: str) -> str:
 
 def enlace(invitation_id: uuid.UUID, nonce: str) -> str:
     """El token va en el fragmento: el navegador no lo manda al servidor ni queda en logs."""
-    return f"{url_del_panel()}/invitacion-tester#{invitation_id}.{_firma(invitation_id, nonce)}"
+    return f"{url_del_panel()}/tester-invitation#{invitation_id}.{_firma(invitation_id, nonce)}"
 
 
 def _exigir_habilitado() -> None:

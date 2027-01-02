@@ -89,6 +89,7 @@ MOTIVOS = {
     "no_permitido_en_test": "No permitido en test",
     "conexion_pausada": "Conexión pausada",
     "otra_conexion": "Escribió por otra conexión después de armar el envío",
+    "cliente_eliminado": "El cliente se eliminó después de armar el envío",
     "sin_nombre": "Sin nombre y sin valor de respaldo",
     "negocio_pausado": "Asistente del negocio en pausa",
     "kill_switch": "Plataforma en pausa de emergencia",
@@ -474,7 +475,7 @@ async def vista_previa(
     variables: dict[str, dict[str, str]],
 ) -> VistaPrevia:
     from core.billing.campanas_del_plan import COMPLETAS, exigir_campana
-    from core.billing.tarifario import TARIFARIO_VIGENTE
+    from core.ia.tarifario import TARIFARIO_VIGENTE
 
     # Campañas completas (Premium y Empresarial, HU-BILL-26): sin ellas no se arma un borrador que no se podrá
     # confirmar. 409 `plan_feature_not_included` antes de leer o escribir nada.
@@ -813,6 +814,9 @@ async def procesar_lote(send_id: str, lote: int = 1, **_: Any) -> None:
         conexion_del_envio = envio.connection_id
 
     for destinatario, conversacion, cliente in pendientes:
+        if cliente.deleted_at is not None or conversacion.deleted_at is not None:
+            await _marcar(destinatario.id, "omitido", motivo="cliente_eliminado")
+            continue
         if consentimientos.get(cliente.id) != "otorgado":
             await _marcar(destinatario.id, "omitido", motivo="baja" if consentimientos.get(cliente.id) == "revocado" else "sin_consentimiento")
             continue

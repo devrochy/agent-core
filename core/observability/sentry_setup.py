@@ -38,6 +38,10 @@ _EXTRA_DENYLIST = [
     "code",
     "codigo",
     "content",
+    # Datos del pedido anterior que se le pasan al modelo (adenda 2027-01-01 b de ADR-0113).
+    "aviso",
+    "antes",
+    "slots",
     "fields",
     "effective_message",
     "attempt",
@@ -54,6 +58,9 @@ _EXTRA_DENYLIST = [
     "perfil",
     "telefono",
     "x-pedido-token",
+    # Vista previa de la tienda (HU-TDA-11): quien tenga el token ve una versión sin publicar.
+    "x-vista-previa",
+    "previa",
     "turnstile_token",
     # Tools declarativas (HU-AOS-12): headers sensibles y los locales que los llevan (el spec
     # v2 todavía puede tener literales en `extensions.tools`; los secretos de la instalación

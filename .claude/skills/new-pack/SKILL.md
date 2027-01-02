@@ -15,7 +15,8 @@ Antes de generar nada, responde estas tres preguntas y muéstralas:
 
 ## Contrato y referencias (leer antes de escribir)
 
-- `docs/PLUGIN-CONTRACT.md` — la Biblia. Léelo COMPLETO.
+- `docs/PLUGIN-CONTRACT.md` — la Biblia. Léelo COMPLETO. Si lo que el pack necesita ya está en el SDK (§0, ADR-0238),
+  nace con `agentcore_sdk` y sus pruebas en `packages/pack-<nombre>/tests`, como `packages/pack-personal/`.
 - `packages/pack-payments/` — pack de referencia **completo**: tablas propias, RLS,
   migraciones, admin, config. Es el patrón a copiar.
 - `packages/pack-commerce/` — pack grande (skills + jobs + guardrails + vistas + eventos).

@@ -32,9 +32,7 @@ confirmación y las acciones de la etapa.
 
 from __future__ import annotations
 
-import json
 import re
-import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from functools import cache
 from typing import Any
@@ -43,6 +41,7 @@ from agentcore_contracts.procedure import Procedure, Slot
 
 from core.kernel.state import Proyeccion
 from core.shared.logger import get_logger
+from core.shared.texto_seguro import escapar
 
 log = get_logger(__name__)
 
@@ -84,6 +83,8 @@ CLAVES = {
     # Qué pedir ahora (adenda 2026-10-13 de ADR-0113).
     "pide_ahora": ("datos",),
     "dato_a_pedir": ("numero", "dato", "rotulo"),
+    # Con opciones recortadas para este agente (adenda 2026-12-27 de ADR-0113).
+    "dato_a_pedir_con_opciones": ("numero", "dato", "rotulo", "opciones"),
     "no_pidas_datos": (),
     # Pila de tareas (HU-AOS-20, adenda de ADR-0116): solo aparecen con tareas en pausa.
     "dato_falta_en_pausa": ("dato",),
@@ -94,19 +95,12 @@ CLAVES = {
 # Tope de tareas en pausa que se pintan: `procedures.maxStack - 1` de la release (el de abajo es
 # el del contrato, 2, para quien no lo pasa).
 MAX_EN_PAUSA = 1
-MAX_VALOR_CHARS = 200
 MAX_TARJETA_CHARS = 2000
 
 _SECCION = re.compile(r"^## ([a-z_]+)$")
 _NOMBRE = re.compile(r"^[a-z0-9_]{1,40}$")
 _ACCION = re.compile(r"^[a-zA-Z0-9_]{1,80}$")
 _SEMVER = re.compile(r"^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$")
-# Control, formato (bidi, ancho cero, etiquetas), separadores de línea, privados y sustitutos;
-# además las comillas tipográficas (Pi/Pf), que el modelo podría leer como cierre del delimitador.
-_ESCAPAR = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cs", "Pi", "Pf"})
-# Selectores de variación (Mn): sirven para esconder texto que el modelo sí lee.
-_SELECTORES = ((0xFE00, 0xFE0F), (0xE0100, 0xE01EF), (0x180B, 0x180F))
-
 ResolverProcedimiento = Callable[[str, str], Procedure | None]
 # Rótulos humanos de los datos de un procedimiento (`MCPHost.register_rotulos` de su habilidad).
 RotulosDe = Callable[[Procedure], Mapping[str, str]]
@@ -145,7 +139,7 @@ def parsear_rotulos(contenido: str) -> dict[str, str]:
 @cache
 def rotulos() -> dict[str, str]:
     """Rótulos del playbook del kernel (fail-closed: si el archivo está roto, lanza)."""
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_rotulos(load_core_playbook(PLAYBOOK))
 
@@ -155,29 +149,6 @@ def _rotulos_del_playbook() -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- serialización
-
-
-def escapar(valor: Any) -> str:
-    """Un valor como cadena JSON de una sola línea, delimitada y escapada (invariante 7)."""
-    if isinstance(valor, bool | int | float) or valor is None:
-        texto = json.dumps(valor)
-    else:
-        if not isinstance(valor, str):
-            valor = json.dumps(valor, ensure_ascii=False, sort_keys=True, default=str)
-        if len(valor) > MAX_VALOR_CHARS:
-            valor = valor[:MAX_VALOR_CHARS] + "…"
-        texto = json.dumps(valor, ensure_ascii=False)
-    return "".join(_escapar_caracter(c) for c in texto)
-
-
-def _escapar_caracter(c: str) -> str:
-    codigo = ord(c)
-    if unicodedata.category(c) not in _ESCAPAR and not any(a <= codigo <= b for a, b in _SELECTORES):
-        return c
-    if codigo <= 0xFFFF:
-        return f"\\u{codigo:04x}"
-    alto, bajo = divmod(codigo - 0x10000, 0x400)  # par sustituto: sigue siendo JSON válido
-    return f"\\u{0xD800 + alto:04x}\\u{0xDC00 + bajo:04x}"
 
 
 def _origen(r: Mapping[str, str], fuente: Any) -> str | None:
@@ -211,6 +182,8 @@ def _lineas_de_tarea(
     en_foco: bool,
     rotulos: Mapping[str, str] | None = None,
     instrucciones: bool = True,
+    opciones: Mapping[str, Sequence[str]] | None = None,
+    tambien: Sequence[str] = (),
 ) -> list[str]:
     etapa = tarea.stage if _NOMBRE.fullmatch(tarea.stage or "") else "?"
     titulo = proc.title if proc is not None else tarea.procedure_id
@@ -256,7 +229,7 @@ def _lineas_de_tarea(
     if en_foco and instrucciones and proc is not None:
         etapa_def = next((s for s in proc.stages if s.id == etapa), None)
         if etapa_def is not None:
-            pedir = describir_lo_que_se_pide(proc, etapa_def, tarea, r, rotulos)
+            pedir = describir_lo_que_se_pide(proc, etapa_def, tarea, r, rotulos, opciones, tambien)
             faltas = describir_faltas(proc, etapa_def, tarea, r)
             # Con datos que pedir, la lista numerada ya dice qué falta (adenda 2026-10-13).
             if faltas and (pedir is None or pedir == r["no_pidas_datos"]):
@@ -292,10 +265,12 @@ def describir_lo_que_se_pide(
     tarea: Proyeccion,
     r: Mapping[str, str] | None = None,
     rotulos: Mapping[str, str] | None = None,
+    opciones: Mapping[str, Sequence[str]] | None = None,
+    tambien: Sequence[str] = (),
 ) -> str | None:
     """La línea `pide_ahora` (los datos que faltan, en orden, numerados, con su rótulo escapado
-    como dato) o `no_pidas_datos` si la etapa espera otra cosa; None en una etapa sin salida.
-    Solo nombres validados."""
+    como dato y, si el agente no ofrece todas sus opciones, las que sí) o `no_pidas_datos` si la etapa espera otra cosa; None en una etapa sin salida.
+    `tambien`: los que va a exigir la etapa siguiente; se suman al final, solo si esta ya pide alguno. Solo nombres validados."""
     from core.kernel.procedures.motor import siguientes_datos
 
     if stage.exitWhen is None:
@@ -304,12 +279,17 @@ def describir_lo_que_se_pide(
     datos = [n for n in siguientes_datos(proc, stage, tarea) if _NOMBRE.fullmatch(n)]
     if not datos:
         return r["no_pidas_datos"]
-    piezas = [
-        r["dato_a_pedir"].format(
-            numero=i, dato=n, rotulo=escapar((rotulos or {}).get(n) or n.replace("_", " "))
-        )
-        for i, n in enumerate(datos, start=1)
-    ]
+    datos += [n for n in tambien if n not in datos and _NOMBRE.fullmatch(n)]
+    propios = rotulos or {}
+    piezas: list[str] = []
+    for i, n in enumerate(datos, start=1):
+        campos = {"numero": i, "dato": n, "rotulo": escapar(propios.get(n) or n.replace("_", " "))}
+        vigentes = (opciones or {}).get(n)
+        if vigentes:
+            nombres = ", ".join(escapar(propios.get(f"{n}.{v}") or v.replace("_", " ")) for v in vigentes)
+            piezas.append(r["dato_a_pedir_con_opciones"].format(**campos, opciones=nombres))
+        else:
+            piezas.append(r["dato_a_pedir"].format(**campos))
     return r["pide_ahora"].format(datos="; ".join(piezas))
 
 
@@ -323,6 +303,8 @@ def renderizar_tarjeta(
     max_en_pausa: int = MAX_EN_PAUSA,
     sobrantes: Sequence[str] = (),
     foco_de_otro: str | None = None,
+    opciones: Mapping[str, Sequence[str]] | None = None,
+    tambien: Sequence[str] = (),
 ) -> str:
     """La tarjeta para el prompt, o "" si no hay tareas abiertas ni sobrantes. Pura.
 
@@ -330,6 +312,8 @@ def renderizar_tarjeta(
     corta un valor por la mitad. Pila de tareas (HU-AOS-20): con tareas en pausa sale la guía de
     una sola pregunta; `sobrantes` son los títulos de lo que el cliente pidió y no cupo; con
     `foco_de_otro` (la tarea en foco la sigue otro agente) no salen instrucciones de esa tarea.
+    `opciones` son las vigentes de los datos de la tarea en foco, solo de los que el agente ofrece recortados.
+    `tambien` son los datos que conviene pedir desde ya (`ejecucion.requisitos_adelantados`).
     """
     r = r or rotulos()
     abiertas = [t for t in tareas if t.status in ("active", "suspended") and t.parent_task_id is None]
@@ -348,7 +332,10 @@ def renderizar_tarjeta(
     if foco is not None:
         proc_foco = proc(foco)
         propios = rotulos_de(proc_foco) if rotulos_de is not None and proc_foco is not None else None
-        lineas = _lineas_de_tarea(r, foco, proc_foco, en_foco=True, rotulos=propios, instrucciones=foco_de_otro is None)
+        lineas = _lineas_de_tarea(
+            r, foco, proc_foco, en_foco=True, rotulos=propios, instrucciones=foco_de_otro is None, opciones=opciones,
+            tambien=tambien,
+        )
         if foco_de_otro is not None:
             lineas.append(r["retomada_de_otro"].format(agente=escapar(foco_de_otro)))
         # Si no cabe todo, primero las instrucciones (líneas sin sangría: qué falta, qué pedir,

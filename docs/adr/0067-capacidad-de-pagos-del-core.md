@@ -177,3 +177,13 @@ transferencia (HU-SUB-26, repo solvershub-docs).
 3. **Un link con vencimiento propio no se reemplaza por uno que viva más que lo pedido:** cada llamada pasa el vencimiento que corresponde al cobro.
 4. **Operación opcional `comprobar(referencias)`.** Responde por cada una `aprobado`, `monto_distinto`, `en_proceso`, `sin_pago` o `desconocido`, con una sola consulta por cuenta, y con el monto y la identidad del pago cuando lo hay. Lo ya guardado se responde sin consultar. Aplica lo aprobado por la misma puerta que el webhook. Sin respuesta de la pasarela es `desconocido`, y quien consume no concluye nada. También mira las transacciones rechazadas y las reemplazadas. `sin_pago` exige haber leído la lista completa; un `aprobado` vale aunque esté incompleta.
 5. Una pasarela que no implemente la operación, o que no acepte `expires_at`, sigue siendo válida: el núcleo lo resuelve con funciones propias (`core.payments`), y el consumidor recibe `desconocido`.
+
+## Adenda (2026-12-28): a dónde vuelve quien paga
+
+- **Estado de la adenda:** aceptada por el dueño el 2026-12-28. La pide ADR-0235 (HU-TDA-08).
+
+**Problema.** Quien paga un pedido de la tienda termina en la página de Wompi, sin forma de volver a su pedido.
+
+**Decisión.** `create_link` admite `return_url: str | None = None`. Es opcional también para la pasarela: `crear_link_con_vencimiento` solo la pasa si la capacidad la acepta, y sin ella el link se crea igual. Solo cuenta al crear: un link que se reutiliza conserva la suya. En Wompi es `redirect_url`.
+
+**Volver no prueba un pago.** Wompi agrega `?id=<transacción>` a la dirección y nadie lo lee: un pago lo confirman solo el webhook firmado o `comprobar`.

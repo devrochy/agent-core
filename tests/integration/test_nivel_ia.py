@@ -236,7 +236,7 @@ async def _poner_plan(tid: uuid.UUID, plan_id: str) -> None:
 async def test_premium_en_avanzado_corre_con_v4_pro_cobra_el_costo_real_y_baja_con_el_plan(
     negocios, app_client, monkeypatch
 ) -> None:  # type: ignore[no-untyped-def]
-    from core.billing.tarifario import creditos_por_evento
+    from core.ia.tarifario import creditos_por_evento
 
     tid, cid, pagos = negocios["premium"], negocios["cid"], negocios["pagos"]
     aid = await _atencion(tid)
@@ -511,7 +511,7 @@ async def test_otro_negocio_no_cambia_el_nivel_de_un_agente_ajeno(negocios, app_
     [(despues,)] = await _sql(premium, "select nivel_ia from agents where id = :a", a=aid)
     assert despues == antes
     # El techo de un negocio no depende del plan de otro.
-    from core.llm.niveles import techo_del_negocio
+    from core.billing.nivel_ia import techo_del_negocio
     from core.shared.tenant import tenant_scope
 
     async with tenant_scope(premium):

@@ -13,9 +13,9 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from core.agents.playbooks import load_playbook
 from core.agents.turno import AgenteDelTurno, agente_desde_defaults
 from core.llm.prompt_builder import PromptContext, build_system_blocks
+from core.shared.playbooks import load_playbook
 
 DEFAULT_PLAYBOOKS = [
     {"name": "identidad", "description": "Identidad del asistente"},

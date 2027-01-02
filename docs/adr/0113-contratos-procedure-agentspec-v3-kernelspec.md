@@ -1249,3 +1249,205 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Con imagen** (el QR de pago) **o con un bloque aparte** (los datos de una transferencia), la confirmación va al final: la imagen sale en la última burbuja y el modelo suele anunciar los datos antes.
 - **Riesgo aceptado:** un cierre escrito con palabras fuera del vocabulario se sigue viendo repetido. Se prefiere repetir a borrar un dato.
 - **Alternativa descartada:** pedirle al modelo que no confirme. Es una instrucción que puede no seguir y obliga a regrabar.
+
+## Adenda (2026-12-27): opciones vigentes de un dato y tarjeta en el resultado de la acción
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-27). La aprueba al aceptar el PR.
+
+**Caso.** Prueba con IA real en `tomar_pedido`: un negocio con solo contra entrega ofrecía transferencia y pago en línea, y un cliente que había dicho entrega y pago en su primer mensaje los tuvo que repetir.
+
+- **Opciones vigentes.** En un dato con `enum` y `resolver`, los `candidatos` del resolver son las opciones que valen hoy para el agente. Si recortan el `enum`, el schema de `actualizar_tarea` enumera solo esas y la tarjeta las nombra (`dato_a_pedir_con_opciones`, con los rótulos de la habilidad). Es distinto de `slot.candidates`, que sigue siendo «lo elige el cliente con un botón o una lista» y deja el dato fuera del comando.
+- **Solo es la oferta.** El servidor valida como antes: `enum` completo más el resolver. Un encargo a otro agente no se recorta.
+- **Sin recorte, nada cambia.** Si valen todas, si no vale ninguna, o si el resolver falla o pasa de 0,5 s, el modelo ve lo de siempre. Un fallo no se reintenta en el turno.
+- **Se lee en vivo**, sin una sesión de base abierta, una vez por estado de los datos: no se congela con la release ni pide republicar.
+- **La tarjeta llega con la acción que cambió la etapa.** El resultado que lee el modelo lleva `state_card`, como el de un comando. Antes, la última tarjeta del hilo era la de `iniciar_procedimiento`, de la etapa anterior («en esta etapa no le pidas datos»); la nueva solo iba en el bloque dinámico, que queda antes del mensaje del cliente. No entra en la evidencia del verificador ni en la auditoría. Si la tarea que quedó en foco es de otro agente, o si la acción respondió con un error, no se añade: el error ya dice qué hacer.
+- **Datos que faltan antes del resumen.** El aviso de `register_requisitos` en pedidos pide guardar primero lo que el cliente ya dijo, aunque venga dentro de otro dato («Calle 1 # 2-3, en Bogotá»), y preguntar solo el resto. No se separa la ciudad por texto: lo guarda el modelo y el cliente lo ve en el resumen antes de confirmar.
+- **Alternativa descartada:** buscar en el texto del cliente las palabras de cada opción. «Entrega a domicilio» mencionaría «contra entrega» y una pregunta («¿el domicilio cuesta?») contaría como elección; exige léxico propio y un set etiquetado.
+- **Queda abierto:** que el modelo guarde lo ya dicho sigue dependiendo de él, y las indicaciones no bastan. En las cuatro conversaciones regrabadas (2026-12-28) volvió a preguntar la entrega en todas, dicha al principio, y la ciudad en dos de tres. Queda por evaluar que `iniciar_procedimiento` reciba los datos ya dichos. Las instrucciones de Ventas todavía nombran «transferencia o contraentrega» al fallar un cobro en línea; el `hint` de la acción ya dice las activas.
+- No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-28): lo ya dicho se guarda al abrir el recorrido y los requisitos se piden una etapa antes
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-28). La aprueba al aceptar el PR. Cierra el punto abierto de la adenda del 2026-12-27.
+
+**Caso.** En `tomar_pedido` con IA real, el agente volvía a preguntar la entrega dicha en el primer mensaje (4 de 4) y la ciudad dicha junto con la dirección (2 de 3). Las indicaciones en la tarjeta no bastaron: al abrir el recorrido no había dónde poner lo ya dicho, y la ciudad solo se reclamaba después de confirmar la dirección.
+
+- **`iniciar_procedimiento(procedure_id, datos?)`** (enmienda la firma de HU-AOS-06). Solo ofrece datos que escribe el modelo, con `enum`, públicos, sin `confirm` y cuyo resolver tiene `candidatos`; hoy, la entrega y la forma de pago de `tomar_pedido`. Los demás no se dan al inicio porque dependen del orden de las etapas (el recordatorio por cancelar, el pago de un plan, la hora de una cita) o son personales.
+- **Con las opciones de hoy.** El schema enumera las que valen para el agente del turno. Si no se pudieron leer, si no vale ninguna o si dos recorridos usan el mismo nombre con opciones distintas, el dato no se ofrece: nunca sale el `enum` completo. Sin datos que ofrecer, el schema queda idéntico.
+- **La tarea se abre siempre.** Cada dato se guarda después, uno por uno y por el camino de `actualizar_tarea`; el que no sirve vuelve en `errors` con `ok: true`. Lo que no se ofrece no se escribe y también vuelve como error.
+- **Requisitos adelantados** (enmienda `pide_ahora` y `register_requisitos`). Si la etapa le pide datos al cliente y la acción que se confirma en la SIGUIENTE tiene requisitos, la tarjeta suma a la lista los que faltan. `missing_fields` pasa a ser una clave que lee el motor, y en esa consulta `args` llega vacío. Solo es la oferta: no frena la etapa, y si falla o pasa de 0,5 s la tarjeta queda como antes.
+- **Límites.** Un inicio sin modelo (regla `start` o la pila) no lleva datos. Si el cliente contesta solo la dirección, su confirmación sale primero y el resto se pide después del sí. El motor no comprueba que un dato público del inicio se haya dicho: el cliente lo ve en el resumen antes de confirmar.
+- **Alternativas descartadas:** admitir todos los datos (agranda el schema de cada agente y permite saltar etapas); marcar los del inicio con un campo en `Slot` (toca el contrato); una versión de `tomar_pedido` con la ciudad en la etapa de entrega (lo exigido sale de la configuración del agente, no del procedimiento).
+- No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-28, b): el aviso de abrir el recorrido va en el resultado de la consulta
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-28). La aprueba al aceptar el PR.
+
+**Caso.** Prueba en vivo: «quiero pedir a domicilio un arnés…». El agente consultó el inventario sin abrir `tomar_pedido` y preguntó «¿quieres que te lo prepare para domicilio?». La indicación de abrirlo antes ya estaba en la tarjeta y en el comando, pero lejos del resultado que el modelo lee justo antes de responder.
+
+- **`next_step`.** Sin tarea en foco, si la última acción del lote es de la primera etapa de un recorrido que el agente puede abrir, su resultado lleva el aviso `recorrido_sin_abrir`: ábrelo si el cliente ya lo pidió; si solo preguntó, responde.
+- **Solo los recorridos que guardan datos al abrir** (adenda anterior): hoy, `tomar_pedido`. Planes, citas y recordatorios no cambian.
+- **Es una indicación, no una regla.** Decide el modelo. No entra en la evidencia del verificador ni en la auditoría, y no va si el resultado es un error o espera la confirmación del cliente.
+- **Alternativa descartada:** abrir el recorrido solo por el puntaje de los disparadores. «¿El domicilio tiene costo?» puntúa 0,9 y «quiero el arnés talla S», 0.
+- No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-28, c): al guardar un dato se avisa que puede traer otro adentro
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-28). La aprueba al aceptar el PR.
+
+**Caso.** «La dirección es Calle 10 # 20-30, en Bogotá». El agente guardó todo como dirección y después pidió la ciudad. La lista de datos que faltan ya decía que guardara lo ya dicho, pero salía varios pasos después y sin nombrar la dirección.
+
+- **`inside_of`** (enmienda `register_requisitos`). El pack puede responder `{dato que falta: dato guardado que puede traerlo}`. Es solo para el motor: no viaja al modelo en el error de la acción.
+- **El aviso va donde se guardó.** Si ese dato se guardó en el turno y el otro falta, el último resultado del lote lleva `next_step` (`dato_dentro_de_otro`) con el texto guardado, escapado. Vale en cualquier etapa, también antes de cotizar.
+- **Pedidos.** Lo usa con la ciudad y la dirección, solo si la dirección trae algo más que la vía y el número. Una dirección sin más texto no cambia nada.
+- **No se separa la ciudad por texto** (sigue la adenda del 2026-12-27). «Calle 10 # 20-30, Chapinero» trae un barrio: decide el modelo, el motor comprueba que el cliente lo haya dicho y el resumen lo muestra antes de confirmar.
+- Si el pack falla o pasa de 0,5 s, no hay aviso y todo sigue como antes.
+- **Alternativa descartada:** describir cada dato en el schema de `actualizar_tarea`. Cambia lo que lee el modelo en todos los recorridos para un caso de uno.
+- No cambia el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-28, d): si el cliente contesta con otros datos, el kernel repite su pregunta
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-28). La aprueba al aceptar el PR.
+
+**Caso.** El kernel preguntó «¿Está bien este dato?» por la dirección y el cliente contestó con su nombre, documento y teléfono. El modelo los guardó y repreguntó la dirección con sus palabras. El «sí» a ese texto no vale (adenda del 2026-10-12, punto 2), así que el kernel volvió a preguntar: dos «sí» para un solo dato.
+
+- **Al cerrar el turno** (`_repedir_dato_sin_contestar`) se registra otra vez la misma petición y sale el mensaje del kernel en vez del texto del modelo. Acota «no se re-pide nada» de esa adenda.
+- **Solo si** la petición es de un turno anterior, el cliente dio un dato nuevo o distinto, no preguntó ni negó nada, no corrió ninguna acción en el turno y confirmar ese dato sigue siendo lo único que falta en la etapa. En los demás casos sale la respuesta del modelo, como antes.
+- **No cambia qué vale como «sí»:** solo el que contesta directo el mensaje del kernel.
+- **Alternativa descartada:** aceptar el «sí» a la repregunta del modelo. Confirmaría algo que no armó el servidor.
+- **Queda igual:** si el cliente pregunta algo en el medio, hacen falta dos «sí»; «Sí, soy Juan, CC 123» guarda los datos y vuelve a preguntar.
+- **Riesgo aceptado:** un pedido sin signo de pregunta y sin acción («soy Juan, cuánto vale el domicilio») queda tapado por la pregunta.
+- **Si el mensaje del kernel no se puede armar**, la petición queda anulada, también la de un dato: el «sí» a otro texto no confirma y se vuelve a pedir.
+- No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-29): si el modelo no guarda los datos que dio el cliente, se le avisa una vez
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-29). La aprueba al aceptar el PR. Completa la adenda del 2026-12-28 (d).
+
+**Caso.** Con la dirección esperando el «sí», el cliente dio nombre, documento y teléfono, y el modelo contestó «Te anoto estos datos… ¿están correctos?» sin llamar `actualizar_tarea` (dos de dos en test). Sin un dato guardado la adenda (d) no repite la pregunta del kernel, y el dato queda sin registrar. Dos causas: mientras un dato espera confirmación, la tarjeta ya no pide los que exige la etapa siguiente; y las reglas de Captar leads piden repetir el dato antes de guardarlo.
+
+- **Una vuelta más, dentro del turno** (`ContextoMotor.aviso_sin_guardar`, `loop.py`): antes de entregar la respuesta, el modelo lee qué datos exige el pedido y todavía no están, y se le pide guardarlos si el cliente ya los dio.
+- **Solo si** el modelo no llamó ninguna acción ni comando en el turno, un dato espera confirmación desde un turno anterior, el cliente no contestó con un «sí» ni con un botón, y a la acción por confirmar le faltan datos que el modelo puede guardar (`register_requisitos`). Como mucho una vez por turno, y no si el presupuesto de la conversación no alcanza, por lo que costó la llamada anterior, para las dos que siguen.
+- **Si guarda**, rige la adenda (d): sale la pregunta del kernel y basta un «sí». Si el cliente además preguntó algo, sale la respuesta del modelo.
+- **Si tampoco guarda, o esa vuelta falla o pasa de 30 s,** sale la primera respuesta, sin cambios. También si el proveedor falla después de guardar (con la pregunta del kernel encima, si toca), salvo que ya haya corrido una acción.
+- **Alternativas descartadas:** repetir la pregunta del kernel aunque no se haya guardado nada (los datos se perderían sin que nadie lo note, y taparía una corrección de la dirección que el modelo no guardó); que el servidor extraiga los datos del texto (adivinaría cuál número es cuál); solo cambiar la tarjeta (las indicaciones previas no bastaron: adendas del 2026-12-27 y 2026-12-28).
+- **Medición** con `deepseek-flash` (2026-12-29, negocio de prueba, 40 conversaciones): sin el aviso guardó los datos en 12 de 15; con el aviso, en 15 de 15, y bastó un «sí». Con una pregunta en el mismo mensaje guardó en 10 de 10 y la respondió. El aviso salió en 15 conversaciones y en las 15 guardó después.
+- **Costo:** una llamada más al modelo en esos turnos (dos si guarda), en cada uno mientras falten datos y el cliente no conteste con un «sí».
+- No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-29, b): la fecha de una cita se confirma en español, no en ISO
+
+**Estado:** aceptada por el dueño (2026-12-29, agent-core#1211).
+
+**Caso.** La confirmación de una cita decía «Fecha y hora: 2026-11-23T15:00:00-05:00» (chat web de Estudio Aurora, 2026-11-19).
+
+- **Un dato de tipo `datetime` del procedimiento** se muestra como «lunes 23 de noviembre de 2026, 3:00 p. m.», en la zona del negocio (`app_settings.timezone`). Un valor sin zona ya es hora del negocio y no se mueve.
+- **Solo cambia lo que se lee.** Los argumentos que se firman y se ejecutan, su hash y los datos guardados siguen en ISO.
+- **Nunca frena la confirmación:** si no se pudo leer la zona, la hora sale en la del propio valor; si el valor no es una fecha, sale tal cual.
+- **Alternativas descartadas:** un resumen propio de la agenda (`register_resumen`), que además cambia qué se confirma, ata la huella y puede caer en `sin_resumen` por una fecha; y detectar ISO en cualquier texto, que reescribiría valores de otras habilidades.
+- **Límites:** solo se usa en procedimientos con un dato `datetime` (hoy, `agendar_cita`). Una agenda con zona propia distinta de la del negocio se confirma en la hora del negocio: es el mismo instante. Las opciones directas (ADR-0172) y los resúmenes de las habilidades quedan igual. Sale en español, como el resto del mensaje.
+- No cambia ningún contrato, el esquema, ningún prompt ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-29, c): si el cliente además pregunta algo, sale la respuesta y la pregunta del kernel
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-29). La aprueba al aceptar el PR. Cambia el punto «Queda igual» de la adenda del 2026-12-28 (d) y el punto «Si guarda» de la anterior.
+
+**Caso.** Con la dirección esperando el «sí», el cliente dio sus datos y preguntó cuánto se demora el domicilio. El modelo contestó y repreguntó la dirección con sus palabras; el «sí» a ese texto no vale, así que el kernel volvió a preguntar: dos «sí».
+
+- **Un solo mensaje:** la respuesta del modelo, ya verificada, y al final la pregunta del kernel por ese dato. El primer «sí» confirma lo que armó el servidor.
+- **La repregunta del modelo se quita** (`sin_la_repregunta`) solo si es su única pregunta, es lo último que dice y está hecha solo de palabras de una lista cerrada (`repregunta`, en el playbook) y del propio dato: «¿Confirmas la dirección…?», «¿Confirmas el pedido?». Mientras falte el dato, ese «sí» tampoco vale. Con cualquier otra palabra se respeta su pregunta. Todo lo demás que dijo sale. El pedido se confirma después, con el resumen del kernel, como siempre.
+- **Cuándo:** el cliente preguntó algo, con o sin datos nuevos y aunque haya corrido una acción, y confirmar ese dato sigue siendo lo único que falta en la etapa. También si dio el dato en el mismo mensaje en que pregunta: antes la pregunta del kernel tapaba la respuesta.
+- **No se juntan** si el cliente niega o corrige algo («No, está mal», «¿la cambias a la calle 50?»), si el modelo hace otra pregunta («¿Quieres otra?»: no se sabría a cuál contesta el «sí») o si el cliente o el modelo traen números de otro valor que nadie guardó («¿puede quedar en la calle 50?»), si solo repregunta, si la respuesta lleva imagen o no cabe en Instagram, si el dato no es personal (`pii`) o si otra acción pidió confirmación en el turno. Ahí rige lo de antes y pueden hacer falta dos «sí».
+- **Si el mensaje del kernel no se puede armar,** la petición se anula y sale la respuesta del modelo.
+- **No cambia qué vale como «sí»** («sí. ¿cuánto se demora?» sigue sin confirmar), ningún contrato, el esquema ni la versión de ningún procedimiento. No hay llamadas nuevas al modelo.
+- **Costo aceptado:** ese mensaje sale como texto aunque el negocio responda con voz, el aviso de tratamiento de datos espera al turno siguiente y, si el cliente hace varias preguntas, la del kernel se repite en cada una.
+- **Límite:** una corrección dicha como pregunta, sin números ni palabras de corrección («¿la envías a Torre Norte?»), que el modelo tampoco guarde, no se detecta. El cliente ve el valor guardado en la pregunta y otra vez en el resumen del pedido.
+- **Fuera de alcance:** si el negocio parte sus respuestas en varios mensajes, también se parte la pregunta del kernel y el «sí» no vale. Pasaba antes de este cambio.
+
+## Adenda (2026-12-31): el resumen del modelo no repite el total ni el número que ya trae la confirmación
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-31). La aprueba al aceptar el PR.
+
+**Caso.** Con la frase de cierre ya unificada (adenda 2026-12-23), debajo de «✅ Tu pedido OC-0012 quedó confirmado. Total a pagar: $65,000.» el modelo seguía escribiendo «Número de pedido: OC-0012» y «Total: $65.000» (pruebas en vivo en test, OC-0003 a OC-0013).
+
+- **Regla.** `cierre_repetido` quita del texto del modelo el renglón o el tramo («…, total $65.000, …») que solo dice el total, y el renglón que solo dice el número del pedido, si son los de la confirmación. `65,000` y `65.000` son el mismo monto. Producto, precio de cada uno, entrega y pago se quedan: la confirmación no los trae.
+- **No se toca** si la confirmación no dice un total, si hay más de un total, si el renglón dice algo más o si el monto o el número no coinciden: una contradicción no se esconde.
+- **Con imagen o con un bloque aparte** (los datos de una transferencia) tampoco: la confirmación sale al final y el resumen se lee antes.
+- **Riesgo aceptado:** un total dicho de otra forma («pagas los $65.000 al recibir») se sigue viendo.
+
+## Adenda (2026-12-31, b): si el cliente rechaza lo que se le pidió confirmar, el botón deja de valer
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-31). La aprueba al aceptar el PR.
+
+**Caso.** En el chat web de un negocio de prueba, con el resumen de una cita a la vista, el cliente escribió «No, mejor no la agendes. Cancela». El modelo contestó que no quedaba nada pendiente, pero no llamó a `cancelar_tarea`. La petición siguió vigente y el botón «Confirmar» de ese resumen todavía confirmaba la cita (reproducido en una prueba automática).
+
+- **Regla.** Al empezar el turno, si una ACCIÓN espera confirmación y el cliente la rechaza (`clasificador.rechaza_lo_pedido`), el kernel reemplaza la petición por una anulada (`args_hash: "anulada"`, como la adenda del 2026-10-13). El botón viejo cae por el `seq` y por la firma, y la acción vuelve a pedir la confirmación, con resumen y botón nuevos, si se llama otra vez.
+- **Qué es un rechazo.** Una frase de la sección `rechaza` del léxico («cancela», «ya no», «mejor no») en cualquier turno. Cualquier otra negación («No», «espera», «mejor a las 4») solo si contesta la petición del turno anterior: un «No» a «¿algo más?» no vence el botón. Una pregunta sin negación tampoco.
+- **El criterio es amplio, al revés que el del «sí»:** de más, cuesta un resumen extra; de menos, ejecuta algo que el cliente rechazó.
+- **Sale la respuesta del modelo.** La petición anulada no cuenta como pedida en ese turno.
+- **La tarea sigue abierta.** «No» también puede ser «cambia algo», y eso lo decide el modelo. Cerrarla sigue siendo de `cancelar_tarea`; si no la llama, se cierra con el episodio.
+- **Alternativas descartadas:** que el kernel cancele la tarea (perdería los datos de quien solo quería corregir la hora) y pedirle al modelo en la tarjeta que llame `cancelar_tarea` (no garantiza nada y cambia el prompt).
+- **Límites:** un rechazo dicho sin negación ni frase del léxico y varios turnos después no se detecta. No cubre la confirmación de una etapa (ningún procedimiento la usa hoy) ni la de un dato, que no lleva botón.
+- No cambia ningún contrato, el esquema, ningún texto que lea el modelo ni la versión de ningún procedimiento.
+
+## Adenda (2026-12-31 b): el total dentro de la frase del producto y el formato del monto
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-31). La aprueba al aceptar el PR.
+
+**Caso.** Prueba en vivo en test (OC-0015): debajo de «Total a pagar: $130,000.» el modelo escribió «2 arneses acolchados reflectivos negros talla S, por $130.000, con entrega a domicilio…».
+
+- **Regla.** También se quita «por $130.000» si es el total de la confirmación y cierra su tramo, cuando va tras una coma o tras la cantidad y el producto que abren el renglón. El resto de la frase se queda.
+- **No se toca** si la frase compara precios («antes», «descuento»), si el monto dice algo más («por $65.000 cada uno») o si no viene de una cantidad («te lo dejo por $65.000»).
+- **Formato.** La confirmación en efectivo escribe el total con punto de miles (`$130.000`), igual que el resumen que el cliente acaba de confirmar.
+
+## Adenda (2026-12-31 c): el total como una frase dentro del renglón
+
+**Estado:** propuesta; el dueño pidió el arreglo (2026-12-31). La aprueba al aceptar el PR.
+
+**Caso.** Prueba en vivo en test (OC-0016): el modelo escribió «quedó confirmado» y «Total a pagar: $150.000.» en el mismo renglón. La primera frase se cambió por la confirmación y la del total quedó debajo: el cliente leyó «Total a pagar: $150.000.» dos veces seguidas. Hasta ahora solo se quitaba el total que ocupaba el renglón entero.
+
+- **Regla.** También se quita una frase que solo dice el total de la confirmación («Total a pagar: $150.000.», «El total es de $150.000.») cuando abre el renglón o va después de otra frase. El resto del renglón se queda.
+- **No se toca** si es otro monto, si agrega algo («Total: $65.000 con domicilio», «Total: $65.000. Incluye el domicilio»), si el renglón compara precios, si contesta una pregunta del mismo renglón, si es el punto de una lista numerada o si es lo primero debajo de un «Resumen:».
+- No cambia ningún contrato ni ningún texto que lea el modelo.
+
+## Adenda (2027-01-01): si el modelo copia el resumen del sistema sin abrir el recorrido, se le avisa una vez
+
+**Estado:** propuesta; el dueño pidió el arreglo (2027-01-01). La aprueba al aceptar el PR. Completa la adenda del 2026-12-29.
+
+**Caso.** Prueba en vivo en test (OC-0018): el cliente pidió «otros dos arneses… con los mismos datos» en la conversación de un pedido anterior. El modelo escribió «Antes de seguir, revisa que todo esté bien: … responde «Sí, confirmo»» sin llamar ninguna acción. El primer «sí» no confirmaba nada: se abrió el pedido, el kernel preguntó la dirección y después el resumen verdadero. Tres confirmaciones. En el negocio de prueba hay tres mensajes así, todos copia literal de los rótulos de `confirmacion_boton`.
+
+- **Una vuelta más, dentro del turno** (`ContextoMotor.aviso_de_resumen_propio`, `loop.py`): se le dice al modelo que ese resumen no registra nada, qué recorridos puede abrir y que, si el cliente no pidió ninguno, responda sin resumen.
+- **Solo si** no hay un recorrido en foco, hay alguno que se pueda abrir, no se cerró ninguno en el turno, no quedó ninguna confirmación pedida, sobra una vuelta además de la del aviso y el texto trae el encabezado del resumen o el final de su instrucción («si algo no, escríbeme qué cambiar»). Se compara con los rótulos del playbook, sin tildes, mayúsculas ni signos. Vale también después de una consulta.
+- **Un solo aviso por turno**, contando el de datos sin guardar, con su mismo límite de presupuesto y de tiempo.
+- **Si abre el recorrido**, el kernel pide la confirmación como siempre. **Si responde sin el resumen**, sale esa respuesta. **Si insiste, o la vuelta falla**, sale la primera, como hasta ahora.
+- **Alternativas descartadas:** decirlo en la tarjeta de estado (cambia el prompt de todos los turnos para un caso que se reconoce sin modelo); rechazarlo en el verificador (al agotar los reintentos escala a una persona); quitar del historial los resúmenes del sistema (el modelo perdería lo que el cliente confirmó); que el servidor abra el recorrido (adivinaría qué se pidió).
+- **Límites:** un resumen escrito con otras palabras no se detecta. Con un recorrido en foco no aplica. Si abre el recorrido y el proveedor falla justo después, puede salir la copia. No se midió con un modelo real.
+- No cambia ningún contrato, el esquema, el prompt ni la versión de ningún procedimiento.
+
+## Adenda (2027-01-01, b): el segundo pedido de la conversación no vuelve a pedir los datos del primero
+
+**Estado:** propuesta; el dueño pidió el arreglo (2027-01-01). La aprueba al aceptar el PR.
+
+**Caso.** Prueba en vivo: con un pedido recién cerrado, el cliente pidió otro y el agente le pidió otra vez nombre, documento, teléfono, dirección y ciudad. El perfil no los tenía, y es lo correcto: un pedido solo los guarda para otra compra si el cliente lo acepta (ADR-0179 §10). La tarjeta los daba por faltantes y el modelo no buscó en la conversación.
+
+- **`next_step`** (`ContextoMotor.aviso_de_datos_anteriores`). Si el recorrido va a pedir datos personales que el cliente dio en el anterior, el último resultado del lote los lleva con su valor, escapado, y le pide al modelo guardarlos en vez de preguntarlos.
+- **Solo dentro del mismo tramo de conversación** (`episode_started_at`): el último recorrido del mismo procedimiento y del mismo agente que empezó y terminó en él. Tampoco si el cliente retiró el permiso de tratar sus datos o si se borró su memoria después. Pasada la pausa que cierra el tramo, o en otra conversación, se piden como siempre. No se escribe nada en el perfil ni cambia el permiso para guardarlos.
+- **Solo datos `pii`** que dijo el cliente, que el modelo puede guardar y que exigen la etapa o la acción por confirmar (`register_requisitos`; hoy, `tomar_pedido`). La entrega y la forma de pago se eligen en cada pedido.
+- **El motor no copia los datos.** Los guarda el modelo con `actualizar_tarea`, así que rige la comprobación de que el cliente los escribió. La dirección se confirma con el mensaje del kernel y el resumen muestra el resto antes de cerrar.
+- **No insiste:** si el modelo ya intentó guardar un dato personal en el turno, no hay aviso. Tampoco en el primer paso, en la tarea de otro agente ni si la lectura falla.
+- **Límites.** Es una indicación: decide el modelo, y no está medido con IA real. Si el cliente da otra dirección, el aviso le dice que no tome la ciudad anterior; lo que protege es el resumen.
+- **Alternativas descartadas:** guardar los datos en el perfil (requiere permiso); copiarlos al abrir el recorrido (el pedido puede ser para otra persona o a otro lugar, y se saltaría esa comprobación).
+- No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+## Adenda (2027-01-01, c): un domicilio no se confirma con una dirección incompleta
+
+**Estado:** propuesta; el dueño pidió el arreglo (2027-01-01). La aprueba al aceptar el PR.
+
+**Caso.** Prueba en producción (`tomar_pedido` 1.2.0): el cliente dio la calle y el nombre del edificio, sin el apartamento. El kernel preguntó «¿Está bien este dato?», el cliente dijo que sí y el pedido se creó sin él. En el pedido siguiente el cliente lo dictó, el agente respondió «anotado» y no lo guardó.
+
+- **La regla es del pack** (`pack_commerce/direccion_entrega.py`), pura y sin modelo: falta la unidad si se nombra un edificio, conjunto, unidad, torre o bloque; falta el número si la vía no lo trae y no se nombra el edificio; falta la vía si solo está el nombre del edificio. El core no cambia.
+- **Se revisa al guardar** (`address` lleva el resolver `pack_commerce.direccion_de_entrega`, `tomar_pedido` 1.4.0), no al cerrar: el cliente confirma una sola vez y la dirección completa. El resolver nunca cambia el valor.
+- **Siempre hay salida.** «No tiene», «en portería» o «me llaman al llegar» quedan en la dirección y bastan. Si se preguntó en dos turnos y el cliente no da nada que agregar («no», «sí»), la misma dirección se acepta: cuentan turnos, no intentos del modelo. Un edificio como seña («frente al edificio…») no cuenta. Lo que no se reconoce (vereda, finca, manzana y lote) pasa.
+- **Releases congeladas y pedidos abiertos:** el requisito de `confirmar_cotizacion` hace la misma revisión antes del resumen. Ahí el cliente confirma la dirección dos veces; con la release nueva, una.
+- **Alternativas descartadas:** pedirlo en el playbook (no lo garantiza y cambia el prompt de todos los turnos); un dato aparte para el apartamento (otro campo en el pedido, la tienda y los comprobantes, sin que cambie lo que lee el domiciliario); validar contra un mapa (costo por pedido y no dice el apartamento).
+- **Límites:** no comprueba que la dirección exista. La tienda virtual no usa esta regla. No se midió con un modelo real.

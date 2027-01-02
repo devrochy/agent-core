@@ -7,7 +7,8 @@
   deshace entera y se dice qué renglones se agotaron, sin decir cuántas quedan.
 - **Repetir no duplica.** La misma `Idempotency-Key` con el mismo contenido devuelve el pedido ya creado. El token de
   Turnstile no hace parte del contenido: sirve una sola vez y un reintento trae otro.
-- **Solo contra entrega.** El pago en línea llega con HU-TDA-08 y la transferencia con HU-TDA-15.
+- **Crear no cobra.** Un pedido con pago en línea nace por pagar; el link se pide después, con `pedido_publico`, y la
+  transferencia sigue por WhatsApp, con `transferencia`.
 """
 
 from __future__ import annotations
@@ -42,11 +43,11 @@ from core.security import turnstile
 from core.shared.logger import get_logger
 from core.shared.telefono import normalizar_telefono
 from pack_commerce import stock
-from pack_commerce.estados_pedido import CONTRAENTREGA, TIENDA, vence_en
+from pack_commerce.estados_pedido import CONTRAENTREGA, TIENDA, TRANSFERENCIA, vence_en
 from pack_commerce.foto_pedido import moneda_del_negocio, texto_descripcion
 from pack_commerce.models import Inventory, Order, OrderItem, Product, ProductVariant
 
-from . import catalogo, comprador, direccion
+from . import catalogo, comprador, direccion, transferencia
 from .configuracion import CompraTienda, ConfigTienda, _limpio, _texto_seguro, _una_linea
 
 log = get_logger(__name__)
@@ -109,6 +110,9 @@ _CorreoFacturable = Annotated[
 ]
 
 
+MetodoPago = Literal["efectivo_contraentrega", "pago_en_linea", "transferencia"]
+
+
 class CompradorIn(_Cerrado):
     nombre: _corto(120) = _privado(...)  # type: ignore[valid-type]
     telefono: Annotated[str, StringConstraints(strip_whitespace=True, max_length=30), AfterValidator(_telefono)] = _privado(...)
@@ -123,7 +127,7 @@ class PedidoIn(CarritoIn):
     cotizacion: str = Field(min_length=64, max_length=64, description="La `cotizacion` que vio el comprador.")
     comprador: CompradorIn
     entrega: Entrega
-    metodo_pago: Literal["efectivo_contraentrega"]
+    metodo_pago: MetodoPago
     acepta_datos: Literal[True] = Field(description="El comprador marcó la autorización de datos personales.")
     aviso_version: str = Field(min_length=1, max_length=64, description="`compra.aviso_version` del texto que aceptó.")
     turnstile_token: str = Field(min_length=1, max_length=2_048)
@@ -134,7 +138,10 @@ class CompraPublica(BaseModel):
 
     turnstile_site_key: str
     aviso_version: str = Field(description="Huella de `config.politicas.datos_personales`.")
-    metodos_pago: list[Literal["efectivo_contraentrega"]]
+    metodos_pago: list[MetodoPago]
+    minimo_en_linea: str | None = Field(
+        default=None, description="Total desde el que se puede pagar en línea. Nulo si no se ofrece `pago_en_linea`."
+    )
     max_unidades: int = Field(description="Unidades por compra, sumando todos los renglones.")
     campos: dict[Entrega, list[Campo]] = Field(description="Datos obligatorios según la entrega. Sus claves son las ofrecidas.")
 
@@ -173,14 +180,15 @@ class PedidoCreado(BaseModel):
 
 
 # ------------------------------------------------------------------ ¿se puede comprar?
-async def compra(tenant_id: uuid.UUID, config: ConfigTienda) -> CompraPublica | None:
+async def compra(tenant_id: uuid.UUID, config: ConfigTienda, *, fresca: bool = True) -> CompraPublica | None:
     """Cómo se compra en esta tienda, o `None` si hoy es solo vitrina. La misma respuesta decide lo que se muestra y si se
-    acepta un pedido enviado directo. Dentro del `tenant_scope` del negocio."""
+    acepta un pedido enviado directo. Con `fresca=False`, si el WhatsApp atiende puede ser de hace un minuto. Dentro del
+    `tenant_scope` del negocio."""
     from core.billing.enforcement import is_tenant_operational
     from core.billing.features_del_plan import tienda_del_negocio
     from core.payments.tipos_servicio import listar
     from core.plugin_manager import plugin_manager
-    from pack_commerce.formas_de_pago import metodos_ofrecidos_desde_tipos
+    from pack_commerce.formas_de_pago import PAGO_EN_LINEA, metodos_ofrecidos_desde_tipos
 
     ajustes = get_settings()
     aviso = config.politicas.datos_personales
@@ -188,19 +196,40 @@ async def compra(tenant_id: uuid.UUID, config: ConfigTienda) -> CompraPublica | 
         return None
     if not ajustes.tienda_vencimiento_enabled:
         return None  # nadie devolvería las unidades de un pedido que no se confirma
-    if CONTRAENTREGA not in metodos_ofrecidos_desde_tipos(await listar(), None):
-        return None
     # En mora o en Free la vitrina sigue abierta 30 días, sin compras (D-SPEC-63-5).
     if not await tienda_del_negocio(tenant_id) or not await is_tenant_operational(tenant_id):
         return None
     pack = await plugin_manager.load_config("pack_commerce")
+    activos = metodos_ofrecidos_desde_tipos(await listar(), None)
+    metodos: list[MetodoPago] = [CONTRAENTREGA] if CONTRAENTREGA in activos else []
+    minimo = await _minimo_en_linea(pack) if PAGO_EN_LINEA in activos else None
+    if minimo is not None:
+        metodos.append("pago_en_linea")
+    if TRANSFERENCIA in activos and await transferencia.disponible(tenant_id, fresca=fresca):
+        metodos.append("transferencia")
+    if not metodos:
+        return None
     return CompraPublica(
         max_unidades=int(getattr(pack, "tienda_max_unidades", 50)),
         turnstile_site_key=ajustes.tienda_turnstile_site_key,
         aviso_version=version_de(aviso),
-        metodos_pago=[CONTRAENTREGA],
+        metodos_pago=metodos,
+        minimo_en_linea=None if minimo is None else f"{minimo:.2f}",
         campos=await _campos((config.compra or CompraTienda()).entregas),
     )
+
+
+async def _minimo_en_linea(pack: Any) -> Decimal | None:
+    """Desde qué total se cobra en línea, o `None` si hoy no se puede: sin cuenta que declare su mínimo no hay con qué
+    cobrar, y la pasarela solo cobra en pesos. El mínimo del negocio puede subir el de la pasarela, nunca bajarlo."""
+    from core.payments import capacidad_de_pagos, monto_minimo
+
+    if await moneda_del_negocio() != "COP":
+        return None
+    declarado = await monto_minimo(await capacidad_de_pagos())
+    if declarado is None:
+        return None
+    return Decimal(str(max(declarado, float(getattr(pack, "pago_en_linea_monto_minimo", None) or 0))))
 
 
 async def _campos(entregas: Sequence[Entrega]) -> dict[Entrega, list[Campo]]:
@@ -372,6 +401,8 @@ def exigir_unidades(carrito: CarritoIn, como: CompraPublica) -> None:
 def validar(pedido: PedidoIn, como: CompraPublica) -> None:
     """Lo que depende del negocio y no solo de la forma del cuerpo."""
     exigir_unidades(pedido, como)
+    if pedido.metodo_pago not in como.metodos_pago:
+        raise ApiError(409, "metodo_no_disponible", "El negocio ya no recibe esa forma de pago. Elige otra.")
     if pedido.aviso_version != como.aviso_version:
         raise ApiError(409, "aviso_cambio", "El negocio cambió su política de datos personales. Léela y acéptala de nuevo.")
     if pedido.entrega not in como.campos:
@@ -382,7 +413,8 @@ def validar(pedido: PedidoIn, como: CompraPublica) -> None:
 
 
 async def crear(
-    tenant_id: uuid.UUID, tienda_id: uuid.UUID, subdominio: str, idempotency_key: str, pedido: PedidoIn, origen: str
+    tenant_id: uuid.UUID, tienda_id: uuid.UUID, subdominio: str, idempotency_key: str, pedido: PedidoIn, origen: str,
+    como: CompraPublica,
 ) -> tuple[PedidoCreado, bool]:
     """Crea el pedido, o devuelve el que ya creó esa clave. El `bool` dice si es nuevo."""
     from core.plugin_manager import plugin_manager
@@ -413,10 +445,12 @@ async def crear(
                     por="telefono" if abiertos.del_telefono >= _POR_TELEFONO else "conexion",
                 )
                 raise ApiError(
-                    429, "pedidos_sin_confirmar", "Ya tienes pedidos por confirmar en esta tienda. Espera a que el negocio los revise."
+                    429, "pedidos_sin_confirmar", "Ya tienes pedidos sin pagar o sin confirmar en esta tienda. Complétalos o espera a que venzan."
                 )
             cotizacion = await _cotizar(session, tenant_id, subdominio, pedido.renglones, moneda)
             _exigir_igual(cotizacion, pedido)
+            if pedido.metodo_pago == "pago_en_linea" and Decimal(cotizacion.total) < Decimal(como.minimo_en_linea or "Infinity"):
+                raise ApiError(409, "bajo_el_minimo", "El total no alcanza para pagar en línea. Elige otra forma de pago.")
             agotados = await _descontar(session, pedido.renglones)
             if agotados:
                 _exigir_igual(await _cotizar(session, tenant_id, subdominio, pedido.renglones, moneda, agotados), pedido)
@@ -476,7 +510,8 @@ async def _avisar_llena(tenant_id: uuid.UUID, tienda_id: uuid.UUID, tope: int) -
                 category="ventas",
                 severity="warning",
                 title="Tu tienda dejó de recibir pedidos",
-                body=f"Hay {tope} pedidos sin confirmar. Confírmalos o recházalos para volver a vender.",
+                body=f"Hay {tope} pedidos sin pagar o sin confirmar. Confirma o rechaza los de contra entrega; los de pago en "
+                "línea se liberan solos si nadie paga.",
                 dedupe_key=f"tienda_llena:{tienda_id}:{datetime.now(UTC).date().isoformat()}",
                 section="pack_commerce",
                 data={"kind": "tienda_llena"},

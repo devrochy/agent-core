@@ -26,10 +26,8 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, File, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy import Select, exists, func, or_, select
+from sqlalchemy import Select, exists, func, or_, select, update
 
-from core.admin.lead_registry import LeadProvider, lead_registry
-from core.admin.roles import actua_como_master
 from core.agents.instalaciones_agente import packs_del_negocio
 from core.almacenamiento import (
     StorageInvalido,
@@ -43,10 +41,13 @@ from core.api.errors import ApiError
 from core.api.pagination import PageParams, page_params
 from core.db.models import (
     AgentRecord,
+    AuditLog,
     ChannelConnection,
     Conversation,
     Customer,
     CustomerNote,
+    Escalation,
+    Lead,
     MemoryFact,
     Message,
 )
@@ -57,9 +58,11 @@ from core.geocoding import disponible as geocoding_disponible
 from core.geocoding import geocodificar as geocodificar_direccion
 from core.memory import facts
 from core.memory import perfil as perfil_cliente
+from core.security.roles import actua_como_master
 from core.shared.cliente_mostrador import CLIENTE_MOSTRADOR_EXTERNAL_ID
 from core.shared.csv_seguro import celda as _celda
 from core.shared.identificador_cliente import coincide_identificador, identificador_visible
+from core.shared.lead_registry import LeadProvider, lead_registry
 from core.shared.logger import get_logger
 from core.shared.telefono import normalizar_telefono
 from core.shared.tenant import tenant_slug
@@ -1251,6 +1254,93 @@ async def get_lead(
         campos_perfil=[LeadCampoPerfil(**campo) for campo in perfil_cliente.campos_editables()],
         editables=editables,
     )
+
+
+@router.delete("/{lead_id}", status_code=204)
+async def delete_lead(
+    lead_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require("leads", write=True))],
+) -> Response:
+    """Elimina (lógico) un cliente con su lead, sus conversaciones y sus escalaciones (ADR-0236).
+
+    Solo el propietario del negocio o un admin de plataforma. Responde 409 `cliente_con_datos_activos` si un módulo
+    tiene algo vivo con él (suscripción, pedido sin entregar, cita agendada…). Si la persona vuelve a escribir, entra
+    como un cliente nuevo.
+    """
+    if not es_owner_o_master(principal):
+        raise ApiError.forbidden("Solo el propietario del negocio puede eliminar un cliente.")
+    tenant_id = principal.tenant_id
+    async with get_session() as session:
+        cliente = await _cliente(session, tenant_id, lead_id)
+    if cliente.channel == "manual" and cliente.external_id == CLIENTE_MOSTRADOR_EXTERNAL_ID:
+        raise ApiError.not_found("Cliente no encontrado.")  # el genérico del mostrador no es un cliente
+
+    # Todos los packs registrados, no solo los encendidos. Un fallo aquí corta el borrado a propósito.
+    motivos = [
+        motivo
+        for provider in lead_registry.providers_for(None)
+        if provider.impide_eliminar is not None and (motivo := await provider.impide_eliminar(lead_id))
+    ]
+    if motivos:
+        raise ApiError(
+            409,
+            "cliente_con_datos_activos",
+            f"No se puede eliminar todavía: {'; '.join(motivos)}.",
+            details={"motivos": motivos},
+        )
+
+    ahora = func.now()
+    conversaciones = select(Conversation.id).where(
+        Conversation.tenant_id == tenant_id, Conversation.customer_id == lead_id
+    )
+    async with get_session() as session:
+        cliente = await _cliente(session, tenant_id, lead_id)
+        # Lo que estaba en cola para él ya no sale.
+        await session.execute(
+            update(Message)
+            .where(
+                Message.tenant_id == tenant_id,
+                Message.conversation_id.in_(conversaciones),
+                Message.direction == "outbound",
+                Message.status == "queued",
+            )
+            .values(status="failed", error_reason="cliente_eliminado")
+        )
+        await session.execute(
+            update(Escalation)
+            .where(
+                Escalation.tenant_id == tenant_id,
+                Escalation.conversation_id.in_(conversaciones),
+                Escalation.deleted_at.is_(None),
+            )
+            .values(deleted_at=ahora)
+        )
+        await session.execute(
+            update(Conversation)
+            .where(
+                Conversation.tenant_id == tenant_id,
+                Conversation.customer_id == lead_id,
+                Conversation.deleted_at.is_(None),
+            )
+            .values(deleted_at=ahora)
+        )
+        await session.execute(
+            update(Lead)
+            .where(Lead.tenant_id == tenant_id, Lead.customer_id == lead_id, Lead.deleted_at.is_(None))
+            .values(deleted_at=ahora)
+        )
+        cliente.deleted_at = ahora
+        # En la misma transacción: sin registro no hay borrado. Solo ids, nunca datos de la persona.
+        session.add(
+            AuditLog(
+                tenant_id=tenant_id,
+                actor=f"admin:{principal.admin.id}",
+                action="cliente_eliminado",
+                input={"customer_id": str(lead_id)},
+            )
+        )
+    log.info("lead_eliminado", customer_id=str(lead_id), admin_id=str(principal.admin.id))
+    return Response(status_code=204)
 
 
 @router.post("/{lead_id}/geocodificar", response_model=LeadGeocodificacion)

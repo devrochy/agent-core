@@ -37,6 +37,7 @@ ENTREGA = {
     "reintentar": "Reintentando el envío",
     "entregada": "Enviado al chat del cliente",
     "fallida": "No se pudo enviar al cliente",
+    "en_pagina": "Disponible en la página del pedido",
 }
 
 ENTREGA_ERROR = {

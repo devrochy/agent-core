@@ -24,13 +24,13 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints
 from sqlalchemy import select, text
 
-from core.admin.roles import actua_como_master, es_master
 from core.api.deps import Principal, get_principal
 from core.api.errors import ApiError
 from core.config import get_settings
 from core.db.session import get_session
 from core.feedback import revision
 from core.feedback.reportes import clave_del_reporte
+from core.security.roles import actua_como_master, es_master
 from core.shared.tenant import tenant_scope, tenant_slug
 
 router = APIRouter(prefix="/platform/feedback", tags=["plataforma · reportes de clientes"])

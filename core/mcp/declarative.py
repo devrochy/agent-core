@@ -22,7 +22,7 @@ escapados), nunca con texto del LLM sin pasar por argumentos.
 
 Headers sensibles (ADR-0113 §2, HU-AOS-12): un header puede declararse por referencia,
 `{"secret": "<nombre>"}`, y su valor se resuelve AL EJECUTAR desde la configuración cifrada
-de la instalación `core` del negocio (`core.agents.secretos`). Si falta el secreto, la tool
+de la instalación `core` del negocio (`core.security.secretos`). Si falta el secreto, la tool
 devuelve un error sin llamar a nadie. El contrato v3 no admite literales en `Authorization`,
 `Cookie` ni `X-Api-Key`.
 
@@ -317,7 +317,7 @@ def _errores_de_argumentos(arguments: Any, parameters: Any) -> list[str]:
     protege nada si nadie lo hace cumplir. Se reusa el validador mínimo de las opciones (puro, sin
     `jsonschema`). Nunca se repite el VALOR recibido ni el NOMBRE de un campo no declarado: pueden traer
     datos del cliente o texto malicioso que volvería al modelo."""
-    from core.kernel.opciones import esquema
+    from core.shared import esquema
 
     # Con `pattern` el tope baja: aun un patrón «seguro» puede ser polinómico en el largo del texto.
     tope = _MAX_LARGO_CON_PATTERN if _patrones_de(parameters) else _MAX_LARGO_DE_TEXTO
@@ -429,7 +429,7 @@ async def _resolve_headers(headers: dict[str, Any], host: str) -> tuple[dict[str
     literales = {k: str(v) for k, v in headers.items() if k not in refs}
     if not refs:
         return literales, []
-    from core.agents.secretos import resolver_secretos
+    from core.security.secretos import resolver_secretos
     from core.shared.tenant import get_current_tenant_id
 
     tenant_id = get_current_tenant_id()

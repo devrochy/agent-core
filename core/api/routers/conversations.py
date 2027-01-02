@@ -210,6 +210,7 @@ async def _owned_conversation(conversation_id: uuid.UUID, tenant_id) -> Conversa
                 select(Conversation).where(
                     Conversation.id == conversation_id,
                     Conversation.tenant_id == tenant_id,
+                    Conversation.deleted_at.is_(None),
                 )
             )
         ).scalar_one_or_none()

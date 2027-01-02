@@ -9,7 +9,8 @@ from pack_subscriptions.avisos import recordatorio_de_hoy
 from pack_subscriptions.config import SubscriptionConfig
 from pydantic import ValidationError
 
-from core.events.core_handlers import _dias_legibles, notice_key_for
+from core.composicion.core_handlers import _dias_legibles
+from core.gateway.event_notices import notice_key_for
 
 DIAS = [-3, 0, 3, 7]
 VENCE = date(2026, 11, 15)

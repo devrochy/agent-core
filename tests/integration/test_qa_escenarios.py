@@ -67,11 +67,11 @@ async def _uno(tid: uuid.UUID, sql: str, **params: Any) -> Any:
 @pytest.fixture(scope="module", autouse=True)
 async def _proceso() -> None:
     """Packs registrados y activos en el proceso (procedimientos incluidos), y las tools del core."""
+    from core.composicion.core_skill import register_core_skills
     from core.mcp.host import mcp_host
     from core.plugin_manager import plugin_manager
     from core.releases.packs import sync_packs
     from core.shared.tenant import default_tenant, tenant_scope
-    from core.tools.core_skill import register_core_skills
 
     reporte = await sync_packs(plugin_manager.scan())
     assert not reporte.fallo, reporte
@@ -189,7 +189,7 @@ async def test_un_colaborador_con_qa_no_crea_escenarios(app_client: Any, prepara
 async def test_conversacion_con_turnos(app_client: Any, preparado: dict[str, Any]) -> None:
     p = preparado
     cuerpo = await _crear(app_client, p, "conversacion-con-turnos")
-    conv = _id_de_ruta(cuerpo, "/conversaciones/")
+    conv = _id_de_ruta(cuerpo, "/conversations/")
     r = await app_client.get(f"/api/v1/admin/conversations/{conv}", headers=p["panel"])
     assert r.status_code == 200, r.text
     turnos = [m["turn_id"] for m in r.json()["messages"] if m.get("turn_id")]
@@ -218,7 +218,7 @@ async def test_conversacion_con_turnos(app_client: Any, preparado: dict[str, Any
 async def test_escalacion_en_curso(app_client: Any, preparado: dict[str, Any]) -> None:
     p = preparado
     cuerpo = await _crear(app_client, p, "escalacion-en-curso")
-    conv = _id_de_ruta(cuerpo, "/conversaciones/")
+    conv = _id_de_ruta(cuerpo, "/conversations/")
     r = await app_client.get(f"/api/v1/admin/conversations/{conv}/in-progress", headers=p["panel"])
     assert r.status_code == 200, r.text
     cuerpo_en_curso = r.json()
@@ -257,7 +257,7 @@ async def test_calidad_con_muestra(app_client: Any, preparado: dict[str, Any]) -
 async def test_version_candidata_y_canary(app_client: Any, preparado: dict[str, Any]) -> None:
     p = preparado
     cuerpo = await _crear(app_client, p, "version-candidata")
-    cid = _id_de_ruta(cuerpo, "/conexiones/")
+    cid = _id_de_ruta(cuerpo, "/connections/")
     r = await app_client.get(f"/api/v1/admin/connections/{cid}/releases", headers=p["panel"])
     assert r.status_code == 200, r.text
     lista = r.json()

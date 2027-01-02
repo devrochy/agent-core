@@ -158,7 +158,8 @@ async def test_un_telefono_invalido_en_el_stream_no_se_guarda(conexion) -> None:
 
 
 async def test_la_ingesta_descarga_con_el_bot_de_la_conversacion(conexion, monkeypatch) -> None:
-    from core.media import ingesta, telegram_media
+    from core.gateway.telegram import media as telegram_media
+    from core.media import ingesta
     from core.media.errors import MediaProviderError
     from core.shared.tenant import tenant_scope
 

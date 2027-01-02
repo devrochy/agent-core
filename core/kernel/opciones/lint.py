@@ -25,7 +25,6 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from core.kernel.opciones import esquema
 from core.kernel.opciones.definicion import (
     CLAVE_RESULTADO,
     ID_OPCION,
@@ -48,6 +47,7 @@ from core.kernel.opciones.definicion import (
     tiene_llaves_sueltas,
 )
 from core.kernel.opciones.mapeo import componentes_meta, nombre_de_parametro
+from core.shared import esquema
 
 Severidad = Literal["error", "warning"]
 

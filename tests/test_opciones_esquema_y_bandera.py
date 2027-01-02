@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 
 from core.kernel.opciones import bandera
-from core.kernel.opciones.esquema import errores
 from core.mcp import declarative
 from core.mcp.types import MCPTool
+from core.shared.esquema import errores
 
 
 def _ok(valor, schema) -> bool:
@@ -85,7 +85,7 @@ def test_nadie_fuera_del_modulo_ni_de_la_ruta_master_toca_la_bandera() -> None:
     lectores = {
         "core/orchestrator/consumer.py",
         "core/gateway/opciones_envio.py",
-        "core/tools/core_skill.py",
+        "core/composicion/core_skill.py",
         "core/api/routers/plantillas_opciones.py",
         "core/admin/catalogo_mensajes_service.py",  # catálogo de mensajes (solo lectura): omite `opciones` si está apagada
         "core/gateway/avisos_opciones.py",  # puente evento→opciones (ADR-0178 D3): solo lee la bandera antes de enviar

@@ -80,9 +80,17 @@ class BasePaymentProvider(ABC):
 
     @abstractmethod
     async def create_payment_link(
-        self, *, reference: str, amount: float, currency: str, expires_in_hours: int, expires_at: datetime | None = None
+        self,
+        *,
+        reference: str,
+        amount: float,
+        currency: str,
+        expires_in_hours: int,
+        expires_at: datetime | None = None,
+        return_url: str | None = None,
     ) -> PaymentLinkResult:
-        """Crea un link de pago de un solo uso, correlacionado con `reference`. `expires_at` manda sobre las horas."""
+        """Crea un link de pago de un solo uso, correlacionado con `reference`. `expires_at` manda sobre las horas.
+        `return_url`: a dónde vuelve quien paga, si el proveedor lo permite."""
 
     @abstractmethod
     def verify_webhook_signature(self, payload: dict[str, Any]) -> bool:

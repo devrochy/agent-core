@@ -14,9 +14,9 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from core.admin import kill_switch_service as svc
-from core.admin.roles import es_master
 from core.api.deps import Principal, get_principal
 from core.api.errors import ApiError
+from core.security.roles import es_master
 
 router = APIRouter(prefix="/admin/platform/kill-switch", tags=["admin · plataforma"])
 

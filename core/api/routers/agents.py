@@ -34,7 +34,6 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.admin.roles import actua_como_master
 from core.agents import modelo_oculto
 from core.agents import versiones as svc
 from core.agents.aviso_retiros import CODIGO_AVISO, problemas_de_publicacion
@@ -44,6 +43,7 @@ from core.api.errors import ApiError
 from core.kernel.procedures import Issue, catalogo_de_acciones
 from core.llm import niveles
 from core.plugin_manager import plugin_manager
+from core.security.roles import actua_como_master
 
 router = APIRouter(prefix="/admin/agents", tags=["admin · agentes"])
 

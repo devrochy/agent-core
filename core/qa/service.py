@@ -741,7 +741,7 @@ async def _avisar_informe(destinatarios: list[str], informe: dict[str, Any], run
     from core.gateway.system_email import send_system_email
 
     base = get_settings().panel_base_url.rstrip("/")
-    enlace = f"{base}/pruebas/informes/{run_id}" if base else None
+    enlace = f"{base}/testing/reports/{run_id}" if base else None
     from core.shared.texto_seguro import enmascarar_correo
 
     tester = informe.get("tester") or {}

@@ -28,7 +28,6 @@ from core.admin.permissions import (
     pack_section_keys,
     seccion_padre,
 )
-from core.admin.roles import ROLES_DE_PLATAFORMA, es_tester
 from core.db.models import (
     AccountDevice,
     Admin,
@@ -42,6 +41,7 @@ from core.db.models import (
 from core.db.session import get_session
 from core.mcp.types import PackProfile
 from core.plugin_manager import plugin_manager
+from core.security.roles import ROLES_DE_PLATAFORMA, es_tester
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id, tenant_scope
 

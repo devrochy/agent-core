@@ -55,10 +55,10 @@ from core.db.models import Conversation, Message, utcnow
 from core.db.session import get_session
 from core.gateway import avisos_canal as ac
 from core.gateway.connection_types import capacidades_de, tipo_de_conexion
-from core.kernel.mensajes import COBRANZA, EVENTOS, SIN_OPCIONES, valor_de_ruta
 from core.kernel.opciones import bandera, contexto
 from core.kernel.opciones import envio as ev
 from core.shared.logger import get_logger
+from core.shared.mensajes import COBRANZA, EVENTOS, SIN_OPCIONES, valor_de_ruta
 from core.shared.tenant import get_current_tenant_id
 
 if TYPE_CHECKING:

@@ -362,7 +362,7 @@ async def solicitar(
     except RedisError:
         return _resp(503, "alta_apagada")
 
-    url = f"{ajustes.landing_base_url.rstrip('/')}/comprar/confirmar#t={token}"
+    url = f"{ajustes.landing_base_url.rstrip('/')}/checkout/confirm#t={token}"
     asunto, cuerpo = _cuerpo_del_correo(url)
     try:
         enviado = await send_system_email(datos["email"], asunto, cuerpo, html_generico(asunto=asunto, cuerpo=cuerpo))

@@ -14,7 +14,9 @@ from typing import Any
 
 from sqlalchemy import Select, select
 
-from core.admin.lead_registry import (
+from core.db.models import Customer
+from core.db.session import get_session
+from core.shared.lead_registry import (
     Cursor,
     LeadColumn,
     LeadFilter,
@@ -23,8 +25,6 @@ from core.admin.lead_registry import (
     antes_del_cursor,
     lead_registry,
 )
-from core.db.models import Customer
-from core.db.session import get_session
 from core.shared.tenant import get_current_tenant_id
 from pack_subscriptions import datos as _datos  # noqa: F401  (acciones de la política de datos)
 from pack_subscriptions import ficha as _ficha
@@ -246,6 +246,24 @@ async def _timeline(customer_id: uuid.UUID, cursor: Cursor | None, limit: int) -
     return eventos
 
 
+async def _impide_eliminar(customer_id: uuid.UUID) -> str | None:
+    """Una suscripción sin cancelar se sigue cobrando (ADR-0236)."""
+    async with get_session() as session:
+        fila = (
+            await session.execute(
+                select(Subscription.id)
+                .where(
+                    Subscription.tenant_id == get_current_tenant_id(),
+                    Subscription.customer_id == customer_id,
+                    Subscription.deleted_at.is_(None),
+                    Subscription.estado != "cancelada",
+                )
+                .limit(1)
+            )
+        ).first()
+    return "tiene una suscripción sin cancelar" if fila else None
+
+
 lead_registry.register(
     PLUGIN_ID,
     columns=[
@@ -261,6 +279,7 @@ lead_registry.register(
     agent_key="suscripciones",
     agent_name="Suscripciones",
     icon="repeat",
+    impide_eliminar=_impide_eliminar,
     relacion=LeadRelacion(con_datos=_con_datos, ficha=_ficha.ficha, detalle=_ficha.detalle),
 )
 

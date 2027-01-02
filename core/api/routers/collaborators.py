@@ -36,7 +36,6 @@ from core.admin.collaborators_service import (
     unlink_tenant,
 )
 from core.admin.permissions import acceso_y_origen
-from core.admin.roles import ROLES_DE_PLATAFORMA
 from core.almacenamiento import PERFILES, abrir, resolver_avatar
 from core.api.deps import Principal, es_owner_o_master, require
 from core.api.errors import ApiError
@@ -45,6 +44,7 @@ from core.billing.enforcement import QuotaExceeded
 from core.db.models import Admin, AdminPermission, Tenant, TenantUser
 from core.db.session import get_session
 from core.mcp.types import PackProfile
+from core.security.roles import ROLES_DE_PLATAFORMA
 
 router = APIRouter(prefix="/admin/collaborators", tags=["admin · colaboradores"])
 

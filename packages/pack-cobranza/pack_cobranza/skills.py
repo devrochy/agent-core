@@ -35,6 +35,7 @@ from pack_cobranza.models import (
     ReglaNegociacion,
     Suscripcion,
 )
+from pack_cobranza.recaudo import REGISTRADO_POR_ASISTENTE
 
 log = get_logger(__name__)
 
@@ -700,7 +701,7 @@ class CobranzaSkill(BaseSkill):
                 cliente_id=cliente.id,
                 valor=valor,
                 metodo_pago=metodo,
-                registrado_por="ia",
+                registrado_por=REGISTRADO_POR_ASISTENTE,  # anuncio del cliente: no cuenta como cobrado
                 idempotency_key=context.idempotency_key,
             )
             session.add(abono)

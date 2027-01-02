@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from core.datos_cliente.evaluar import conocidos_canonicos
 from core.datos_cliente.guardar import guardar as guardar_datos
@@ -336,11 +336,12 @@ async def referencias_vigentes(conversation_id: uuid.UUID, customer_id: uuid.UUI
                     Order.conversation_id == conversation_id,
                     Order.deleted_at.is_(None),
                 )
-                .order_by(Order.created_at.desc())
+                # Uno de la tienda llega a la conversación cuando se vincula, no cuando se hizo.
+                .order_by(func.coalesce(Order.linked_at, Order.created_at).desc())
                 .limit(1)
             )
         ).scalar_one_or_none()
-    if quote is not None and order is not None and order.created_at >= quote.created_at:
+    if quote is not None and order is not None and (order.linked_at or order.created_at) >= quote.created_at:
         quote = None
     referencias: list[Referencia] = []
     if quote is not None:
@@ -463,12 +464,32 @@ async def _order_del_cliente(session, order_id, customer_id) -> Order | None:  #
     ).scalar_one_or_none()
 
 
-def _rechazo_del_link(code: str | None, public_order_number: str) -> dict[str, Any]:
+_FORMAS_SIN_LINK = {"transferencia": "transferencia", "efectivo_contraentrega": "contraentrega"}
+
+
+async def _otras_formas(agent_id: Any) -> str:
+    """Las formas de pago que el agente ofrece además del pago en línea («transferencia o contraentrega»), o "" si no
+    tiene otra. Va en los `hint` de un cobro en línea que no se puede hacer: nunca nombran una forma apagada."""
+    from pack_commerce.formas_de_pago import metodos_ofrecidos
+
+    activos = set(await metodos_ofrecidos(agent_id))
+    return " o ".join(nombre for m, nombre in _FORMAS_SIN_LINK.items() if m in activos)
+
+
+def _hint_otras_formas(otras: str) -> str:
+    if otras:
+        return f"Ofrecele {otras}."
+    return "El negocio no tiene otra forma de pago activa: decíselo y ofrecele hablar con una persona del equipo."
+
+
+def _rechazo_del_link(
+    code: str | None, public_order_number: str, otras: str = "transferencia o contraentrega"
+) -> dict[str, Any]:
     """Resultado de `confirmar_pago_pedido` cuando la capacidad rechaza el link.
 
     Antes todo rechazo salía como `monto_bajo_minimo`: un pedido ya pagado o con un pago en
     revisión se ofrecía por transferencia. Los casos que necesitan a una persona escalan
-    con `escalate` (el core lo hace, no el modelo).
+    con `escalate` (el core lo hace, no el modelo). `otras`: las formas que sí ofrece el agente (`_otras_formas`).
     """
     from core.payments import (
         EN_REVISION,
@@ -482,12 +503,12 @@ def _rechazo_del_link(code: str | None, public_order_number: str) -> dict[str, A
         return {
             "error": "monto_bajo_minimo",
             "detail": "El total es menor al mínimo de la pasarela en línea.",
-            "hint": "Ofrecele transferencia o contraentrega.",
+            "hint": _hint_otras_formas(otras),
         }
     if code == SIN_PASARELA:
         return {
             "error": "El pago en línea no está disponible para este negocio.",
-            "hint": "Ofrecele transferencia o contraentrega.",
+            "hint": _hint_otras_formas(otras),
         }
     if code == YA_PAGADO:
         # La pasarela ya aprobó el pago y el pedido todavía no lo refleja (el evento se
@@ -516,7 +537,7 @@ def _rechazo_del_link(code: str | None, public_order_number: str) -> dict[str, A
     return {
         "error": "pago_en_linea_no_disponible",
         "detail": "La pasarela no pudo generar el link de pago ahora.",
-        "hint": "Ofrecele reintentar en un momento, o transferencia o contraentrega.",
+        "hint": f"Ofrecele reintentar en un momento, o {otras}." if otras else "Ofrecele reintentar en un momento.",
     }
 
 
@@ -785,6 +806,10 @@ async def _avisar_pedido_nuevo(session, order) -> None:  # type: ignore[no-untyp
         titulo, cuerpo = "Pedido nuevo en tu tienda", f"Un comprador hizo el pedido {order.public_order_number} en tu tienda web."
         if admite_confirmar(order):
             cuerpo += " Confírmalo o recházalo antes de 24 horas: si no, vence."
+        elif order.payment_method == "pago_en_linea":
+            cuerpo += " Falta que lo pague en línea: no lo despaches todavía. Si no paga a tiempo, vence solo."
+        elif order.payment_method == "transferencia":
+            cuerpo += " Falta que transfiera: no lo despaches todavía. Tu agente le recibe el comprobante por WhatsApp."
     await notify(
         session,
         tenant_id,
@@ -1284,8 +1309,26 @@ class OrderSkill(BaseSkill):
                     "required": ["order_id"],
                 },
                 handler=self.comprobar_comprobante,
+                # Lo que se leyó de la foto no se copia a la auditoría: ya está en el comprobante.
+                resumen_de_auditoria=lambda r: {k: v for k, v in r.items() if k != "_safe_append"},
                 side_effects=True,
                 simular=sandbox_prueba.simular_comprobar_comprobante,
+                connection_predicate=solo_con_motor_activo(),
+                side_effect="write",
+            ),
+            # ADR-0235 §2, HU-TDA-15: solo la ofrece el motor, en `pack_commerce.comprobar_transferencia`.
+            MCPTool(
+                name="vincular_pedido_de_tienda",
+                description=(
+                    "Une a esta conversación el pedido que el cliente hizo en la tienda virtual, para pagarlo por "
+                    "transferencia. Úsala cuando su mensaje traiga un código que empieza por PAGO-. El sistema lee el "
+                    "código del mensaje: no lo escribas."
+                ),
+                parameters={"type": "object", "properties": {}},
+                handler=self.vincular_pedido_de_tienda,
+                resumen_de_auditoria=lambda r: {k: v for k, v in r.items() if k not in ("_safe_append", "_image_url")},
+                side_effects=True,
+                simular=sandbox_prueba.simular_vincular_pedido_de_tienda,
                 connection_predicate=solo_con_motor_activo(),
                 side_effect="write",
             ),
@@ -1699,7 +1742,7 @@ class OrderSkill(BaseSkill):
                 # la regla del playbook ("ofrecé otro método").
                 return {
                     "error": "El pago en línea no está disponible para este pedido.",
-                    "hint": "Ofrecele transferencia o contraentrega en su lugar.",
+                    "hint": _hint_otras_formas(await _otras_formas(context.agent_id)),
                 }
 
         accion_datos = _accion_de_datos(delivery_method)
@@ -1854,14 +1897,13 @@ class OrderSkill(BaseSkill):
         else:
             symbol = getattr(config, "currency_symbol", "$") or "$"
             template = getattr(config, "order_confirmed_message", "") or ""
-            default = (
-                f"Tu pedido {public_order_number} quedó confirmado por {_money(quote.total, symbol)}."
-            )
+            total = _money(quote.total, symbol).replace(",", ".")  # «$65.000», como el resumen que el cliente confirmó
+            default = f"Tu pedido {public_order_number} quedó confirmado por {total}."
             result["_safe_append"] = _safe_format(
                 template,
                 default,
                 public_order_number=public_order_number,
-                total=_money(quote.total, symbol),
+                total=total,
             )
         return result
 
@@ -1887,7 +1929,10 @@ class OrderSkill(BaseSkill):
                 return dict(_DE_LA_TIENDA)
             if order.status != "abierto":
                 return {"error": "El pedido ya no está abierto; no se pueden agregar productos."}
-            if order.payment_status == "pagado" and order.payment_method != "efectivo_contraentrega":
+            # Una contraentrega que el negocio ya cobró tampoco crece: quedaría un total mayor que lo recibido.
+            if order.payment_status == "pagado" and (
+                order.payment_method != "efectivo_contraentrega" or order.paid_method is not None
+            ):
                 return {"error": "El pedido ya está pagado; no se pueden agregar productos. Hay que hacer otro pedido."}
             if order.payment_status in _PAGO_SIN_COBRO:
                 return dict(_PAGO_SIN_COBRO[order.payment_status])
@@ -2006,7 +2051,7 @@ class OrderSkill(BaseSkill):
         if capability is None:
             return {
                 "error": "El pago en línea no está disponible para este negocio.",
-                "hint": "Ofrecele transferencia o contraentrega.",
+                "hint": _hint_otras_formas(await _otras_formas(context.agent_id)),
             }
 
         # Si el pedido ya tenía link para el total actual, se reutiliza; si el
@@ -2024,7 +2069,7 @@ class OrderSkill(BaseSkill):
             # Rechazo de NEGOCIO: resultado controlado, NO una falla que apague el
             # pack (HU-ARCH-18). El `code` dice cuál (adenda 2026-10-10 de ADR-0067).
             log.warning("payment_link_rejected", order_id=order_id, code=exc.code, reason=str(exc))
-            return _rechazo_del_link(exc.code, base_reference)
+            return _rechazo_del_link(exc.code, base_reference, await _otras_formas(context.agent_id))
 
         async with get_session() as session:
             order = await _order_del_cliente(session, order_id, context.customer_id)
@@ -2046,6 +2091,12 @@ class OrderSkill(BaseSkill):
         from pack_commerce.comprobar_transferencia import comprobar
 
         return await comprobar(arguments, context)
+
+    async def vincular_pedido_de_tienda(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+        """El pedido de la tienda que esta persona va a pagar por transferencia (HU-TDA-15)."""
+        from pack_commerce.tienda.transferencia import vincular
+
+        return await vincular(context)
 
     async def verificar_pago_pedido(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
         """Estado del pago en línea del pedido del cliente (HU-AOS-07), solo lectura.

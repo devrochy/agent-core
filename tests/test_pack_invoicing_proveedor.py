@@ -162,13 +162,26 @@ def test_el_comprobante_interno_lleva_la_leyenda_y_no_se_llama_factura() -> None
     assert pdf.startswith(b"%PDF-")
     texto = _texto_pdf(pdf)
     assert d.LEYENDA_INTERNO.lower() in texto.lower()
-    assert "CI-7" in texto and "Camiseta azul" in texto and "100,000.00 COP" in texto
+    assert "CI-7" in texto and "Camiseta azul" in texto and "$ 100.000" in texto
     assert "factura de venta" not in texto.lower()
 
 
 def test_el_simulado_lleva_la_marca_de_prueba_y_sin_valor() -> None:
     texto = _texto_pdf(generar_pdf(_doc(d.SIMULADO, prefix="SIM")))
     assert d.MARCA_SIMULADO in texto and "SIM-7" in texto
+
+
+def test_el_pdf_se_lee_como_lo_leeria_el_comprador() -> None:
+    final = d.Parte("cc", "222222222222", "Consumidor final", "consumidor_final")
+    doc = _doc(cliente=final, issued_at="2026-12-29T00:29:01.187284+00:00", total=Decimal("1234567.50"))
+    lineas = lineas_del_documento(doc)
+    assert "Fecha: 28/12/2026 19:29" in lineas  # la noche del 28 en Colombia, aunque en UTC ya sea 29
+    assert "TOTAL: $ 1.234.567,50" in lineas and "2 x $ 50.000 = $ 100.000" in lineas
+    assert not any("consumidor_final" in linea for linea in lineas)
+    assert "Régimen: No responsable de IVA" in lineas  # el del emisor sí es texto del negocio
+    assert "Fecha: 29/12/2026 01:29" in lineas_del_documento(_doc(issued_at=doc.issued_at, zona="Europe/Madrid"))
+    assert "TOTAL: 20,00 USD" in lineas_del_documento(_doc(currency="USD", total=Decimal("20")))
+    assert "Fecha: sin fecha" in lineas_del_documento(_doc(issued_at="sin fecha"))
 
 
 def test_texto_hostil_no_rompe_el_pdf_ni_inyecta_objetos() -> None:

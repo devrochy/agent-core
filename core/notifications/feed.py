@@ -18,7 +18,6 @@ from sqlalchemy import ColumnElement, and_, false, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core.admin.permissions import resolver_explicito
-from core.admin.roles import actua_como_master
 from core.db.models import (
     Admin,
     AdminPermission,
@@ -27,6 +26,7 @@ from core.db.models import (
     NotificationState,
     TenantUser,
 )
+from core.security.roles import actua_como_master
 
 
 def ve_notificacion(
