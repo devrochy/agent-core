@@ -36,6 +36,7 @@ from pack_cobranza.api_gestor import (
     _exigir_permiso,
     _permiso_de_visita,
     _permisos_habilitados,
+    _vivo,
 )
 from pack_cobranza.auth import acceso_de_campo, actor_del_token, issue_token, pack_secret
 from pack_cobranza.evidencias import EvidenciaError, guardar_evidencia
@@ -288,7 +289,7 @@ async def subir_evidencia(cliente_id: str, request: Request, authorization: str 
     contenido = await archivo.read()
     async with tenant_scope(tenant_id):
         async with get_session() as session:
-            cliente = await get_owned(session, Cliente, cid)
+            cliente = await _vivo(session, Cliente, cid)
             if cliente is None or await _cartera_visible(session, tenant_id, payload, cliente.cartera_id) is None:
                 return JSONResponse({"error": "cliente no encontrado"}, status_code=404)
             if (denegado := await _exigir_permiso(session, tenant_id, payload, "actualizar_cliente")) is not None:

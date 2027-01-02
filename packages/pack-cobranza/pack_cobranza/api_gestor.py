@@ -871,6 +871,22 @@ async def _prestamo_abierto(session, prestamo_id: uuid.UUID) -> Prestamo | None:
     return p if p is not None and p.estatus == "vigente" else None
 
 
+async def _prestamo_de_cartera(session, cartera_id: uuid.UUID, prestamo_id: uuid.UUID) -> tuple[Prestamo, Cliente] | None:
+    """El préstamo vivo y su cliente, si el cliente está hoy en esa cartera.
+
+    Manda la cartera del cliente: `Prestamo.cartera_id` es la de origen (la usan la caja y las liquidaciones) y no
+    cambia al mover al cliente. Un cliente eliminado no está en ninguna."""
+    p = await _vivo(session, Prestamo, prestamo_id)
+    cliente = await _vivo(session, Cliente, p.cliente_id) if p is not None else None
+    return (p, cliente) if p is not None and cliente is not None and cliente.cartera_id == cartera_id else None
+
+
+async def _prestamo_operable(session, cartera_id: uuid.UUID, prestamo_id: uuid.UUID) -> Prestamo | None:
+    """Para escribir en línea, además el préstamo tiene que ser de esa cartera: el dinero entra a su caja."""
+    par = await _prestamo_de_cartera(session, cartera_id, prestamo_id)
+    return par[0] if par is not None and par[0].cartera_id == cartera_id else None
+
+
 async def _cuota_de_cartera(session, cartera_id: uuid.UUID, cuota_id: uuid.UUID) -> tuple[Cuota, uuid.UUID] | None:
     """La cuota viva y el cliente al que se le cobra, si es de esa cartera.
 
@@ -880,8 +896,8 @@ async def _cuota_de_cartera(session, cartera_id: uuid.UUID, cuota_id: uuid.UUID)
     if cuota is None:
         return None
     if cuota.prestamo_id is not None:
-        p = await _vivo(session, Prestamo, cuota.prestamo_id)
-        return (cuota, p.cliente_id) if p is not None and p.cartera_id == cartera_id else None
+        p = await _prestamo_operable(session, cartera_id, cuota.prestamo_id)
+        return (cuota, p.cliente_id) if p is not None else None
     sus = await _vivo(session, Suscripcion, cuota.suscripcion_id) if cuota.suscripcion_id else None
     if sus is None:
         return None
@@ -922,6 +938,15 @@ async def _exigir_permiso(session, tenant_id: uuid.UUID, payload: dict[str, Any]
     if permiso in await _permisos_habilitados(session, tenant_id, payload):
         return None
     return JSONResponse({"error": "sin permiso", "permiso": permiso}, status_code=403)
+
+
+async def _exigir_interruptor(session, tenant_id: uuid.UUID, payload: dict[str, Any], cartera_id: uuid.UUID, interruptor: str, permiso: str) -> JSONResponse | None:
+    """El 403 si la cartera tiene apagado ese interruptor «APK» para su gestor. Va además del permiso personal y con
+    la misma respuesta; sin configuración guardada vale el valor por defecto (apagado), el mismo que recibe la app."""
+    if payload.get("rol") != "gestor":
+        return None
+    encendido = await session.scalar(select(getattr(CarteraConfig, interruptor)).where(CarteraConfig.tenant_id == tenant_id, CarteraConfig.cartera_id == cartera_id))
+    return None if encendido else JSONResponse({"error": "sin permiso", "permiso": permiso}, status_code=403)
 
 
 def _permiso_de_visita(data: dict[str, Any]) -> str:
@@ -1025,7 +1050,8 @@ async def notificaciones(authorization: str | None = Header(default=None)) -> JS
             if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
                 return denegado
             visibles = {c.id: c.nombre for c in await _carteras_visibles(session, tenant_id, payload)}
-            cliente_nombre = {c.id: f"{c.nombre} {c.apellido or ''}".strip() for c in (await session.execute(select(Cliente).where(Cliente.tenant_id == tenant_id))).scalars().all()}
+            # Solo clientes vivos y en su cartera actual: al eliminarlo o moverlo, sus movimientos dejan de avisarse aquí.
+            clientes = {c.id: c for c in (await session.execute(select(Cliente).where(Cliente.tenant_id == tenant_id, Cliente.deleted_at.is_(None)))).scalars().all()}
             items: list[dict[str, Any]] = []
 
             for p in (await session.execute(select(Pago).where(Pago.tenant_id == tenant_id, Pago.deleted_at.is_(None)).order_by(Pago.fecha_hora.desc()).limit(30))).scalars().all():
@@ -1033,9 +1059,10 @@ async def notificaciones(authorization: str | None = Header(default=None)) -> JS
             for g in (await session.execute(select(Gasto).where(Gasto.tenant_id == tenant_id, Gasto.deleted_at.is_(None)).order_by(Gasto.fecha_hora.desc()).limit(20))).scalars().all():
                 items.append({"id": str(g.id), "carteraId": str(g.cartera_id), "tipo": "gasto", "mensaje": f"Gasto: {g.descripcion}", "clienteId": None, "monto": _f(g.valor), "fecha": _d(g.fecha_hora)})
             for v in (await session.execute(select(Visita).where(Visita.tenant_id == tenant_id, Visita.resultado == "no_pago", Visita.deleted_at.is_(None)).order_by(Visita.created_at.desc()).limit(20))).scalars().all():
-                if v.cartera_id not in visibles:
+                cliente = clientes.get(v.cliente_id)
+                if cliente is None:
                     continue
-                items.append({"id": str(v.id), "carteraId": str(v.cartera_id), "tipo": "no_pago", "mensaje": f"Sin pago: {cliente_nombre.get(v.cliente_id, 'cliente')}", "clienteId": str(v.cliente_id), "monto": None, "fecha": _d(v.created_at)})
+                items.append({"id": str(v.id), "tipo": "no_pago", "mensaje": f"Sin pago: {cliente.nombre} {cliente.apellido or ''}".strip(), "clienteId": str(v.cliente_id), "monto": None, "fecha": _d(v.created_at)})
             for liq in (await session.execute(select(Liquidacion).where(Liquidacion.tenant_id == tenant_id, Liquidacion.deleted_at.is_(None)).order_by(Liquidacion.created_at.desc()).limit(10))).scalars().all():
                 if liq.cartera_id not in visibles:
                     continue
@@ -1045,12 +1072,11 @@ async def notificaciones(authorization: str | None = Header(default=None)) -> JS
                 return it.get("fecha") or ""
 
             items.sort(key=clave, reverse=True)
-            cliente_a_cartera = {c.id: c.cartera_id for c in (await session.execute(select(Cliente).where(Cliente.tenant_id == tenant_id))).scalars().all()}
             for it in items:
                 cid = it.get("carteraId")
                 if cid is None and it.get("clienteId"):
-                    car = cliente_a_cartera.get(uuid.UUID(str(it["clienteId"])))
-                    it["carteraId"] = str(car) if car else ""
+                    cliente = clientes.get(uuid.UUID(str(it["clienteId"])))
+                    it["carteraId"] = str(cliente.cartera_id) if cliente is not None else ""
                 it["carteraNombre"] = visibles.get(uuid.UUID(str(it.get("carteraId"))), "") if it.get("carteraId") else ""
             items = [it for it in items if it.get("carteraId") and uuid.UUID(str(it["carteraId"])) in visibles]
     return JSONResponse(items[:60])
@@ -1266,10 +1292,10 @@ async def estado_cuenta(cartera_id: str, prestamo_id: str, authorization: str | 
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
             if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
                 return denegado
-            p = await _vivo(session, Prestamo, pid)
-            if p is None or p.cartera_id != cid:
+            encontrado = await _prestamo_de_cartera(session, cid, pid)
+            if encontrado is None:
                 return JSONResponse({"error": "préstamo no encontrado"}, status_code=404)
-            cliente = await get_owned(session, Cliente, p.cliente_id)
+            p, cliente = encontrado
             cartera = await get_owned(session, Cartera, cid)
             cuotas = (await session.execute(select(Cuota).where(Cuota.tenant_id == tenant_id, Cuota.prestamo_id == pid, Cuota.deleted_at.is_(None)).order_by(Cuota.numero_cuota))).scalars().all()
             pagos = (await session.execute(select(Pago).where(Pago.tenant_id == tenant_id, Pago.prestamo_id == pid, Pago.deleted_at.is_(None)))).scalars().all()
@@ -1287,8 +1313,8 @@ async def estado_cuenta(cartera_id: str, prestamo_id: str, authorization: str | 
                 cuotas_out.append({"cuotaId": str(c.id), "numeroCuota": c.numero_cuota, "valorEsperado": _f(c.valor_esperado), "fechaVencimiento": _d(c.fecha_vencimiento), "estatus": c.estatus, "abonosAcumulados": pagado, "saldoPendiente": saldo_c})
             proximo = next((c.fecha_vencimiento for c in cuotas if c.estatus != "pagada"), None)
     return JSONResponse({
-        "prestamoId": str(p.id), "carteraId": str(p.cartera_id), "clienteId": str(p.cliente_id),
-        "nombreCliente": f"{cliente.nombre} {cliente.apellido or ''}".strip() if cliente else "",
+        "prestamoId": str(p.id), "carteraId": str(cid), "clienteId": str(p.cliente_id),
+        "nombreCliente": f"{cliente.nombre} {cliente.apellido or ''}".strip(),
         "valor": _f(p.valor), "numCuotas": p.num_cuotas, "tipoInteres": _f(p.tipo_interes), "estatus": p.estatus,
         "moneda": cartera.moneda if cartera else "COP", "cuotas": cuotas_out,
         "totalAbonos": sum((_f(a.valor) for a in abonos), 0.0), "saldoPendiente": saldo_total, "proximoVencimiento": _d(proximo),
@@ -1312,9 +1338,10 @@ async def detalle_cuota(cartera_id: str, prestamo_id: str, cuota_id: str, author
             if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
                 return denegado
             cuota = await _vivo(session, Cuota, quid)
-            prestamo = await _vivo(session, Prestamo, pid)
-            if cuota is None or cuota.prestamo_id != pid or prestamo is None or prestamo.cartera_id != cid:
+            encontrado = await _prestamo_de_cartera(session, cid, pid)
+            if cuota is None or cuota.prestamo_id != pid or encontrado is None:
                 return JSONResponse({"error": "cuota no encontrada"}, status_code=404)
+            prestamo = encontrado[0]
             pagos = (await session.execute(select(Pago).where(Pago.tenant_id == tenant_id, Pago.cuota_id == quid, Pago.deleted_at.is_(None)).order_by(Pago.fecha_hora))).scalars().all()
             abonos = (await session.execute(select(Abono).where(Abono.tenant_id == tenant_id, Abono.prestamo_id == pid, Abono.deleted_at.is_(None)).order_by(Abono.fecha_hora))).scalars().all()
             ultima = (await session.execute(select(Visita).where(Visita.tenant_id == tenant_id, Visita.cliente_id == prestamo.cliente_id, Visita.deleted_at.is_(None)).order_by(Visita.created_at.desc()).limit(1))).scalar_one_or_none()
@@ -1349,6 +1376,8 @@ async def crear_link_pago_cuota(cartera_id: str, cuota_id: str, authorization: s
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "registrar_pago")) is not None:
+                return denegado
             encontrada = await _cuota_de_cartera(session, cid, quid)
             if encontrada is None:
                 return JSONResponse({"error": "cuota no encontrada"}, status_code=404)
@@ -1678,6 +1707,9 @@ async def _guardar_evidencias_cliente(session, tenant_id: uuid.UUID, cliente_id:
     return n
 
 
+_EDITABLES_DEL_CLIENTE = ("latitud", "longitud", "latitudDomicilio", "longitudDomicilio", "direccionNegocio", "direccionDomicilio")
+
+
 @router.patch("/gestor/carteras/{cartera_id}/clientes/{cliente_id}")
 async def editar_cliente(cartera_id: str, cliente_id: str, request: Request, authorization: str | None = Header(default=None)) -> JSONResponse:
     auth = await _auth(authorization)
@@ -1708,7 +1740,12 @@ async def editar_cliente(cartera_id: str, cliente_id: str, request: Request, aut
                 if key in body:
                     setattr(c, col, limpiar_direccion(body.get(key)))
             await geolocalizar_cliente(tenant_id, c, direccion_cambio=c.direccion_negocio != direccion_anterior, coordenadas_manuales=coords_manuales)
-            data = await _cliente_publico(session, tenant_id, c)
+            if await _exigir_permiso(session, tenant_id, payload, "ver_cartera") is None:
+                data = await _cliente_publico(session, tenant_id, c)
+            else:
+                # Sin «Ver cartera» la respuesta confirma lo editado y nada más.
+                completo = _cliente_gestor(c, 0, 0, None)
+                data = {k: completo[k] for k in ("id", "carteraId", *_EDITABLES_DEL_CLIENTE) if k in ("id", "carteraId") or k in body}
     return JSONResponse(data)
 
 
@@ -1884,8 +1921,8 @@ async def visita_pago(cartera_id: str, request: Request, authorization: str | No
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
             if (denegado := await _exigir_permiso(session, tenant_id, payload, _permiso_de_visita(body))) is not None:
                 return denegado
-            p = await _prestamo_abierto(session, pid)
-            if p is None or p.cartera_id != cid or p.cliente_id != clid:
+            p = await _prestamo_operable(session, cid, pid)
+            if p is None or p.estatus != "vigente" or p.cliente_id != clid:
                 return JSONResponse({"error": "préstamo no encontrado"}, status_code=404)
             try:
                 if str(body.get("resultado") or "no_pago") == "pago" and movimientos.excede_saldo(p, Decimal(str(body.get("valor") or 0))):
@@ -1920,8 +1957,8 @@ async def visita_no_pago(cartera_id: str, request: Request, authorization: str |
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
             if (denegado := await _exigir_permiso(session, tenant_id, payload, "registrar_no_pago")) is not None:
                 return denegado
-            p = await _prestamo_abierto(session, pid)
-            if p is None or p.cartera_id != cid or p.cliente_id != clid:
+            p = await _prestamo_operable(session, cid, pid)
+            if p is None or p.estatus != "vigente" or p.cliente_id != clid:
                 return JSONResponse({"error": "préstamo no encontrado"}, status_code=404)
             try:
                 visita = await _aplicar_visita(session, tenant_id, cid, {**body, "resultado": "no_pago"})
@@ -2096,11 +2133,17 @@ async def _eliminar_movimiento(request: Request, authorization: str | None, cart
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
             if (denegado := await _exigir_permiso(session, tenant_id, payload, f"eliminar_{entidad}")) is not None:
                 return denegado
+            if (denegado := await _exigir_interruptor(session, tenant_id, payload, cid, f"eliminar_{entidad}s_apk", f"eliminar_{entidad}")) is not None:
+                return denegado
             if not await _password_ok(session, payload, str(body.get("password") or "")):
                 return JSONResponse({"error": "contraseña incorrecta"}, status_code=403)
             obj = await _vivo(session, modelo, rid)
-            cliente = await get_owned(session, Cliente, obj.cliente_id) if obj is not None else None
-            if obj is None or cliente is None or cliente.cartera_id != cid:
+            # Cliente vivo de esta cartera y, con préstamo, también de ella: el dinero sale de su caja (agent-core#701, #705).
+            cliente = await _vivo(session, Cliente, obj.cliente_id) if obj is not None else None
+            if (
+                obj is None or cliente is None or cliente.cartera_id != cid
+                or (obj.prestamo_id is not None and await _prestamo_operable(session, cid, obj.prestamo_id) is None)
+            ):  # fmt: skip
                 return JSONResponse({"error": "no encontrado"}, status_code=404)  # también el de otra cartera (agent-core#701)
             obj.deleted_at = datetime.now(UTC)
             await movimientos.revertir_movimiento(session, tenant_id, obj)
@@ -2154,6 +2197,8 @@ async def generar_liquidacion(cartera_id: str, request: Request, authorization: 
             if cartera is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
             if (denegado := await _exigir_permiso(session, tenant_id, payload, "generar_reporte")) is not None:
+                return denegado
+            if (denegado := await _exigir_interruptor(session, tenant_id, payload, cid, "generar_reportes_apk", "generar_reporte")) is not None:
                 return denegado
             cfg = (await session.execute(select(CarteraConfig).where(CarteraConfig.tenant_id == tenant_id, CarteraConfig.cartera_id == cid))).scalar_one_or_none()
             periodo = cfg.periodo_liquidacion if cfg is not None else "diario"
