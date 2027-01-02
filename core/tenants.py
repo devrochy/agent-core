@@ -283,6 +283,11 @@ async def purge_tenant_redis(tenant_id: uuid.UUID | str) -> int:
     solas (debounce 5 min, `wm:{conv}` 24 h). Devuelve cuántas claves (y entradas de la DLQ) borró.
     """
     tid = uuid.UUID(str(tenant_id))  # normaliza (MATCH distingue mayúsculas)
+    if await _resolve_tenant_if_exists(tid) is None:
+        from core.shared.puertos import puertos
+
+        # También pudo quedar a medias; repetirlo no cambia nada. Antes de Redis: no depende de que responda.
+        await puertos().olvidar_negocio_purgado(tid)
     borradas = await _limpiar_redis_de_inexistente(tid, reintento=True)
     log.info("tenant_purge_redis_retry_done", tenant_id=str(tid), keys_deleted=borradas)
     return borradas
@@ -299,6 +304,38 @@ async def limpiar_redis_antes_del_alta(tenant_id: uuid.UUID) -> int:
     de una persona o de la API. `ValueError` si el negocio existe.
     """
     return await _limpiar_redis_de_inexistente(tenant_id, reintento=False)
+
+
+async def _olvidar_en_referidos(tenant_id: uuid.UUID) -> bool:
+    """Lo que el negocio purgado dejó en otros por el programa de referidos (ADR-0214 §1). El negocio ya no existe:
+    un fallo no revierte nada, se alerta y lo repite `agent-core tenant purge-redis <tenant_id>`."""
+    try:
+        from core.shared.puertos import puertos
+
+        await puertos().olvidar_negocio_purgado(tenant_id)
+        return True
+    except asyncio.CancelledError:
+        # La base ya está purgada y tampoco se alcanzó a limpiar Redis: que no quede a medias en silencio.
+        log.error(
+            "tenant_purge_referidos_failed", tenant_id=str(tenant_id), cancelled=True,
+            retry=f"agent-core tenant purge-redis {tenant_id}",
+        )
+        raise
+    except Exception as exc:
+        # Sin `exc_info`: el error de la base lleva los parámetros de la consulta.
+        log.error("tenant_purge_referidos_failed", tenant_id=str(tenant_id), error=type(exc).__name__)
+        from core.shared.alerts import send_alert
+
+        try:
+            await send_alert(
+                "Purga de negocio: nombre sin anonimizar en referidos",
+                f"El negocio {tenant_id} se purgó, pero su nombre puede seguir en el programa de referidos. "
+                f"Reintenta con: agent-core tenant purge-redis {tenant_id}",
+                severity="critical",
+            )
+        except Exception:
+            log.exception("tenant_purge_referidos_alert_failed", tenant_id=str(tenant_id))
+        return False
 
 
 async def purge_tenant(ref: str, confirm_phrase: str) -> bool:
@@ -334,6 +371,7 @@ async def purge_tenant(ref: str, confirm_phrase: str) -> bool:
         raise RuntimeError("purge_tenant no eliminó el tenant (ver logs)")
 
     archivos_ok = await _borrar_archivos_del_tenant(tenant.id, tenant.slug)
+    referidos_ok = await _olvidar_en_referidos(tenant.id)
 
     retry = f"agent-core tenant purge-redis {tenant.id}"
     try:
@@ -368,7 +406,7 @@ async def purge_tenant(ref: str, confirm_phrase: str) -> bool:
             log.exception("tenant_purge_redis_alert_failed", tenant_id=str(tenant.id))
         return False
     log.info("tenant_purged", tenant_id=str(tenant.id), redis_keys_deleted=borradas)
-    return archivos_ok
+    return archivos_ok and referidos_ok
 
 
 async def _borrar_archivos_del_tenant(tenant_id: uuid.UUID, slug: str) -> bool:

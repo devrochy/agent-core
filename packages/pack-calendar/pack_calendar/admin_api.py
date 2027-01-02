@@ -18,6 +18,8 @@ from sqlalchemy import func, select
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
 from core.db.session import get_owned, get_session
+from core.shared.tiempo_negocio import a_local
+from core.shared.tiempo_negocio import zona as zona_de
 
 # Registra los providers de búsqueda global del pack (ADR-0096).
 from . import search as _search  # noqa: F401
@@ -434,13 +436,13 @@ async def update_calendar(
 
 async def _citas_que_chocan(session: Any, tenant_id: uuid.UUID, origen: uuid.UUID, destino: uuid.UUID) -> list[str]:
     """Citas de `origen` que se solapan con una de `destino` (mismas reglas que la restricción de la base:
-    agendadas, sin borrar y sin evento de Google). Devuelve «dd/mm HH:MM» (UTC), una por cita."""
+    agendadas, sin borrar y sin evento de Google). Devuelve «dd/mm HH:MM» en la zona de cada cita, una por cita."""
     from sqlalchemy.orm import aliased
 
     otra = aliased(Appointment)
     filas = (
         await session.execute(
-            select(Appointment.start_at)
+            select(Appointment.start_at, Appointment.timezone)
             .join(
                 otra,
                 (otra.tenant_id == Appointment.tenant_id)
@@ -462,7 +464,7 @@ async def _citas_que_chocan(session: Any, tenant_id: uuid.UUID, origen: uuid.UUI
             .order_by(Appointment.start_at)
         )
     ).all()
-    return [f.start_at.strftime("%d/%m %H:%M") for f in filas]
+    return [a_local(f.start_at, zona_de(f.timezone)).strftime("%d/%m %H:%M") for f in filas]
 
 
 class CalendarDelete(BaseModel):
@@ -825,6 +827,8 @@ class AppointmentOut(BaseModel):
     asignado_admin_id: uuid.UUID | None = None
     calendar_id: uuid.UUID | None = None  # HU-CAL-08: agenda (None = la principal)
     referencia: str | None = None  # HU-INMO-05: `<pack>:<ref_local>` de lo que originó la cita
+    # Al marcar «No vino»: si el cliente tiene una conversación por donde ofrecerle reagendar. None si no se le ofrece.
+    ofrece_reagendar: bool | None = None
 
 
 @router.get("/appointments", response_model=list[AppointmentOut])
@@ -1918,6 +1922,7 @@ async def marcar_asistencia(
     ofrece reagendar al cliente (plantilla si la ventana está cerrada)."""
     from core.db.models import utcnow
     from core.events.outbox import emit_domain
+    from core.gateway.avisos_canal import conversacion_para_aviso
     from core.plugin_manager import plugin_manager
     from core.shared.events import ON_APPOINTMENT_ATTENDED, ON_APPOINTMENT_NO_SHOW
     from pack_calendar.admin import PLUGIN_ID
@@ -1942,6 +1947,12 @@ async def marcar_asistencia(
         cambio = row.status != nuevo
         row.status = nuevo
         row.updated_at = utcnow()
+        ofrece_reagendar: bool | None = None
+        if cambio and nuevo == "no_asistio":
+            ofrece_reagendar = (
+                row.customer_id is not None
+                and await conversacion_para_aviso(row.customer_id, ON_APPOINTMENT_NO_SHOW) is not None
+            )
         if cambio and nuevo == "no_asistio" and row.customer_id is not None:
             tipo = (
                 await get_owned(session, AppointmentType, row.appointment_type_id, row.tenant_id)
@@ -1975,4 +1986,5 @@ async def marcar_asistencia(
             google_event_id=row.google_event_id, appointment_type_id=row.appointment_type_id,
             created_by=row.created_by, timezone=row.timezone,
             customer_id=row.customer_id, asignado_admin_id=row.asignado_admin_id,
+            ofrece_reagendar=ofrece_reagendar,
         )

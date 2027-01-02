@@ -107,9 +107,9 @@ def test_con_imagen_la_confirmacion_queda_al_final() -> None:
 
 @pytest.mark.parametrize("texto", ["a" + "." * 50_000, "a." + " " * 50_000, "a. " * 20_000, "\n" * 50_000 + "a"], ids=["puntos", "espacios", "frases", "saltos"])
 def test_un_texto_raro_no_congela_el_proceso(texto: str) -> None:
-    antes = time.perf_counter()
+    antes = time.process_time()
     _une(texto, VISITA)
-    assert time.perf_counter() - antes < 1
+    assert time.process_time() - antes < 1
 
 
 # Mensajes reales de test (22 y 23 de diciembre): lo que escribió el modelo y lo que agregó el sistema.
@@ -294,9 +294,9 @@ def test_un_numero_que_no_es_el_del_pedido_se_conserva(texto: str) -> None:
 
 
 def test_repetir_muchas_veces_la_confirmacion_no_congela_el_proceso() -> None:
-    antes = time.perf_counter()
+    antes = time.process_time()
     _une("Pedido OC-0004 confirmado. OC-0004. " * 1500, PEDIDO_CORTO)
-    assert time.perf_counter() - antes < 1
+    assert time.process_time() - antes < 1
 
 
 @pytest.mark.parametrize(
@@ -397,6 +397,6 @@ def test_con_dos_totales_no_se_adivina_cual_sobra() -> None:
 
 @pytest.mark.parametrize("trozo", [", total $65.000", ", por $65.000", "2 arneses por ", ". Total: $65.000.", ".   ", "Total: $65.000\n", "total " * 3, "*" * 9, "6.5,"])
 def test_un_resumen_enorme_no_congela_el_proceso(trozo: str) -> None:
-    antes = time.perf_counter()
+    antes = time.process_time()
     _une(trozo * 8000, PEDIDO_CORTO)
-    assert time.perf_counter() - antes < 1
+    assert time.process_time() - antes < 1

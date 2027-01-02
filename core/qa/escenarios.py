@@ -208,7 +208,6 @@ async def _perfil_y_nota(ctx: Contexto, customer_id: uuid.UUID, datos: dict[str,
     from core.db.models import CustomerNote
     from core.memory import facts
 
-    nombre, apellido = datos["nombre"].split(" ", 1)
     async with get_session() as session:
         await facts.escribir_hechos(
             session,
@@ -216,8 +215,9 @@ async def _perfil_y_nota(ctx: Contexto, customer_id: uuid.UUID, datos: dict[str,
             customer_id=customer_id,
             namespace=facts.PERFIL,
             valores={
-                "name": nombre,
-                "apellido": apellido,
+                # Completo y con el código del caso: el perfil se proyecta en el nombre del cliente y, con solo el
+                # primer nombre, no se podía reconocer en las listas.
+                "name": f"{datos['nombre']} · {ctx.sufijo}",
                 "email": datos["email"],
                 "municipio": datos["municipio"],
                 "departamento": "Caldas",

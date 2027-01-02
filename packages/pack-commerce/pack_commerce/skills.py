@@ -33,6 +33,7 @@ from core.shared.logger import get_logger
 from core.shared.tenant import current_tenant_slug, get_current_tenant_id
 from core.shared.test_mode import is_panel_test
 from pack_commerce import sandbox as sandbox_prueba
+from pack_commerce.compras import es_compra
 from pack_commerce.datos import A_LEGADO, ACCION_POR_ENTREGA
 from pack_commerce.estados_pedido import TIENDA, admite_confirmar
 from pack_commerce.foto_pedido import descripcion_de_variante, texto_descripcion
@@ -175,6 +176,13 @@ async def _plugin_config(agent_id: Any = None) -> Any:  # type: ignore[no-untype
         return None
 
 
+def _entregado_en(delivery_method: str, datos: dict[str, Any]) -> str:
+    """Dónde se entrega, solo con lo que hay: un pedido para recoger no tiene dirección."""
+    if delivery_method == "recoger_en_tienda":
+        return _ETIQUETA_ENTREGA[delivery_method]
+    return ", ".join(str(datos[k]) for k in ("address", "municipality", "city") if datos.get(k))
+
+
 async def classify_customer(customer_id) -> str:  # type: ignore[no-untyped-def]
     """Clasifica al cliente en 5 segmentos según sus pedidos (ag-sale ADR-036).
 
@@ -188,7 +196,7 @@ async def classify_customer(customer_id) -> str:  # type: ignore[no-untyped-def]
                 select(Order.created_at)
                 .where(
                     Order.customer_id == customer_id,
-                    Order.status != "expirado",
+                    es_compra(),
                     Order.tenant_id == get_current_tenant_id(),
                     Order.deleted_at.is_(None),
                 )
@@ -1864,7 +1872,7 @@ class OrderSkill(BaseSkill):
             "total": float(quote.total),
             "payment_method": payment_method,
             "delivery_method": delivery_method,
-            "entregado_en": f"{customer_data.get('address')}, {customer_data.get('municipality')}, {customer_data.get('city')}",
+            "entregado_en": _entregado_en(delivery_method, customer_data),
         }
         if payment_method == "transferencia":
             transfer_block = await _transfer_safe_append(context.agent_id)

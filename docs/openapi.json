@@ -18532,6 +18532,18 @@
         "operationId": "list_connections_endpoint_api_v1_admin_connections_get",
         "parameters": [
           {
+            "name": "include_webchat",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Incluye el chat web (`type_id` = `webchat`). Por defecto no sale: se administra en su propia pantalla y las rutas de esta sección responden 404 para él.",
+              "default": false,
+              "title": "Include Webchat"
+            },
+            "description": "Incluye el chat web (`type_id` = `webchat`). Por defecto no sale: se administra en su propia pantalla y las rutas de esta sección responden 404 para él."
+          },
+          {
             "name": "X-Tenant-Id",
             "in": "header",
             "required": false,
@@ -64993,6 +65005,17 @@
               }
             ],
             "title": "Referencia"
+          },
+          "ofrece_reagendar": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ofrece Reagendar"
           }
         },
         "type": "object",
@@ -88590,6 +88613,18 @@
             ],
             "title": "Created By"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name",
+            "description": "Nombre de quien lo creó, para mostrar."
+          },
           "awaiting_confirmation": {
             "type": "boolean",
             "title": "Awaiting Confirmation",
@@ -88734,6 +88769,18 @@
             ],
             "title": "Cancelled By"
           },
+          "cancelled_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By Name",
+            "description": "Nombre de quien lo canceló, para mostrar."
+          },
           "cancelled_at": {
             "anyOf": [
               {
@@ -88834,6 +88881,18 @@
               }
             ],
             "title": "Created By"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name",
+            "description": "Nombre de quien la registró, para mostrar."
           },
           "created_at": {
             "type": "string",
@@ -102029,7 +102088,20 @@
                 "type": "null"
               }
             ],
-            "title": "Instrucciones Transferencia"
+            "title": "Instrucciones Transferencia",
+            "description": "Cómo transferir: el texto del negocio o, si no lo escribió, sus cuentas activas."
+          },
+          "aviso": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aviso",
+            "description": "Por qué el cliente todavía no tiene cómo pagar (medio de pago sin configurar)."
           }
         },
         "type": "object",
@@ -102759,6 +102831,10 @@
             "title": "Tone",
             "default": "cercano"
           },
+          "packs": {
+            "title": "Packs",
+            "deprecated": true
+          },
           "escalation_triggers": {
             "items": {
               "type": "string"
@@ -102791,6 +102867,7 @@
             "deprecated": true
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "name"
@@ -108159,6 +108236,18 @@
             ],
             "title": "Created By"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name",
+            "description": "Nombre de quien lo creó, para mostrar."
+          },
           "awaiting_confirmation": {
             "type": "boolean",
             "title": "Awaiting Confirmation",
@@ -108302,6 +108391,18 @@
               }
             ],
             "title": "Cancelled By"
+          },
+          "cancelled_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By Name",
+            "description": "Nombre de quien lo canceló, para mostrar."
           },
           "cancelled_at": {
             "anyOf": [
@@ -108477,7 +108578,6 @@
           "numero": {
             "type": "string",
             "maxLength": 40,
-            "minLength": 6,
             "title": "Numero"
           },
           "etiqueta": {

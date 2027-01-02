@@ -17,7 +17,7 @@ from core.shared.tenant import get_current_tenant_id
 from pack_calendar.models import Appointment
 
 
-def _local(cita: Appointment) -> str:
+def hora_local(cita: Appointment) -> str:
     try:
         zona = ZoneInfo(cita.timezone or "UTC")
     except Exception:
@@ -48,7 +48,7 @@ async def ficha(ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
     for cid, total in totales.items():
         proxima = proximas.get(cid)
         salida[cid] = (
-            f"cita próxima el {_local(proxima)}; {total} cita(s) en total" if proxima else f"{total} cita(s), ninguna próxima"
+            f"cita próxima el {hora_local(proxima)}; {total} cita(s) en total" if proxima else f"{total} cita(s), ninguna próxima"
         )
     return salida
 
@@ -68,4 +68,4 @@ async def detalle(customer_id: uuid.UUID, limite: int) -> list[dict[str, Any]]:
                 .limit(limite)
             )
         ).scalars().all()
-    return [{"tipo": "cita", "titulo": c.title, "fecha": _local(c), "estado": c.status} for c in citas]
+    return [{"tipo": "cita", "titulo": c.title, "fecha": hora_local(c), "estado": c.status} for c in citas]

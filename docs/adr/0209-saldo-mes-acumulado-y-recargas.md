@@ -119,3 +119,16 @@ D-79 pide tres cosas:
 - **`core/tasks/billing_lifecycle.py`:** cierre de ciclo con arrastre y acumulación, para todo negocio con abonos.
 - **API:** `core/api/routers/plan.py` y `core/admin/plan_view.py` (saldo desglosado, `POST /recargas`, `concepto` en el historial de pagos), y `docs/openapi.json`.
 - **La función `resolve_subscription_payment_tenant` no cambia.**
+
+## Adenda (2027-01-02): el acumulado exige `vence_en` en la base
+
+**Estado:** aceptada (aprobada por el dueño el 2027-01-02). No cambia la conducta del código.
+
+- §1 dice que `vence_en` es «solo `acumulado`», pero el CHECK `ck_credit_grants_vence_en` no lo exigía: con
+  `vence_en` NULL, `vence_en > ciclo` da NULL y Postgres acepta la fila (un CHECK solo rechaza FALSE). El cierre
+  de ciclo siempre calcula `vence_en`, así que el hueco es de la base, no del código.
+- La migración `0177` reescribe la rama del acumulado como `tipo = 'acumulado' AND vence_en IS NOT NULL AND
+  vence_en > ciclo`. La regla de `recarga` y `bonificacion` (ADR-0213 §1) no cambia.
+- Patrón de la `0161`: precheck que falla con un mensaje claro si ya hay acumulados sin `vence_en`, CHECK
+  `NOT VALID` + `VALIDATE CONSTRAINT` y `lock_timeout` de 5 s. El downgrade vuelve al CHECK de la `0161` y
+  siempre es posible.

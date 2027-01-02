@@ -1,0 +1,5 @@
+{
+  "transferencia": ["transferencias?", "transferir(?:te|les|lo)?", "transfier[oa]", "transfiero", "consignar", "consigno", "consignacion(?:es)?", "nequi", "daviplata", "bancolombia", "bre ?b"],
+  "pago_en_linea": ["(?:pagos?|pagar|pago) en linea", "(?:pagos?|pagar|pago) online", "pse", "(?:con|por) tarjeta", "tarjetas? (?:de )?(?:credito|debito)", "link de pagos?", "enlace de pagos?", "nequi", "daviplata", "bancolombia"],
+  "efectivo_contraentrega": ["efectivo", "contra ?entrega", "al recibir(?:lo|la|los|las)?", "cuando (?:lo |la |los |las )?reciba", "cuando (?:me )?llegue"]
+}

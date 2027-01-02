@@ -22,6 +22,13 @@ class FakeProvider:
     """Proveedor determinístico para DEMO_MODE (dev)."""
 
     provider_name = "fake"
+    pricing_per_mtok: tuple[float, float] = (0.0, 0.0)
+
+    def estimate_cost_usd(
+        self, input_tokens: int, output_tokens: int, cached_tokens: int = 0, cache_write_tokens: int = 0
+    ) -> float:
+        """Sin proveedor real no hay gasto."""
+        return 0.0
 
     def __init__(self, reply: str | None = None) -> None:
         self._reply = reply or _DEFAULT_REPLY

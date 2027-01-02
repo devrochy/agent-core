@@ -277,7 +277,7 @@ async def run_test_turn(
         raise PlaygroundError(str(exc)) from exc
     if result is None:
         raise PlaygroundError(
-            "No se pudo procesar el turno. Verificá que el agente esté publicado en la conexión "
+            "No se pudo procesar el turno. Verifica que el agente esté publicado en la conexión "
             "y que el bot no esté pausado."
         )
     if result.text:

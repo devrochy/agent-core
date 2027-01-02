@@ -972,6 +972,10 @@ async def confirmar_pago(
             )
         ).scalars().first()
         if cargo is None:
+            if sub.estado == "cancelada":  # al cancelar se anulan sus cobros: la causa es la cancelación
+                raise SubscriptionError(
+                    "La suscripción está cancelada: no hay nada que cobrar.", code="suscripcion_cancelada"
+                )
             raise SubscriptionError("No hay un cobro de inscripción pendiente.", code="sin_cobro_pendiente")
         if cargo.estado == "pagado":
             if (cargo.pago_externo or {}).get("referencia") == referencia:
