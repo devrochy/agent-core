@@ -68,9 +68,16 @@ class ConnectionsResponse(BaseModel):
 @router.get("", response_model=ConnectionsResponse)
 async def list_connections_endpoint(
     principal: Annotated[Principal, Depends(require("connections"))],
+    include_webchat: Annotated[
+        bool,
+        Query(
+            description="Incluye el chat web (`type_id` = `webchat`). Por defecto no sale: se administra en su propia "
+            "pantalla y las rutas de esta sección responden 404 para él."
+        ),
+    ] = False,
 ) -> ConnectionsResponse:
     tenant_id = principal.tenant_id
-    connections = await list_connections()
+    connections = await list_connections(con_chat_web=include_webchat)
 
     identidades: dict[uuid.UUID, Any] = {}
     bots: dict[uuid.UUID, str] = {}

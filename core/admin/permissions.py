@@ -46,7 +46,7 @@ CORE_SECTIONS: dict[str, str] = {
     "agents": "Agentes",
     "connections": "Conexiones",
     "plugins": "Plugins",
-    "costs": "Costos LLM",
+    "costs": "Costos de IA",
     "plan": "Plan y consumo",
     "settings": "Configuración",
     # Automatizaciones del negocio (ADR-0201): el dueño escribe; el colaborador lee por defecto

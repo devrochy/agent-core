@@ -74,7 +74,8 @@ async def corte_seguro_inbound(r: Any, stream: str, horas: int) -> StreamId | No
             resumen = await r.xpending(stream, g["name"])
             if resumen and resumen.get("min"):
                 corte = min(corte, _parse_id(str(resumen["min"])))
-    if corte[0] < ahora - 2 * horas * _HORA_MS:
+    # Con la cola vacía no hay nada frenado: un grupo que nunca leyó está en `0-0` y parecería un atraso de décadas.
+    if corte[0] < ahora - 2 * horas * _HORA_MS and await r.xlen(stream):
         # Un pendiente atascado o un atraso de lectura frena la retención: lo ackeado
         # posterior se queda. Se avisa (solo IDs, sin campos) para que no pase en silencio.
         log.warning(

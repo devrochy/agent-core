@@ -51,6 +51,11 @@ class PuertosDelCore:
 
         return await recifrar_tokens(tenant_id, aplicar=aplicar)
 
+    async def olvidar_negocio_purgado(self, tenant_id: uuid.UUID) -> None:
+        from core.referrals.purga import olvidar_negocio_purgado
+
+        await olvidar_negocio_purgado(tenant_id)
+
     def skill_del_core(self) -> BaseSkill:
         from core.composicion.core_skill import CoreSkill
 

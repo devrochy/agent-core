@@ -109,7 +109,12 @@ async def post_login(payload: LoginRequest, request: Request) -> LoginResponse:
         bloqueado = await register_failure("admin", identifier, ip)
         # Rastro en los negocios de la cuenta (ADR-0174, HU-ACC-06); no cambia la respuesta.
         await registrar_fallo_de_login(
-            payload.identifier, ip, canal="panel_apk", bloqueado=bloqueado
+            payload.identifier,
+            ip,
+            canal="panel_apk",
+            bloqueado=bloqueado,
+            # La app manda su equipo en toda petición (ADR-0174) y el panel web nunca.
+            origen="app" if request.headers.get("X-Device-Id") else "panel",
         )
         raise ApiError(401, "invalid_credentials", "Correo o contraseña incorrectos.")
     await register_success("admin", identifier, ip)

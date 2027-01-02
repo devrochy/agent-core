@@ -234,7 +234,7 @@ async def get_costs(
         else [],
         by_conversation=[
             ConversationCost(
-                conversation_id=str(conversation_id)[:8],
+                conversation_id=str(conversation_id),
                 turns=int(turns),
                 cost=float(cost or 0),
                 last=last,
