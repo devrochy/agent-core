@@ -268,7 +268,8 @@ async def sembrar_packs(tenant_id: uuid.UUID, slug: str) -> list[str]:
 
     _validate_slug(slug)
     pasos: list[str] = []
-    for module in plugin_manager.list_modules():
+    # Desde la línea de comandos nadie ha cargado los módulos todavía: sin esto no se sembraba nada y no se decía.
+    for module in plugin_manager.list_modules() or plugin_manager.scan():
         if module.id == "pack_commerce":
             continue
         # `<pack>.json`, más los nombres propios que el pack declare (`archivos_de_seed`, p. ej. `planes.json`).

@@ -92,13 +92,16 @@ async def list_platform_tenants(
 
 
 class TenantCreate(BaseModel):
+    # Un campo mal escrito se rechaza (422): antes se ignoraba y el negocio quedaba creado sin dueño.
+    model_config = ConfigDict(extra="forbid")
+
     name: str
     slug: str = ""
     business: str = ""
     language: str = "es"
     tone: str = "cercano"
-    # Sin `packs` (ADR-0206, HU-AOS-91): el alta no elige habilidades. Un panel viejo que lo siga mandando no
-    # falla: los campos de más se ignoran.
+    # `packs` ya no elige habilidades (ADR-0206, HU-AOS-91): se acepta y se ignora para que un panel viejo no falle.
+    packs: Any = Field(default=None, json_schema_extra={"deprecated": True})
     escalation_triggers: list[str] = []
     admin_email: str = ""
     # HU-REF-05 (ADR-0214): código de referido opcional; viaja en el evento `provisioning.negocio_completado`

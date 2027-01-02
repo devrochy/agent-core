@@ -18,12 +18,42 @@ MAX_BYTES_TOTAL = 25 * 1024 * 1024
 MIMETYPES = tuple(sorted(PERFILES["feedback"].mimes))
 
 
-def areas() -> dict[str, str]:
-    """`{clave: etiqueta}` de las áreas que se pueden reportar, con `otra` al final."""
+def _nombres_de_packs() -> dict[str, str]:
+    """`{sección: nombre}` de lo que aportan los packs, con los nombres de su menú y nunca con el código interno."""
+    from core.plugin_manager import plugin_manager
+
+    nombres: dict[str, str] = {}
+    for modulo in plugin_manager.list_modules():
+        pack = modulo.display_name or modulo.name or modulo.id
+        nombres[modulo.id] = pack
+        for item in modulo.admin_menu or []:
+            clave = item.get("section_key")
+            if clave:
+                nombres[clave] = pack if item["label"] == pack else f"{pack} · {item['label']}"
+        for clave in getattr(modulo, "section_keys", None) or []:  # permisos sin entrada de menú
+            nombres.setdefault(clave, f"{pack} · {clave.partition(':')[2].replace('_', ' ').capitalize()}")
+    return nombres
+
+
+def claves_de_area() -> set[str]:
+    """Todo lo que se acepta como área, aunque el formulario no lo ofrezca dos veces con el mismo nombre."""
     from core.admin.permissions import GLOBAL_ONLY_SECTIONS, catalog, pack_section_keys
     from core.plugin_manager import plugin_manager
 
     secciones = set(plugin_manager.active_ids()) | pack_section_keys(plugin_manager.list_modules())
-    resultado = {clave: etiqueta for clave, etiqueta in catalog(secciones).items() if clave not in GLOBAL_ONLY_SECTIONS}
+    return (set(catalog(secciones)) - GLOBAL_ONLY_SECTIONS) | {AREA_OTRA}
+
+
+def areas() -> dict[str, str]:
+    """`{clave: etiqueta}` de las áreas que se pueden reportar, sin nombres repetidos y con `otra` al final."""
+    from core.admin.permissions import CORE_SECTIONS
+
+    claves, packs = claves_de_area(), _nombres_de_packs()
+    resultado: dict[str, str] = {}
+    vistas: set[str] = set()
+    for clave, etiqueta in [*CORE_SECTIONS.items(), *sorted(packs.items(), key=lambda par: (par[1], par[0]))]:
+        if clave in claves and etiqueta not in vistas:
+            vistas.add(etiqueta)
+            resultado[clave] = etiqueta
     resultado[AREA_OTRA] = "Otra"
     return resultado

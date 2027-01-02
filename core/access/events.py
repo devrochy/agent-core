@@ -154,6 +154,7 @@ async def registrar_fallo_de_login(
     bloqueado: bool = False,
     tenant_id: uuid.UUID | None = None,
     request_id: str | None = None,
+    origen: str | None = None,
 ) -> int:
     """Deja `login_fallido` (y `login_bloqueado` si este fallo disparó el bloqueo) en los negocios de la
     cuenta que intentaron abrir: una fila por negocio, hasta `MAX_NEGOCIOS_POR_FALLO`, o solo en `tenant_id`
@@ -161,7 +162,8 @@ async def registrar_fallo_de_login(
 
     Un identificador que no es de ninguna cuenta no escribe filas (sería un contador que cualquiera
     puede inflar): solo un log. Nunca lanza: el rastro no puede tumbar ni cambiar la respuesta del login.
-    El `detalle` no lleva el identificador: en un campo de usuario a veces se escribe la contraseña."""
+    El `detalle` no lleva el identificador: en un campo de usuario a veces se escribe la contraseña. Sí lleva
+    `origen` (`panel` o `app`), porque el canal `panel_apk` no distingue uno de otro."""
     try:
         from core.db.session import get_session
         from core.shared.tenant import admin_tenants, tenant_scope
@@ -202,6 +204,7 @@ async def registrar_fallo_de_login(
                             rol=rol if rol in ("owner", "colaborador") else None,
                             canal=canal,
                             ip=ip,
+                            detalle={"origen": origen} if origen else None,
                             request_id=request_id,
                         )
         return len(destinos)
