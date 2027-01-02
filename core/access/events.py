@@ -21,13 +21,14 @@ log = get_logger(__name__)
 SEVERIDADES: tuple[str, ...] = ("info", "aviso", "critico")
 CANALES: tuple[str, ...] = ("campo", "panel_apk", "campo_v1")
 
-# Tipo → severidad por defecto (ADR-0174 §4). Los tipos son los del CHECK de la migración 0113.
+# Tipo → severidad por defecto (ADR-0174 §4). Los tipos son los del CHECK `ck_access_events_tipo` (0113 y 0179).
 SEVERIDAD_POR_TIPO: dict[str, str] = {
     "login_fallido": "aviso",
     "login_bloqueado": "critico",
     "dispositivo_nuevo": "info",
     "dispositivo_pendiente": "aviso",
     "dispositivo_aprobado": "info",
+    "dispositivo_bloqueado": "info",  # lo bloqueó una persona; `_usado` es el intento de entrar después
     "dispositivo_bloqueado_usado": "critico",
     "acceso_denegado_politica": "aviso",
     "dispositivo_sin_id": "aviso",

@@ -57,6 +57,7 @@ TipoEvento = Literal[
     "dispositivo_nuevo",
     "dispositivo_pendiente",
     "dispositivo_aprobado",
+    "dispositivo_bloqueado",
     "dispositivo_bloqueado_usado",
     "acceso_denegado_politica",
     "dispositivo_sin_id",
@@ -132,7 +133,7 @@ class AccessEventOut(BaseModel):
     cuenta: AccessAccountRef | None
     actor: AccessAccountRef | None = Field(
         default=None,
-        description="Quién hizo la acción, si la hizo una persona (registrar a mano, aprobar o reactivar un equipo).",
+        description="Quién hizo la acción, si la hizo una persona (registrar a mano, aprobar, reactivar o bloquear un equipo).",
     )
     device_id_corto: str | None
     ip: str | None
@@ -468,6 +469,7 @@ async def block_device(
             actor_admin_id=principal.admin.id,
             actor_es_owner_o_master=es_owner_o_master(principal),
             llamante_device_id=(x_device_id or "").strip() or None,
+            canal="panel_apk",
         )
         out = await _una(session, tenant_id, fila)
     await record_audit(

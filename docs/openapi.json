@@ -1424,6 +1424,7 @@
                     "dispositivo_nuevo",
                     "dispositivo_pendiente",
                     "dispositivo_aprobado",
+                    "dispositivo_bloqueado",
                     "dispositivo_bloqueado_usado",
                     "acceso_denegado_politica",
                     "dispositivo_sin_id",
@@ -62692,6 +62693,7 @@
               "dispositivo_nuevo",
               "dispositivo_pendiente",
               "dispositivo_aprobado",
+              "dispositivo_bloqueado",
               "dispositivo_bloqueado_usado",
               "acceso_denegado_politica",
               "dispositivo_sin_id",
@@ -62755,7 +62757,7 @@
                 "type": "null"
               }
             ],
-            "description": "Quién hizo la acción, si la hizo una persona (registrar a mano, aprobar o reactivar un equipo)."
+            "description": "Quién hizo la acción, si la hizo una persona (registrar a mano, aprobar, reactivar o bloquear un equipo)."
           },
           "device_id_corto": {
             "anyOf": [

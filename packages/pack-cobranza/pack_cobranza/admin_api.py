@@ -638,6 +638,7 @@ _MOTIVO_EVENTO: dict[str, str] = {
     "dispositivo_nuevo": "equipo nuevo registrado",
     "dispositivo_pendiente": "equipo pendiente de aprobación",
     "dispositivo_aprobado": "equipo aprobado",
+    "dispositivo_bloqueado": "equipo bloqueado por una persona",
     "dispositivo_bloqueado_usado": "dispositivo bloqueado",
     "acceso_denegado_politica": "acceso denegado por la política",
     "dispositivo_sin_id": "equipo sin identificador",
@@ -1111,6 +1112,7 @@ async def _transicion_core(
             motivo=None,
             alcance="cuenta",
             llamante_device_id=llamante_device_id,
+            canal="panel_apk",
             **comunes,
         )
         return "dispositivo_bloqueado", fila.id

@@ -610,8 +610,12 @@ async def bloquear(
     actor_admin_id: uuid.UUID,
     actor_es_owner_o_master: bool,
     llamante_device_id: str | None = None,
+    canal: str = "campo",
 ) -> AccountDevice:
-    """`activo → bloqueado`. Con `alcance="equipo"` vale para todas las cuentas de ese equipo."""
+    """`activo → bloqueado`. Con `alcance="equipo"` vale para todas las cuentas de ese equipo.
+
+    Deja un solo `dispositivo_bloqueado` por acción, con el alcance y quién bloqueó. El motivo no va en el evento: es
+    texto libre, el registro es inmutable y lo lee quien solo tiene permiso de alertas. Queda en el equipo."""
     if alcance not in ALCANCES:
         raise AccesoError(400, "alcance_invalido", "El alcance del bloqueo es «cuenta» o «equipo».")
     if esperado != ACTIVO:
@@ -647,6 +651,16 @@ async def bloquear(
             "bloqueo_equipo": alcance == "equipo",
             "motivo": (motivo or "").strip() or None,
         },
+    )
+    registrar_evento(
+        session,
+        tenant_id=tenant_id,
+        admin_id=fila.admin_id,
+        device_row_id=fila.id,
+        device_id=fila.device_id,
+        tipo="dispositivo_bloqueado",
+        canal=canal,
+        detalle={"alcance": alcance, "por": str(actor_admin_id)},
     )
     log.warning(
         "access_device_blocked",
