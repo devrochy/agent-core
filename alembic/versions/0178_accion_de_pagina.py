@@ -8,8 +8,8 @@ validación va aparte y no bloquea lecturas ni escrituras. Re-ejecutable.
 
 Downgrade: revertir el código antes. Vuelve el CHECK de la 0139 `NOT VALID`; las tarjetas que existan quedan como están.
 
-Revision ID: 0177
-Revises: 0176
+Revision ID: 0178
+Revises: 0177
 Create Date: 2026-12-31
 """
 
@@ -17,8 +17,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0177"
-down_revision = "0176"
+revision = "0178"
+down_revision = "0177"
 branch_labels = None
 depends_on = None
 

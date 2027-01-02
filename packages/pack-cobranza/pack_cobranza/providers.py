@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import Select, select
 
 from core.db.session import get_session
+from core.shared.cuenta_actual import cuenta_actual
 from core.shared.lead_registry import (
     LeadCampoEditable,
     LeadColumn,
@@ -274,6 +275,7 @@ async def _escribir_cliente(customer_id: uuid.UUID, valores: dict[str, str]) -> 
                     valores_antes={campo: antes},
                     valores_despues={campo: despues},
                     actor_rol="humano",
+                    actor_id=cuenta_actual(),
                     motivo="ficha del cliente",
                 )
             )

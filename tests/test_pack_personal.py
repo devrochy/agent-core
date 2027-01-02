@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -123,14 +122,14 @@ def test_pack_personal_esta_en_los_contratos_de_importlinter() -> None:
 
 
 def test_los_contratos_compartidos_no_cambian() -> None:
-    """Gherkin «Sin contratos»: `agentspec/3` y `kernelspec/1` no se tocan."""
-    cambios = subprocess.run(
-        ["git", "diff", "--name-only", "origin/develop", "--", "packages/contracts"],
-        cwd=RAIZ, capture_output=True, text=True, check=False,
-    )
-    if cambios.returncode != 0:
-        pytest.skip("sin origin/develop para comparar")
-    assert cambios.stdout.strip() == ""
+    """Gherkin «Sin contratos»: `agentspec/3` y `kernelspec/1` no saben de este pack. Su forma la congela
+    `test_contracts_congelados.py`; comparar con `origin/develop` dependía del día en que corriera."""
+    from agentcore_contracts import AgentSpecV3, KernelSpec
+
+    assert AgentSpecV3.model_fields["contract"].default == "agentspec/3"
+    assert KernelSpec.model_fields["contract"].default == "kernelspec/1"
+    for archivo in (RAIZ / "packages" / "contracts").rglob("*.py"):
+        assert "pack_personal" not in archivo.read_text(encoding="utf-8"), archivo.name
 
 
 def test_el_modulo_se_registra_con_su_entry_point() -> None:

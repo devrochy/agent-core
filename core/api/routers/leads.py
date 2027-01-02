@@ -28,6 +28,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import Select, exists, func, or_, select, update
 
+from core.admin.permissions import packs_visibles
 from core.agents.instalaciones_agente import packs_del_negocio
 from core.almacenamiento import (
     StorageInvalido,
@@ -350,9 +351,10 @@ class ImportacionLeadsOut(BaseModel):
 # ------------------------------------------------------------------ helpers
 
 
-async def _providers() -> tuple[set[str], list[LeadProvider]]:
+async def _providers(principal: Principal) -> tuple[set[str], list[LeadProvider]]:
+    """Packs del negocio cuyos datos puede ver esta cuenta, con sus proveedores (ADR-0241)."""
     try:
-        enabled = await packs_del_negocio()
+        enabled = await packs_visibles(principal.admin, await packs_del_negocio())
     except Exception:
         enabled = set()
     return enabled, lead_registry.providers_for(enabled)
@@ -840,6 +842,19 @@ async def _editables(providers: list[LeadProvider], customer_id: uuid.UUID) -> l
     return salida
 
 
+def _agrupar_por_nombre(columnas: list[LeadColumn]) -> dict[str, list[str]]:
+    """`{nombre: claves}` para el CSV: dos habilidades con una columna del mismo nombre comparten la columna."""
+    grupos: dict[str, list[str]] = {}
+    for col in columnas:
+        grupos.setdefault(col.label, []).append(col.key)
+    return grupos
+
+
+def _valor_agrupado(extras: dict[str, Any], claves: list[str]) -> str:
+    """Los valores distintos de esas columnas en una sola celda."""
+    return " · ".join(dict.fromkeys(v for v in (_celda(extras.get(k)) for k in claves) if v))
+
+
 def _columnas(providers: list[LeadProvider]) -> list[LeadColumn]:
     return [LeadColumn(key=col.key, label=col.label) for p in providers for col in p.columns]
 
@@ -894,7 +909,7 @@ async def list_leads(
     resumen: ResumenQuery = None,
 ) -> LeadsResponse:
     tenant_id = principal.tenant_id
-    enabled, providers = await _providers()
+    enabled, providers = await _providers(principal)
     query = await _consulta(
         tenant_id, enabled=enabled, q=q, channel=channel, connection_id=connection_id, filtro=filtro, agente=agente
     )
@@ -985,7 +1000,7 @@ async def export_leads_csv(
 ) -> Response:
     """La lista filtrada en CSV (hasta 5000 filas, las más recientes)."""
     tenant_id = principal.tenant_id
-    enabled, providers = await _providers()
+    enabled, providers = await _providers(principal)
     query = await _consulta(
         tenant_id, enabled=enabled, q=q, channel=channel, connection_id=connection_id, filtro=filtro, agente=agente
     )
@@ -997,7 +1012,9 @@ async def export_leads_csv(
         )
     pack_values = await _valores_de_packs(providers, [c.id for c in customers])
     con_datos = await _con_datos_por_pack(providers, [c.id for c in customers])
-    columnas = _columnas(providers)
+    columnas = _agrupar_por_nombre(_columnas(providers))
+    # «Clasificación» ya es una columna fija: manda la del perfil y, si está vacía, la que calcula la habilidad.
+    claves_clasificacion = columnas.pop("Clasificación", [])
     meta = _meta_de_agentes(providers, await _registros_de_agentes(tenant_id))
     nombre_agente = {a.key: a.name for a in meta}
 
@@ -1025,7 +1042,7 @@ async def export_leads_csv(
             "Agentes",
             "Estado del agente",
             "Alta",
-            *[c.label for c in columnas],
+            *columnas,
         ]
     )
     for c in customers:
@@ -1039,7 +1056,8 @@ async def export_leads_csv(
                 _celda(p.apellido or ""),
                 _celda(p.alias or ""),
                 c.channel,
-                _celda(p.clasificacion_label or p.clasificacion or ""),
+                _celda(p.clasificacion_label or p.clasificacion or "")
+                or _valor_agrupado(extras, claves_clasificacion),
                 _celda(p.phone_e164 or p.phone or ""),
                 _celda(p.phone_indicativo or ""),
                 _celda(p.email or ""),
@@ -1054,7 +1072,7 @@ async def export_leads_csv(
                 _celda(", ".join(nombre_agente.get(k, k) for k in agentes)),
                 "pausado" if c.bot_paused else "activo",
                 c.created_at.strftime("%Y-%m-%d") if c.created_at else "",
-                *[_celda(extras.get(col.key)) for col in columnas],
+                *[_valor_agrupado(extras, claves) for claves in columnas.values()],
             ]
         )
     return Response(
@@ -1220,7 +1238,7 @@ async def get_lead(
             .all()
         )
 
-    _enabled, providers = await _providers()
+    _enabled, providers = await _providers(principal)
     extras = (await _valores_de_packs(providers, [cliente.id])).get(cliente.id, {})
     meta = _meta_de_agentes(providers, await _registros_de_agentes(tenant_id))
     editables = await _editables(providers, cliente.id)
@@ -1688,7 +1706,7 @@ async def update_lead_pack(
 ) -> LeadDetail:
     """Cambia campos que un pack deja editar desde la ficha (p. ej. el estado del lead de venta).
     El core valida claves y valores; el pack escribe en sus tablas (ADR-0149)."""
-    _enabled, providers = await _providers()
+    _enabled, providers = await _providers(principal)
     # El panel y la APK instalados editan el lead con el id de commerce: desde ADR-0193 es el provider del core.
     from core.leads.providers import ALIAS_DE_EDICION, PROVIDER_ID
 
@@ -1921,7 +1939,7 @@ async def lead_timeline(
         raise ApiError.bad_request("Cursor inválido.", code="cursor_invalido") from exc
     async with get_session() as session:
         await _cliente(session, tenant_id, lead_id)
-    _enabled, providers = await _providers()
+    _enabled, providers = await _providers(principal)
     eventos, siguiente, parcial = await linea_de_tiempo.armar(tenant_id, lead_id, providers, posicion, limit)
     return TimelineResponse(
         items=[

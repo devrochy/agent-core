@@ -115,3 +115,13 @@ async def test_cli_create_y_purge_por_cli() -> None:
     res = await asyncio.to_thread(_invoke_cli, ["tenant", "purge", slug, "--confirm", f"ELIMINAR {slug}"])
     assert res.exit_code == 0, res.output
     assert not await _existe(tid)
+
+
+async def test_cli_create_con_preset_dice_como_crear_los_agentes() -> None:
+    """A-75: el preset siembra datos pero no agentes (ADR-0205 §1), y sin ellos el panel bloquea lo sembrado."""
+    slug = f"cli-preset-{uuid.uuid4().hex[:6]}"
+    res = await asyncio.to_thread(
+        _invoke_cli, ["tenant", "create", "-y", "--name", f"Alta {slug}", "--slug", slug, "--preset", "restaurante"]
+    )
+    assert res.exit_code == 0, res.output
+    assert "db presets-v2 --tenant" in res.output

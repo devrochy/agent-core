@@ -299,6 +299,10 @@ async def test_clientes_y_pedidos(app_client: Any, preparado: dict[str, Any]) ->
         "and contact_phone is null",
         t=tid, m=marca,
     ) == 3
+    # A-47: el nombre completo con el código del caso, para reconocerlo en las listas.
+    assert await _uno(
+        tid, "select count(*) from customers where tenant_id = :t and name = :n", t=tid, n=f"Valentina Ruiz · {sufijo}"
+    ) == 1
     # Ninguna conversación de WhatsApp: ningún aviso al cliente sale por ahí.
     assert await _uno(tid, "select count(*) from conversations where tenant_id = :t and channel = 'whatsapp'", t=tid) == 0
     pedidos = (await app_client.get("/api/v1/pack/commerce/orders", headers=p["panel"])).json()

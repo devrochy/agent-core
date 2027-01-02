@@ -75,12 +75,23 @@ async def _pago_en_linea_disponible() -> bool:
 
 async def metodo_de_pago(valor: Any, ctx: ToolContext, datos: dict[str, Any]) -> ResolverResult:
     """Solo una forma de pago activa del agente (SPEC-48, HU-COM-21; ADR-0220): un tipo del negocio, activo y que el
-    agente ofrece. Sin eso la tarea llegaría a pagar sin poder cobrar (y tras crear el pedido ya no se cambia)."""
+    agente ofrece. Sin eso la tarea llegaría a pagar sin poder cobrar (y tras crear el pedido ya no se cambia).
+
+    Tampoco cambia la que el cliente pidió por otra sin que lo sepa (`pago_pedido.py`)."""
     from pack_commerce.formas_de_pago import ETIQUETAS, metodos_ofrecidos
+    from pack_commerce.pago_pedido import cambiada_sin_aviso
 
     activos = await metodos_ofrecidos(ctx.agent_id)
     if valor in activos:
-        return ResolverResult(ok=True)
+        pedida = await cambiada_sin_aviso(getattr(ctx, "conversation_id", None), str(valor), activos)
+        if pedida is None:
+            return ResolverResult(ok=True)
+        opciones = ", ".join(ETIQUETAS[m].lower() for m in activos)
+        return ResolverResult(
+            ok=False,
+            error=f"El cliente pidió {ETIQUETAS[pedida].lower()} y este negocio no la tiene. Díselo, ofrece solo: "
+            f"{opciones}, y espera a que elija. Guarda ya los demás datos, sin la forma de pago.",
+        )
     disponibles = ", ".join(ETIQUETAS[m].lower() for m in activos) or "ninguna"
     if valor == "pago_en_linea" and not await _pago_en_linea_disponible():
         return ResolverResult(ok=False, error=f"El pago en línea no está disponible en este negocio. Ofrece: {disponibles}.")

@@ -70,7 +70,12 @@ class SuscripcionOut(BaseModel):
     descuento: float | None = Field(default=None, description="Descuento de la promoción en el primer cobro.")
     promocion: str | None = Field(default=None, description="Etiqueta de la promoción aplicada.")
     link_pago: str | None = None
-    instrucciones_transferencia: str | None = None
+    instrucciones_transferencia: str | None = Field(
+        default=None, description="Cómo transferir: el texto del negocio o, si no lo escribió, sus cuentas activas."
+    )
+    aviso: str | None = Field(
+        default=None, description="Por qué el cliente todavía no tiene cómo pagar (medio de pago sin configurar)."
+    )
 
 
 _CODIGOS_404 = {"plan_no_encontrado", "suscripcion_no_encontrada", "cliente_no_encontrado", "plan_no_existe"}
@@ -151,6 +156,7 @@ async def _inscribir_desde_panel(body: CrearSuscripcionBody, principal: Principa
     except SubscriptionError as exc:
         raise _api_error(exc) from exc
     cargo = vista.get("cargo_inscripcion") or {}
+    instrucciones = cargo.get("instrucciones_transferencia") or cargo.get("datos_transferencia")
     return SuscripcionOut(
         creada=vista["estado"] in ("trialing", "activa"),
         suscripcion_id=uuid.UUID(str(vista["subscription_id"])),
@@ -163,8 +169,24 @@ async def _inscribir_desde_panel(body: CrearSuscripcionBody, principal: Principa
         descuento=cargo.get("descuento"),
         promocion=cargo.get("promocion"),
         link_pago=cargo.get("link"),
-        instrucciones_transferencia=cargo.get("instrucciones_transferencia"),
+        instrucciones_transferencia=instrucciones,
+        aviso=await _aviso_de_pago(body.metodo_pago, cargo, instrucciones),
     )
+
+
+async def _aviso_de_pago(metodo_pago: str, cargo: dict, instrucciones: str | None) -> str | None:
+    """La inscripción queda registrada aunque falte el medio de pago (el equipo puede coordinarlo), pero se dice."""
+    if not cargo or cargo.get("link"):
+        return None
+    if metodo_pago == "transferencia":
+        if instrucciones:
+            return None
+        return "El negocio no tiene cuentas de transferencia activas: agrégalas en Formas de pago para poder cobrar."
+    from core.payments import capacidad_de_pagos
+
+    if await capacidad_de_pagos() is None:
+        return "El negocio no tiene activo el pago en línea: no se creó el enlace de pago."
+    return "No se pudo crear el enlace de pago. Reenvía el cobro desde la suscripción."
 
 
 class ConfirmarPagoBody(BaseModel):
@@ -912,7 +934,8 @@ async def reenviar_link_de_cargo(
             AuditLog(
                 tenant_id=_tenant(principal),
                 actor=_actor(principal),
-                action="subs_link_reenviado",
+                # Sin envío no es un reenvío: queda en la auditoría, no en el historial de la suscripción.
+                action="subs_link_reenviado" if enviado else "subs_link_sin_enviar",
                 input={"subscription_id": str(sub.id), "charge_id": str(cargo.id), "periodo": cargo.periodo},
                 output={"enviado": enviado},
             )

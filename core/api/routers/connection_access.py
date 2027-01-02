@@ -54,7 +54,7 @@ class AccesoConexion(BaseModel):
 class ContactoNuevo(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    numero: str = Field(min_length=6, max_length=40)
+    numero: str = Field(max_length=40)  # uno corto responde `numero_invalido`, que dice cómo escribirlo
     etiqueta: str | None = Field(default=None, max_length=80)
 
 

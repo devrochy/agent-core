@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import delete, func, select, update
 
+from core.access.roles import packs_sin_herencia
 from core.admin.auth import hash_password, revocar_sesiones
 from core.admin.permissions import (
     ACCESS_NONE,
@@ -23,8 +24,10 @@ from core.admin.permissions import (
     OWNER_GRANTABLE_SECTIONS,
     OWNER_ONLY_SECTIONS,
     VALID_ACCESS,
+    _tenant_user_role,
     acceso_por_rol,
     catalog,
+    es_de_pack,
     pack_section_keys,
     seccion_padre,
 )
@@ -169,13 +172,15 @@ async def _error_si_eliminada(admin_id: uuid.UUID) -> str | None:
 
 async def apply_pack_roles(
     values: list[str], tenant_id: uuid.UUID | None, admin_id: uuid.UUID | None
-) -> None:
-    """Avisa a los packs los roles de colaborador otorgados (ADR-0066).
+) -> list[str]:
+    """Avisa a los packs los roles de colaborador otorgados (ADR-0066). Devuelve los que fallaron.
 
-    Un fallo del pack no tumba el alta de la cuenta: se loguea y se sigue.
+    Un fallo del pack no lanza, para que quien llama decida: el alta se deshace y una invitación ya aceptada queda
+    sin acceso a ese pack (`negar_packs_sin_perfil`). Ignorarlo deja una cuenta que nadie sabe que está incompleta.
     """
     if not values or tenant_id is None or admin_id is None:
-        return
+        return []
+    fallidos: list[str] = []
     modules = {m.id: m for m in plugin_manager.list_modules()}
     for value in values:
         pack_id, _, role_id = value.partition(":")
@@ -185,7 +190,60 @@ async def apply_pack_roles(
         try:
             await module.on_collaborator_role(tenant_id, admin_id, role_id)
         except Exception:
-            log.warning("on_collaborator_role_failed", pack=pack_id, role=role_id, exc_info=True)
+            log.error("on_collaborator_role_failed", pack=pack_id, role=role_id, tenant_id=str(tenant_id), exc_info=True)
+            fallidos.append(value)
+    return fallidos
+
+
+async def negar_packs_sin_perfil(fallidos: list[str], tenant_id: uuid.UUID, admin_id: uuid.UUID) -> None:
+    """La cuenta ya entró al negocio pero el pack no creó su perfil: se le niega ese pack y queda en la auditoría.
+
+    Sin perfil heredaría la lectura de un colaborador de oficina, que no es lo que le dieron."""
+    from core.shared.audit import record_audit
+
+    packs = sorted({v.partition(":")[0] for v in fallidos})
+    if not packs:
+        return
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            con_fila = set(
+                (
+                    await session.execute(
+                        select(AdminPermission.section).where(
+                            AdminPermission.admin_id == admin_id,
+                            AdminPermission.tenant_id == tenant_id,
+                            AdminPermission.section.in_(packs),
+                        )
+                    )
+                ).scalars()
+            )
+            session.add_all(
+                AdminPermission(admin_id=admin_id, section=p, access=ACCESS_NONE, tenant_id=tenant_id)
+                for p in packs
+                if p not in con_fila
+            )
+        await record_audit(
+            "sistema", "perfil_de_pack_fallido", input_data={"admin_id": str(admin_id), "roles": fallidos}
+        )
+
+
+async def _deshacer_alta(admin_id: uuid.UUID, tenant_id: uuid.UUID | None, pack_roles: list[str]) -> None:
+    """Borra la cuenta que se acaba de crear en esta misma petición: nadie la ha usado y su correo queda libre.
+
+    El pack pudo fallar después de guardar el perfil: primero se le pide darlo de baja."""
+    modules = {m.id: m for m in plugin_manager.list_modules()}
+    for value in pack_roles:
+        pack_id, _, role_id = value.partition(":")
+        module = modules.get(pack_id)
+        if module is None or not role_id:
+            continue
+        try:
+            await module.on_collaborator_role_removed(tenant_id, admin_id, role_id)
+        except Exception:
+            log.error("on_collaborator_role_removed_failed", pack=pack_id, role=role_id, exc_info=True)
+    async with scope_del_negocio(tenant_id), get_session() as session:
+        await session.execute(delete(TenantUser).where(TenantUser.admin_id == admin_id))
+        await session.execute(delete(Admin).where(Admin.id == admin_id))
 
 
 # ------------------------------------------------------------------ acciones
@@ -290,7 +348,9 @@ async def create_collaborator(
         if tenant_id is not None:
             session.add(TenantUser(tenant_id=tenant_id, admin_id=new_admin.id, role=tenant_role))
 
-    await apply_pack_roles(pack_roles or [], tenant_id, new_admin_id)
+    if await apply_pack_roles(pack_roles or [], tenant_id, new_admin_id):
+        await _deshacer_alta(new_admin_id, tenant_id, pack_roles or [])
+        return "no se pudo crear el perfil de esa cuenta: no se creó nada, inténtalo de nuevo"
     return AltaResultado(estado="creado")
 
 
@@ -390,23 +450,38 @@ async def grant_permission(
     return None
 
 
+async def _sin_herencia_para_guardar(
+    admin_id: uuid.UUID, tenant_id: uuid.UUID | None, secciones: Iterable[str]
+) -> frozenset[str]:
+    """Packs que la cuenta no hereda, antes de abrir la escritura (ADR-0241). Si un pack no responde, el error sube y no
+    se guarda nada: con una respuesta supuesta quedarían permisos que el dueño no pidió."""
+    role = await _tenant_user_role(admin_id, tenant_id)
+    return await packs_sin_herencia(tenant_id, admin_id, role, secciones, estricto=True)
+
+
 async def _hay_acceso_que_tapar(
-    session: Any, admin_id: uuid.UUID, section: str, role: str | None, tenant_id: uuid.UUID | None
+    session: Any,
+    admin_id: uuid.UUID,
+    section: str,
+    role: str | None,
+    tenant_id: uuid.UUID | None,
+    sin_herencia: frozenset[str] = frozenset(),
 ) -> bool:
     """¿Denegar en este alcance necesita una fila `none`? Sí si el rol hereda la sección (la misma
-    regla que la resolución, ADR-0169 §1) o, en una sección opt-in, si una fila global (de un master)
+    regla que la resolución, ADR-0169 §1) o, en una sección que no hereda (opt-in o de un pack en
+    `sin_herencia`, ADR-0241), si una fila global (de un master), suya o del pack completo,
     le da acceso en todos los negocios: el `none` del negocio la tapa (`resolver_explicito`)."""
     if section in OWNER_ONLY_SECTIONS:
         return False
-    if acceso_por_rol(section, role, tenant_id) is not None:
+    if acceso_por_rol(section, role, tenant_id, sin_herencia) is not None:
         return True
-    if tenant_id is None or section not in OPT_IN_SECTIONS:
+    if tenant_id is None or not (section in OPT_IN_SECTIONS or es_de_pack(section, sin_herencia)):
         return False
     global_ = (
         await session.execute(
             select(AdminPermission.id).where(
                 AdminPermission.admin_id == admin_id,
-                AdminPermission.section == section,
+                AdminPermission.section.in_([section, seccion_padre(section) or section]),
                 AdminPermission.tenant_id.is_(None),
                 AdminPermission.access != ACCESS_NONE,
             )
@@ -447,6 +522,7 @@ async def revoke_permission(
         if tenant_id is None
         else AdminPermission.tenant_id == tenant_id
     )
+    sin_herencia = await _sin_herencia_para_guardar(admin_id, tenant_id, [section])
     async with get_session() as session:
         if seccion_padre(section) is None:
             await session.execute(
@@ -465,7 +541,19 @@ async def revoke_permission(
                     )
                 )
             ).scalar_one_or_none()
-        hereda = await _hay_acceso_que_tapar(session, admin_id, section, role, tenant_id)
+        hereda = await _hay_acceso_que_tapar(session, admin_id, section, role, tenant_id, sin_herencia)
+        if not hereda and (padre := seccion_padre(section)) is not None:
+            # El pack completo otorgado en este alcance también abre la sub-sección: hay que taparlo.
+            hereda = (
+                await session.execute(
+                    select(AdminPermission.id).where(
+                        AdminPermission.admin_id == admin_id,
+                        AdminPermission.section == padre,
+                        alcance,
+                        AdminPermission.access != ACCESS_NONE,
+                    )
+                )
+            ).first() is not None
         row = (
             await session.execute(
                 select(AdminPermission).where(
@@ -490,7 +578,11 @@ async def revoke_permission(
 
 
 def filas_a_escribir(
-    permissions: dict[str, str], role: str | None, tenant_id: uuid.UUID | None, tapan: set[str]
+    permissions: dict[str, str],
+    role: str | None,
+    tenant_id: uuid.UUID | None,
+    tapan: set[str],
+    sin_herencia: frozenset[str] = frozenset(),
 ) -> dict[str, str]:
     """Filas explícitas que hacen falta para que la grilla quede como se pidió (función pura).
 
@@ -511,7 +603,7 @@ def filas_a_escribir(
             if fila_padre == ACCESS_NONE or (section not in tapan and fila_padre is None):
                 continue
         elif section not in OWNER_ONLY_SECTIONS:
-            por_rol = acceso_por_rol(section, role, tenant_id)
+            por_rol = acceso_por_rol(section, role, tenant_id, sin_herencia)
             base = fila_padre if fila_padre not in (None, ACCESS_NONE) else por_rol
             if access == base:
                 continue
@@ -561,6 +653,7 @@ async def set_permissions(
         if tenant_id is None
         else AdminPermission.tenant_id == tenant_id
     )
+    sin_herencia = await _sin_herencia_para_guardar(admin_id, tenant_id, permissions)
     async with get_session() as session:
         role = None
         if tenant_id is not None:
@@ -580,9 +673,9 @@ async def set_permissions(
             section
             for section, access in permissions.items()
             if access == ACCESS_NONE
-            and await _hay_acceso_que_tapar(session, admin_id, section, role, tenant_id)
+            and await _hay_acceso_que_tapar(session, admin_id, section, role, tenant_id, sin_herencia)
         }
-        for section, access in filas_a_escribir(permissions, role, tenant_id, tapan).items():
+        for section, access in filas_a_escribir(permissions, role, tenant_id, tapan, sin_herencia).items():
             session.add(
                 AdminPermission(
                     admin_id=admin_id, section=section, access=access, tenant_id=tenant_id

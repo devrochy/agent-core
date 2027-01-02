@@ -514,7 +514,8 @@ async def preparar(admin: Admin) -> dict[str, Any]:
         # (`datos_aos.preparar`) las instalan.
         await _activar_packs(ds.tenant_id)
         await _vincular(ds.tenant_id, ids["gestor"], "colaborador")
-        await apply_pack_roles(["pack_cobranza:gestor"], ds.tenant_id, ids["gestor"])
+        if await apply_pack_roles(["pack_cobranza:gestor"], ds.tenant_id, ids["gestor"]):
+            raise QaError("conflicto", "Falló la preparación; vuelve a intentarlo.")
         await _vincular(ds.tenant_id, ids["colaborador"], "colaborador")
         await _permisos_colaborador(ds.tenant_id, ids["colaborador"])
         pasos = await _sembrar(ds.tenant_id, correo_de("gestor", admin.id))

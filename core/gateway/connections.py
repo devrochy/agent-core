@@ -54,8 +54,8 @@ def administrada_aparte(connection: ChannelConnection) -> bool:
     return connection.meta_connection_id is not None or connection.type_id in (WEBCHAT, PLAYGROUND)
 
 
-async def list_connections() -> list[ChannelConnection]:
-    """Filtra por `tenant_id` explícito además de RLS (defensa en
+async def list_connections(*, con_chat_web: bool = False) -> list[ChannelConnection]:
+    """Las conexiones manuales; con `con_chat_web`, también la del chat web. Filtra por `tenant_id` explícito además de RLS (defensa en
     profundidad, hallazgo del auditor-multitenant -- deuda preexistente
     corregida al retocar `/admin/conexiones`)."""
     async with get_session() as session:
@@ -64,7 +64,7 @@ async def list_connections() -> list[ChannelConnection]:
             .where(
                 ChannelConnection.deleted_at.is_(None),
                 ChannelConnection.tenant_id == get_current_tenant_id(),
-                ES_MANUAL,
+                or_(ES_MANUAL, ChannelConnection.type_id == WEBCHAT) if con_chat_web else ES_MANUAL,
             )
             .order_by(ChannelConnection.created_at)
         )
