@@ -238,6 +238,15 @@ async def test_lo_que_no_se_puede_proponer_dice_por_que_y_no_cuantas_quedan(tien
     assert not await _tarjetas(ctx)
 
 
+async def test_si_solo_se_vende_de_una_forma_basta_con_el_nombre(tienda) -> None:
+    """El modelo puso el nombre en vez del id: se le decía que había opciones y las inventaba."""
+    ctx = await _visitante(tienda)
+    nombre = f"Brownie {uuid.uuid4().hex[:6]}"
+    await _producto(tienda.tid, nombre, [{"stock": 5}])
+    assert (await _proponer(tienda, ctx, [{"variant_id": nombre.lower(), "quantity": 1}]))["status"] == "enviado"
+    assert len(await _tarjetas(ctx)) == 1
+
+
 async def test_no_propone_el_producto_de_otro_negocio(tienda) -> None:
     ajeno, _ = await _negocio()
     producto, [variante] = await _producto(ajeno, "Ajeno", [{"stock": 5}])

@@ -1413,12 +1413,15 @@ class OrderSkill(BaseSkill):
             data = await _get_variant_with_stock(ref)
             if data is None:
                 opciones = await _opciones_del_producto(ref)
-                if opciones:
+                if len(opciones) > 1:
                     return {
                         "error": "falta_elegir",
                         "mensaje": "Ese producto tiene opciones. Pregunta al cliente cuál quiere.",
                         "opciones": opciones,
                     }
+                # Nombró el producto y solo se vende de una forma: no hay nada que elegir.
+                data = await _get_variant_with_stock(opciones[0]["variant_id"]) if opciones else None
+            if data is None:
                 return {
                     "error": "no_encontrado",
                     "mensaje": "Ese producto no está en el catálogo. Consulta el inventario y usa el variant_id que devuelva.",

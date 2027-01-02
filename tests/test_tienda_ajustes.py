@@ -263,6 +263,32 @@ def test_lo_que_no_se_puede_se_dice_y_lo_demas_se_hace() -> None:
 
 
 @pytest.mark.parametrize(
+    ("dichos", "motivos"),
+    [  # respuestas reales del modelo: explicó en vez de dar el código
+        (("precios: el precio de la prensa francesa no se puede cambiar desde aquí",), ["precios"]),
+        (("pago con criptomonedas: no_existe", "carrusel de videos: no_existe"), ["no_existe"]),
+        (("No se puede publicar un aviso: las políticas de envío no se editan aquí.",), ["no_entendido"]),
+        (("limite",), ["no_entendido"]),  # ese solo lo pone el servidor
+        ((), []),
+    ],
+)
+def test_lo_que_no_se_hizo_nunca_se_calla(dichos: tuple[str, ...], motivos: list[str]) -> None:
+    assert _hacer(no=dichos)[0].motivos == motivos
+
+
+def test_la_ia_recibe_los_codigos_que_puede_usar() -> None:
+    codigos = RespuestaAjuste.model_json_schema()["properties"]["no_se_puede"]["items"]["enum"]
+    assert "promesa" in codigos and not {"limite", "no_entendido", "sin_foto"} & set(codigos)
+
+
+def test_el_aviso_acepta_su_texto_como_titulo() -> None:
+    r, _ = _hacer(
+        {"hacer": "quitar", "seccion": "s1"}, {"hacer": "agregar", "tipo": "anuncio", "titulo": "Cerramos el lunes", "lugar": "antes", "de": "s2"}
+    )
+    assert r.motivos == [] and r.config.bloques[0].texto == "Cerramos el lunes"
+
+
+@pytest.mark.parametrize(
     ("cambio", "motivo"),
     [
         ({"hacer": "texto", "seccion": "s9", "campo": "telefono", "valor": "3110000000"}, "contacto"),

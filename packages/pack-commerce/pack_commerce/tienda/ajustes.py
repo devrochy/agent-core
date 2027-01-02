@@ -41,7 +41,7 @@ _HEX = re.compile(r"#[0-9a-f]{6}")
 
 Motivo = Literal[
     "precios", "existencias", "productos", "politicas", "contacto", "entregas", "asistente", "nombre", "logo", "direccion",
-    "preguntas", "publicar", "no_visto", "no_existe", "limite", "no_entendido", "sin_foto",
+    "preguntas", "publicar", "no_visto", "no_existe", "promesa", "limite", "no_entendido", "sin_foto",
 ]
 # Lo que lee el dueño. Los tres últimos solo los pone el servidor.
 MENSAJES: dict[Motivo, str] = {
@@ -59,10 +59,14 @@ MENSAJES: dict[Motivo, str] = {
     "publicar": "Publicar y pausar se hacen con sus botones.",
     "no_visto": "No encontramos ese producto o esa categoría. Escribe su nombre como está en el catálogo.",
     "no_existe": "La tienda no tiene esa función.",
+    "promesa": "La IA no afirma algo que nadie ha comprobado. Si es cierto, escribe la frase exacta en tu pedido.",
     "limite": "La tienda no admite otra sección como esa.",
     "no_entendido": "Una parte del cambio no se pudo hacer. Pídela con otras palabras.",
     "sin_foto": "Ese producto no tiene foto. Súbela en el catálogo.",
 }
+
+_PEDIBLES = list(MENSAJES)[:-3]
+_SOLO_CODIGOS: dict[str, Any] = {"items": {"type": "string", "enum": _PEDIBLES}}
 
 _Tipo = Literal["anuncio", "portada", "categorias", "destacados", "cuadricula", "texto_imagen"]
 _CLASES: dict[str, type[BaseModel]] = {
@@ -123,7 +127,9 @@ class RespuestaAjuste(BaseModel):
     # Sin valor por defecto: una respuesta con otra forma es un error de formato, no «sin cambios».
     cambios: Annotated[list[Cambio], BeforeValidator(_solo_objetos)] = Field(description="Solo lo que se pidió, en orden.")
     no_se_puede: Annotated[list[str], BeforeValidator(_lista)] = Field(
-        default_factory=list, description="Lo pedido que no está a tu alcance: " + ", ".join(list(MENSAJES)[:14]) + "."
+        default_factory=list,
+        description="Lo pedido que no está a tu alcance: solo estos códigos, sin frases.",
+        json_schema_extra=_SOLO_CODIGOS,
     )
 
 
@@ -195,7 +201,8 @@ def entrada(c: ContextoAjuste) -> str:
             "aspecto": {
                 "fondo": tema.colores.fondo, "color_principal": tema.colores.primario, "color_acento": tema.colores.acento,
                 "letra_titulos": tema.tipografia_titulos, "letra_textos": tema.tipografia_textos, "bordes": tema.bordes,
-                "letras_que_hay": get_args(Tipografia), "colores_del_logo": list(c.colores),
+                "letras_que_hay": get_args(Tipografia), "bordes_que_hay": get_args(type(tema).model_fields["bordes"].annotation),
+                "colores_del_logo": list(c.colores),
             },
             "pagina": {
                 "eslogan": c.config.marca.eslogan,
@@ -439,6 +446,8 @@ class _Obra:
         if c.tipo == "cuadricula" and c.categoria and c.categoria != "todas":
             datos["categoria_id"] = self._ids([c.categoria], "k")[0]
         textos = {k: v for k in _TEXTOS[c.tipo or ""] if (v := getattr(c, k, None))}
+        if c.tipo == "anuncio" and not textos and c.titulo:  # solo tiene un texto: la IA a veces lo llama título
+            textos = {"texto": c.titulo}
         clase.model_validate({**datos, **textos})
         self._agregadas += 1
         alias = c.seccion or f"+{self._agregadas}"
@@ -466,6 +475,13 @@ class _Obra:
             self.salida.motivos.append("no_entendido")
 
 
+def _motivos(dichos: Sequence[str]) -> list[Motivo]:
+    """Los códigos que dio la IA. Si explica con una frase, se busca su código al comienzo o al final («precios: …»); si no
+    hay ninguno, se avisa igual: lo que no se hizo nunca se calla."""
+    partes = [p.strip() for d in dichos for p in (_plano(d), *_plano(d).split(":"))]
+    return [p for p in partes if p in _PEDIBLES] or (["no_entendido"] if dichos else [])  # type: ignore[return-value, list-item]
+
+
 def aplicar(actual: ConfigTienda, base: ConfigTienda, ajuste: Ajuste) -> Resultado:
     """`actual` con los cambios puestos. `base` es la tienda que vio la IA: con ella se reconoce cada sección."""
     obra = _Obra(actual, base, ajuste)
@@ -484,8 +500,7 @@ def aplicar(actual: ConfigTienda, base: ConfigTienda, ajuste: Ajuste) -> Resulta
     r.origen = [o for _, o, _b in obra.bloques]
     posicion = {a: n for n, (a, _, _b) in enumerate(obra.bloques)}
     r.dictados = {(posicion[a] if a else None, campo) for a, campo in obra._dictados if a is None or a in posicion}
-    pedidos = [m for m in ajuste.respuesta.no_se_puede if m in MENSAJES]
-    r.motivos = list(dict.fromkeys([*pedidos, *r.motivos]))  # type: ignore[list-item]
+    r.motivos = list(dict.fromkeys([*_motivos(ajuste.respuesta.no_se_puede), *r.motivos]))
     r.rechazados = list(dict.fromkeys(r.rechazados))
     return r
 
