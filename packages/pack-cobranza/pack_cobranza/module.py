@@ -146,6 +146,21 @@ class CobranzaModule(BaseModule):
         async with get_session() as session:
             return "gestor" if await _gestor_de(session, tenant_id, admin_id) is not None else None
 
+    async def hereda_lectura(self, tenant_id: Any, admin_id: Any) -> bool:
+        """Quien tiene perfil de gestor trabaja desde la app, con sus carteras y sus permisos: en el panel no hereda la
+        lectura de Cobranza (ADR-0241). Vuelve a heredarla cuando el dueño le quita el perfil en Equipo (`baja`);
+        eliminarlo desde Gestores no se la devuelve."""
+        from sqlalchemy import select
+
+        from core.db.session import get_session
+        from pack_cobranza.models import Gestor
+
+        async with get_session() as session:
+            perfil = await session.scalar(
+                select(Gestor.id).where(Gestor.tenant_id == tenant_id, Gestor.admin_id == admin_id, Gestor.estatus != "baja").limit(1)
+            )
+        return perfil is None
+
     async def collaborator_profiles(self, tenant_id: Any, admin_ids: list[Any]) -> dict[Any, list[Any]]:
         """Perfil de gestor de los colaboradores pedidos, para Equipo (ADR-0176).
 
