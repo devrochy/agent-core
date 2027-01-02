@@ -66,7 +66,7 @@ async def _montar(app_client, nombre: str) -> Escenario:
     from decimal import Decimal
 
     from _habilidades import onboard_tenant
-    from pack_cobranza.models import Cartera, Cliente, Cuota, Gestor, Prestamo
+    from pack_cobranza.models import Cartera, CarteraConfig, Cliente, Cuota, Gestor, Prestamo
 
     from core.access import policy
     from core.admin.auth import hash_password
@@ -101,6 +101,8 @@ async def _montar(app_client, nombre: str) -> Escenario:
             session.add(cartera)
             await session.flush()
             esc.cartera_id = cartera.id
+            # Interruptores «APK» encendidos: este archivo prueba la matriz personal del gestor.
+            session.add(CarteraConfig(tenant_id=tid, cartera_id=cartera.id, eliminar_pagos_apk=True, eliminar_abonos_apk=True, generar_reportes_apk=True))
             cliente = Cliente(tenant_id=tid, cartera_id=cartera.id, nombre="Cliente P")
             session.add(cliente)
             await session.flush()
