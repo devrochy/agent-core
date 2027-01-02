@@ -54,7 +54,7 @@ Seguimientos: el aviso al dueño en el centro de notificaciones (un `event_key` 
 
 ### Enmienda 2027-01-02: no se publica una versión con su agente por defecto en pausa
 
-**Estado:** propuesta.
+**Estado:** aceptada (aprobada por el dueño el 2027-01-02).
 
 Es la guarda que la enmienda anterior dejó como seguimiento. Promover una versión, abrir un canary con ella o publicar el canary responde 409 `agente_por_defecto_pausado` si el agente que atendería por defecto está en pausa. La salida es reanudarlo o crear una versión con otro agente por defecto.
 
