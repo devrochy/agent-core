@@ -2759,6 +2759,8 @@ async def settings_save(
         try:
             defaults_negocio.escribir(app_settings, {"persona": persona})
         except ValueError as exc:
+            # Todo o nada: sin esto, al cerrar la sesión se confirmaba lo demás y la configuración quedaba a medias.
+            await session.rollback()
             invalido = _campos_invalidos(exc)
         else:
             invalido = ""
