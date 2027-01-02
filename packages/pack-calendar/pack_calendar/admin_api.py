@@ -825,6 +825,8 @@ class AppointmentOut(BaseModel):
     asignado_admin_id: uuid.UUID | None = None
     calendar_id: uuid.UUID | None = None  # HU-CAL-08: agenda (None = la principal)
     referencia: str | None = None  # HU-INMO-05: `<pack>:<ref_local>` de lo que originó la cita
+    # Al marcar «No vino»: si el cliente tiene una conversación por donde ofrecerle reagendar. None si no se le ofrece.
+    ofrece_reagendar: bool | None = None
 
 
 @router.get("/appointments", response_model=list[AppointmentOut])
@@ -1918,6 +1920,7 @@ async def marcar_asistencia(
     ofrece reagendar al cliente (plantilla si la ventana está cerrada)."""
     from core.db.models import utcnow
     from core.events.outbox import emit_domain
+    from core.gateway.avisos_canal import conversacion_para_aviso
     from core.plugin_manager import plugin_manager
     from core.shared.events import ON_APPOINTMENT_ATTENDED, ON_APPOINTMENT_NO_SHOW
     from pack_calendar.admin import PLUGIN_ID
@@ -1942,6 +1945,12 @@ async def marcar_asistencia(
         cambio = row.status != nuevo
         row.status = nuevo
         row.updated_at = utcnow()
+        ofrece_reagendar: bool | None = None
+        if cambio and nuevo == "no_asistio":
+            ofrece_reagendar = (
+                row.customer_id is not None
+                and await conversacion_para_aviso(row.customer_id, ON_APPOINTMENT_NO_SHOW) is not None
+            )
         if cambio and nuevo == "no_asistio" and row.customer_id is not None:
             tipo = (
                 await get_owned(session, AppointmentType, row.appointment_type_id, row.tenant_id)
@@ -1975,4 +1984,5 @@ async def marcar_asistencia(
             google_event_id=row.google_event_id, appointment_type_id=row.appointment_type_id,
             created_by=row.created_by, timezone=row.timezone,
             customer_id=row.customer_id, asignado_admin_id=row.asignado_admin_id,
+            ofrece_reagendar=ofrece_reagendar,
         )

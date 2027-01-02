@@ -197,6 +197,17 @@ async def conversacion_de_whatsapp(customer_id: uuid.UUID) -> Conversation | Non
         ).scalar_one_or_none()
 
 
+async def conversacion_para_aviso(customer_id: uuid.UUID, evento: str) -> Conversation | None:
+    """Por dónde se le avisa `evento` al cliente: su WhatsApp o, con la bandera `avisos_por_canal` (ADR-0178 D2), web,
+    Messenger o Instagram. `None` si no hay a quién escribir."""
+    from core.gateway import avisos_bandera
+
+    conversacion = await conversacion_de_whatsapp(customer_id)
+    if conversacion is None and await avisos_bandera.habilitada_actual():
+        conversacion = await conversacion_de_texto_para(customer_id, evento)
+    return conversacion
+
+
 async def conversacion_de_texto_para(customer_id: uuid.UUID, evento: str) -> Conversation | None:
     """Conversación del cliente en un canal de texto sin WhatsApp (web, Messenger, Instagram) para avisarle `evento`.
     Solo se llama cuando el cliente no tiene conversación de WhatsApp (lo de siempre va primero) y la bandera está

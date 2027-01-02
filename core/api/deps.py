@@ -39,6 +39,7 @@ from core.api.errors import ApiError
 from core.db.models import Admin
 from core.plugin_manager import plugin_manager
 from core.security.roles import actua_como_master
+from core.shared.cuenta_actual import con_cuenta
 from core.shared.tenant import negocios_de_cuenta, tenant_scope
 
 
@@ -139,13 +140,14 @@ async def get_principal(
         # también el acceso «al pack completo» (p. ej. `pack_cobranza`, ADR-0136).
         secciones = pack_section_keys(plugin_manager.list_modules()) | set(plugin_manager.active_ids())
         perms = await permissions_for(admin, catalog(secciones))
-        yield Principal(
-            admin=admin,
-            tenant_id=target,
-            tenants=tenants,
-            permissions=perms,
-            token=token,
-        )
+        with con_cuenta(admin.id):
+            yield Principal(
+                admin=admin,
+                tenant_id=target,
+                tenants=tenants,
+                permissions=perms,
+                token=token,
+            )
 
 
 def require(section: str, *, write: bool = False) -> Callable[..., AsyncIterator[Principal]]:

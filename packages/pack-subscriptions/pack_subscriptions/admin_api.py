@@ -912,7 +912,8 @@ async def reenviar_link_de_cargo(
             AuditLog(
                 tenant_id=_tenant(principal),
                 actor=_actor(principal),
-                action="subs_link_reenviado",
+                # Sin envío no es un reenvío: queda en la auditoría, no en el historial de la suscripción.
+                action="subs_link_reenviado" if enviado else "subs_link_sin_enviar",
                 input={"subscription_id": str(sub.id), "charge_id": str(cargo.id), "periodo": cargo.periodo},
                 output={"enviado": enviado},
             )

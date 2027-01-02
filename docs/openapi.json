@@ -64993,6 +64993,17 @@
               }
             ],
             "title": "Referencia"
+          },
+          "ofrece_reagendar": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ofrece Reagendar"
           }
         },
         "type": "object",
