@@ -66,6 +66,7 @@ from pack_cobranza.models import (
 )
 from pack_cobranza.movimientos import marcar_pago_de_cuota
 from pack_cobranza.permisos import GESTOR_PERMISOS
+from pack_cobranza.recaudo import total_cobrado
 
 log = get_logger(__name__)
 
@@ -413,7 +414,7 @@ async def resumen(request: Request) -> HTMLResponse:
         prestamos = (await session.execute(select(func.count()).select_from(Prestamo).where(Prestamo.tenant_id == tid, Prestamo.estatus == "vigente", Prestamo.deleted_at.is_(None)))).scalar_one()
         saldo = (await session.execute(select(func.coalesce(func.sum(Cuota.valor_esperado), 0)).where(Cuota.tenant_id == tid, Cuota.estatus.in_(("pendiente", "atrasada")), Cuota.deleted_at.is_(None)))).scalar_one()
         mora = (await session.execute(select(func.coalesce(func.sum(Cuota.valor_esperado), 0)).where(Cuota.tenant_id == tid, Cuota.estatus == "atrasada", Cuota.deleted_at.is_(None)))).scalar_one()
-        cobrado = (await session.execute(select(func.coalesce(func.sum(Pago.valor), 0)).where(Pago.tenant_id == tid, Pago.fecha_hora >= desde_semana, Pago.deleted_at.is_(None)))).scalar_one()
+        cobrado = await total_cobrado(session, tid, desde=desde_semana)
         gastos = (await session.execute(select(func.coalesce(func.sum(Gasto.valor), 0)).where(Gasto.tenant_id == tid, Gasto.fecha_hora >= desde_mes, Gasto.estado == "activo", Gasto.deleted_at.is_(None)))).scalar_one()
 
     def _fmt(v: Any) -> str:
@@ -604,9 +605,7 @@ async def reportes(request: Request) -> HTMLResponse:
                     Cuota.fecha_vencimiento < date.today(), Cuota.deleted_at.is_(None),
                 )
             )).scalar_one()
-            cobrado = (await session.execute(
-                select(func.coalesce(func.sum(Pago.valor), 0)).where(Pago.tenant_id == tid, Pago.cliente_id.in_([p.cliente_id for p in prestamos]) if prestamos else False, Pago.deleted_at.is_(None))
-            )).scalar_one()
+            cobrado = await total_cobrado(session, tid, clientes=[p.cliente_id for p in prestamos])
             gastos = (await session.execute(select(func.coalesce(func.sum(Gasto.valor), 0)).where(Gasto.tenant_id == tid, Gasto.cartera_id == c.id, Gasto.deleted_at.is_(None)))).scalar_one()
             caja = await _caja_de(session, c.id)
             filas.append({"cartera": c.nombre, "clientes": int(n_clientes), "prestamos": len(prestamos), "saldo": float(saldo), "vencidas": int(vencidas), "cobrado": float(cobrado), "caja": float(caja.saldo_actual), "gastos": float(gastos)})
@@ -1567,7 +1566,7 @@ async def cartera_estadisticas(request: Request, record_id: str) -> HTMLResponse
         prestamo_ids = select(Prestamo.id).where(Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id)
         saldo = (await session.execute(select(func.coalesce(func.sum(Cuota.valor_esperado), 0)).where(Cuota.tenant_id == tid, Cuota.prestamo_id.in_(prestamo_ids), Cuota.estatus.in_(("pendiente", "atrasada")), Cuota.deleted_at.is_(None)))).scalar_one()
         mora = (await session.execute(select(func.coalesce(func.sum(Cuota.valor_esperado), 0)).where(Cuota.tenant_id == tid, Cuota.prestamo_id.in_(prestamo_ids), Cuota.estatus == "atrasada", Cuota.deleted_at.is_(None)))).scalar_one()
-        cobrado = (await session.execute(select(func.coalesce(func.sum(Pago.valor), 0)).where(Pago.tenant_id == tid, Pago.prestamo_id.in_(prestamo_ids), Pago.fecha_hora >= desde_mes, Pago.deleted_at.is_(None)))).scalar_one()
+        cobrado = await total_cobrado(session, tid, desde=desde_mes, prestamos=prestamo_ids)
         gastos = (await session.execute(select(func.coalesce(func.sum(Gasto.valor), 0)).where(Gasto.tenant_id == tid, Gasto.cartera_id == cartera.id, Gasto.estado == "activo", Gasto.deleted_at.is_(None)))).scalar_one()
         snapshots = (await session.execute(select(CarteraEstadisticasSnapshot).where(CarteraEstadisticasSnapshot.tenant_id == tid, CarteraEstadisticasSnapshot.cartera_id == cartera.id).order_by(CarteraEstadisticasSnapshot.fecha.desc()).limit(14))).scalars().all()
         reportes = (await session.execute(select(ReporteDiario).where(ReporteDiario.tenant_id == tid, ReporteDiario.cartera_id == cartera.id).order_by(ReporteDiario.fecha.desc()).limit(14))).scalars().all()
@@ -1724,7 +1723,7 @@ async def _generar_liquidacion(cartera_id: uuid.UUID, periodo: str) -> None:
         if cartera is None:
             return
         prestamo_ids = select(Prestamo.id).where(Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id)
-        cobrado = Decimal((await session.execute(select(func.coalesce(func.sum(Pago.valor), 0)).where(Pago.tenant_id == tid, Pago.prestamo_id.in_(prestamo_ids), Pago.fecha_hora >= desde_dt, Pago.deleted_at.is_(None)))).scalar_one() or 0)
+        cobrado = await total_cobrado(session, tid, desde=desde_dt, prestamos=prestamo_ids)
         prestado = Decimal((await session.execute(select(func.coalesce(func.sum(Prestamo.valor), 0)).where(Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id, Prestamo.fecha_otorgado >= desde, Prestamo.deleted_at.is_(None)))).scalar_one() or 0)
         gastos = Decimal((await session.execute(select(func.coalesce(func.sum(Gasto.valor), 0)).where(Gasto.tenant_id == tid, Gasto.cartera_id == cartera.id, Gasto.estado == "activo", Gasto.deleted_at.is_(None)))).scalar_one() or 0)
         inyeccion = Decimal((await session.execute(select(func.coalesce(func.sum(Inyeccion.valor), 0)).where(Inyeccion.tenant_id == tid, Inyeccion.cartera_id == cartera.id, Inyeccion.deleted_at.is_(None)))).scalar_one() or 0)

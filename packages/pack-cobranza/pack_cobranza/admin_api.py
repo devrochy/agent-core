@@ -45,6 +45,7 @@ from pack_cobranza.acceso import adoptar_legado
 from pack_cobranza.checkin import radio_valido
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
 from pack_cobranza.permisos import GESTOR_PERMISOS
+from pack_cobranza.recaudo import total_cobrado
 from pack_cobranza.ubicacion import geolocalizar_cliente, geolocalizar_pendientes, limpiar_direccion
 
 # Registra los providers de búsqueda global del pack (ADR-0096).
@@ -157,15 +158,7 @@ async def cobranza_summary(
                 )
             )
         ).scalar_one()
-        cobrado = (
-            await session.execute(
-                select(func.coalesce(func.sum(Pago.valor), 0)).where(
-                    Pago.tenant_id == tid,
-                    Pago.fecha_hora >= semana,
-                    Pago.deleted_at.is_(None),
-                )
-            )
-        ).scalar_one()
+        cobrado = await total_cobrado(session, tid, desde=semana)
         gastos = (
             await session.execute(
                 select(func.coalesce(func.sum(Gasto.valor), 0)).where(
@@ -1201,17 +1194,7 @@ async def reports(
                     )
                 )
             ).scalar_one()
-            cobrado = (
-                await session.execute(
-                    select(func.coalesce(func.sum(Pago.valor), 0)).where(
-                        Pago.tenant_id == tid,
-                        Pago.cliente_id.in_([p.cliente_id for p in prestamos])
-                        if prestamos
-                        else False,
-                        Pago.deleted_at.is_(None),
-                    )
-                )
-            ).scalar_one()
+            cobrado = await total_cobrado(session, tid, clientes=[p.cliente_id for p in prestamos])
             gastos = (
                 await session.execute(
                     select(func.coalesce(func.sum(Gasto.valor), 0)).where(
@@ -1452,16 +1435,7 @@ async def portfolio_detail(
                 )
             )
         ).scalar_one()
-        cobrado_30d = (
-            await session.execute(
-                select(func.coalesce(func.sum(Pago.valor), 0)).where(
-                    Pago.tenant_id == tid,
-                    Pago.prestamo_id.in_(prestamo_ids),
-                    Pago.fecha_hora >= desde_mes,
-                    Pago.deleted_at.is_(None),
-                )
-            )
-        ).scalar_one()
+        cobrado_30d = await total_cobrado(session, tid, desde=desde_mes, prestamos=prestamo_ids)
         gastos_total = (
             await session.execute(
                 select(func.coalesce(func.sum(Gasto.valor), 0)).where(
@@ -2705,19 +2679,7 @@ async def create_liquidation(
         prestamo_ids = select(Prestamo.id).where(
             Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id
         )
-        cobrado = Decimal(
-            (
-                await session.execute(
-                    select(func.coalesce(func.sum(Pago.valor), 0)).where(
-                        Pago.tenant_id == tid,
-                        Pago.prestamo_id.in_(prestamo_ids),
-                        Pago.fecha_hora >= desde_dt,
-                        Pago.deleted_at.is_(None),
-                    )
-                )
-            ).scalar_one()
-            or 0
-        )
+        cobrado = await total_cobrado(session, tid, desde=desde_dt, prestamos=prestamo_ids)
         prestado = Decimal(
             (
                 await session.execute(
