@@ -122,7 +122,7 @@ D-79 pide tres cosas:
 
 ## Adenda (2027-01-02): el acumulado exige `vence_en` en la base
 
-**Estado:** PROPUESTA, no aprobada; requiere la aprobación del dueño antes del merge. No cambia la conducta del código.
+**Estado:** aceptada (aprobada por el dueño el 2027-01-02). No cambia la conducta del código.
 
 - §1 dice que `vence_en` es «solo `acumulado`», pero el CHECK `ck_credit_grants_vence_en` no lo exigía: con
   `vence_en` NULL, `vence_en > ciclo` da NULL y Postgres acepta la fila (un CHECK solo rechaza FALSE). El cierre
