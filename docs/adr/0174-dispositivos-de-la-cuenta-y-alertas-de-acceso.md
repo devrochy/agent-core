@@ -97,7 +97,7 @@ Tabla de negocio nueva, **append-only** (solo se permite la baja lógica por ret
 | `id`, `tenant_id`, `occurred_at`, `request_id` | RLS forzada |
 | `admin_id` (null), `device_row_id` (null), `device_id` | quién y qué equipo |
 | `rol`, `canal` | `canal` ∈ `campo` \| `panel_apk` \| `campo_v1` |
-| `tipo` | `login_fallido`, `login_bloqueado`, `dispositivo_nuevo`, `dispositivo_pendiente`, `dispositivo_aprobado`, `dispositivo_bloqueado_usado`, `acceso_denegado_politica`, `dispositivo_sin_id`, `dispositivo_compartido`, `politica_cambiada`, `acceso_master`, `legado_pack` |
+| `tipo` | `login_fallido`, `login_bloqueado`, `dispositivo_nuevo`, `dispositivo_pendiente`, `dispositivo_aprobado`, `dispositivo_bloqueado` (0179), `dispositivo_bloqueado_usado`, `acceso_denegado_politica`, `dispositivo_sin_id`, `dispositivo_compartido`, `politica_cambiada`, `acceso_master`, `legado_pack` |
 | `severidad` | `info` \| `aviso` \| `critico` |
 | `ip`, `detalle` (jsonb) | `detalle` sin contraseñas ni tokens |
 | `deleted_at` | solo para la retención |
@@ -202,3 +202,11 @@ Tabla de negocio nueva, **append-only** (solo se permite la baja lógica por ret
 - El login unificado de campo del pack (`POST /auth/login`) no tenía bloqueo progresivo: ahora usa el mismo (scope `campo`, 5 fallos en 10 min → 15 min).
 - **Dedupe**: un mismo evento (negocio, cuenta, equipo, tipo, canal) en 5 min no se repite. La tabla es append-only, así que se guarda en Redis (`acceso:dedupe:*`) y las repeticiones calladas se anotan como `repeticiones_previas` en el siguiente evento. Si Redis cae se escribe de más, nunca de menos (límite aceptado: con Redis caído el bloqueo de login tampoco corre, fail-open por diseño). Si una cuenta tiene más de 10 negocios, el fan-out prioriza aquellos de los que es dueña.
 - **Retención**: tarea `core.access_events_retention` (diaria, 04:10) da de baja lógica (`deleted_at`) los eventos de más de 180 días, por negocio y en lotes de 1000. No hay métrica Prometheus nueva: el repo no usa `prometheus_client`; los conteos van por structlog (`access_event`).
+
+**Adenda — el alta a mano y el bloqueo en el historial (2027-01-02, A-40 del ciclo de pruebas).**
+- Registrar un equipo a mano deja un `dispositivo_aprobado` con `detalle = {"accion": "alta_manual", "por": <cuenta>}`: el equipo nace activo y aprobado por quien lo registra, así que usa el tipo que ya existe, sin migración.
+- `GET /api/v1/access/events` trae `actor` (la cuenta de `detalle.por`, con la misma regla de pertenencia que `cuenta`). Es nulo en los eventos del sistema, cuyo `por` es un motivo (`politica_abierta`).
+- Bloquear un equipo deja un `dispositivo_bloqueado` (migración 0179) con `detalle = {"alcance": "cuenta" | "equipo", "por": <cuenta>}`. Es **un evento por acción**, también con alcance «equipo»: se bloquea una sola fila y el alcance lo dice. Bloquear dos veces da 409 y no repite el evento.
+- Su severidad es `info`, como la aprobación: es una decisión de alguien con permiso, no un intento de entrar. El aviso crítico sigue siendo `dispositivo_bloqueado_usado`.
+- El motivo no va en el evento: es texto libre, el registro es inmutable y lo lee quien solo tiene permiso de alertas. Queda en el equipo y en la auditoría.
+- **Despliegue:** la 0179 va antes que el código. **Reversión:** primero el código y enseguida la migración; el downgrade da de baja lógica los eventos nuevos, porque el código anterior responde 500 en el historial si encuentra un tipo que no conoce.

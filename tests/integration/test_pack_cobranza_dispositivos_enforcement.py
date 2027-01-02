@@ -334,6 +334,10 @@ async def test_admin_lista_aprueba_y_bloquea(app_client) -> None:
         f"{ADMIN}/devices/{pendiente}/status", json={"estado": "bloqueado"}, headers=_h(owner, tid)
     )
     assert bloqueo.status_code == 204, bloqueo.text
+    assert (await _eventos(tid, gid)).count("dispositivo_bloqueado") == 1
+    alertas = (await app_client.get(f"{ADMIN}/alerts", headers=_h(owner, tid))).json()["items"]
+    [fila] = [a for a in alertas if a["motivo"] == "equipo bloqueado por una persona"]
+    assert fila["resultado"] == "ok" and not fila["critico"]  # lo hizo el dueño: no es un intento denegado
     invalido = await app_client.post(
         f"{ADMIN}/devices/{pendiente}/status", json={"estado": "inventado"}, headers=_h(owner, tid)
     )

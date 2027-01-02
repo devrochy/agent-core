@@ -14,8 +14,9 @@
 
 Reglas (409 con `code` estable): el Coordinador lo gestiona el sistema (backfill y altas): no se
 agrega, no se deshabilita ni se quita por aquí (`not_specialist`, `core_required`); la conexión
-tiene que tenerlo antes de sumar especialistas (`core_missing`). Siempre hay un agente por
-defecto y está habilitado (`default_disabled`, `default_required`). 422
+tiene que tenerlo antes de sumar especialistas (`core_missing`). Con especialistas, siempre hay un
+agente por defecto y está habilitado (`default_disabled`, `default_required`). El único especialista
+sí se quita: desde la próxima release atiende el Coordinador (ADR-0205). 422
 `connection_not_conversational` para una integración.
 
 Permisos: el GET pide la sección `connections` (lectura); las escrituras, `settings` con
@@ -205,7 +206,8 @@ async def patch_connection_agent(
     "/{connection_id}/agents/{instance_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
-    description="Quita un especialista de la conexión (borrado lógico)." + _APLICA,
+    description="Quita un especialista de la conexión (borrado lógico). Si es el único, atiende el Coordinador; si es "
+    "el agente por defecto y hay otros, responde 409 `default_required`." + _APLICA,
 )
 async def delete_connection_agent(
     connection_id: uuid.UUID,

@@ -469,6 +469,84 @@ async def test_no_puedes_bloquear_el_equipo_desde_el_que_llamas(app_client) -> N
     assert (await _filas(tid, owner))[0].estado == "activo"
 
 
+async def test_el_alta_a_mano_queda_en_el_historial_con_quien_la_hizo(app_client) -> None:
+    """A-40: «Historial de accesos» no mostraba el equipo registrado a mano."""
+    tid, owner, email = await _montar("ac-hist")
+    colab, colab_email = await _colaborador(tid, uniq("ac-hist"))
+    # Un evento del sistema lleva un motivo en `detalle.por`, no un id: no tiene actor ni rompe la lista.
+    await _evaluar(tid, colab, "gestor", "EQUIPO-SISTEMA")  # restringido → pendiente
+    await _evaluar(tid, colab, "colaborador", "EQUIPO-SISTEMA")  # abierto → lo aprueba la política
+    token = await _login(app_client, email)
+
+    alta = await app_client.post(
+        f"{ACCESS}/devices", json={"admin_id": str(colab), "device_id": "EQUIPO-A-MANO"}, headers=_h(token, tid)
+    )
+    assert alta.status_code == 201, alta.text
+    repetida = await app_client.post(
+        f"{ACCESS}/devices", json={"admin_id": str(colab), "device_id": "EQUIPO-A-MANO"}, headers=_h(token, tid)
+    )
+    assert repetida.status_code == 409
+
+    r = await app_client.get(f"{ACCESS}/events", headers=_h(token, tid))
+    assert r.status_code == 200, r.text
+    eventos = r.json()["items"]
+    [evento] = [e for e in eventos if e["device_id_corto"] == "A-MANO"]  # una sola vez
+    assert (evento["tipo"], evento["severidad"], evento["canal"]) == ("dispositivo_aprobado", "info", "panel_apk")
+    assert evento["detalle"] == {"accion": "alta_manual", "por": str(owner)}
+    assert evento["cuenta"]["email"] == colab_email
+    assert (evento["actor"]["id"], evento["actor"]["email"]) == (str(owner), email)
+    sistema = [e for e in eventos if e["device_id_corto"] == "ISTEMA"]
+    assert "politica_abierta" in {(e["detalle"] or {}).get("por") for e in sistema}
+    assert all(e["actor"] is None for e in sistema)
+
+
+@pytest.mark.parametrize("alcance", ["cuenta", "equipo"])
+async def test_el_bloqueo_queda_una_vez_en_el_historial_con_quien_lo_hizo(app_client, alcance: str) -> None:
+    """A-40: un evento por acción (también con alcance «equipo»), con su autor y sin repetirse."""
+    tid, owner, email = await _montar(f"ac-bloq-{alcance}")
+    colab, colab_email = await _colaborador(tid, uniq("ac-bloq"))
+    await _evaluar(tid, colab, "colaborador", "EQUIPO-COMUN")
+    await _evaluar(tid, owner, "owner", "EQUIPO-COMUN")  # el mismo equipo en otra cuenta
+    [fila] = await _filas(tid, colab)
+    token = await _login(app_client, email)
+
+    async def bloquear():
+        return await app_client.post(
+            f"{ACCESS}/devices/{fila.id}/bloquear",
+            json={"esperado": "activo", "alcance": alcance, "motivo": "Lo perdió en la ruta"},
+            headers=_h(token, tid),
+        )
+
+    primero, segundo = await bloquear(), await bloquear()
+    assert primero.status_code == 200, primero.text
+    assert segundo.status_code == 409 and segundo.json()["error"]["code"] == "estado_desactualizado"
+
+    r = await app_client.get(f"{ACCESS}/events", params={"tipo": "dispositivo_bloqueado"}, headers=_h(token, tid))
+    assert r.status_code == 200, r.text
+    [evento] = r.json()["items"]
+    assert (evento["severidad"], evento["canal"]) == ("info", "panel_apk")
+    assert evento["detalle"] == {"alcance": alcance, "por": str(owner)}  # sin el motivo
+    assert evento["cuenta"]["email"] == colab_email
+    assert (evento["actor"]["id"], evento["actor"]["email"]) == (str(owner), email)
+
+
+async def test_el_check_de_la_base_acepta_los_mismos_tipos_que_el_codigo() -> None:
+    import re
+    from typing import get_args
+
+    from core.access.events import TIPOS
+    from core.api.routers.access import TipoEvento
+    from core.db.session import get_session
+
+    async with get_session() as session:
+        check = (
+            await session.execute(
+                text("select pg_get_constraintdef(oid) from pg_constraint where conname = 'ck_access_events_tipo'")
+            )
+        ).scalar_one()
+    assert set(re.findall(r"'(\w+)'", check)) == set(TIPOS) == set(get_args(TipoEvento))
+
+
 async def test_alta_manual_y_cuenta_ajena(app_client) -> None:
     tid, owner, email = await _montar("ac-manual")
     ajeno, _ = await _colaborador((await _montar("ac-manual-b"))[0], uniq("ac-manual-b"))

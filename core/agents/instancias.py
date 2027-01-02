@@ -25,7 +25,7 @@ cambió (el agente por defecto) no vuelve solo en un religar ni en el build de r
 - Escrituras de la API: `agregar_instancia`, `actualizar_instancia`, `quitar_instancia`.
   Serializadas por conexión (bloqueo de su fila). El Coordinador lo gestiona el sistema: la API
   no lo agrega, no lo deshabilita ni lo quita. El agente por defecto está siempre habilitado y
-  se cambia eligiendo otro.
+  se cambia eligiendo otro; si es el único especialista, también se quita y atiende el Coordinador.
 - `listar_instancias(tid, connection_id)`: lectura para la API.
 
 Todo corre dentro del `tenant_scope` del negocio (RLS) y además filtra por `tenant_id`. Qué
@@ -785,6 +785,7 @@ async def actualizar_instancia(
       el asistente no responda está la pausa de la conexión (ADR-0122).
     - El agente por defecto no se deshabilita: primero se elige otro. Volverse por defecto
       exige estar habilitado (o habilitarse en el mismo pedido) y ser especialista.
+    - Habilitar un especialista cuando ninguno es el de por defecto lo vuelve el de por defecto.
     - Quitar el "por defecto" sin elegir otro no existe: siempre queda uno."""
     _exigir_scope(tenant_id)
     try:
@@ -814,6 +815,12 @@ async def actualizar_instancia(
                     "default_disabled",
                     "El agente por defecto tiene que estar habilitado: elige otro por defecto antes.",
                 )
+            if enabled and inst.role == "specialist" and not inst.is_default:
+                # Como al agregar (ADR-0192 §1): si ninguno atiende por defecto, el que se habilita lo hace. Sin esto,
+                # quitar al único y habilitar otro que entró deshabilitado dejaba la conexión sin poder publicar.
+                vivas = await _vivas(session, tenant_id, connection_id)
+                if not any(i.role == "specialist" and i.is_default and i.enabled for i in vivas):
+                    is_default = True
             if is_default and not inst.is_default:
                 await _desmarcar_defecto(session, tenant_id, connection_id)
                 inst.is_default = True
@@ -838,7 +845,9 @@ async def actualizar_instancia(
 async def quitar_instancia(
     tenant_id: uuid.UUID, connection_id: uuid.UUID, instance_id: uuid.UUID, *, actor: uuid.UUID | None = None
 ) -> None:
-    """Borrado lógico (invariante 8). El Coordinador y el agente por defecto no se quitan.
+    """Borrado lógico (invariante 8). El Coordinador no se quita. El agente por defecto, solo si es el único
+    especialista de la conexión: con la próxima release atiende el Coordinador (ADR-0205, adenda 2027-01-02). Con
+    otros especialistas (también deshabilitados) hay que elegir antes otro por defecto.
     Las `release_components` que apunten a la instancia siguen válidas (la fila no se borra)."""
     _exigir_scope(tenant_id)
     async with get_session() as session:
@@ -846,7 +855,9 @@ async def quitar_instancia(
         inst = await _instancia(session, tenant_id, connection_id, instance_id)
         if inst.role == "core":
             raise ConflictoInstancia("core_required", "El Coordinador de la conexión no se quita.")
-        if inst.is_default:
+        if inst.is_default and any(
+            i.role == "specialist" and i.id != inst.id for i in await _vivas(session, tenant_id, connection_id)
+        ):
             raise ConflictoInstancia(
                 "default_required", "Es el agente por defecto: elige otro por defecto antes de quitarlo."
             )

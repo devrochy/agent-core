@@ -57,6 +57,7 @@ TipoEvento = Literal[
     "dispositivo_nuevo",
     "dispositivo_pendiente",
     "dispositivo_aprobado",
+    "dispositivo_bloqueado",
     "dispositivo_bloqueado_usado",
     "acceso_denegado_politica",
     "dispositivo_sin_id",
@@ -130,6 +131,10 @@ class AccessEventOut(BaseModel):
     canal: Canal
     rol: RolAcceso | None
     cuenta: AccessAccountRef | None
+    actor: AccessAccountRef | None = Field(
+        default=None,
+        description="Quién hizo la acción, si la hizo una persona (registrar a mano, aprobar, reactivar o bloquear un equipo).",
+    )
     device_id_corto: str | None
     ip: str | None
     detalle: dict[str, Any] | None
@@ -256,6 +261,14 @@ def _device_out(d: AccountDevice, cuentas: dict[uuid.UUID, AccessAccountRef]) ->
         motivo=d.motivo,
         created_at=d.created_at,
     )
+
+
+def _id_del_actor(detalle: dict[str, Any] | None) -> uuid.UUID | None:
+    """`detalle.por` es el id de quien actuó o, en los eventos del sistema, un motivo (`politica_abierta`)."""
+    try:
+        return uuid.UUID(str((detalle or {}).get("por")))
+    except ValueError:
+        return None
 
 
 async def _una(session: Any, tenant_id: uuid.UUID, d: AccountDevice) -> AccessDeviceOut:
@@ -400,6 +413,7 @@ async def create_device(
             plataforma=payload.plataforma,
             actor_admin_id=principal.admin.id,
             actor_es_owner_o_master=es_owner_o_master(principal),
+            canal="panel_apk",
         )
         out = await _una(session, tenant_id, fila)
     await record_audit(
@@ -455,6 +469,7 @@ async def block_device(
             actor_admin_id=principal.admin.id,
             actor_es_owner_o_master=es_owner_o_master(principal),
             llamante_device_id=(x_device_id or "").strip() or None,
+            canal="panel_apk",
         )
         out = await _una(session, tenant_id, fila)
     await record_audit(
@@ -535,7 +550,10 @@ async def list_events(
         )
         hay_mas = len(filas) > limit
         filas = filas[:limit]
-        cuentas = await _cuentas(session, tenant_id, {f.admin_id for f in filas if f.admin_id})
+        actores = {f.id: actor for f in filas if (actor := _id_del_actor(f.detalle))}
+        cuentas = await _cuentas(
+            session, tenant_id, {f.admin_id for f in filas if f.admin_id} | set(actores.values())
+        )
         return AccessEventPage(
             items=[
                 AccessEventOut(
@@ -545,6 +563,7 @@ async def list_events(
                     canal=f.canal,
                     rol=f.rol,
                     cuenta=cuentas.get(f.admin_id) if f.admin_id else None,
+                    actor=cuentas.get(actores[f.id]) if f.id in actores else None,
                     device_id_corto=sufijo(f.device_id),
                     ip=f.ip,
                     detalle=f.detalle,
