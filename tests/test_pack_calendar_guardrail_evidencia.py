@@ -142,6 +142,8 @@ async def test_correo_no_enviado_no_se_afirma_y_nunca_pide_send_email():
     assert not verdict.passed
     assert "correo_enviado" in verdict.reason
     assert "no_connection" in verdict.retry_instruction
+    # Sin correo conectado no hubo un fallo: decirle «cuenta que no salió» acaba en «un problema de conexión».
+    assert "no es un error" in verdict.retry_instruction and "el correo no salió" not in verdict.retry_instruction
     assert "send_email" not in verdict.retry_instruction
 
 
