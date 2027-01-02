@@ -104,11 +104,13 @@ async def suprimir_titular(tenant_id: uuid.UUID, customer_id: uuid.UUID) -> Resu
             .where(OrderReturn.tenant_id == tenant_id, OrderReturn.order_id.in_(cerrados), OrderReturn.request_hash != "")
             .values(note=None, request_hash="")
         )
-        # `custom` no está en el modelo: ahí queda la huella de la IP desde la que compró.
+        # `custom` no está en el modelo: ahí quedan la huella de la IP desde la que compró y la del contenido del pedido,
+        # que sale de sus datos: probando nombres y direcciones se sabría de quién era. Repetir la compra con su clave da 409.
         await session.execute(
             text(
-                "update pack_commerce_orders set custom = custom - 'origen' where tenant_id = :t "
-                "and (buyer_customer_id = :c or buyer_customer_id is null and customer_id = :c) and id = any(:ids) and custom ? 'origen'"
+                "update pack_commerce_orders set custom = custom - 'origen' - 'huella' where tenant_id = :t "
+                "and (buyer_customer_id = :c or buyer_customer_id is null and customer_id = :c) and id = any(:ids) "
+                "and (custom ? 'origen' or custom ? 'huella')"
             ),
             {"t": tenant_id, "c": customer_id, "ids": list(cerrados)},
         )

@@ -676,7 +676,7 @@ async def test_se_olvida_a_quien_nunca_se_confirmo(app_client) -> None:
     assert detalle.json()["can_reopen_and_confirm"] is False
     r = await app_client.post(f"{PANEL}/orders/{o.id}/confirm", json={"reabrir": True}, headers=h)
     assert _codigo(r) == (409, "buyer_data_deleted")
-    assert o.buyer_phone is None and "origen" not in o.custom and float(o.total) == 20_000
+    assert o.buyer_phone is None and not {"origen", "huella"} & set(o.custom) and float(o.total) == 20_000
 
 
 async def test_un_error_al_guardar_no_lleva_datos_del_comprador_a_sentry(app_client, monkeypatch) -> None:
