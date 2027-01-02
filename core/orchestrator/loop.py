@@ -698,6 +698,9 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     sin_guardar: Any = None
     aviso_de_guardar_dado = False
     en_el_aviso = False  # la vuelta en curso es la que contesta el aviso
+    # Preguntó por una acción sin llamarla (adenda 2027-01-01 de ADR-0050): desde el aviso, las llamadas solo abren el
+    # pendiente. La pregunta la vuelve a escribir el modelo con lo que llamó: la de antes podía hablar de otros datos.
+    solo_abrir = False
     por_resumen_propio = False  # el aviso fue por copiar el resumen del sistema (adenda 2027-01-01 de ADR-0113)
     # Verificador de afirmaciones (ADR-0119, HU-ARCH-29). Las URLs que el negocio o
     # el cliente ya pusieron en la conversación son evidencia; las del asistente no.
@@ -838,7 +841,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                 sin_guardar = response
             elif response.stop_reason != "tool_use":
                 log.info("aviso_sin_guardar_sin_efecto", conversation_id=str(conversation_id), motivo=response.stop_reason,
-                         por_resumen=por_resumen_propio)
+                         por_resumen=por_resumen_propio, por_accion=solo_abrir)
                 response = sin_guardar
                 del messages[-2:]
 
@@ -858,7 +861,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                         result = dict(ya_hecha[2])
                     else:
                         result = await _execute_tool_safely(
-                            conversation, customer, tool_call, spec, motor=motor, si_de=si_de
+                            conversation, customer, tool_call, spec, motor=motor, si_de=si_de, solo_abrir=solo_abrir
                         )
                     if si_de is not None and result.get("status") != STATUS_CONFIRMACION_REQUERIDA:
                         ya_hecha = (tool_call.name, dict(tool_call.arguments), result)
@@ -953,13 +956,26 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             return TurnResult(text=escalation_text, escalated=True, simulado=consumir_simulado())
 
         # ---- copió el resumen del sistema sin un recorrido abierto (adenda 2027-01-01 de ADR-0113), o respondió sin guardar
-        # los datos que dio el cliente (adenda 2026-12-29). Un solo aviso por turno.
+        # los datos que dio el cliente (adenda 2026-12-29), o preguntó por una acción sin llamarla (adenda 2027-01-01 de
+        # ADR-0050). Un solo aviso por turno.
         aviso = (
             motor.aviso_de_resumen_propio(response.content)
             # Con otra vuelta libre además de la del aviso: sin ella, una consulta más agotaría el tope y escalaría.
             if motor is not None and sin_guardar is None and not hubo_confirmacion_pedida and _iteration + 1 < tope
             else ""
         )
+        es_resumen_propio = bool(aviso)
+        sin_llamar = (
+            confirmacion_pendiente.accion_sin_llamar(
+                response.content, active_tools, {str(t["tool"]) for t in usage.tool_calls}
+            )
+            # Con lugar para consultar, llamar y responder.
+            if libre and not aviso and sin_guardar is None and not hubo_confirmacion_pedida and largo_guardado is None
+            and _iteration + 2 < tope
+            else ""
+        )
+        if sin_llamar:
+            aviso = confirmacion_pendiente.aviso_sin_llamar(sin_llamar)
         if (
             motor is not None
             and (aviso or not (aviso_de_guardar_dado or usage.tool_calls))
@@ -967,11 +983,14 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             # Con lugar para la vuelta del aviso y la que responde después de guardar (cuestan como la que ya corrió).
             and (budget is None or await conversation_spent(conversation_id) + 3 * turn_cost < budget)
         ):
-            por_resumen_propio = bool(aviso)
+            por_resumen_propio = es_resumen_propio
             aviso_de_guardar_dado = True
             if aviso := aviso or await motor.aviso_sin_guardar():
                 sin_guardar, en_el_aviso = response, True
-                if por_resumen_propio:
+                if sin_llamar:
+                    solo_abrir = True
+                    log.info("aviso_de_accion_sin_llamar", conversation_id=str(conversation_id), tool=sin_llamar)
+                elif por_resumen_propio:
                     log.info("aviso_de_resumen_propio", conversation_id=str(conversation_id))
                 tope, techo = tope + 1, techo + 1  # la vuelta del aviso no gasta el tope ni las libres de comandos
                 messages.append(LLMMessage(role="assistant", content=response.content))
@@ -1509,6 +1528,7 @@ async def _execute_tool_safely(
     *,
     ya_confirmada: bool = False,
     si_de: uuid.UUID | None = None,
+    solo_abrir: bool = False,
 ) -> dict[str, Any]:
     """Ejecuta una tool aislando el error: un plugin roto se desactiva, el turno sigue.
 
@@ -1516,7 +1536,8 @@ async def _execute_tool_safely(
     agente que la responde y sin escribir memoria. `ya_confirmada` (SPEC-40, ADR-0172 §4): el
     cliente ya confirmó esta acción con el botón firmado `optc:` de una opción directa, así que
     se salta el `requiresConfirmation` del binding (no hay LLM que pida la confirmación). `si_de`: el «sí» con el que
-    llama el sistema; solo vale si es lo último que escribió el cliente (`confirmacion_pendiente.resolver_llamada`)."""
+    llama el sistema; solo vale si es lo último que escribió el cliente (`confirmacion_pendiente.resolver_llamada`).
+    `solo_abrir`: una acción que pide confirmación solo deja su pendiente abierto, nunca se ejecuta."""
     # Una consulta entre agentes se audita como `query:` y no como `tool:`: no es evidencia de
     # que el agente del turno llamó la tool (`_historical_tool_results`).
     actor_de_auditoria = "query" if solo_lectura else "tool"
@@ -1598,7 +1619,8 @@ async def _execute_tool_safely(
     gobernada = previo is not None and previo.gobernada
     if (
         spec is not None
-        and not gobernada
+        # Con `solo_abrir` no se ejecuta ni la que el recorrido permitiría: la pidió el sistema, no el cliente.
+        and (solo_abrir or not gobernada)
         and not ya_confirmada
         and _requiere_confirmacion(spec, tool_call.name)
         and not await confirmacion_pendiente.resolver_llamada(
@@ -1608,6 +1630,7 @@ async def _execute_tool_safely(
             tool_call.arguments,
             _ya_preguntada(tool_call.name, tool_call.arguments, context),
             si_de,
+            solo_abrir,
         )
     ):
         result = {

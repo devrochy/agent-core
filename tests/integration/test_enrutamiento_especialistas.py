@@ -405,6 +405,26 @@ async def test_el_build_rechaza_una_regla_a_un_agente_que_no_esta(_ruteo: None) 
     assert error.value.codigo == "ruteo_invalido"
 
 
+async def test_una_regla_a_un_agente_que_no_esta_en_la_conexion_queda_inerte(_ruteo: None, monkeypatch: Any) -> None:
+    """A-25: quitar de la conexión a un agente con regla (o publicar a otro ahí) fallaba con `ruteo_invalido`."""
+    from core.agents import instancias
+    from core.shared.tenant import tenant_scope
+
+    reglas = [
+        {"id": "demo", "when": {"keywordAny": ["demo"]}, "agent": "agenda"},
+        {"id": "boton_cita", "when": {"interactivePayloadPrefix": "cita:"}, "start": CITA},
+    ]
+    tid, cid, inst = await _con_dos_especialistas(reglas)
+    async with tenant_scope(tid):
+        await instancias.quitar_instancia(tid, cid, inst["agenda"])
+    await _publicar_release(tid, cid)
+
+    conv = await _conversacion(tid, cid)
+    await _turno(tid, conv, monkeypatch, ["Con gusto."], texto="quiero una demo")
+    d = await _decision(tid, conv)
+    assert d["route_source"] != "rule" and d["rule_id"] is None and d["active_instance_id"] != str(inst["agenda"])
+
+
 # ---------------------------------------------------------------- aislamiento
 async def test_la_ruta_de_un_negocio_no_cruza_a_otro(_ruteo: None, monkeypatch: Any) -> None:
     from core.kernel.router import guardar_payload

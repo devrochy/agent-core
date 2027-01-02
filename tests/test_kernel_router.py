@@ -166,6 +166,14 @@ def test_el_build_rechaza_reglas_que_no_apuntan_a_la_release() -> None:
     problemas = revisar_ruteo(instancias, [core, ventas])
     assert len(problemas) == 2 and problemas[0].startswith("mal:") and problemas[1].startswith("mal2:")
     assert revisar_ruteo([_Instancia(core, {})], [core]) == []
+    # A-25: lo que existe en el negocio pero no está en esta conexión queda inerte; lo inventado sigue fallando.
+    (problema,) = revisar_ruteo(
+        instancias, [core, ventas], agentes_del_negocio={"ventas", "agenda"}, procedimientos_del_negocio={PLAN, CITA}
+    )
+    assert problema.startswith("mal:")
+    assert revisar_ruteo(
+        instancias, [core, ventas], agentes_del_negocio={"ventas", "cobranza"}, procedimientos_del_negocio={PLAN, CITA}
+    ) == []
 
 
 def test_metricas_de_la_sombra() -> None:

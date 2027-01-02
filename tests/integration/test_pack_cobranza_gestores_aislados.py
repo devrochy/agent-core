@@ -298,7 +298,7 @@ async def test_cuota_de_otro_prestamo_no_se_enlaza_ni_se_marca_pagada(app_client
     assert await _contar(esc, Pago, cuota_id=ajena) == 0
 
 
-# ------------------------------------------------------------------ HTML de la liquidación
+# ------------------------------------------------------------------ PDF de la liquidación
 async def test_export_pdf_escapa_el_nombre_de_la_cartera(app_client) -> None:
     from pack_cobranza.models import Cartera
 
@@ -311,12 +311,13 @@ async def test_export_pdf_escapa_el_nombre_de_la_cartera(app_client) -> None:
     liq_id = r.json()["id"]
     async with tenant_scope(esc.tid):
         async with get_session() as session:
-            (await session.get(Cartera, esc.cartera_id)).nombre = "<script>alert(1)</script>"  # type: ignore[union-attr]
+            (await session.get(Cartera, esc.cartera_id)).nombre = "Centro) Tj (colado"  # type: ignore[union-attr]
 
     r = await app_client.get(f"{esc.ruta}/liquidaciones/{liq_id}/export-pdf", headers=esc.h())
 
     assert r.status_code == 200, r.text
-    assert "<script>" not in r.text and "&lt;script&gt;" in r.text
+    assert r.headers["content-type"] == "application/pdf" and r.content.startswith(b"%PDF-")
+    assert rb"Centro\) Tj \(colado" in r.content
 
 
 # ------------------------------------------------------------------ lecturas de otra cartera

@@ -21,9 +21,9 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
-from .models import Caja, Cuota, Pago, Prestamo
+from .models import Caja, Cartera, Cliente, Cuota, Pago, Prestamo
 
 CERO = Decimal(0)
 
@@ -133,3 +133,40 @@ async def ajustar_saldo_por_cuota(
     prestamo.saldo = (prestamo.saldo or CERO) + (despues - antes)
     await session.flush()
     await sincronizar_estatus(session, prestamo)
+
+
+async def motivo_para_no_eliminar(session, fila: object) -> str | None:
+    """Por qué no se puede eliminar este cliente o esta cartera, o `None` si se puede.
+
+    Con un préstamo vigente, la deuda seguiría sumando en los totales y ya no habría ficha desde donde cobrarla.
+    En una cartera solo cuentan los clientes que siguen vivos: el préstamo de uno ya eliminado no se puede saldar
+    y la dejaría bloqueada para siempre.
+    """
+    if not isinstance(fila, Cliente | Cartera):
+        return None
+    vigentes = (
+        select(func.count())
+        .select_from(Prestamo)
+        .join(Cliente, Cliente.id == Prestamo.cliente_id)
+        .where(
+            Prestamo.tenant_id == fila.tenant_id,
+            Cliente.tenant_id == fila.tenant_id,
+            Prestamo.estatus == "vigente",
+            Prestamo.deleted_at.is_(None),
+            Cliente.deleted_at.is_(None),
+        )
+    )
+    if isinstance(fila, Cliente):
+        total = (await session.execute(vigentes.where(Prestamo.cliente_id == fila.id))).scalar_one()
+        quien = "este cliente"
+    else:
+        de_la_cartera = or_(Prestamo.cartera_id == fila.id, Cliente.cartera_id == fila.id)
+        total = (await session.execute(vigentes.where(de_la_cartera))).scalar_one()
+        quien = "esta cartera"
+    if not total:
+        return None
+    prestamos = "1 préstamo sin pagar" if total == 1 else f"{total} préstamos sin pagar"
+    return (
+        f"No se puede eliminar: {quien} tiene {prestamos}. "
+        "Registra los pagos o elimina las cuotas pendientes primero."
+    )

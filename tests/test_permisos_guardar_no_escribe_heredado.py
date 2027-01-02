@@ -44,3 +44,9 @@ def test_sub_menor_que_el_pack_explicito_se_escribe() -> None:
 
 def test_alcance_global_escribe_lo_pedido() -> None:
     assert filas_a_escribir({"conversations": "read"}, None, None, set()) == {"conversations": "read"}
+
+
+def test_sub_cerrada_en_un_pack_opt_in_abierto_no_hereda_el_pack() -> None:
+    """A-23: el rol no da Facturación, así que `tapan` viene vacío; lo que hay que tapar es la fila del pack."""
+    grilla = {"pack_invoicing": "write", "pack_invoicing:config": "none"}
+    assert filas_a_escribir(grilla, "colaborador", TENANT, set()) == grilla

@@ -136,6 +136,66 @@ async def test_clientes_se_listan_por_cartera_y_busqueda_y_se_eliminan(app_clien
     assert fila is not None and fila.deleted_at is not None
 
 
+async def test_no_se_elimina_un_cliente_ni_una_cartera_con_prestamos_sin_pagar(app_client) -> None:
+    """A-01 del ciclo 2027-01-01: la deuda seguía sumando en los totales y ya no había ficha para cobrarla."""
+    _, h = await _nuevo(app_client, "adm-deuda")
+    cartera = (await app_client.post(f"{ADMIN}/portfolios", json={"nombre": "Ruta con deuda"}, headers=h)).json()["id"]
+    alta = await app_client.post(f"{ADMIN}/clients", json={"nombre": "Deudora", "cartera_id": cartera}, headers=h)
+    assert alta.status_code == 201, alta.text
+    cid = alta.json()["id"]
+    prestamos = []
+    for _ in range(2):
+        r = await app_client.post(
+            f"{ADMIN}/clients/{cid}/loans",
+            json={"valor": 1000, "num_cuotas": 2, "tipo_interes": 0, "dias_entre_cuotas": 1},
+            headers=h,
+        )
+        assert r.status_code == 201, r.text
+        prestamos.append(r.json())
+
+    for ruta, codigo in ((f"clients/{cid}", "cliente_con_deuda"), (f"portfolios/{cartera}", "cartera_con_deuda")):
+        no = await app_client.delete(f"{ADMIN}/{ruta}", headers=h)
+        assert no.status_code == 409, no.text
+        error = no.json()["error"]
+        assert error["code"] == codigo and "2 préstamos sin pagar" in error["message"], error
+    assert cid in await _ids(app_client, "clients", h) and cartera in await _ids(app_client, "portfolios", h)
+
+    # Las dos salidas que da el mensaje: cobrar uno y quitar las cuotas pendientes del otro.
+    for cuota in prestamos[0]["cuotas"]:
+        pago = await app_client.post(
+            f"{ADMIN}/loans/{prestamos[0]['id']}/payments", json={"valor": 500, "cuota_id": cuota["id"]}, headers=h
+        )
+        assert pago.status_code == 204, pago.text
+    uno = await app_client.delete(f"{ADMIN}/clients/{cid}", headers=h)
+    assert uno.status_code == 409 and "1 préstamo sin pagar" in uno.json()["error"]["message"], uno.text
+    for cuota in prestamos[1]["cuotas"]:
+        assert (await app_client.delete(f"{ADMIN}/installments/{cuota['id']}", headers=h)).status_code == 204
+
+    assert (await app_client.delete(f"{ADMIN}/clients/{cid}", headers=h)).status_code == 204
+    assert (await app_client.delete(f"{ADMIN}/portfolios/{cartera}", headers=h)).status_code == 204
+
+
+async def test_un_prestamo_de_un_cliente_ya_eliminado_no_bloquea_la_cartera(app_client) -> None:
+    """Los clientes que se eliminaron con deuda antes del arreglo no pueden dejar la cartera sin salida."""
+    from datetime import UTC, datetime
+
+    from pack_cobranza.models import Cliente
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    esc, h = await _nuevo(app_client, "adm-huerfano")
+    cartera = (await app_client.post(f"{ADMIN}/portfolios", json={"nombre": "Ruta vieja"}, headers=h)).json()["id"]
+    cid = (await app_client.post(f"{ADMIN}/clients", json={"nombre": "Ida", "cartera_id": cartera}, headers=h)).json()["id"]
+    r = await app_client.post(f"{ADMIN}/clients/{cid}/loans", json={"valor": 1000, "num_cuotas": 1}, headers=h)
+    assert r.status_code == 201, r.text
+    async with tenant_scope(esc.tid):
+        async with get_session() as session:
+            (await session.get(Cliente, uuid.UUID(cid))).deleted_at = datetime.now(UTC)
+
+    assert (await app_client.delete(f"{ADMIN}/portfolios/{cartera}", headers=h)).status_code == 204
+
+
 async def test_posicion_valida_coordenadas_y_cartera(app_client) -> None:
     from pack_cobranza.models import PosicionGestor
     from test_pack_cobranza_permisos_gestor import _contar

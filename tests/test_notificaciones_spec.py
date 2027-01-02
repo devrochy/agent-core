@@ -64,6 +64,14 @@ def test_colaborador_sin_fila_explicita_no_ve() -> None:
     )
 
 
+def test_clientes_avisa_con_el_acceso_que_da_el_rol_y_sin_acceso_lo_apaga() -> None:
+    # A-83: los recordatorios de seguimiento son de Clientes; quien los ve por su rol los recibe.
+    kw = {"actua_master": False, "section": "leads"}
+    assert ve_notificacion(tenant_role="colaborador", explicitos={}, **kw)
+    assert not ve_notificacion(tenant_role="colaborador", explicitos={"leads": ["none"]}, **kw)
+    assert not ve_notificacion(tenant_role=None, explicitos={}, **kw)
+
+
 def test_colaborador_con_acceso_explicito_ve_y_none_deniega() -> None:
     kw = {"actua_master": False, "tenant_role": "colaborador"}
     assert ve_notificacion(section="conversations", explicitos={"conversations": ["read"]}, **kw)

@@ -239,6 +239,10 @@ class MCPTool:
     # y el cliente contestó «sí» a ese mensaje, la primera llamada ejecuta solo si esta función reconoce en él la misma
     # acción con los mismos datos (`core/kernel/confirmacion_pendiente.py`). Sin ella, siempre se pide confirmar.
     ya_preguntada: YaPreguntadaFn | None = None
+    # Adenda 2027-01-01 de ADR-0050: cómo se ve, en el mensaje del modelo, la pregunta por esta acción («¿Confirmas que
+    # cancelo tu cita?»). Si la hace sin haber llamado la acción, el core le pide llamarla en ese mismo turno para que el
+    # pendiente quede abierto: aquí no se confirma ni se ejecuta nada. Solo para tools `sensible`.
+    pregunta_propia: re.Pattern[str] | None = None
     # Segunda adenda 2026-12-22 de ADR-0050: la pregunta la escribe el servidor (`core/kernel/pregunta_del_sistema.py`).
     pregunta: PreguntaDelSistema | None = None
     # ADR-0207 §2 (HU-AOS-92): efecto de la acción para procedimientos, cambio de release y catálogo: `read` (solo
