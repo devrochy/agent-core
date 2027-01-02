@@ -354,8 +354,8 @@ def _por_regla(
 ) -> Ruta | None:
     if regla.agent is not None:
         agente = r.por_key.get(regla.agent)
-        if agente is None:  # el build lo rechaza; una release vieja no rompe el turno
-            log.warning("ruteo_regla_sin_agente", rule_id=regla.id)
+        if agente is None:  # no está en esta conexión: la regla es inerte aquí (ADR-0138, adenda 2027-01-01)
+            log.info("ruteo_regla_sin_agente", rule_id=regla.id)
             return None
         return Ruta(agente=agente, source="rule", rule_id=regla.id, confidence=1.0, candidates=candidatos)
     assert regla.start is not None
@@ -365,7 +365,7 @@ def _por_regla(
     elif not r.release.con_procedimientos_por_agente:
         agente = legacy  # `release/1`: sin procedimientos por agente, atiende el de siempre
     else:
-        log.warning("ruteo_regla_sin_dueno", rule_id=regla.id)
+        log.info("ruteo_regla_sin_dueno", rule_id=regla.id)
         return None
     assert agente is not None
     # Con una tarea en foco el motor no inicia otra (`tarea_en_curso`): no se pide.
