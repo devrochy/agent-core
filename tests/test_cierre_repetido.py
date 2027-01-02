@@ -119,6 +119,11 @@ _CITA_REAL = (
     "(America/Bogota).\n🗓️ Agregala a tu calendario: https://calendar.test/x"
 )
 
+_CITA_PERRO = (
+    "📅 Tu cita «Baño y peluquería para perro» quedó agendada para el martes 5 de enero de 2027 a las 10:00 "
+    "(America/Bogota).\n🗓️ Agregala a tu calendario: https://calendar.test/x"
+)
+
 
 @pytest.mark.parametrize(
     ("texto", "append", "queda"),
@@ -148,6 +153,48 @@ _CITA_REAL = (
             "OC-0003, Arnés negro talla S, para recoger en tienda.",
         ),
         ("Listo, Camila, tu visita quedó agendada.", VISITA, VISITA),
+        # 1 de enero: la cita se contaba otra vez en un renglón suelto.
+        (
+            "Listo, tu cita quedó agendada: baño y peluquería para tu perro el martes 5 de enero de 2027 a las 10:00 a. m."
+            "\n\n¡Te esperamos!",
+            _CITA_PERRO,
+            f"{_CITA_PERRO}\n\n¡Te esperamos!",
+        ),
+        # Otra hora, un dato de más o una lista: nada se quita.
+        (
+            "Listo, tu cita quedó agendada: baño y peluquería el martes 5 de enero a las 11:00 a. m.",
+            _CITA_PERRO,
+            f"{_CITA_PERRO}\n\nbaño y peluquería el martes 5 de enero a las 11:00 a. m.",
+        ),
+        # Ese 5 es el día en la confirmación, no la hora.
+        (
+            "Listo, tu cita quedó agendada: baño y peluquería el martes a las 5.",
+            _CITA_PERRO,
+            f"{_CITA_PERRO}\n\nbaño y peluquería el martes a las 5.",
+        ),
+        (
+            "Listo, tu cita quedó agendada: baño y peluquería el martes 5 de enero con Ana.",
+            _CITA_PERRO,
+            f"{_CITA_PERRO}\n\nbaño y peluquería el martes 5 de enero con Ana.",
+        ),
+        (
+            "Tu cita quedó agendada:\n- Baño y peluquería\n- Martes 5 de enero\n- Lleva el carné",
+            _CITA_PERRO,
+            f"{_CITA_PERRO}\n\n- Baño y peluquería\n- Martes 5 de enero\n- Lleva el carné",
+        ),
+        (
+            "📅 Listo, tu cita de baño y peluquería quedó movida al miércoles 6 de enero de 2027 a las 3:00 p. m."
+            "\n\n¡Te esperamos!",
+            "📅 Tu cita «Baño y peluquería para perro» quedó reagendada para el miércoles 6 de enero de 2027 a las 15:00.",
+            "📅 Tu cita «Baño y peluquería para perro» quedó reagendada para el miércoles 6 de enero de 2027 a las 15:00."
+            "\n\n¡Te esperamos!",
+        ),
+        (
+            "✅ Tu cita de baño y peluquería del miércoles 6 de enero a las 3:00 p. m. quedó cancelada.\n\nAquí estoy.",
+            "✅ Tu cita «Baño y peluquería para perro» del miércoles 6 de enero de 2027 a las 15:00 quedó cancelada.",
+            "✅ Tu cita «Baño y peluquería para perro» del miércoles 6 de enero de 2027 a las 15:00 quedó cancelada."
+            "\n\nAquí estoy.",
+        ),
     ],
 )
 def test_mensajes_reales(texto: str, append: str, queda: str) -> None:
