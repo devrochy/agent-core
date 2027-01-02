@@ -169,13 +169,15 @@ async def _error_si_eliminada(admin_id: uuid.UUID) -> str | None:
 
 async def apply_pack_roles(
     values: list[str], tenant_id: uuid.UUID | None, admin_id: uuid.UUID | None
-) -> None:
-    """Avisa a los packs los roles de colaborador otorgados (ADR-0066).
+) -> list[str]:
+    """Avisa a los packs los roles de colaborador otorgados (ADR-0066). Devuelve los que fallaron.
 
-    Un fallo del pack no tumba el alta de la cuenta: se loguea y se sigue.
+    Un fallo del pack no lanza, para que quien llama decida: el alta se deshace y una invitación ya aceptada queda
+    sin acceso a ese pack (`negar_packs_sin_perfil`). Ignorarlo deja una cuenta que nadie sabe que está incompleta.
     """
     if not values or tenant_id is None or admin_id is None:
-        return
+        return []
+    fallidos: list[str] = []
     modules = {m.id: m for m in plugin_manager.list_modules()}
     for value in values:
         pack_id, _, role_id = value.partition(":")
@@ -185,7 +187,60 @@ async def apply_pack_roles(
         try:
             await module.on_collaborator_role(tenant_id, admin_id, role_id)
         except Exception:
-            log.warning("on_collaborator_role_failed", pack=pack_id, role=role_id, exc_info=True)
+            log.error("on_collaborator_role_failed", pack=pack_id, role=role_id, tenant_id=str(tenant_id), exc_info=True)
+            fallidos.append(value)
+    return fallidos
+
+
+async def negar_packs_sin_perfil(fallidos: list[str], tenant_id: uuid.UUID, admin_id: uuid.UUID) -> None:
+    """La cuenta ya entró al negocio pero el pack no creó su perfil: se le niega ese pack y queda en la auditoría.
+
+    Sin perfil heredaría la lectura de un colaborador de oficina, que no es lo que le dieron."""
+    from core.shared.audit import record_audit
+
+    packs = sorted({v.partition(":")[0] for v in fallidos})
+    if not packs:
+        return
+    async with tenant_scope(tenant_id):
+        async with get_session() as session:
+            con_fila = set(
+                (
+                    await session.execute(
+                        select(AdminPermission.section).where(
+                            AdminPermission.admin_id == admin_id,
+                            AdminPermission.tenant_id == tenant_id,
+                            AdminPermission.section.in_(packs),
+                        )
+                    )
+                ).scalars()
+            )
+            session.add_all(
+                AdminPermission(admin_id=admin_id, section=p, access=ACCESS_NONE, tenant_id=tenant_id)
+                for p in packs
+                if p not in con_fila
+            )
+        await record_audit(
+            "sistema", "perfil_de_pack_fallido", input_data={"admin_id": str(admin_id), "roles": fallidos}
+        )
+
+
+async def _deshacer_alta(admin_id: uuid.UUID, tenant_id: uuid.UUID | None, pack_roles: list[str]) -> None:
+    """Borra la cuenta que se acaba de crear en esta misma petición: nadie la ha usado y su correo queda libre.
+
+    El pack pudo fallar después de guardar el perfil: primero se le pide darlo de baja."""
+    modules = {m.id: m for m in plugin_manager.list_modules()}
+    for value in pack_roles:
+        pack_id, _, role_id = value.partition(":")
+        module = modules.get(pack_id)
+        if module is None or not role_id:
+            continue
+        try:
+            await module.on_collaborator_role_removed(tenant_id, admin_id, role_id)
+        except Exception:
+            log.error("on_collaborator_role_removed_failed", pack=pack_id, role=role_id, exc_info=True)
+    async with scope_del_negocio(tenant_id), get_session() as session:
+        await session.execute(delete(TenantUser).where(TenantUser.admin_id == admin_id))
+        await session.execute(delete(Admin).where(Admin.id == admin_id))
 
 
 # ------------------------------------------------------------------ acciones
@@ -290,7 +345,9 @@ async def create_collaborator(
         if tenant_id is not None:
             session.add(TenantUser(tenant_id=tenant_id, admin_id=new_admin.id, role=tenant_role))
 
-    await apply_pack_roles(pack_roles or [], tenant_id, new_admin_id)
+    if await apply_pack_roles(pack_roles or [], tenant_id, new_admin_id):
+        await _deshacer_alta(new_admin_id, tenant_id, pack_roles or [])
+        return "no se pudo crear el perfil de esa cuenta: no se creó nada, inténtalo de nuevo"
     return AltaResultado(estado="creado")
 
 

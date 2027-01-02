@@ -30,6 +30,7 @@ from sqlalchemy.exc import IntegrityError
 from core.admin.collaborators_service import (
     apply_pack_roles,
     ensure_tenant_link,
+    negar_packs_sin_perfil,
     pack_collaborator_roles,
     scope_del_negocio,
     validar_pack_roles,
@@ -298,7 +299,8 @@ async def aceptar_invitacion(*, invitation_id: uuid.UUID, admin_id: uuid.UUID) -
         role = invitacion.role
         pack_roles = list(invitacion.pack_roles or [])
     await ensure_tenant_link(admin_id, tenant_id, role)
-    await apply_pack_roles(await _roles_aun_activos(pack_roles, tenant_id), tenant_id, admin_id)
+    fallidos = await apply_pack_roles(await _roles_aun_activos(pack_roles, tenant_id), tenant_id, admin_id)
+    await negar_packs_sin_perfil(fallidos, tenant_id, admin_id)
     log.info("tenant_invitation_accepted", tenant_id=str(tenant_id), admin_id=str(admin_id))
     return None
 
@@ -566,7 +568,8 @@ async def canjear_invitacion(token: str, new_password: str) -> tuple[str | None,
         email = admin.email
         session.add(TenantUser(tenant_id=tenant_id, admin_id=admin_id, role=role))
         token_de_sesion = nueva_sesion(session, admin_id)
-    await apply_pack_roles(await _roles_aun_activos(pack_roles, tenant_id), tenant_id, admin_id)
+    fallidos = await apply_pack_roles(await _roles_aun_activos(pack_roles, tenant_id), tenant_id, admin_id)
+    await negar_packs_sin_perfil(fallidos, tenant_id, admin_id)
 
     from core.shared.audit import record_audit
     from core.shared.tenant import tenant_scope

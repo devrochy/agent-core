@@ -38,10 +38,10 @@ from core.db.models import (
     TenantUser,
 )
 from core.db.session import get_owned, get_session
-from core.security.roles import actua_como_master
 from core.shared.audit import record_audit
 from core.shared.cuenta_actual import cuenta_actual
 from core.shared.logger import get_logger
+from core.shared.personas import nombres_de_personas
 from core.shared.tiempo_negocio import a_local, zona_del_negocio
 from pack_cobranza import en_campo, movimientos, rutas
 from pack_cobranza.acceso import adoptar_legado
@@ -759,12 +759,7 @@ async def audit_log(
             .scalars()
             .all()
         )
-        ids = {r.actor_id for r in filas if r.actor_id is not None}
-        personas = {
-            # Una cuenta de plataforma no deja su nombre ni su correo a la vista del negocio.
-            a.id: "Soporte de la plataforma" if actua_como_master(a) else (a.nombre or "").strip() or a.email
-            for a in ((await session.execute(select(Admin).where(Admin.id.in_(ids)))).scalars().all() if ids else ())
-        }
+        personas = await nombres_de_personas(session, (r.actor_id for r in filas))
         entidades = sorted(
             e
             for (e,) in (

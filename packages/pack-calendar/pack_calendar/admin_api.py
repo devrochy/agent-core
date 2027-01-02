@@ -18,6 +18,8 @@ from sqlalchemy import func, select
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
 from core.db.session import get_owned, get_session
+from core.shared.tiempo_negocio import a_local
+from core.shared.tiempo_negocio import zona as zona_de
 
 # Registra los providers de búsqueda global del pack (ADR-0096).
 from . import search as _search  # noqa: F401
@@ -434,13 +436,13 @@ async def update_calendar(
 
 async def _citas_que_chocan(session: Any, tenant_id: uuid.UUID, origen: uuid.UUID, destino: uuid.UUID) -> list[str]:
     """Citas de `origen` que se solapan con una de `destino` (mismas reglas que la restricción de la base:
-    agendadas, sin borrar y sin evento de Google). Devuelve «dd/mm HH:MM» (UTC), una por cita."""
+    agendadas, sin borrar y sin evento de Google). Devuelve «dd/mm HH:MM» en la zona de cada cita, una por cita."""
     from sqlalchemy.orm import aliased
 
     otra = aliased(Appointment)
     filas = (
         await session.execute(
-            select(Appointment.start_at)
+            select(Appointment.start_at, Appointment.timezone)
             .join(
                 otra,
                 (otra.tenant_id == Appointment.tenant_id)
@@ -462,7 +464,7 @@ async def _citas_que_chocan(session: Any, tenant_id: uuid.UUID, origen: uuid.UUI
             .order_by(Appointment.start_at)
         )
     ).all()
-    return [f.start_at.strftime("%d/%m %H:%M") for f in filas]
+    return [a_local(f.start_at, zona_de(f.timezone)).strftime("%d/%m %H:%M") for f in filas]
 
 
 class CalendarDelete(BaseModel):

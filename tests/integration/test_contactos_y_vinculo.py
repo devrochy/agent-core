@@ -132,6 +132,15 @@ async def test_agregar_un_numero_lo_normaliza_lo_autoriza_y_queda_auditado(app_c
     assert a["input"]["connection_id"] == str(cid) and a["actor"].startswith("admin:")
 
 
+async def test_un_numero_corto_dice_como_escribirlo(app_client) -> None:
+    tid = await _negocio(plan="empresarial")
+    cid, _ = await _conexion(tid, "manual")
+    h = await api_headers(app_client, tid)
+    for numero in ("300", ""):
+        r = await app_client.post(f"{_API}/{cid}/access/contacts", headers=h, json={"numero": numero})
+        assert r.status_code == 422 and r.json()["error"]["code"] == "numero_invalido", r.text
+
+
 async def test_el_mismo_numero_dos_veces_se_rechaza_sin_segunda_fila_viva(app_client) -> None:
     tid = await _negocio(plan="empresarial")
     cid, _ = await _conexion(tid, "manual")

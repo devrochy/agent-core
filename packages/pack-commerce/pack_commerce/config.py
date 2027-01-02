@@ -58,7 +58,7 @@ class CRMConfig(BasePluginConfig):
         json_schema_extra={"oculto": True},
     )
     scoring_mode: Literal["manual", "auto"] = Field(
-        default="auto", description="Cómo se puntúan los leads (auto = el agente pregunta y califica)"
+        default="auto", title="Calificación de leads", description="Cómo se puntúan los leads (auto = el agente pregunta y califica)"
     )
 
     # ---------------------------------------------------------------- segmentación de clientes

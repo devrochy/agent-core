@@ -88601,6 +88601,18 @@
             ],
             "title": "Created By"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name",
+            "description": "Nombre de quien lo creó, para mostrar."
+          },
           "awaiting_confirmation": {
             "type": "boolean",
             "title": "Awaiting Confirmation",
@@ -88745,6 +88757,18 @@
             ],
             "title": "Cancelled By"
           },
+          "cancelled_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By Name",
+            "description": "Nombre de quien lo canceló, para mostrar."
+          },
           "cancelled_at": {
             "anyOf": [
               {
@@ -88845,6 +88869,18 @@
               }
             ],
             "title": "Created By"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name",
+            "description": "Nombre de quien la registró, para mostrar."
           },
           "created_at": {
             "type": "string",
@@ -108170,6 +108206,18 @@
             ],
             "title": "Created By"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name",
+            "description": "Nombre de quien lo creó, para mostrar."
+          },
           "awaiting_confirmation": {
             "type": "boolean",
             "title": "Awaiting Confirmation",
@@ -108313,6 +108361,18 @@
               }
             ],
             "title": "Cancelled By"
+          },
+          "cancelled_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By Name",
+            "description": "Nombre de quien lo canceló, para mostrar."
           },
           "cancelled_at": {
             "anyOf": [
@@ -108488,7 +108548,6 @@
           "numero": {
             "type": "string",
             "maxLength": 40,
-            "minLength": 6,
             "title": "Numero"
           },
           "etiqueta": {
