@@ -26,6 +26,7 @@ from pack_commerce.tienda.configuracion import (
     TemaTienda,
     revisar_contraste,
 )
+from pack_commerce.tienda.contraste import contraste
 from pydantic import ValidationError
 
 PRODUCTOS = [ProductoParaIA(uuid.uuid4(), f"Café {n}", con_foto=n % 2 == 1) for n in range(1, 7)]
@@ -66,6 +67,22 @@ def test_los_colores_vivos_van_antes_que_el_fondo_blanco(tmp_path) -> None:
 
     salida = colores.del_logo(_logo(tmp_path, pintar))
     assert salida == ["#b42828", "#145aa0", "#ffffff"]
+
+
+def test_un_logo_oscuro_sin_fondo_propio_no_va_sobre_oscuro(tmp_path) -> None:
+    for caso, modo, color, se_pierde in (
+        ("vinotinto", "RGBA", (110, 31, 60, 255), True), ("claro", "RGBA", (240, 200, 180, 255), False), ("con fondo", "RGB", (110, 31, 60), False)
+    ):
+        (carpeta := tmp_path / caso).mkdir()
+        ruta = _logo(carpeta, lambda i, c=color: i.paste(c, (100, 100, 300, 300)), modo=modo)
+        assert colores.se_pierde_en_oscuro(ruta) is se_pierde, caso
+    (malo := tmp_path / "roto.png").write_bytes(b"no es una imagen")
+    assert colores.se_pierde_en_oscuro(malo) is False
+
+    oscuras = _respuesta({"fondo": "oscuro"}, {"fondo": "oscuro"})
+    fondos = [contraste(p.tema.colores.fondo, "#000000") for p in componer(oscuras, _contexto(sin_oscuro=True))]
+    assert len(fondos) == 2 and min(fondos) > 15
+    assert contraste(componer(oscuras, _contexto())[0].tema.colores.fondo, "#000000") < 3
 
 
 def test_lo_transparente_no_es_un_color(tmp_path) -> None:

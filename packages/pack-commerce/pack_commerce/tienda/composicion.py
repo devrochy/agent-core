@@ -187,6 +187,7 @@ class Contexto:
     descripcion: str = ""
     voz: str = ""
     idioma: str = "es"
+    sin_oscuro: bool = False  # el logo no se leería sobre un fondo oscuro
 
     def colores(self) -> dict[str, str]:
         return {f"c{i}": c for i, c in enumerate(self.respuestas.paleta(), 1)}
@@ -330,7 +331,8 @@ def _componer(d: DireccionIA, c: Contexto, numero: int, usados: set[tuple[str, s
     fijo = c.respuestas.principal_fijo and bool(c.respuestas.colores)
     principal = todos[0] if fijo else colores.get(d.color_principal or "", todos[0])
     acento = colores.get(d.color_acento or "", todos[-1])
-    fondo = _de_lista(d.fondo, _FONDOS, "claro")
+    fondos = [f for f in _FONDOS if f != "oscuro" or not c.sin_oscuro]
+    fondo = _de_lista(d.fondo, fondos, "claro")
     # La portada va del color principal: con el mismo, las dos se parecen a primera vista. Si la marca tiene otro, se usa.
     vistos = [p for _, p in usados]
     if not fijo and any(parecidos(principal, v) for v in vistos):
@@ -340,9 +342,9 @@ def _componer(d: DireccionIA, c: Contexto, numero: int, usados: set[tuple[str, s
         if otro:
             principal, acento = otro, principal
     while (fondo, principal) in usados:  # dos propuestas con los mismos colores no son dos propuestas
-        fondo = _FONDOS[(_FONDOS.index(fondo) + 1) % len(_FONDOS)]
+        fondo = fondos[(fondos.index(fondo) + 1) % len(fondos)]
     if fijo and not se_nota(principal, fondo):  # un color muy claro solo se ve sobre oscuro
-        fondo = next((f for f in _FONDOS if se_nota(principal, f) and (f, principal) not in usados), fondo)
+        fondo = next((f for f in fondos if se_nota(principal, f) and (f, principal) not in usados), fondo)
     usados.add((fondo, principal))
     letras = get_args(Tipografia)
     titulos, cuerpo = _LETRAS_DE[c.respuestas.estilo]

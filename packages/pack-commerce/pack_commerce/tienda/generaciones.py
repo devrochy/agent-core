@@ -443,9 +443,11 @@ async def _productos(
     ]
 
 
-async def _contexto(tenant_id: uuid.UUID, g: StorefrontGeneration, nombre: str) -> composicion.Contexto:
+async def _contexto(tenant_id: uuid.UUID, g: StorefrontGeneration, nombre: str, logo_actual: str | None) -> composicion.Contexto:
     descripcion, voz, idioma = await _negocio(tenant_id)
     visibles = await catalogo.categorias(tenant_id)
+    logo_id = g.input.get("logo") or logo_actual
+    del_logo = logo.abrir(await tenant_slug(tenant_id) or "", logo_id) if logo_id else None
     return composicion.Contexto(
         nombre=nombre,
         respuestas=RespuestasTienda.model_validate(g.input),
@@ -454,6 +456,7 @@ async def _contexto(tenant_id: uuid.UUID, g: StorefrontGeneration, nombre: str) 
         descripcion=descripcion,
         voz=voz,
         idioma=idioma,
+        sin_oscuro=bool(del_logo) and await run_in_threadpool(colores.se_pierde_en_oscuro, del_logo[0]),
     )
 
 
@@ -507,7 +510,7 @@ async def _ejecutar(tenant_id: uuid.UUID, generacion_id: uuid.UUID) -> None:
             "playbook": ajustes.PLAYBOOK, "esquema": ajustes.RespuestaAjuste, "entrada": ajustes.entrada(contexto), "temperatura": 0.2
         }
     else:
-        contexto = await _contexto(tenant_id, g, config.marca.nombre)
+        contexto = await _contexto(tenant_id, g, config.marca.nombre, config.marca.logo)
         llamada = {
             "playbook": composicion.PLAYBOOK, "esquema": composicion.RespuestaIA, "entrada": composicion.entrada(contexto),
             "temperatura": _TEMPERATURA,

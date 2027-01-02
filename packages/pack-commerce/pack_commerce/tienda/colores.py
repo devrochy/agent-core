@@ -10,6 +10,8 @@ from pathlib import Path
 
 from core.shared.logger import get_logger
 
+from .contraste import contraste
+
 log = get_logger(__name__)
 
 MAX_COLORES = 5
@@ -17,6 +19,7 @@ _LADO = 128
 _MAX_PIXELES = 16_000_000  # abierto ocupa 4 bytes por pixel: hasta 64 MB
 _FORMATOS = ("JPEG", "PNG", "WEBP")
 _PASO = 24  # tonos más parecidos que esto son el mismo color
+_NEGRO = "#0d0d0d"
 _MINIMO = 0.02  # menos del 2 % del logo es borde o ruido
 
 
@@ -43,6 +46,11 @@ def parecidos(a: str, b: str) -> bool:
     return _distancia(_rgb(a), _rgb(b)) <= 2 * _PASO
 
 
+def se_pierde_en_oscuro(ruta: Path) -> bool:
+    """Si es un logo sin fondo propio con alguna parte oscura, como sus letras: sobre un fondo oscuro no se leería."""
+    return bool((c := _del_logo(ruta)) and _sin_fondo(ruta) and any(contraste(x, _NEGRO) < 3 for x in c))
+
+
 _de_a_uno = threading.Lock()
 
 
@@ -55,6 +63,19 @@ def del_logo(ruta: Path) -> list[str]:
 def _del_logo(ruta: Path) -> tuple[str, ...]:
     with _de_a_uno:  # abrir varias imágenes grandes a la vez dejaría sin memoria al proceso
         return tuple(_contar(ruta))
+
+
+@lru_cache(maxsize=512)
+def _sin_fondo(ruta: Path) -> bool:
+    """Si alguna esquina es transparente. Solo se llama con una imagen que ya se pudo leer."""
+    from PIL import Image
+
+    with _de_a_uno, Image.open(ruta, formats=_FORMATOS) as imagen:
+        if "A" not in imagen.getbands() and "transparency" not in imagen.info:
+            return False
+        alfa = imagen.convert("RGBA").getchannel("A")
+    x, y = alfa.width - 1, alfa.height - 1
+    return any(alfa.getpixel(p) < 128 for p in ((0, 0), (x, 0), (0, y), (x, y)))  # type: ignore[operator]
 
 
 def _contar(ruta: Path) -> list[str]:
