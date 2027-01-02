@@ -151,7 +151,8 @@ def _sin_textos_de_ayuda(event: dict[str, Any]) -> None:
     el archivo y la línea de cada una.
     """
     peticion = event.get("request") or {}
-    if "/api/v1/ayuda" not in str(peticion.get("url", "")):
+    url = str(peticion.get("url", ""))
+    if "/api/v1/ayuda" not in url and "/api/v1/platform/ayuda" not in url:
         return
     for clave in ("data", "query_string"):
         peticion.pop(clave, None)

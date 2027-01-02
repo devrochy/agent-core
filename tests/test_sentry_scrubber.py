@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 import core.observability.sentry_setup as sentry_setup
 from core.observability.sentry_setup import _event_scrubber
 
@@ -96,7 +98,8 @@ def test_el_pin_y_los_secretos_no_llegan_a_sentry():
     assert event["exception"]["values"][0]["stacktrace"]["frames"][0]["vars"]["phone_number_id"] == "123"
 
 
-def test_un_fallo_de_la_ayuda_no_lleva_la_pregunta_ni_la_respuesta():
+@pytest.mark.parametrize("ruta", ["ayuda/preguntas", "platform/ayuda/consultas"])
+def test_un_fallo_de_la_ayuda_no_lleva_la_pregunta_ni_la_respuesta(ruta):
     """ADR-0240 §10: ni en el cuerpo, ni en las variables, ni en el mensaje de una excepción encadenada."""
     import json
 
@@ -118,7 +121,7 @@ def test_un_fallo_de_la_ayuda_no_lleva_la_pregunta_ni_la_respuesta():
     except RuntimeError as error:
         event, _hint = event_from_exception(error)
     event["request"] = {
-        "url": "https://api.example.com/api/v1/ayuda/preguntas",
+        "url": f"https://api.example.com/api/v1/{ruta}",
         "data": {"pregunta": secreto, "ruta": "/clients/1"},
     }
     assert secreto in json.dumps(event, default=str)

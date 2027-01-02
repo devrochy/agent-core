@@ -35112,6 +35112,234 @@
         }
       }
     },
+    "/api/v1/platform/ayuda/consultas": {
+      "get": {
+        "tags": [
+          "api",
+          "plataforma · ayuda"
+        ],
+        "summary": "Listar Consultas",
+        "description": "Preguntas de todos los negocios, de la más nueva a la más vieja. No dice quién preguntó.",
+        "operationId": "listar_consultas_api_v1_platform_ayuda_consultas_get",
+        "parameters": [
+          {
+            "name": "resultado",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "en_proceso",
+                    "respondida",
+                    "sin_respuesta",
+                    "fuera_de_tema",
+                    "requiere_administrador",
+                    "solo_enlaces",
+                    "error"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resultado"
+            }
+          },
+          {
+            "name": "util",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`false`: las que no sirvieron.",
+              "title": "Util"
+            },
+            "description": "`false`: las que no sirvieron."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 25,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaConsultasRecibidas"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`cursor_invalido`"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform/ayuda/resumen": {
+      "get": {
+        "tags": [
+          "api",
+          "plataforma · ayuda"
+        ],
+        "summary": "Ver Resumen",
+        "description": "Cifras del mes, también de las preguntas cuyo texto ya se venció.",
+        "operationId": "ver_resumen_api_v1_platform_ayuda_resumen_get",
+        "parameters": [
+          {
+            "name": "mes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`AAAA-MM`; por defecto, el mes en curso.",
+              "title": "Mes"
+            },
+            "description": "`AAAA-MM`; por defecto, el mes en curso."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaResumen"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/platform/referidos/programa": {
       "get": {
         "tags": [
@@ -65479,6 +65707,185 @@
         ],
         "title": "AyudaCalificacion"
       },
+      "AyudaConsultaRecibida": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Tenant Id"
+          },
+          "tenant_name": {
+            "type": "string",
+            "title": "Tenant Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "pregunta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pregunta",
+            "description": "Nula cuando ya se venció su conservación (`AYUDA_RETENCION_DIAS`)."
+          },
+          "respuesta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Respuesta"
+          },
+          "resultado": {
+            "type": "string",
+            "enum": [
+              "en_proceso",
+              "respondida",
+              "sin_respuesta",
+              "fuera_de_tema",
+              "requiere_administrador",
+              "solo_enlaces",
+              "error"
+            ],
+            "title": "Resultado"
+          },
+          "nivel": {
+            "type": "string",
+            "enum": [
+              "usuario",
+              "administrador"
+            ],
+            "title": "Nivel"
+          },
+          "superficie": {
+            "type": "string",
+            "enum": [
+              "panel",
+              "apk"
+            ],
+            "title": "Superficie"
+          },
+          "ruta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ruta",
+            "description": "Pantalla de origen, sin ids."
+          },
+          "util": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Util"
+          },
+          "motivo_no_util": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "incorrecta",
+                  "incompleta",
+                  "no_entendi"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo No Util"
+          },
+          "fuentes": {
+            "items": {
+              "$ref": "#/components/schemas/AyudaFuenteCitada"
+            },
+            "type": "array",
+            "title": "Fuentes"
+          },
+          "contenido_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contenido Version",
+            "description": "Versión de la guía con la que se respondió."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "tenant_name",
+          "created_at",
+          "pregunta",
+          "respuesta",
+          "resultado",
+          "nivel",
+          "superficie",
+          "ruta",
+          "util",
+          "motivo_no_util",
+          "fuentes",
+          "contenido_version"
+        ],
+        "title": "AyudaConsultaRecibida"
+      },
+      "AyudaConsultasRecibidas": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AyudaConsultaRecibida"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AyudaConsultasRecibidas"
+      },
       "AyudaConversacion": {
         "properties": {
           "conversacion_id": {
@@ -65530,6 +65937,37 @@
           "ancla"
         ],
         "title": "AyudaFuente"
+      },
+      "AyudaFuenteCitada": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "ancla": {
+            "type": "string",
+            "title": "Ancla"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo",
+            "description": "Nulo si la sección ya no está en la guía vigente."
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "ancla",
+          "titulo"
+        ],
+        "title": "AyudaFuenteCitada"
       },
       "AyudaInicio": {
         "properties": {
@@ -65722,6 +66160,90 @@
           "created_at"
         ],
         "title": "AyudaRespuesta"
+      },
+      "AyudaResumen": {
+        "properties": {
+          "encendida": {
+            "type": "boolean",
+            "title": "Encendida",
+            "description": "`AYUDA_ENABLED` en este ambiente."
+          },
+          "mes": {
+            "type": "string",
+            "format": "date",
+            "title": "Mes",
+            "description": "Primer día del mes, en UTC."
+          },
+          "preguntas": {
+            "type": "integer",
+            "title": "Preguntas",
+            "description": "Sin contar las que fallaron ni las que están en curso."
+          },
+          "respondidas": {
+            "type": "integer",
+            "title": "Respondidas"
+          },
+          "sin_respuesta": {
+            "type": "integer",
+            "title": "Sin Respuesta"
+          },
+          "no_sirvieron": {
+            "type": "integer",
+            "title": "No Sirvieron"
+          },
+          "fallidas": {
+            "type": "integer",
+            "title": "Fallidas"
+          },
+          "porcentaje_respondidas": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Porcentaje Respondidas",
+            "description": "Nulo si no hubo preguntas."
+          },
+          "gasto_usd": {
+            "type": "number",
+            "title": "Gasto Usd",
+            "description": "Con la tarifa del tope; incluye lo que costaron las fallidas."
+          },
+          "tope_usd": {
+            "type": "number",
+            "title": "Tope Usd"
+          },
+          "usd_por_mil": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usd Por Mil",
+            "description": "Costo por cada 1.000 preguntas. Nulo si no hubo."
+          }
+        },
+        "type": "object",
+        "required": [
+          "encendida",
+          "mes",
+          "preguntas",
+          "respondidas",
+          "sin_respuesta",
+          "no_sirvieron",
+          "fallidas",
+          "porcentaje_respondidas",
+          "gasto_usd",
+          "tope_usd",
+          "usd_por_mil"
+        ],
+        "title": "AyudaResumen"
       },
       "BajasSettings": {
         "properties": {

@@ -108,8 +108,10 @@ async def test_solo_el_master_publica(app_client, negocio, monkeypatch, rol):
         await app_client.post(BASE, json=_paquete("x")),
         await app_client.get(BASE),
         await app_client.post(f"{BASE}/1/activar"),
+        await app_client.get("/api/v1/platform/ayuda/consultas"),
+        await app_client.get("/api/v1/platform/ayuda/resumen"),
     ]
-    assert [r.status_code for r in respuestas] == [403, 403, 403]
+    assert [r.status_code for r in respuestas] == [403] * 5
 
 
 async def test_con_la_base_caida_sigue_el_contenido_cargado(app_client, negocio, monkeypatch):
