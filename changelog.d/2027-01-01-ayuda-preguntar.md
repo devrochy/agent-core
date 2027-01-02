@@ -11,3 +11,4 @@
 - Sentry ya no recibe el cuerpo, las variables ni los mensajes de error de las peticiones a `/api/v1/ayuda`.
 - Una etiqueta de resultado que el modelo escriba mal (`sin_respondida`) se toma como «no lo encontré» en vez de
   responder 503, y una dirección web que esté tal cual en la guía ya no se borra de la respuesta (HU-AYU-08).
+- `generar_estructurado` lee el primer objeto JSON completo e ignora los caracteres que el modelo agregue al final.

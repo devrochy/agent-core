@@ -100,7 +100,8 @@ def extraer_objeto[M: BaseModel](contenido: str | None, esquema: type[M]) -> M:
     hallado = _JSON.search(contenido or "")
     if hallado is None:
         raise ValueError("la respuesta no trae un objeto JSON")
-    return esquema.model_validate(json.loads(hallado.group(0)))
+    # `raw_decode` lee solo el primer objeto: el modelo a veces agrega `]}` de más al final.
+    return esquema.model_validate(json.JSONDecoder().raw_decode(hallado.group(0))[0])
 
 
 def _scope(tenant_id: uuid.UUID) -> Any:

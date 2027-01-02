@@ -99,6 +99,12 @@ def test_extrae_el_objeto_aunque_venga_con_prosa() -> None:
         extraer_objeto("sin json", Producto)
 
 
+def test_extraer_objeto_ignora_lo_que_sobra_al_final() -> None:
+    assert extraer_objeto('{"nombre": "Café", "precio": 9000}]}', Producto).nombre == "Café"
+    with pytest.raises(ValueError):
+        extraer_objeto('{"nombre": "Café", "precio": }', Producto)
+
+
 async def test_texto_valido_valida_y_mide_con_plataforma(ledger) -> None:
     proveedor = ProveedorFalso('Claro: {"nombre": "Café", "precio": 9000}')
     salida = await _texto(proveedor)
