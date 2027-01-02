@@ -216,7 +216,7 @@ incluye el plan básico?».
 
 ## Adenda 2027-01-01 — una regla hacia un agente que no está en la conexión queda inerte
 
-- **Estado de la adenda:** propuesta (el dueño pidió corregir A-25 del ciclo de pruebas 2027-01-01).
+- **Estado de la adenda:** aceptada por el dueño (2027-01-02, agent-core#1236). Corrige A-25 del ciclo de pruebas 2027-01-01.
 
 **Problema.** Las reglas son del Coordinador y valen para todo el negocio, pero el §7 las revisa contra cada conexión.
 Bastaba con que una apuntara a un agente que atiende en otra conexión para no poder publicar a nadie ahí, y quitar de una
