@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -30,6 +31,7 @@ from core.db.models import Admin, Conversation, Escalation, TenantInvitation, Te
 from core.db.session import get_owned, get_session
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
+from core.shared.tiempo_negocio import a_local, zona_del_negocio
 from pack_cobranza import rutas
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
 from pack_cobranza.evidencias import ruta_evidencia
@@ -1708,17 +1710,24 @@ async def _caja_de(session, cartera_id: uuid.UUID) -> Caja:
     return caja
 
 
+def inicio_del_dia(dia: date, zona: ZoneInfo) -> datetime:
+    """La medianoche de `dia` en la zona del negocio, en UTC."""
+    return datetime.combine(dia, datetime.min.time(), tzinfo=zona).astimezone(UTC)
+
+
+def desde_de_liquidacion(periodo: str, fecha: date) -> date:
+    """Primer día que cubre una liquidación de `periodo` hecha en `fecha`. Un periodo desconocido vale como diario."""
+    return fecha - timedelta(days={"semanal": 7, "quincenal": 15, "mensual": 30}.get(periodo, 0))
+
+
 async def _generar_liquidacion(cartera_id: uuid.UUID, periodo: str) -> None:
-    hoy = date.today()
-    desde = {
-        "diario": hoy,
-        "semanal": hoy - timedelta(days=7),
-        "quincenal": hoy - timedelta(days=15),
-        "mensual": hoy - timedelta(days=30),
-    }.get(periodo, hoy)
+    # El día es el del negocio: en UTC, lo cobrado en Colombia después de las 7 p. m. caía en la liquidación de mañana.
+    zona = await zona_del_negocio(get_current_tenant_id())
+    hoy = a_local(datetime.now(UTC), zona).date()
+    desde = desde_de_liquidacion(periodo, hoy)
     tid = get_current_tenant_id()
-    desde_dt = datetime.combine(desde, datetime.min.time(), tzinfo=UTC)
-    hoy_dt = datetime.combine(hoy, datetime.min.time(), tzinfo=UTC)
+    desde_dt = inicio_del_dia(desde, zona)
+    hoy_dt = inicio_del_dia(hoy, zona)
     async with get_session() as session:
         cartera = await get_owned(session, Cartera, cartera_id)
         if cartera is None:
@@ -1738,10 +1747,10 @@ async def _generar_liquidacion(cartera_id: uuid.UUID, periodo: str) -> None:
         clientes = (await session.execute(select(Cliente).where(Cliente.tenant_id == tid, Cliente.cartera_id == cartera.id, Cliente.deleted_at.is_(None)))).scalars().all()
         vigentes = (await session.execute(select(Prestamo.cliente_id).where(Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id, Prestamo.estatus == "vigente", Prestamo.deleted_at.is_(None)))).scalars().all()
         con_prestamo = set(vigentes)
-        visitas = (await session.execute(select(Visita.cliente_id, Visita.resultado).where(Visita.tenant_id == tid, Visita.cartera_id == cartera.id, Visita.fecha == hoy, Visita.deleted_at.is_(None)))).all()
+        visitas = (await session.execute(select(Visita.cliente_id, Visita.resultado).where(Visita.tenant_id == tid, Visita.cartera_id == cartera.id, Visita.fecha >= hoy_dt.date(), Visita.created_at >= hoy_dt, Visita.deleted_at.is_(None)))).all()
         pagaron = {v.cliente_id for v in visitas if v.resultado == "pago"}
         pagos_hoy = (await session.execute(select(Pago.fecha_hora).where(Pago.tenant_id == tid, Pago.prestamo_id.in_(prestamo_ids), Pago.fecha_hora >= hoy_dt, Pago.deleted_at.is_(None)).order_by(Pago.fecha_hora))).scalars().all()
-        horas = [pg.strftime("%H:%M") for pg in pagos_hoy if pg is not None]
+        horas = [a_local(pg, zona).strftime("%H:%M") for pg in pagos_hoy if pg is not None]
         detalle = {
             "pagaron": len(pagaron),
             "faltan": max(len(con_prestamo - pagaron), 0),

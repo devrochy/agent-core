@@ -56,8 +56,8 @@ con el snapshot diario (`jobs`, ahora guarda `datos.conteos`).
 
 ### Escrituras (F3) ✅
 Todas tenant-scoped y filtradas por cartera visible; las bajas de cuota/pago/abono
-exigen contraseña del admin y quedan en la auditoría. El `export-pdf` de v1 es un
-**HTML imprimible** (sin dependencia de PDF).
+exigen contraseña del admin y quedan en la auditoría. El `export-pdf` es un PDF
+de solo texto (`core/shared/pdf_texto.py`) con los totales, los pagos y los abonos.
 | Endpoint | Respuesta | Fuente en el pack |
 |---|---|---|
 | `PATCH /gestor/carteras/:id` `{nombre,descripcion}` | `{id,nombre}` | `Cartera` |
