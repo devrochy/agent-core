@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import uuid
 from datetime import UTC, date, datetime, timedelta
@@ -59,6 +60,20 @@ _ESTADOS_DEL_LISTADO = ("scheduled", "asistio", "no_asistio")
 _ESTADO_DE_CITA_PASADA = {"scheduled": "por_marcar", "asistio": "asistio", "no_asistio": "no_asistio"}
 # Varias agendas: tope de espera por agenda al consultar disponibilidad en paralelo.
 _AGENDA_TIMEOUT_SECONDS = 8.0
+# Cómo se ve la pregunta del agente por cancelar una cita (`MCPTool.pregunta_propia`, adenda 2027-01-01 de ADR-0050). El
+# mensaje habla de una cita y termina en esa única pregunta; si ofrece otra cosa (moverla, cuál) o habla de una visita, un
+# pedido o una suscripción, no cuenta. Ante la duda no se reconoce: el cliente confirma como siempre.
+PREGUNTA_POR_CANCELAR = re.compile(
+    r"\A(?=.*\bcitas?\b)[^¿?]*¿\s*"
+    r"(?![^?]*\b(?:cu[aá]l\w*|o|u|visitas?|pedidos?|compras?|suscripci\w+|plan|pagos?|reagend\w+|reprogram\w+|m[ou]ev\w+|"
+    r"mover\w*|cambi\w+)\b)"
+    r"(?:entonces,?\s+)?(?:me\s+)?"
+    r"(?:confirm\w+\s+(?:una\s+vez\s+m[aá]s\s+)?(?:que\s+(?:(?:quier[eo]s?|quer[eé]s|dese[aá]s?)\s+(?:que\s+)?)?(?:te\s+)?(?:las?\s+)?"
+    r"cancel\w+|la\s+cancelaci[oó]n)|(?:quieres?|quer[eé]s|dese[aá]s?)\s+que\s+(?:te\s+)?(?:las?\s+)?cancele\w*|"
+    r"(?:te\s+)?(?:las?\s+)?cancel(?:o|amos))\b"
+    r"[^¿?]*\?\W*\Z",
+    re.IGNORECASE | re.DOTALL,
+)
 # Motivo del rechazo duro → texto para el modelo. Le dice qué hacer, no solo que falló.
 _MOTIVO_MSG = {
     "occupied": (
@@ -807,6 +822,7 @@ class CalendarSkill(BaseSkill):
                 side_effects=True,
                 simular=sandbox_prueba.simular_cancel_event,
                 sensible=True,
+                pregunta_propia=PREGUNTA_POR_CANCELAR,
                 connection_predicate=self._connections_ok,
                 side_effect="irreversible",
             ),

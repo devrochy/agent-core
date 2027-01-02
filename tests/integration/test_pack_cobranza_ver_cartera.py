@@ -122,3 +122,17 @@ async def test_sin_ver_cartera_no_se_distingue_una_cartera_ajena_y_se_puede_cobr
     # Las escrituras dependen de su propio permiso.
     r = await app_client.post(f"{esc.ruta}/visitas/pago", json=_pago(esc), headers=esc.h())
     assert r.status_code == 201, r.text
+
+
+async def test_sin_ver_cartera_generar_la_liquidacion_no_muestra_los_cobros(app_client) -> None:
+    """Generar exige `generar_reporte`; los nombres y pagos del día son una lectura de la cartera."""
+    esc = await _escenario(app_client, "ver-cartera-liq")
+    await _fijar_permisos(esc, set(TODOS))
+    r = await app_client.post(f"{esc.ruta}/visitas/pago", json=_pago(esc), headers=esc.h())
+    assert r.status_code == 201, r.text
+    r = await app_client.post(f"{esc.ruta}/liquidaciones", json={}, headers=esc.h())
+    assert r.status_code == 201 and r.json()["pagos"], r.text
+    await _fijar_permisos(esc, {"generar_reporte"})
+    r = await app_client.post(f"{esc.ruta}/liquidaciones", json={}, headers=esc.h())
+    assert r.status_code == 201, r.text
+    assert r.json()["pagos"] == [] and r.json()["abonos"] == [] and r.json()["totalCobradoDia"] > 0

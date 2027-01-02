@@ -115,7 +115,7 @@ class Charla:
             async with get_session() as s:
                 return dict((await s.get(Conversation, self.conv.id)).state)
 
-    async def llamar(self, *, args: dict[str, Any] | None = None, motor: Any = None, ya_confirmada: bool = False) -> dict[str, Any]:
+    async def llamar(self, *, args: dict[str, Any] | None = None, motor: Any = None, ya_confirmada: bool = False, solo_abrir: bool = False) -> dict[str, Any]:
         from _turno_sin_release import agente_desde_el_negocio
 
         from core.llm.types import LLMToolCall
@@ -126,7 +126,7 @@ class Charla:
         async with tenant_scope(self.tid):
             # El agente del negocio sin bindings (antes, el AgentSpec v2 sembrado por el alta, retirado en HU-AOS-91).
             spec = await agente_desde_el_negocio()
-            return await _execute_tool_safely(self.conv, self.cliente, llamada, spec, motor=motor, ya_confirmada=ya_confirmada)
+            return await _execute_tool_safely(self.conv, self.cliente, llamada, spec, motor=motor, ya_confirmada=ya_confirmada, solo_abrir=solo_abrir)
 
 
 async def _charla(tid: uuid.UUID) -> Charla:
@@ -622,3 +622,121 @@ async def test_la_accion_que_espera_no_es_evidencia_ni_cambia_el_contador(negoci
 
     assert vistos and all(TOOL not in {r.get("_tool_name") for r in lote} for lote in vistos)
     assert (await c.estado())["turnos_sin_resolver"] == 2, "ni suma ni reinicia"
+
+
+# ---------------------------------------------------------------- preguntó sin llamar la acción (adenda 2027-01-01)
+CANCELAR = "¿Confirmas que hago el pedido A-1?"
+
+
+class _GuionEspia(_Guion):
+    """Guarda lo que recibe el modelo en cada vuelta; una excepción en el guion es un fallo del proveedor."""
+
+    def __init__(self, *vueltas: Any) -> None:
+        super().__init__(*vueltas)
+        self.recibido: list[list[str]] = []
+
+    async def generate(self, **kwargs: Any) -> _Respuesta:
+        self.recibido.append([str(m.content) for m in kwargs["messages"]])
+        if isinstance(self.vueltas[0], Exception):
+            raise self.vueltas.pop(0)
+        return await super().generate(**kwargs)
+
+    @property
+    def avisos(self) -> int:
+        return sum("no llamaste" in m for m in self.recibido[-1])
+
+
+@pytest.fixture
+def con_pregunta(herramienta: Herramienta, monkeypatch: pytest.MonkeyPatch) -> Herramienta:
+    """La tool, ofrecida al agente, declara cómo se ve la pregunta del modelo; es irreversible, como cancelar una cita."""
+    import re
+
+    from core.mcp.host import mcp_host
+    from core.orchestrator import loop
+
+    tool = mcp_host._tools[TOOL]
+    tool.pregunta_propia, tool.side_effect = re.compile(r"¿Confirmas que hago"), "irreversible"
+    concedidas = loop._solo_las_concedidas
+    monkeypatch.setattr(loop, "_solo_las_concedidas", lambda spec, tools: [*concedidas(spec, tools), tool])
+    return herramienta
+
+
+async def test_si_pregunta_sin_llamar_el_primer_si_alcanza(negocio, con_pregunta, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    c = await _charla(negocio)
+    guion = _GuionEspia(CANCELAR, [1], "¿Confirmas que hago el pedido A-1 de hoy?")
+
+    salida = await _turno(c, monkeypatch, guion)
+
+    assert salida.text == "¿Confirmas que hago el pedido A-1 de hoy?", "la que escribió después de llamar, no la de antes"
+    assert con_pregunta.llamadas == [] and guion.avisos == 1
+    assert (await c.estado())["pending_confirmation"]["arguments"] == ARGS
+    await c.mensaje("outbound", contenido=salida.text)
+    await _turno(c, monkeypatch, _GuionEspia([1], "Listo."))
+    assert con_pregunta.llamadas == [ARGS]
+
+
+async def test_el_aviso_nunca_ejecuta_ni_con_un_pendiente_contestable(negocio, con_pregunta, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """El cliente no dijo que sí: preguntó otra cosa y el modelo repregunta. La llamada que pide el sistema solo renueva."""
+    c = await _charla(negocio)
+    await _preguntada(c)
+    antes = (await c.estado())["pending_confirmation"]["inbound_id"]
+
+    await _turno(c, monkeypatch, _GuionEspia(CANCELAR, [1], [1], CANCELAR))
+
+    assert con_pregunta.llamadas == []
+    assert (await c.estado())["pending_confirmation"]["inbound_id"] != antes
+
+
+async def test_otra_llamada_despues_del_aviso_tampoco_ejecuta(negocio, con_pregunta, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    c = await _charla(negocio)
+    await _preguntada(c)
+
+    await _turno(c, monkeypatch, _GuionEspia(CANCELAR, [2], [1], CANCELAR))
+
+    assert con_pregunta.llamadas == []
+
+
+async def test_abrir_no_ejecuta_ni_una_accion_que_permite_el_recorrido(negocio, herramienta) -> None:  # type: ignore[no-untyped-def]
+    c = await _charla(negocio)
+    await _preguntada(c)
+    await c.mensaje("inbound", contenido="Sí")
+
+    assert _espera(await c.llamar(motor=_MotorFalso(gobernada=True), solo_abrir=True)) and herramienta.llamadas == []
+
+
+async def test_si_insiste_sin_llamar_sale_la_original_con_un_solo_aviso(negocio, con_pregunta, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    c = await _charla(negocio)
+    guion = _GuionEspia(CANCELAR, "¿Confirmas que hago el pedido? Te aviso.")
+
+    salida = await _turno(c, monkeypatch, guion)
+
+    assert salida.text == CANCELAR and not salida.escalated and len(guion.recibido) == 2
+    assert "pending_confirmation" not in await c.estado()
+
+
+async def test_si_el_proveedor_falla_en_el_aviso_sale_la_original(negocio, con_pregunta, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from core.shared.exceptions import LLMProviderError
+
+    c = await _charla(negocio)
+
+    salida = await _turno(c, monkeypatch, _GuionEspia(CANCELAR, LLMProviderError("caído")))
+
+    assert salida.text == CANCELAR and not salida.escalated and con_pregunta.llamadas == []
+
+
+async def test_si_ya_la_llamo_no_hay_aviso(negocio, con_pregunta, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    guion = _GuionEspia([1], CANCELAR)
+
+    salida = await _turno(await _charla(negocio), monkeypatch, guion)
+
+    assert salida.text == CANCELAR and guion.avisos == 0
+
+
+@pytest.mark.parametrize("vueltas", [1, 2])
+async def test_sin_vueltas_libres_no_hay_aviso(negocio, con_pregunta, monkeypatch, vueltas: int) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr("core.orchestrator.loop.min", lambda *_a: vueltas, raising=False)
+    guion = _GuionEspia(CANCELAR)
+
+    salida = await _turno(await _charla(negocio), monkeypatch, guion)
+
+    assert salida.text == CANCELAR and len(guion.recibido) == 1 and not salida.escalated

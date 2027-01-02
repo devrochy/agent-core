@@ -150,3 +150,24 @@ async def test_la_pregunta_del_abono_no_se_bloquea_y_el_abono_ejecutado_respalda
     assert (await promesa_guardrail("Registré tu abono de 50.000.", [{"_tool_name": "cob_registrar_abono"}])).passed
     fallido = [{"_tool_name": "cob_registrar_abono", "_ok": False}]
     assert not (await promesa_guardrail("Registré tu abono de 50.000.", fallido)).passed
+
+
+# ------------------------------------------------------------- preguntó sin llamar la acción (adenda 2027-01-01)
+def _tool(nombre: str, patron: str | None, *, sensible: bool = True) -> MCPTool:
+    import re
+
+    async def nada(_a: Any, _c: Any) -> dict[str, Any]:
+        return {}
+
+    return MCPTool(name=nombre, description="", parameters={}, handler=nada, sensible=sensible,
+                   pregunta_propia=re.compile(patron) if patron else None)
+
+
+def test_reconoce_la_accion_por_la_que_pregunto_sin_llamarla() -> None:
+    cancelar, otra = _tool("cancelar", "cancelo"), _tool("otra", None)
+    assert cp.accion_sin_llamar("¿La cancelo?", [otra, cancelar], set()) == "cancelar"
+    assert cp.accion_sin_llamar("¿La cancelo?", [otra, cancelar], {"cancelar"}) == "", "ya la llamó"
+    assert cp.accion_sin_llamar("¿A qué hora?", [cancelar], set()) == ""
+    assert cp.accion_sin_llamar("¿La cancelo?", [cancelar, _tool("cancelar_todo", "cancelo")], set()) == "", "dos: no se adivina"
+    assert cp.accion_sin_llamar("¿La cancelo?", [_tool("libre", "cancelo", sensible=False)], set()) == ""
+    assert "cancelar" in cp.aviso_sin_llamar("cancelar")

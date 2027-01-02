@@ -36,6 +36,7 @@ from core.db.session import get_owned, get_session
 from core.security.roles import cuenta_habilitada
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
+from core.shared.tiempo_negocio import zona_del_negocio
 from pack_cobranza import acceso, checkin, movimientos, rutas
 from pack_cobranza.auth import (
     acceso_de_campo,
@@ -48,6 +49,7 @@ from pack_cobranza.auth import (
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
 from pack_cobranza.estadisticas import conteos_cartera
 from pack_cobranza.evidencias import EvidenciaError, guardar_archivo, guardar_evidencia
+from pack_cobranza.liquidacion_pdf import detalle_de_liquidacion, pdf_de_liquidacion
 from pack_cobranza.models import (
     Abono,
     AuditoriaCartera,
@@ -1395,8 +1397,12 @@ async def liquidaciones(cartera_id: str, authorization: str | None = Header(defa
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
             if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
                 return denegado
-            rows = (await session.execute(select(Liquidacion).where(Liquidacion.tenant_id == tenant_id, Liquidacion.cartera_id == cid, Liquidacion.deleted_at.is_(None)).order_by(Liquidacion.fecha.desc()))).scalars().all()
-    return JSONResponse([_liquidacion_public(liq) for liq in rows])
+            rows = (await session.execute(select(Liquidacion).where(Liquidacion.tenant_id == tenant_id, Liquidacion.cartera_id == cid, Liquidacion.deleted_at.is_(None)).order_by(Liquidacion.fecha.desc(), Liquidacion.created_at.desc()))).scalars().all()
+            # Los movimientos van solo en las del día más reciente (la app abre la de hoy): en todas, la respuesta
+            # crecería con cada día trabajado.
+            zona = await zona_del_negocio(tenant_id)
+            movs = {liq.id: await detalle_de_liquidacion(session, tenant_id, liq, zona) for liq in rows if liq.fecha == rows[0].fecha}
+    return JSONResponse([_liquidacion_public(liq, movs.get(liq.id)) for liq in rows])
 
 
 @router.get("/clientes/{cliente_id}/evidencia/{ev_id}")
@@ -2112,7 +2118,7 @@ async def eliminar_pago(cartera_id: str, record_id: str, request: Request, autho
     return await _eliminar_movimiento(request, authorization, cartera_id, record_id, Pago, "pago")
 
 
-def _liquidacion_public(liq: Liquidacion) -> dict[str, Any]:
+def _liquidacion_public(liq: Liquidacion, movs: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, Any]:
     det = liq.detalle or {}
     return {
         "id": str(liq.id), "carteraId": str(liq.cartera_id), "fecha": _d(liq.fecha), "periodo": liq.periodo,
@@ -2122,7 +2128,7 @@ def _liquidacion_public(liq: Liquidacion) -> dict[str, Any]:
         "totalPrestado": _f(liq.total_prestado), "totalGastos": _f(liq.total_gastos),
         "sumaCartera": _f(liq.suma_cartera), "comisionPorcentaje": _f(liq.comision_porcentaje),
         "comisionValor": _f(liq.comision_valor), "comentario": liq.comentario,
-        "createdAt": _d(liq.created_at), "pagos": [], "abonos": [],
+        "createdAt": _d(liq.created_at), "pagos": (movs or {}).get("pagos", []), "abonos": (movs or {}).get("abonos", []),
         "pagaron": int(det.get("pagaron", 0)), "faltan": int(det.get("faltan", 0)),
         "totalDia": int(det.get("totalDia", 0)), "sinCuentas": int(det.get("sinCuentas", 0)),
         "horaPrimera": det.get("horaPrimera"), "horaUltima": det.get("horaUltima"),
@@ -2156,15 +2162,16 @@ async def generar_liquidacion(cartera_id: str, request: Request, authorization: 
             liq = (await session.execute(select(Liquidacion).where(Liquidacion.tenant_id == tenant_id, Liquidacion.cartera_id == cid, Liquidacion.deleted_at.is_(None)).order_by(Liquidacion.created_at.desc()).limit(1))).scalar_one_or_none()
             if liq is not None and body.get("comentario"):
                 liq.comentario = str(body["comentario"])
-            data = _liquidacion_public(liq) if liq is not None else None
+            # Los movimientos llevan el nombre del cliente: sin «Ver cartera» van solo los totales, como en las lecturas.
+            ve_cartera = await _exigir_permiso(session, tenant_id, payload, "ver_cartera") is None
+            movs = await detalle_de_liquidacion(session, tenant_id, liq, await zona_del_negocio(tenant_id)) if liq is not None and ve_cartera else None
+            data = _liquidacion_public(liq, movs) if liq is not None else None
     return JSONResponse(data, status_code=201)
 
 
 @router.get("/gestor/carteras/{cartera_id}/liquidaciones/{liquidacion_id}/export-pdf")
 async def exportar_liquidacion(cartera_id: str, liquidacion_id: str, authorization: str | None = Header(default=None)) -> Any:
-    """v1: documento HTML imprimible (sin dependencia de PDF)."""
-    from html import escape
-
+    """El PDF de la liquidación, con los totales y los pagos y abonos que la componen."""
     from fastapi import Response
 
     auth = await _auth(authorization)
@@ -2185,16 +2192,14 @@ async def exportar_liquidacion(cartera_id: str, liquidacion_id: str, authorizati
             liq = await get_owned(session, Liquidacion, lid)
             if liq is None or liq.cartera_id != cid:
                 return JSONResponse({"error": "liquidación no encontrada"}, status_code=404)
-            html = (
-                "<!doctype html><html><head><meta charset='utf-8'><title>Liquidación</title>"
-                "<style>body{font-family:sans-serif;margin:2rem}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:6px 10px}</style>"
-                f"</head><body><h1>Liquidación · {escape(cartera.nombre) if cartera else ''}</h1>"
-                f"<p>Periodo: {escape(str(liq.periodo))} · Fecha: {_d(liq.fecha)}</p>"
-                "<table><tr><th>Cobrado</th><th>Prestado</th><th>Gastos</th><th>Comisión</th></tr>"
-                f"<tr><td>{_f(liq.total_cobrado):,.0f}</td><td>{_f(liq.total_prestado):,.0f}</td><td>{_f(liq.total_gastos):,.0f}</td><td>{_f(liq.comision_valor):,.0f}</td></tr></table>"
-                "</body></html>"
-            )
-    return Response(content=html.encode("utf-8"), media_type="text/html")
+            zona = await zona_del_negocio(tenant_id)
+            detalle = await detalle_de_liquidacion(session, tenant_id, liq, zona)
+            pdf = pdf_de_liquidacion(liq, cartera.nombre if cartera else "", detalle, moneda=cartera.moneda if cartera else None, zona=zona)
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="liquidacion-{_d(liq.fecha)}.pdf"'},
+    )
 
 
 # --------------------------------------------------------------- offline (F4)

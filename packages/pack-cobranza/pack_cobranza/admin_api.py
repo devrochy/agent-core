@@ -39,9 +39,10 @@ from core.db.models import (
 )
 from core.db.session import get_owned, get_session
 from core.shared.audit import record_audit
-from core.shared.tiempo_negocio import zona_del_negocio
+from core.shared.tiempo_negocio import a_local, zona_del_negocio
 from pack_cobranza import en_campo, movimientos, rutas
 from pack_cobranza.acceso import adoptar_legado
+from pack_cobranza.admin import desde_de_liquidacion, inicio_del_dia
 from pack_cobranza.checkin import radio_valido
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
 from pack_cobranza.permisos import GESTOR_PERMISOS
@@ -1636,6 +1637,8 @@ async def delete_portfolio(
         cartera = await _get_active(session, Cartera, cartera_id, tid)
         if cartera is None:
             raise ApiError.not_found("Cartera no encontrada.")
+        if motivo := await movimientos.motivo_para_no_eliminar(session, cartera):
+            raise ApiError(409, "cartera_con_deuda", motivo)
         cartera.deleted_at = datetime.now(UTC)
         _audit(session, tid, "cartera", cartera.id, "eliminar", despues={"nombre": cartera.nombre})
     return Response(status_code=204)
@@ -1971,6 +1974,8 @@ async def delete_client(
         cliente = await _get_active(session, Cliente, client_id, tid)
         if cliente is None:
             raise ApiError.not_found("Cliente no encontrado.")
+        if motivo := await movimientos.motivo_para_no_eliminar(session, cliente):
+            raise ApiError(409, "cliente_con_deuda", motivo)
         cliente.deleted_at = datetime.now(UTC)
         _audit(session, tid, "cliente", cliente.id, "eliminar", despues={"nombre": cliente.nombre})
     return Response(status_code=204)
@@ -2662,16 +2667,12 @@ async def create_liquidation(
 ) -> Liquidation:
     """Genera la liquidación del período (misma cuenta que el panel clásico)."""
     periodo = payload.periodo if payload.periodo in LIQUIDATION_PERIODS else "diario"
-    hoy = date.today()
-    desde = {
-        "diario": hoy,
-        "semanal": hoy - timedelta(days=7),
-        "quincenal": hoy - timedelta(days=15),
-        "mensual": hoy - timedelta(days=30),
-    }[periodo]
-    desde_dt = datetime.combine(desde, datetime.min.time(), tzinfo=UTC)
-    hoy_dt = datetime.combine(hoy, datetime.min.time(), tzinfo=UTC)
     tid = principal.tenant_id
+    zona = await zona_del_negocio(tid)
+    hoy = a_local(datetime.now(UTC), zona).date()
+    desde = desde_de_liquidacion(periodo, hoy)
+    desde_dt = inicio_del_dia(desde, zona)
+    hoy_dt = inicio_del_dia(hoy, zona)
     async with get_session() as session:
         cartera = await _get_active(session, Cartera, cartera_id, tid)
         if cartera is None:
@@ -2788,7 +2789,8 @@ async def create_liquidation(
                 select(Visita.cliente_id, Visita.resultado).where(
                     Visita.tenant_id == tid,
                     Visita.cartera_id == cartera.id,
-                    Visita.fecha == hoy,
+                    Visita.fecha >= hoy_dt.date(),
+                    Visita.created_at >= hoy_dt,
                     Visita.deleted_at.is_(None),
                 )
             )
@@ -2810,7 +2812,7 @@ async def create_liquidation(
             .scalars()
             .all()
         )
-        horas = [pg.strftime("%H:%M") for pg in pagos_hoy if pg is not None]
+        horas = [a_local(pg, zona).strftime("%H:%M") for pg in pagos_hoy if pg is not None]
         detalle = {
             "pagaron": len(pagaron),
             "faltan": max(len(con_prestamo - pagaron), 0),

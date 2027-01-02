@@ -213,3 +213,17 @@ incluye el plan básico?».
 - `reporte-ruteo` en tráfico activo sigue tomando el primer candidato como predicción, también en un empate: puede contar como
   falso positivo un turno que llegó al agente correcto. El golden no cambia, porque la ruta va sin procedimiento.
 - Dos candidatos **fuertes** del mismo agente con la conversación andando siguen frenándose entre sí.
+
+## Adenda 2027-01-01 — una regla hacia un agente que no está en la conexión queda inerte
+
+- **Estado de la adenda:** aceptada por el dueño (2027-01-02, agent-core#1236). Corrige A-25 del ciclo de pruebas 2027-01-01.
+
+**Problema.** Las reglas son del Coordinador y valen para todo el negocio, pero el §7 las revisa contra cada conexión.
+Bastaba con que una apuntara a un agente que atiende en otra conexión para no poder publicar a nadie ahí, y quitar de una
+conexión a un agente con regla también fallaba. El router ya ignora esas reglas al atender (`_por_regla`).
+
+**Decisión.** Cambia el §7. El build solo rechaza lo que no existe en el negocio: un `rules[].agent` que no es la key de
+ningún agente, o un `rules[].start` que ningún procedimiento habilitado tiene. Lo que existe pero no está en la conexión
+queda inerte ahí, como los enlaces A2A, y vuelve a valer al asignar el agente. Se anota `ruteo_regla_inerte` en el registro.
+
+**Límite aceptado.** Una regla hacia un agente archivado también queda inerte, sin aviso al dueño.
