@@ -9,6 +9,8 @@ Reglas:
   abono de la cuota y no le cambia el estatus.
 - Borrar un pago o un abono devuelve su valor al saldo del préstamo, lo resta de la caja y, si lo que
   queda pagado ya no cubre la cuota, la deja `pendiente` (o `atrasada` si ya venció).
+- Borrar el abono que anotó el asistente no mueve saldo ni caja: era un anuncio del cliente y ese dinero
+  nunca entró (ver `recaudo`).
 - El saldo es lo que falta por cobrar. Una cuota aporta al saldo su valor mientras no esté `pagada`:
   borrarla o cambiarle el valor o el estatus mueve el saldo por la diferencia. La caja no se toca:
   no se movió dinero.
@@ -23,7 +25,8 @@ from decimal import Decimal
 
 from sqlalchemy import func, or_, select
 
-from .models import Caja, Cartera, Cliente, Cuota, Pago, Prestamo
+from .models import Abono, Caja, Cartera, Cliente, Cuota, Pago, Prestamo
+from .recaudo import REGISTRADO_POR_ASISTENTE
 
 CERO = Decimal(0)
 
@@ -96,6 +99,8 @@ async def sincronizar_estatus(session, prestamo: Prestamo) -> None:
 
 async def revertir_movimiento(session, tenant_id: uuid.UUID, movimiento: Pago | object, *, hoy: date | None = None) -> None:
     """Deshace un pago o un abono que se borra (el llamador pone `deleted_at`)."""
+    if isinstance(movimiento, Abono) and movimiento.registrado_por == REGISTRADO_POR_ASISTENTE:
+        return
     valor = Decimal(movimiento.valor or 0)  # type: ignore[attr-defined]
     prestamo = await session.get(Prestamo, movimiento.prestamo_id)  # type: ignore[attr-defined]
     if prestamo is None:

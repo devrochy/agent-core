@@ -181,7 +181,7 @@ async def leads_global(request: Request) -> HTMLResponse:
     """
     from sqlalchemy import select as _select
 
-    from core.admin.permissions import require_section
+    from core.admin.permissions import packs_visibles, require_section
     from core.db.models import Customer
     from core.db.session import get_session
     from core.shared.lead_registry import lead_registry
@@ -211,7 +211,8 @@ async def leads_global(request: Request) -> HTMLResponse:
         ).scalars().all()
 
     try:
-        enabled = await packs_del_negocio()
+        admin = await current_admin(request)
+        enabled = await packs_visibles(admin, await packs_del_negocio()) if admin is not None else set()
     except Exception:
         enabled = set()
     providers = lead_registry.providers_for(enabled)
