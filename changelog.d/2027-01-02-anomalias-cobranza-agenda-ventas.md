@@ -9,4 +9,5 @@
 - Al marcar «No vino», la respuesta dice si se le ofrece reagendar al cliente (`ofrece_reagendar`).
 - **Ventas:** los pedidos cancelados y devueltos no cuentan en «Pedidos», «Total comprado» ni en la clasificación del cliente, que también usan las promociones. Una devolución parcial resta lo devuelto.
 - El pedido de mostrador guarda en el perfil el teléfono y el correo del cliente; lo que ya tenía no se pisa.
+- En un pedido para recoger, el agente ya no recibe una dirección vacía.
 - **Suscripciones:** si el link de pago no se pudo enviar, el historial no dice «reenviado».
