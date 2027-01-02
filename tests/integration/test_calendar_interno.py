@@ -626,6 +626,70 @@ async def test_email_fallback_sin_conexion() -> None:
         assert res["status"] == "created"
         assert res["email_sent"] is False
         assert res["email_reason"] in ("no_connection", "sin_destinatarios", "error_envio")
+        # No es un fallo que contarle al cliente: el negocio no tiene correo conectado.
+        assert res["email_reason"] == "no_connection" and "no es un error" in res["email_note"]
+
+
+async def _avisos_de_un_cambio(monkeypatch, *, otro_chat: bool = False, **config) -> tuple[dict, dict, list[str]]:
+    """Agenda, mueve y cancela por las tools; devuelve los dos resultados y los mensajes que salieron aparte."""
+    from dataclasses import replace
+
+    from pack_calendar.skills import CalendarSkill
+
+    from core.shared.tenant import tenant_scope
+
+    aparte: list[str] = []
+
+    async def _envio(_conversacion, mensaje: str, **_kw) -> bool:
+        aparte.append(mensaje)
+        return True
+
+    monkeypatch.setattr("core.gateway.sender.send_to_conversation", _envio)
+    tenant_id = await _tenant_calendario()
+    await _configurar_con(tenant_id, **config)
+    ctx = _contexto()
+    await _seed_email(tenant_id, ctx.conversation_id, "perro@ejemplo.com")
+    async with tenant_scope(tenant_id):
+        skill = CalendarSkill()
+        creada = await skill.create_event(
+            {"title": "Baño", "start_datetime": f"{FECHA}T10:00:00", "attendee_email": "perro@ejemplo.com"}, ctx
+        )
+        assert creada["status"] == "created", creada
+        if otro_chat:
+            ctx = replace(ctx, conversation_id=uuid.uuid4())  # mismo cliente, otra conversación
+        movida = await skill.update_event({"event_id": creada["event_id"], "start_datetime": f"{FECHA}T14:00:00"}, ctx)
+        cancelada = await skill.cancel_event({"event_id": creada["event_id"]}, ctx)
+    assert (movida["status"], cancelada["status"]) == ("updated", "cancelled"), (movida, cancelada)
+    return movida, cancelada, aparte
+
+
+async def test_mover_y_cancelar_en_el_chat_se_avisa_una_sola_vez(monkeypatch) -> None:
+    """El cliente recibía el aviso como mensaje aparte y otra vez en la respuesta del agente."""
+    movida, cancelada, aparte = await _avisos_de_un_cambio(monkeypatch)
+    assert aparte == []
+    assert "Tu cita «Baño» quedó reagendada para el lunes 15 de marzo de 2027 a las 14:00." in movida["_safe_append"]
+    assert movida["_safe_append"].count("https://") == 1
+    assert cancelada["_safe_append"] == "✅ Tu cita «Baño» del lunes 15 de marzo de 2027 a las 14:00 quedó cancelada."
+    assert "notified" not in movida and "notified" not in cancelada
+
+
+async def test_si_la_cita_es_de_otro_chat_el_aviso_sale_alla(monkeypatch) -> None:
+    movida, cancelada, aparte = await _avisos_de_un_cambio(monkeypatch, otro_chat=True)
+    assert [m[:24] for m in aparte] == ["Tu cita fue reprogramada", "Tu cita quedó cancelada."]
+    assert movida["notified"] is True and cancelada["notified"] is True
+    assert "_safe_append" in movida and "_safe_append" not in cancelada
+
+
+async def test_el_texto_propio_del_negocio_va_dentro_de_la_respuesta(monkeypatch) -> None:
+    movida, cancelada, aparte = await _avisos_de_un_cambio(
+        monkeypatch,
+        appointment_moved_message="Nos vemos el {fecha} a las {hora}. {link}",
+        appointment_cancelled_message="Cancelamos {titulo}. ¡Vuelve pronto!",
+    )
+    assert aparte == []
+    assert movida["_safe_append"].startswith("Nos vemos el 15/03/2027 a las 14:00.")
+    assert movida["_safe_append"].count("https://") == 1
+    assert cancelada["_safe_append"] == "Cancelamos Baño. ¡Vuelve pronto!"
 
 
 async def test_events_activities_y_patch_api(app_client) -> None:

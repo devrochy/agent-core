@@ -55,7 +55,7 @@ from core.shared import superficie
 from core.shared import turno as turno_vigente
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
-from core.shared.texto_seguro import escapar
+from core.shared.texto_seguro import MAX_VALOR_CHARS, escapar
 
 log = get_logger(__name__)
 
@@ -875,6 +875,39 @@ def _faltantes(foco: _Foco, falta: Mapping[str, Any] | None) -> tuple[str, ...]:
     )
 
 
+async def _datos_del_recorrido_anterior(
+    tenant_id: uuid.UUID, conversation_id: uuid.UUID, customer_id: uuid.UUID, procedure_id: str, dueno: uuid.UUID | None
+) -> dict[str, Any]:
+    """Lo que el cliente dio en el último recorrido igual, del mismo agente, que empezó y TERMINÓ en este tramo de la
+    conversación. {} si no hay, si retiró el permiso de tratar sus datos o si son de antes de borrar su memoria."""
+    from core import consentimiento
+    from core.db.session import get_session
+
+    async with get_session() as s:
+        permiso = await consentimiento.ultima_fila(s, tenant_id, customer_id)
+        if permiso is not None and permiso.estado == consentimiento.REVOCADO:
+            return {}
+        slots = (
+            await s.execute(
+                text(
+                    "SELECT t.slots FROM conversation_tasks t "
+                    "JOIN conversations c ON c.tenant_id = t.tenant_id AND c.id = t.conversation_id "
+                    "JOIN customers cu ON cu.tenant_id = c.tenant_id AND cu.id = c.customer_id "
+                    "WHERE t.tenant_id = :t AND t.conversation_id = :c AND c.customer_id = :cu AND t.procedure_id = :p "
+                    "AND t.status = 'completed' AND t.parent_task_id IS NULL AND t.created_at >= c.episode_started_at "
+                    "AND (cu.memory_purged_at IS NULL OR t.created_at > cu.memory_purged_at) "
+                    "AND t.owner_instance_id IS NOT DISTINCT FROM CAST(:dueno AS uuid) "
+                    "ORDER BY t.completed_at DESC LIMIT 1"
+                ),
+                {"t": tenant_id, "c": conversation_id, "cu": customer_id, "p": procedure_id, "dueno": dueno},
+            )
+        ).scalar_one_or_none()
+    return {
+        str(n): m["value"] for n, m in (slots or {}).items()
+        if isinstance(m, Mapping) and m.get("source") == "llm" and m.get("value") is not None
+    }
+
+
 async def datos_dentro_de_otros(
     foco: _Foco | None, ctx: Callable[[], Any], permitidos: frozenset[str], cache: CacheDeDentro
 ) -> tuple[tuple[str, str], ...]:
@@ -1001,6 +1034,8 @@ class ContextoMotor:
         # Datos de la tarea en foco que el motor fijó en ESTE turno por `actualizar_tarea` (todo o
         # nada: solo los aceptados). Evidencia del verificador para "anoté tu dirección" (ADR-0119).
         self.datos_fijados: set[str] = set()
+        # El modelo ya intentó guardar un dato personal en este turno: no se le insiste con los del recorrido anterior.
+        self._intento_guardar = False
         self._base = list(herramientas_base)
         self._candidatas = list(candidatas)
         # Captar leads es del core pero se comporta como la acción de una habilidad (ADR-0193 §2): no se ofrece en
@@ -1013,6 +1048,7 @@ class ContextoMotor:
             if getattr(t, "plugin_id", "") == CORE_OWNER and t.name not in ACCIONES_CAPTAR_LEADS
         )
         self._foco = foco
+        self._foco_al_empezar = foco is not None
         self._seq_al_empezar = dict(seq_al_empezar or {})
         # Procedimientos con una tarea abierta: no son candidatos de `iniciar_procedimiento`.
         self._abiertas = frozenset(abiertas)
@@ -1353,6 +1389,40 @@ class ContextoMotor:
             log.warning("motor_aviso_dentro_de_otro_fallo", error=type(exc).__name__)
             return ""
 
+    async def aviso_de_datos_anteriores(self) -> str:
+        """Lo que acompaña el último resultado si este recorrido va a pedir datos personales que el cliente ya dio en el
+        anterior de este tramo de la conversación (adenda 2027-01-01 b de ADR-0113). Solo los que exige la acción por
+        confirmar (`register_requisitos`) o la etapa. No escribe nada: los guarda el modelo. "" si no aplica. Nunca lanza."""
+        try:
+            foco = self._foco
+            if foco is None or not self.tarjeta or self._intento_guardar or _de_otro_agente(foco.fila):
+                return ""
+            # En el primer paso todavía se elige qué se pide: los datos personales van después.
+            if _accion_con_requisitos(foco.proc) is None or foco.stage.id == foco.proc.stages[0].id:
+                return ""
+            de_la_etapa = motor.siguientes_datos(foco.proc, foco.stage, foco.tarea)
+            exigidos = await datos_que_exige_la_accion(foco, self._ctx_requisitos, self._permitidos)
+            escribibles = comandos.escribibles(foco.proc)
+            pedir = [
+                n for n in dict.fromkeys((*de_la_etapa, *exigidos))
+                if n in escribibles and foco.proc.slots[n].dataClass == "pii"
+            ]
+            if not pedir:
+                return ""
+            antes = await _datos_del_recorrido_anterior(
+                self.tenant_id, self.conversation_id, self.customer_id, foco.proc.id, foco.fila.owner_instance_id
+            )
+            rotulos = rotulos_de(foco.proc)
+            datos = ", ".join(
+                f"{escapar(rotulos.get(n) or n)} ({n}): {escapar(antes[n])}" for n in pedir
+                # Más largo saldría cortado, y el modelo guardaría el dato incompleto.
+                if n in antes and len(str(antes[n])) <= MAX_VALOR_CHARS
+            )
+            return mensaje("datos_del_anterior", datos=datos) if datos else ""
+        except Exception as exc:
+            log.warning("motor_aviso_de_datos_anteriores_fallo", error=type(exc).__name__)
+            return ""
+
     async def aviso_sin_guardar(self) -> str:
         """Lo que se le dice al modelo si va a responder sin guardar nada mientras un dato espera el «sí» del cliente y
         el pedido todavía exige otros: con esa espera la tarjeta ya no los pide, y el modelo preguntaba «¿están
@@ -1378,6 +1448,24 @@ class ContextoMotor:
             log.warning("motor_aviso_sin_guardar_fallo", error=type(exc).__name__)
             return ""
 
+    def aviso_de_resumen_propio(self, respuesta: str) -> str:
+        """Lo que se le dice al modelo si va a responder con una copia del resumen del sistema sin un recorrido abierto: el
+        cliente confirmaría algo que no existe (adenda 2027-01-01 de ADR-0113). "" si no aplica. Nunca lanza."""
+        from core.kernel.confirmacion import imita_resumen
+
+        try:
+            if self._foco is not None or self._sin_gobierno is not None or not imita_resumen(respuesta):
+                return ""
+            if self._foco_al_empezar:
+                return ""  # el recorrido se cerró en este turno: lo que resume ya se hizo
+            if comandos.INICIAR not in self._comandos_aplicables():
+                return ""
+            ids = [p.id for p in self._candidatos()[: comandos.MAX_CANDIDATOS]]
+            return mensaje("resumen_sin_recorrido", procedimientos=", ".join(ids))
+        except Exception as exc:
+            log.warning("motor_aviso_de_resumen_propio_fallo", error=type(exc).__name__)
+            return ""
+
     def es_comando(self, nombre: str) -> bool:
         """¿Lo despacha el motor? Solo los nombres reservados de los comandos."""
         return nombre in comandos.NOMBRES
@@ -1388,6 +1476,9 @@ class ContextoMotor:
 
         Un comando que no aplica al estado actual (no se ofreció o el estado cambió en el lote) o
         con argumentos fuera del schema no se aplica. Nunca lanza."""
+        if nombre == comandos.ACTUALIZAR and self._foco is not None and isinstance(slots := args.get("slots"), Mapping):
+            definidos = self._foco.proc.slots
+            self._intento_guardar |= any(n in definidos and definidos[n].dataClass == "pii" for n in slots)
         try:
             error = comandos.argumentos_invalidos(nombre, args)
             if error is None and nombre not in self._comandos_aplicables():

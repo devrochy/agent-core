@@ -42,6 +42,7 @@ from core.db.models import AppSettings, AuditLog, Conversation, Customer, Messag
 from core.db.session import get_owned, get_session
 from core.ia.gasto import conversation_spent
 from core.kernel import confirmacion_pendiente, horario_de_servicio, pregunta_del_sistema
+from core.kernel.confirmacion import imita_resumen
 from core.kernel.decisions import (
     anotar_foco,
     anotar_uso,
@@ -95,6 +96,7 @@ from core.orchestrator.referencias import cargar_referencias
 from core.orchestrator.safe_renderer import (
     TOOL_NAME_KEY,
     apply_safe_extras,
+    con_avisos_obligatorios,
     extract_safe_extras,
     strip_reserved_keys,
 )
@@ -696,6 +698,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     sin_guardar: Any = None
     aviso_de_guardar_dado = False
     en_el_aviso = False  # la vuelta en curso es la que contesta el aviso
+    por_resumen_propio = False  # el aviso fue por copiar el resumen del sistema (adenda 2027-01-01 de ADR-0113)
     # Verificador de afirmaciones (ADR-0119, HU-ARCH-29). Las URLs que el negocio o
     # el cliente ya pusieron en la conversación son evidencia; las del asistente no.
     # El último bloque del prompt es el dinámico (perfil del cliente, memorias y
@@ -749,7 +752,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             if spent >= budget:
                 await bloquear(conversation, "budget")  # sin efecto si el turno ya se enrutó
                 await _mark_budget_exhausted(conversation_id)
-                closure = await load_response(spec, "budget_exhausted") or ""
+                closure = con_avisos_obligatorios(await load_response(spec, "budget_exhausted") or "", all_tool_results)
                 await _write_usage_ledger(conversation_id, spec, usage, turn_span)
                 return TurnResult(text=closure) if closure else None
         await enrutar(conversation)  # la decisión del turno, una vez, antes del primer LLM
@@ -818,6 +821,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                 usage.escalated = True
                 await _write_usage_ledger(conversation_id, spec, usage, turn_span)
                 fallback_text = await load_response(spec, "fallback") or FALLBACK_REPLY
+                fallback_text = con_avisos_obligatorios(fallback_text, all_tool_results)
                 return TurnResult(text=fallback_text, escalated=True, simulado=consumir_simulado())
             response = recovered
 
@@ -827,8 +831,14 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
 
         if en_el_aviso:
             en_el_aviso = False
-            if response.stop_reason != "tool_use":
-                log.info("aviso_sin_guardar_sin_efecto", conversation_id=str(conversation_id), motivo=response.stop_reason)
+            if por_resumen_propio and response.stop_reason == "end_turn" and response.content.strip() and not imita_resumen(
+                response.content
+            ):
+                del messages[-2:]  # respondió sin el resumen: sale esta respuesta, y la copia ya no se recupera
+                sin_guardar = response
+            elif response.stop_reason != "tool_use":
+                log.info("aviso_sin_guardar_sin_efecto", conversation_id=str(conversation_id), motivo=response.stop_reason,
+                         por_resumen=por_resumen_propio)
                 response = sin_guardar
                 del messages[-2:]
 
@@ -897,6 +907,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                     usage.escalated = True
                     await _write_usage_ledger(conversation_id, spec, usage, turn_span)
                     escalation_text = await load_response(spec, "escalation") or ESCALATION_REPLY
+                    escalation_text = con_avisos_obligatorios(escalation_text, all_tool_results)
                     return TurnResult(text=escalation_text, escalated=True, simulado=consumir_simulado())
             # La etapa cambió en el lote (HU-AOS-05): la vuelta siguiente ofrece sus acciones.
             if motor is not None and await motor.tras_lote():
@@ -922,10 +933,10 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                     content=_con_aviso(messages[-1].content, motor.aviso_sin_abrir(response.tool_calls[-1].name)),
                 )
             # Adenda 2026-12-28 (c): guardó un dato que puede traer adentro otro que falta (la ciudad en la dirección).
+            # Adenda 2027-01-01 (b): o va a pedir lo que el cliente ya dio en el pedido anterior de esta conversación.
             if motor is not None and messages[-1].role == "tool":
-                messages[-1] = dataclasses.replace(
-                    messages[-1], content=_con_aviso(messages[-1].content, await motor.aviso_dentro_de_otro())
-                )
+                aviso = await motor.aviso_dentro_de_otro() or await motor.aviso_de_datos_anteriores()
+                messages[-1] = dataclasses.replace(messages[-1], content=_con_aviso(messages[-1].content, aviso))
             if motor is not None and tope < techo and all(
                 motor.es_comando(tc.name) for tc in response.tool_calls
             ):
@@ -938,20 +949,30 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             usage.escalated = True
             await _write_usage_ledger(conversation_id, spec, usage, turn_span)
             escalation_text = await load_response(spec, "escalation") or ESCALATION_REPLY
+            escalation_text = con_avisos_obligatorios(escalation_text, all_tool_results)
             return TurnResult(text=escalation_text, escalated=True, simulado=consumir_simulado())
 
-        # ---- respondió sin guardar los datos que dio el cliente (adenda 2026-12-29 de ADR-0113)
+        # ---- copió el resumen del sistema sin un recorrido abierto (adenda 2027-01-01 de ADR-0113), o respondió sin guardar
+        # los datos que dio el cliente (adenda 2026-12-29). Un solo aviso por turno.
+        aviso = (
+            motor.aviso_de_resumen_propio(response.content)
+            # Con otra vuelta libre además de la del aviso: sin ella, una consulta más agotaría el tope y escalaría.
+            if motor is not None and sin_guardar is None and not hubo_confirmacion_pedida and _iteration + 1 < tope
+            else ""
+        )
         if (
             motor is not None
-            and not aviso_de_guardar_dado
-            and not usage.tool_calls
+            and (aviso or not (aviso_de_guardar_dado or usage.tool_calls))
             and max_iterations > 1
             # Con lugar para la vuelta del aviso y la que responde después de guardar (cuestan como la que ya corrió).
             and (budget is None or await conversation_spent(conversation_id) + 3 * turn_cost < budget)
         ):
+            por_resumen_propio = bool(aviso)
             aviso_de_guardar_dado = True
-            if aviso := await motor.aviso_sin_guardar():
+            if aviso := aviso or await motor.aviso_sin_guardar():
                 sin_guardar, en_el_aviso = response, True
+                if por_resumen_propio:
+                    log.info("aviso_de_resumen_propio", conversation_id=str(conversation_id))
                 tope, techo = tope + 1, techo + 1  # la vuelta del aviso no gasta el tope ni las libres de comandos
                 messages.append(LLMMessage(role="assistant", content=response.content))
                 messages.append(LLMMessage(role="user", content=f"[SISTEMA] {aviso}"))
@@ -1085,6 +1106,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             usage.escalated = True
             await _write_usage_ledger(conversation_id, spec, usage, turn_span)
             escalation_text = await load_response(spec, "escalation") or ESCALATION_REPLY
+            escalation_text = con_avisos_obligatorios(escalation_text, all_tool_results)
             return TurnResult(text=escalation_text, escalated=True, simulado=consumir_simulado())
         elif (
             largo_guardado is None
@@ -1138,7 +1160,9 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             else None
         )
         del_modelo = final_text
+        contesto_antes = confirmacion is not None and bool(confirmacion.antes)
         if confirmacion is not None:
+            confirmacion = _con_avisos_delante(confirmacion, all_tool_results)
             final_text = confirmacion.texto
         elif pregunta is not None:
             final_text = apply_safe_extras(pregunta, extras, por_enlace=motor is not None)
@@ -1162,7 +1186,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             count_unresolved=not _turno_avanza_sin_tools(
                 latest_message,
                 # Cuenta lo que dijo el modelo, como siempre: la pregunta que agrega el kernel no hace avanzar.
-                del_modelo if confirmacion is not None and confirmacion.antes else final_text,
+                del_modelo if contesto_antes else final_text,
                 bool(all_tool_results) or hubo_comando_ok or hubo_confirmacion_pedida,
             ),
             image_url=extras.image_url if confirmacion is None else None,
@@ -1185,6 +1209,9 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
         extras = extract_safe_extras(all_tool_results)
         if confirmacion is None:
             texto_kernel = apply_safe_extras(texto_kernel, extras, por_enlace=True)
+        else:
+            confirmacion = _con_avisos_delante(confirmacion, all_tool_results)
+            texto_kernel = confirmacion.texto
         resultado = await _close_turn(
             conversation_id, spec, app_settings, usage, turn_span, latest_message, texto_kernel,
             resolved=bool(all_tool_results) or hubo_comando_ok,
@@ -1198,10 +1225,17 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     usage.escalated = True
     await _write_usage_ledger(conversation_id, spec, usage, turn_span)
     escalation_text = await load_response(spec, "escalation") or ESCALATION_REPLY
+    escalation_text = con_avisos_obligatorios(escalation_text, all_tool_results)
     return TurnResult(text=escalation_text, escalated=True, simulado=consumir_simulado())
 
 
 # ------------------------------------------------------------------ helpers
+def _con_avisos_delante(confirmacion: Any, tool_results: list[dict[str, Any]]) -> Any:
+    """La confirmación de otra acción reemplaza la respuesta: los avisos obligatorios del turno van antes, en `antes`."""
+    antes = con_avisos_obligatorios(confirmacion.antes, tool_results)
+    return confirmacion if antes == confirmacion.antes else dataclasses.replace(confirmacion, antes=antes)
+
+
 def _con_tarjeta(resultado: str, tarjeta: str) -> str:
     """El resultado de una acción, ya serializado para el modelo, con la tarjeta de estado vigente. Solo cambia lo que lee
     el modelo: la evidencia del verificador y la auditoría guardan el resultado de la acción sin ella. Un resultado con

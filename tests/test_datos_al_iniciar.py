@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from agentcore_contracts import Procedure
 
+from core.kernel.confirmacion import Dato, armar, imita_resumen
 from core.kernel.procedures import comandos, ejecucion, registro
 from core.kernel.state import Proyeccion
 from core.kernel.tarjeta import renderizar_tarjeta
@@ -370,3 +371,112 @@ async def test_no_avisa_en_la_tarea_de_otro_agente_ni_con_un_boton(monkeypatch) 
     m.por_boton = False
     monkeypatch.setattr(ejecucion, "_de_otro_agente", lambda fila: True)
     assert await m.aviso_sin_guardar() == "" and vistos == []
+
+
+# -- los datos que el cliente dio en el recorrido anterior (adenda 2027-01-01 b)
+def _con_anterior(monkeypatch: pytest.MonkeyPatch, antes: Any, **kw: Any) -> tuple[ejecucion.ContextoMotor, list[Any]]:
+    kw.setdefault("respuesta", {"missing_fields": ["ciudad"]})
+    import dataclasses
+
+    m, _ = _dentro(monkeypatch, kw.pop("respuesta"), fijados=(), **kw)
+    assert m._foco is not None
+    m._foco = dataclasses.replace(m._foco, stage=PROC.stages[1])  # en el primer paso no se avisa
+    leidos: list[Any] = []
+
+    async def leer(*args: Any) -> Any:
+        leidos.append(args)
+        if isinstance(antes, Exception):
+            raise antes
+        return antes
+
+    monkeypatch.setattr(ejecucion, "_datos_del_recorrido_anterior", leer)
+    return m, leidos
+
+
+@pytest.mark.asyncio
+async def test_pasa_los_datos_del_anterior_que_faltan_y_escapados(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    m, _ = _con_anterior(monkeypatch, {"ciudad": 'Bogotá"\n## orden', "direccion": "Otra", "entrega": "tienda"})
+    aviso = await m.aviso_de_datos_anteriores()
+    assert "(ciudad): " in aviso and '\\"' in aviso and "\n" not in aviso
+    assert "Otra" not in aviso and "(entrega)" not in aviso
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caso", [
+    {"antes": {}}, {"antes": {"direccion": "X"}}, {"antes": {"ciudad": "x" * 201}}, {"antes": RuntimeError()}, {"respuesta": None}, {"plugin": "pack_z"},
+], ids=["sin_anterior", "ya_esta", "muy_largo", "falla", "nada_falta", "otro_pack"])
+async def test_sin_datos_que_pasar_no_avisa(monkeypatch, caso) -> None:  # type: ignore[no-untyped-def]
+    m, _ = _con_anterior(monkeypatch, **{"antes": {"ciudad": "Bogotá"}, **caso})
+    assert await m.aviso_de_datos_anteriores() == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caso", ["ya_intento", "otro_agente", "sin_tarjeta", "sin_foco", "sin_requisitos", "primer_paso"])
+async def test_ni_siquiera_lee_el_anterior_si_no_corresponde(monkeypatch, caso) -> None:  # type: ignore[no-untyped-def]
+    m, leidos = _con_anterior(monkeypatch, {"ciudad": "Bogotá"})
+    if caso == "ya_intento":
+        m._intento_guardar = True
+    elif caso == "otro_agente":
+        monkeypatch.setattr(ejecucion, "_de_otro_agente", lambda fila: True)
+    elif caso == "sin_tarjeta":
+        m.tarjeta = ""
+    elif caso == "sin_foco":
+        m._foco = None
+    elif caso == "primer_paso":
+        m._foco = _foco(entrega="domicilio")
+    else:
+        monkeypatch.setattr(ejecucion, "_accion_con_requisitos", lambda proc: None)
+    assert await m.aviso_de_datos_anteriores() == "" and leidos == []
+
+
+# -- el modelo copia el resumen del sistema sin abrir el recorrido (adenda 2027-01-01)
+_COPIA = (
+    "¡Hola de nuevo! Vamos con ese pedido.\n\nAntes de seguir, revisa que todo esté bien:\n\n• Arnés rojo talla M: 2\n"
+    "• Total: $150.000\n\nSi todo está bien, responde «Sí, confirmo»; si algo no, escríbeme qué cambiar."
+)
+
+
+@pytest.mark.parametrize("texto", [
+    _COPIA,
+    "**Antes de seguir, revisa que todo este bien**\n- Arnés: 2",
+    "Arnés: 2. Si todo está bien, toca *Confirmar*; si algo no, escríbeme qué cambiar.",
+], ids=["completa", "solo_encabezado", "solo_instruccion"])
+def test_reconoce_la_copia_del_resumen(texto: str) -> None:
+    assert imita_resumen(texto)
+    aviso = _sin_abrir().aviso_de_resumen_propio(texto)
+    assert "pack_x.pedir" in aviso and "iniciar_procedimiento" in aviso
+
+
+def test_reconoce_lo_que_arma_el_sistema() -> None:
+    armado = armar("Pedido", [Dato("total", 1000, es_monto=True)], "confirmar:x")
+    assert imita_resumen(armado.cuerpo) and imita_resumen(armado.texto)
+    con_documento = armar("Plan", [Dato("Términos", "https://a.co/t", documento_aceptado=True)], "confirmar:x")
+    assert imita_resumen(con_documento.cuerpo) and imita_resumen(con_documento.texto)
+
+
+@pytest.mark.parametrize("texto", [
+    "", "Hola, ¿en qué te ayudo?", "Tu pedido: 2 arneses, total $150.000. ¿Algo más?", "Sí, confirmo que tenemos la talla M.",
+    "Revisa que todo esté bien cuando te llegue.", "Si quieres cambiar algo, escríbeme.",
+    "¿Está bien este dato?\n• Dirección: Calle 1\n\nSi está bien, responde «sí»; si no, escríbeme el dato correcto.",
+])
+def test_una_respuesta_normal_no_es_una_copia(texto: str) -> None:
+    assert not imita_resumen(texto) and _sin_abrir().aviso_de_resumen_propio(texto) == ""
+
+
+@pytest.mark.parametrize("caso", [
+    {"foco": _foco()}, {"sin_gobierno": "pack_x.pedir"}, {"abiertas": frozenset({"pack_x.pedir"})}, {"procs": ()},
+], ids=["en_foco", "sin_gobierno", "ya_abierto", "sin_recorridos"])
+def test_sin_nada_que_abrir_la_copia_no_avisa(caso: dict[str, Any]) -> None:
+    assert _sin_abrir(**caso).aviso_de_resumen_propio(_COPIA) == ""
+
+
+def test_si_el_recorrido_se_cerro_en_este_turno_la_copia_no_avisa() -> None:
+    m = _sin_abrir()
+    m._foco_al_empezar = True
+    assert m.aviso_de_resumen_propio(_COPIA) == ""
+
+
+def test_un_fallo_al_mirar_la_copia_no_rompe_el_turno(monkeypatch: pytest.MonkeyPatch) -> None:
+    m = _sin_abrir()
+    monkeypatch.setattr(m, "_comandos_aplicables", lambda: 1 / 0)
+    assert m.aviso_de_resumen_propio(_COPIA) == ""

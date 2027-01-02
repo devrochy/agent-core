@@ -33,6 +33,9 @@ from core.scheduling import RESPALDA_AGENDA
 SAFE_APPEND_KEY = "_safe_append"
 IMAGE_URL_KEY = "_image_url"
 TOOL_NAME_KEY = "_tool_name"
+# El `_safe_append` de esa tool cuenta un cambio que el cliente ya no puede deshacer leyendo el chat (se movió o se canceló
+# su cita): sale aunque el turno termine en un asesor, sin presupuesto o pidiendo otra confirmación.
+AVISO_OBLIGATORIO_KEY = "_aviso_obligatorio"
 
 
 def objetos_de_cierre() -> frozenset[str]:
@@ -57,6 +60,13 @@ def extract_safe_extras(tool_results: list[dict[str, Any]]) -> SafeExtras:
         if isinstance(image, str) and image.strip():
             extras.image_url = image.strip()
     return extras
+
+
+def con_avisos_obligatorios(texto: str, tool_results: list[dict[str, Any]]) -> str:
+    """El texto de una salida que no lleva la respuesta del modelo, con los avisos obligatorios del turno delante."""
+    avisos = extract_safe_extras([r for r in tool_results if r.get(AVISO_OBLIGATORIO_KEY) is True]).safe_appends
+    nuevos = [a for a in dict.fromkeys(avisos) if a not in texto]
+    return "\n\n".join([*nuevos, texto] if texto else nuevos)
 
 
 def apply_safe_extras(response_text: str, extras: SafeExtras, *, por_enlace: bool = False) -> str:
@@ -134,6 +144,9 @@ def _sin_lineas_huerfanas(texto: str, appends: list[str]) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lineas))
 
 
+_RESERVADAS = frozenset({SAFE_APPEND_KEY, IMAGE_URL_KEY, TOOL_NAME_KEY, RESPALDA_AGENDA, AVISO_OBLIGATORIO_KEY})
+
+
 def strip_reserved_keys(result: dict[str, Any]) -> dict[str, Any]:
     """Lo que ve el LLM: el resultado SIN las claves reservadas (no puede parafrasearlas)."""
-    return {k: v for k, v in result.items() if k not in (SAFE_APPEND_KEY, IMAGE_URL_KEY, TOOL_NAME_KEY, RESPALDA_AGENDA)}
+    return {k: v for k, v in result.items() if k not in _RESERVADAS}

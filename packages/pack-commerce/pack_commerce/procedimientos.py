@@ -7,6 +7,7 @@ motor de procedimientos del core.
 - **Resolvers** (reciben solo `ToolContext`, sin efectos): convierten lo que dice el cliente en un
   dato válido del servidor o devuelven un error de negocio que el modelo corrige.
   - `metodo_de_pago`: solo una forma de pago activa del agente (SPEC-48, `formas_de_pago.py`).
+  - `direccion_de_entrega`: no acepta una dirección con la que no se puede entregar (`direccion_entrega.py`).
 - **Resumen de `confirmar_cotizacion`**: lo que el cliente confirma sale de la cotización
   vigente en la base (productos, descuento y total), no de los argumentos ni del modelo; el kernel
   le suma los datos del cliente de la tarea (resumen único).
@@ -18,6 +19,7 @@ motor de procedimientos del core.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
@@ -33,6 +35,7 @@ from core.db.session import get_session
 from core.mcp.types import DatoDeResumen, ResolverResult, ToolContext
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
+from pack_commerce.direccion_entrega import Falta, plano, que_le_falta, que_pedir
 from pack_commerce.models import Product, ProductVariant, QuoteItem
 
 if TYPE_CHECKING:
@@ -50,6 +53,7 @@ def registrar(host: MCPHost) -> None:
     host.register_procedures(de_pack.cargar(PLUGIN_ID))
     host.register_resolver(f"{PLUGIN_ID}.metodo_de_pago", validar=metodo_de_pago, candidatos=formas_de_pago_activas)
     host.register_resolver(f"{PLUGIN_ID}.metodo_de_entrega", validar=metodo_de_entrega, candidatos=entregas_activas)
+    host.register_resolver(f"{PLUGIN_ID}.direccion_de_entrega", validar=direccion_de_entrega)
     host.register_resumen("confirmar_cotizacion", resumen_de_cotizacion)
     host.register_requisitos("confirmar_cotizacion", datos_que_faltan)
     host.register_rotulos(rotulos_de_datos())
@@ -114,7 +118,59 @@ async def entregas_activas(ctx: ToolContext, datos: dict[str, Any]) -> list[str]
     return await _metodos_entrega_de(ctx)
 
 
+_MARCA_DIRECCION = "comercio:direccion_incompleta"
+_TTL_MARCA_S = 24 * 3600
+_VECES_QUE_SE_PIDE = 2
+
+
+async def _por_pedir(direccion: Any, ctx: ToolContext, *, contar: bool) -> tuple[Falta, ...]:
+    """Lo que le falta a la dirección y todavía hay que preguntar. Tras rechazar esa misma dirección en dos turnos se
+    acepta: el cliente contestó «no», no sabe o no lo quiere dar, y sin esto no podría pedir nunca. Cuentan turnos, no
+    intentos del modelo. La clave lleva un hash, nunca la dirección. Sin Redis se sigue pidiendo."""
+    faltan = que_le_falta(direccion)
+    if not faltan:
+        return ()
+    from redis.exceptions import RedisError
+
+    from core.memory.working import get_redis
+    from core.shared.turno import turno_id
+
+    turno = str(turno_id() or "")
+    huella = hashlib.sha256(re.sub(r"[^a-z0-9]+", " ", plano(str(direccion))).strip().encode()).hexdigest()[:24]
+    clave = f"{_MARCA_DIRECCION}:{get_current_tenant_id()}:{ctx.conversation_id}:{huella}"
+    try:
+        redis = get_redis()
+        previos = {v.decode() if isinstance(v, bytes) else str(v) for v in await redis.smembers(clave)} - {turno}
+        if len(previos) >= _VECES_QUE_SE_PIDE:
+            log.info("ventas_direccion_incompleta_aceptada", faltan=list(faltan))
+            return ()
+        if contar and turno:
+            # Juntas: si Redis cae entre las dos, la marca quedaría sin vencimiento.
+            async with redis.pipeline(transaction=True) as pipe:
+                pipe.sadd(clave, turno)
+                pipe.expire(clave, _TTL_MARCA_S)
+                await pipe.execute()
+    except RedisError as exc:
+        log.warning("ventas_marca_direccion_fallo", error=type(exc).__name__)
+    return faltan
+
+
+async def direccion_de_entrega(valor: Any, ctx: ToolContext, datos: dict[str, Any]) -> ResolverResult:
+    """La dirección se guarda cuando alcanza para entregar: así el cliente confirma una sola vez, y completa. Nunca cambia
+    el valor. El motor recorta el error a 300 caracteres y no guarda nada de la misma llamada."""
+    faltan = await _por_pedir(valor, ctx, contar=True)
+    if not faltan:
+        return ResolverResult(ok=True)
+    return ResolverResult(ok=False, error=f"Falta {que_pedir(faltan)}. {_COMO_COMPLETARLA}")
+
+
 # ------------------------------------------------------------------ antes de la confirmación
+_COMO_COMPLETARLA = (
+    "Guarda ya los demás datos, sin la dirección, y pídele solo eso. Después guarda la dirección entera, con sus "
+    "palabras. Si dice que no tiene o que es en portería, agrégalo también."
+)
+
+
 def _puede_traer_la_ciudad(direccion: Any) -> bool:
     """¿La dirección trae algo más que la vía y el número? «Calle 10 # 20-30, Bogotá» sí; «Calle 10 # 20-30» no. No dice
     cuál es la ciudad (puede ser un barrio): solo si vale la pena que el modelo lo mire."""
@@ -151,7 +207,8 @@ async def datos_que_faltan(
         )
     )
     if not faltan:
-        return None
+        # El motor también consulta esto sin argumentos para adelantar preguntas: solo cuenta el intento de confirmar.
+        return await _direccion_incompleta(entrega, datos, guardables, ctx, contar=bool(args))
     rotulos = rotulos_de_datos()
     ciudad_en_la_direccion = "municipality" in faltan and _puede_traer_la_ciudad(datos.get("address"))
     return {
@@ -165,6 +222,26 @@ async def datos_que_faltan(
         + ". Si el cliente ya dijo alguno en la conversación, incluso dentro de otro dato (la ciudad junto con la "
         "dirección), guárdalo con actualizar_tarea y no se lo preguntes; nunca lo adivines. Pídele en un solo mensaje "
         "solo los que no haya dicho. Con todos guardados, llama otra vez confirmar_cotizacion.",
+    }
+
+
+async def _direccion_incompleta(
+    entrega: str, datos: Mapping[str, Any], guardables: frozenset[str], ctx: ToolContext, *, contar: bool
+) -> dict[str, Any] | None:
+    """Para las releases congeladas con un `tomar_pedido` anterior a 1.4.0 y los pedidos ya abiertos, que guardaron la
+    dirección sin pasar por `direccion_de_entrega`: se completa antes del resumen, aunque la confirmen otra vez."""
+    if entrega != "domicilio" or "address" not in guardables:
+        return None
+    faltan = await _por_pedir(datos.get("address"), ctx, contar=contar)
+    if not faltan:
+        return None
+    return {
+        "status": "faltan_datos_cliente",
+        "error": "La dirección está incompleta: todavía no se le mostró el resumen.",
+        "missing_fields": ["address"],
+        "hint": f"A la dirección le falta {que_pedir(faltan)}. Si el cliente ya lo dijo, guárdala completa en address con "
+        "actualizar_tarea; si no, pídeselo y nunca lo adivines. Si dice que no tiene o que es en portería, agrégalo a la "
+        "dirección con sus palabras. Después llama otra vez confirmar_cotizacion.",
     }
 
 

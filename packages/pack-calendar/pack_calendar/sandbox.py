@@ -136,7 +136,6 @@ async def simular_update_event(arguments: dict[str, Any], context: ToolContext) 
         "event_id": event_id,
         "inicio": cita["start"],
         "email_sent": False,
-        "notified": False,
         "_safe_append": f"📅 Tu cita quedó reagendada para el {cita['start']} (simulada).",
     }
 
@@ -160,9 +159,13 @@ async def simular_cancel_event(arguments: dict[str, Any], context: ToolContext) 
     return {
         "status": "cancelled",
         "cancelled": canceladas,
-        "notified": False,
         "email_sent": False,
         "event_id": canceladas[0],
+        "_safe_append": (
+            "✅ Tu cita quedó cancelada (simulada)."
+            if len(canceladas) == 1
+            else f"✅ Tus {len(canceladas)} citas quedaron canceladas (simuladas)."
+        ),
     }
 
 

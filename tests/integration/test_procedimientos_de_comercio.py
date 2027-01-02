@@ -507,6 +507,139 @@ async def test_solo_la_direccion_se_confirma_antes_de_pedir_el_resto(negocio, mo
     assert "municipality" in guion.resultados[-1] and resultado.confirmacion is None
 
 
+async def _con_un_pedido_hecho(negocio, monkeypatch) -> Any:  # type: ignore[no-untyped-def]
+    """Un pedido a domicilio terminado, de alguien que no aceptó guardar sus datos: su perfil sigue vacío."""
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos, con_datos=False)
+    await _turno(ctx, monkeypatch, "Una hamburguesa a domicilio, transferencia. Calle 1 # 2-3, Bogotá. Ana Ruiz, 1000000002, 3001234567", [
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO, "datos": {
+            "delivery_method": "domicilio", "payment_method": "transferencia"}}),
+        ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 1}]}),
+        ("actualizar_tarea", {"slots": {"address": "Calle 1 # 2-3", "municipality": "Bogotá", "full_name": "Ana Ruiz",
+                                        "id_document": "1000000002", "phone": "3001234567"}}),
+        "Anotado.",
+    ])
+    resultado, _ = await _turno(ctx, monkeypatch, "Sí", ["Te muestro el total."])
+    assert resultado.confirmacion is not None and "Ana Ruiz" in resultado.text
+    _, guion = await _turno(ctx, monkeypatch, "Sí, confirmo", [
+        ("confirmar_tarea", {}),
+        ("confirmar_cotizacion", {}),
+        ("crear_pedido", {"payment_method": "transferencia", "delivery_method": "domicilio", "customer_data": {}}),
+        "Listo.",
+    ])
+    assert (await _tarea(ctx)).status == "completed", guion.resultados
+    [perfil] = await _filas(ctx, "select attributes from customers where tenant_id = :t and id = :c", c=ctx.customer_id)
+    assert not {"name", "full_name", "id_document"} & set(perfil.attributes or {})
+    return ctx
+
+
+def _siguiente(resultado: str) -> str:
+    return str(json.loads(resultado).get("next_step") or "")
+
+
+_OTRA = [
+    ("iniciar_procedimiento", {"procedure_id": PEDIDO, "datos": {"delivery_method": "domicilio"}}),
+    ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
+]
+
+
+async def test_el_segundo_pedido_no_vuelve_a_pedir_los_datos_del_primero(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Visto en test (2027-01-01): tras OC-0019 pidió otra vez los seis datos dados minutos antes."""
+    ctx = await _con_un_pedido_hecho(negocio, monkeypatch)
+    datos = {"address": "Calle 1 # 2-3", "municipality": "Bogotá", "full_name": "Ana Ruiz", "id_document": "1000000002",
+             "phone": "3001234567"}
+    _, guion = await _turno(ctx, monkeypatch, "Quiero otras dos hamburguesas a domicilio", [
+        *_OTRA, ("actualizar_tarea", {"slots": datos}), "¿Cómo vas a pagar?",
+    ])
+    inicio, cotizacion, guardado = guion.resultados[-3:]
+    assert not _siguiente(inicio) and not _siguiente(guardado)
+    aviso = _siguiente(cotizacion)
+    for nombre, valor in datos.items():
+        assert f'({nombre}): "{valor}"' in aviso
+    assert "payment_method" not in aviso  # la forma de pago se elige en cada pedido
+    assert "anterior" not in json.dumps([f.output for f in await _auditoria(ctx, "generar_cotizacion")])
+
+    # La dirección la confirma el cliente y el resumen muestra todo antes de cerrar.
+    resultado, _ = await _turno(ctx, monkeypatch, "Transferencia", [
+        ("actualizar_tarea", {"slots": {"payment_method": "transferencia"}}), "Anotado.",
+    ])
+    assert resultado.confirmacion is not None and "• Dirección: Calle 1 # 2-3" in resultado.text
+    resultado, _ = await _turno(ctx, monkeypatch, "sí", ["Te muestro el total."])
+    assert resultado.confirmacion is not None
+    assert "Ana Ruiz" in resultado.text and "1000000002" in resultado.text and "Hamburguesa: 2" in resultado.text
+
+
+async def test_lo_que_ya_guardo_no_se_repite_y_para_recoger_no_va_la_direccion(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    ctx = await _con_un_pedido_hecho(negocio, monkeypatch)
+    _, guion = await _turno(ctx, monkeypatch, "Otra hamburguesa, la recojo y pago por transferencia", [
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO, "datos": {
+            "delivery_method": "recoger_en_tienda", "payment_method": "transferencia"}}),
+        ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 1}]}),
+        ("actualizar_tarea", {"slots": {"full_name": "Ana Ruiz"}}),
+        ("consultar_inventario", {"query": "hamburguesa"}),
+        "¿Algo más?",
+    ])
+    _, cotizacion, guardado, consulta = guion.resultados[-4:]
+    aviso = _siguiente(cotizacion)
+    assert "(full_name)" in aviso and "(phone)" in aviso and "(address)" not in aviso and "(municipality)" not in aviso
+    assert not _siguiente(guardado) and not _siguiente(consulta)  # ya intentó guardar: no se insiste
+
+
+async def test_si_elige_el_domicilio_despues_tambien_recibe_los_datos(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    ctx = await _con_un_pedido_hecho(negocio, monkeypatch)
+    await _turno(ctx, monkeypatch, "Quiero otra hamburguesa", [
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO}),
+        ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 1}]}), "¿Cómo la recibes y cómo pagas?",
+    ])
+    _, guion = await _turno(ctx, monkeypatch, "A domicilio, por transferencia", [
+        ("actualizar_tarea", {"slots": {"delivery_method": "domicilio", "payment_method": "transferencia"}}), "Anotado.",
+    ])
+    aviso = _siguiente(guion.resultados[-1])
+    assert "(address)" in aviso and "(full_name)" in aviso
+
+
+@pytest.mark.parametrize("caso", [
+    "primer_pedido", "otro_tramo", "pagado_en_este_tramo", "otra_conversacion", "otro_agente", "permiso_retirado", "memoria_borrada",
+])
+async def test_sin_un_pedido_en_este_tramo_se_piden_como_siempre(negocio, monkeypatch, caso) -> None:  # type: ignore[no-untyped-def]
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid, pagos = negocio
+    if caso == "primer_pedido":
+        ctx = await _cliente(tid, pagos, con_datos=False)
+    else:
+        ctx = await _con_un_pedido_hecho(negocio, monkeypatch)
+    if caso == "otro_tramo":
+        async with tenant_scope(tid), get_session() as s:
+            await s.execute(text("update messages set created_at = created_at - interval '2 days' where tenant_id = :t "
+                                 "and conversation_id = :c"), {"t": tid, "c": ctx.conversation_id})
+            await s.execute(text("update conversations set episode_started_at = episode_started_at - interval '2 days' "
+                                 "where tenant_id = :t and id = :c"), {"t": tid, "c": ctx.conversation_id})
+    if caso == "pagado_en_este_tramo":  # los datos son del tramo anterior; el pedido se cerró en este
+        async with tenant_scope(tid), get_session() as s:
+            await s.execute(text("update conversation_tasks set created_at = created_at - interval '2 days' where tenant_id = :t "
+                                 "and conversation_id = :c"), {"t": tid, "c": ctx.conversation_id})
+    if caso == "otra_conversacion":
+        ctx = await _cliente(tid, pagos, con_datos=False)
+    if caso == "otro_agente":
+        async with tenant_scope(tid), get_session() as s:
+            await s.execute(text("update conversation_tasks set owner_instance_id = null where tenant_id = :t "
+                                 "and conversation_id = :c"), {"t": tid, "c": ctx.conversation_id})
+    if caso == "permiso_retirado":
+        from core import consentimiento
+
+        async with tenant_scope(tid), get_session() as s:
+            await consentimiento.registrar(s, tenant_id=tid, customer_id=ctx.customer_id, estado="revocado", version="v1",
+                                           origen=consentimiento.ORIGEN_FICHA)
+    if caso == "memoria_borrada":
+        async with tenant_scope(tid), get_session() as s:
+            await s.execute(text("update customers set memory_purged_at = now() where tenant_id = :t and id = :c"),
+                            {"t": tid, "c": ctx.customer_id})
+    _, guion = await _turno(ctx, monkeypatch, "Quiero dos hamburguesas a domicilio", [*_OTRA, "¿Me das los datos?"])
+    assert not _siguiente(guion.resultados[-1]) and "se guarda como full_name" in guion.resultados[-1]
+
+
 async def _esperando_la_direccion(negocio, monkeypatch) -> Any:  # type: ignore[no-untyped-def]
     tid, pagos = negocio
     ctx = await _cliente(tid, pagos, con_datos=False)
@@ -695,6 +828,67 @@ async def test_con_los_datos_completos_o_un_si_no_hay_vuelta_de_mas(negocio, mon
     assert guion.avisos == []
     _, guion = await _turno(ctx, monkeypatch, "sí", ["Listo."])
     assert guion.avisos == []
+
+
+_RESUMEN_COPIADO = (
+    "Vamos con ese pedido.\n\nAntes de seguir, revisa que todo esté bien:\n\n• Hamburguesa: 2\n• Entrega: A domicilio\n\n"
+    "Si todo está bien, responde «Sí, confirmo»; si algo no, escríbeme qué cambiar."
+)
+
+
+async def test_si_copia_el_resumen_sin_abrir_el_pedido_lo_abre_en_el_mismo_turno(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Visto en test (2027-01-01, OC-0018): el resumen lo escribió el modelo y el primer «Sí, confirmo» no confirmaba nada."""
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    resultado, guion = await _turno(ctx, monkeypatch, "Otras dos hamburguesas a domicilio, a la Calle 1 # 2-3 en Bogotá, por transferencia", [
+        _RESUMEN_COPIADO,
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO}),
+        ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
+        ("actualizar_tarea", {"slots": {"delivery_method": "domicilio", "payment_method": "transferencia",
+                                        "address": "Calle 1 # 2-3", "municipality": "Bogotá"}}),
+        "Listo.",
+    ])
+    assert len(guion.avisos) == 1 and PEDIDO in guion.avisos[0] and not guion.pasos
+    assert resultado.confirmacion is not None and "• Dirección: Calle 1 # 2-3" in resultado.text
+    assert "revisa que todo" not in resultado.text and (await _tarea(ctx)).stage == "entrega"
+
+
+async def test_si_copia_el_resumen_despues_de_consultar_tambien_se_le_avisa(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    resultado, guion = await _turno(ctx, monkeypatch, "¿Qué hamburguesas tienen?", [
+        ("consultar_inventario", {"query": "hamburguesa"}), _RESUMEN_COPIADO, "Tenemos la hamburguesa de doble carne.",
+    ])
+    assert len(guion.avisos) == 1 and resultado.text == "Tenemos la hamburguesa de doble carne."
+    assert await _tarea(ctx) is None
+
+
+async def test_si_insiste_con_la_copia_o_falla_el_aviso_el_turno_no_se_pierde(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from core.shared.exceptions import LLMProviderError
+
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    for segunda in (_RESUMEN_COPIADO, "", LLMProviderError("caído"), TimeoutError()):
+        resultado, guion = await _turno(ctx, monkeypatch, "Otras dos hamburguesas", [_RESUMEN_COPIADO, segunda])
+        assert len(guion.avisos) == 1 and not guion.pasos and not resultado.escalated
+        assert resultado.text.startswith("Vamos con ese pedido.")
+
+
+async def test_el_aviso_por_la_copia_no_termina_en_una_persona(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """En la última vuelta no se avisa: si el modelo volviera a consultar, se agotaría el tope y escalaría."""
+    import dataclasses
+
+    from core.agents.turno import AgenteDelTurno
+
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    original = AgenteDelTurno.policies.fget
+    monkeypatch.setattr(
+        AgenteDelTurno, "policies", property(lambda self: dataclasses.replace(original(self), maxToolCallsPerTurn=2))
+    )
+    consulta = ("consultar_inventario", {"query": "hamburguesa"})
+    resultado, guion = await _turno(ctx, monkeypatch, "¿Qué tienen?", [consulta, _RESUMEN_COPIADO, consulta, "Hay."])
+    assert guion.avisos == [] and not resultado.escalated and resultado.text.startswith("Vamos con ese pedido.")
 
 
 async def test_si_el_mensaje_del_kernel_no_sale_el_si_no_confirma(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -1206,3 +1400,120 @@ async def test_anote_tu_direccion_sin_fijarla_sigue_escalando(negocio, monkeypat
         ANOTE, ANOTE,
     ])
     assert resultado is not None and resultado.escalated
+
+
+# ---------------------------------------------------------------- la dirección alcanza para entregar
+
+_A_UN_EDIFICIO = {"delivery_method": "domicilio", "payment_method": "transferencia", "municipality": "Bogotá"}
+_SIN_APTO = "Carrera 10 # 20-30, edificio Mirador Real"
+
+
+async def _pide_a_un_edificio(ctx: Any, monkeypatch: Any) -> tuple[Any, _Guion]:
+    """Todo en un mensaje y el edificio sin apartamento: el modelo guarda lo demás y pregunta solo eso."""
+    return await _turno(ctx, monkeypatch, f"Dos hamburguesas a domicilio en Bogotá, transferencia, {_SIN_APTO}", [
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO}),
+        ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
+        ("actualizar_tarea", {"slots": {**_A_UN_EDIFICIO, "address": _SIN_APTO}}),
+        ("actualizar_tarea", {"slots": _A_UN_EDIFICIO}),
+        "¿Cuál es el número de apartamento?",
+    ])
+
+
+@pytest.mark.parametrize(("respuesta", "completa"), [
+    ("Apartamento 1201", f"{_SIN_APTO}, apartamento 1201"),
+    ("1201", f"{_SIN_APTO}, 1201"),
+    ("No tiene", f"{_SIN_APTO}, no tiene"),
+    ("No tiene apartamento, es una casa", f"{_SIN_APTO}, no tiene apartamento, es una casa"),
+])
+async def test_un_edificio_sin_apartamento_se_pregunta_y_se_confirma_una_vez(negocio, monkeypatch, respuesta, completa) -> None:  # type: ignore[no-untyped-def]
+    """Producción, 2026-12-31: el pedido se creó con el edificio y sin el apartamento."""
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    resultado, guion = await _pide_a_un_edificio(ctx, monkeypatch)
+    rechazo = next(r for r in guion.resultados if "número de apartamento" in r)
+    assert "Falta el número de apartamento" in rechazo and "agrégalo también." in rechazo  # entero, sin recortar
+    tarea = await _tarea(ctx)
+    assert _valor(tarea, "address") is None and _valor(tarea, "payment_method") == "transferencia"
+    assert _valor(tarea, "delivery_method") == "domicilio" and tarea.stage == "entrega"
+    assert resultado.confirmacion is None and "¿Cuál es el número de apartamento?" in resultado.text
+
+    resultado, _ = await _turno(ctx, monkeypatch, respuesta, [
+        ("actualizar_tarea", {"slots": {"address": completa}}), "Anotado.",
+    ])
+    assert resultado.confirmacion is not None and f"• Dirección: {completa}" in resultado.text
+    resultado, _ = await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "Te muestro el total."])
+    assert await _peticiones_de_direccion(ctx) == 1 and (await _tarea(ctx)).stage == "confirmar"
+    assert f"Dirección: {completa}" in resultado.text and "Total: $50.000" in resultado.text
+
+
+async def test_el_modelo_no_puede_inventar_el_apartamento(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    await _pide_a_un_edificio(ctx, monkeypatch)
+    _, guion = await _turno(ctx, monkeypatch, "¿Cuánto se demora?", [
+        ("actualizar_tarea", {"slots": {"address": f"{_SIN_APTO}, apartamento 101"}}), "Media hora. ¿Qué apartamento es?",
+    ])
+    assert "no aparece en lo que escribió el cliente" in guion.resultados[-1]
+    assert _valor(await _tarea(ctx), "address") is None
+
+
+async def test_la_direccion_ya_guardada_sin_apartamento_se_completa_antes_del_resumen(negocio) -> None:  # type: ignore[no-untyped-def]
+    """Releases congeladas con un `tomar_pedido` anterior: guardaron la dirección sin el resolver."""
+    from pack_commerce.procedimientos import datos_que_faltan
+
+    from core.shared.tenant import tenant_scope
+
+    tid, pagos = negocio
+    cliente = await _cliente(tid, pagos)
+    ctx = types.SimpleNamespace(agent_id=None, customer_id=cliente.customer_id, conversation_id=cliente.conversation_id)
+    guardables = frozenset({"delivery_method", "payment_method", "address", "municipality"})
+    datos = {"delivery_method": "domicilio", "address": _SIN_APTO, "municipality": "Bogotá"}
+    async with tenant_scope(tid):
+        falta = await datos_que_faltan({}, ctx, datos, guardables)  # type: ignore[arg-type]
+        assert falta is not None and falta["missing_fields"] == ["address"] and "apartamento" in falta["hint"]
+        completa = {**datos, "address": f"{_SIN_APTO}, apto 1201"}
+        assert await datos_que_faltan({}, ctx, completa, guardables) is None  # type: ignore[arg-type]
+        recoger = {**datos, "delivery_method": "recoger_en_tienda"}
+        assert await datos_que_faltan({}, ctx, recoger, guardables) is None  # type: ignore[arg-type]
+
+
+async def test_si_el_cliente_no_da_el_apartamento_se_pregunta_dos_veces_y_el_pedido_sigue(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Un «no» o un «sí» a secas no dejan qué agregar a la dirección: sin salida, el cliente no podría pedir."""
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    await _pide_a_un_edificio(ctx, monkeypatch)
+    guarda = ("actualizar_tarea", {"slots": {"address": _SIN_APTO}})
+    _, guion = await _turno(ctx, monkeypatch, "No", [guarda, guarda, "¿Lo dejo en portería?"])
+    assert all("Falta el número de apartamento" in r for r in guion.resultados)  # insistir en el turno no la pasa
+    assert _valor(await _tarea(ctx), "address") is None
+    resultado, _ = await _turno(ctx, monkeypatch, "Sí", [guarda, "Listo."])
+    assert resultado.confirmacion is not None and f"• Dirección: {_SIN_APTO}" in resultado.text
+    resultado, _ = await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "Te muestro el total."])
+    assert "Total: $50.000" in resultado.text  # el requisito de la confirmación no la vuelve a pedir
+
+
+async def test_con_una_release_anterior_el_apartamento_se_pide_antes_del_resumen(negocio, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Los agentes ya publicados llevan congelado un `tomar_pedido` sin el resolver de la dirección."""
+    from core.mcp.host import mcp_host
+    from core.mcp.types import Resolver, ResolverResult
+
+    async def la_acepta(valor: Any, ctx: Any, datos: dict[str, Any]) -> ResolverResult:
+        return ResolverResult(ok=True)
+
+    nombre = "pack_commerce.direccion_de_entrega"
+    monkeypatch.setitem(mcp_host._resolvers, nombre, Resolver(name=nombre, validar=la_acepta, candidatos=None, plugin_id="pack_commerce"))
+    tid, pagos = negocio
+    ctx = await _cliente(tid, pagos)
+    resultado, _ = await _turno(ctx, monkeypatch, f"Dos hamburguesas a domicilio en Bogotá, transferencia, {_SIN_APTO}", [
+        ("iniciar_procedimiento", {"procedure_id": PEDIDO}),
+        ("generar_cotizacion", {"items": [{"variant_id": "HAM-1", "quantity": 2}]}),
+        ("actualizar_tarea", {"slots": {**_A_UN_EDIFICIO, "address": _SIN_APTO}}), "Listo.",
+    ])
+    assert resultado.confirmacion is not None
+    resultado, guion = await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "¿Qué apartamento es?"])
+    assert "A la dirección le falta el número de apartamento" in guion.resultados[-1] and "Total:" not in resultado.text
+    completa = f"{_SIN_APTO}, 1201"
+    resultado, _ = await _turno(ctx, monkeypatch, "1201", [("actualizar_tarea", {"slots": {"address": completa}}), "Anotado."])
+    assert resultado.confirmacion is not None and f"• Dirección: {completa}" in resultado.text
+    resultado, _ = await _turno(ctx, monkeypatch, "Sí", [("confirmar_cotizacion", {}), "Te muestro el total."])
+    assert f"Dirección: {completa}" in resultado.text and "Total: $50.000" in resultado.text

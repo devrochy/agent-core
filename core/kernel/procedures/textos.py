@@ -54,6 +54,9 @@ MENSAJES = {
     "dato_dentro_de_otro": ("guardado", "valor", "rotulo", "dato"),
     # Adenda 2026-12-29: iba a responder sin guardar lo que el cliente acaba de dar.
     "datos_sin_guardar": ("datos",),
+    "datos_del_anterior": ("datos",),
+    # Adenda 2027-01-01: escribió él el resumen del sistema, sin un recorrido abierto.
+    "resumen_sin_recorrido": ("procedimientos",),
     # Smoke de test 2026-10-20: correo con el dominio mal escrito.
     "correo_dudoso": ("dato", "sugerido"),
     # Adenda 2026-11-22 de ADR-0113: la acción confirmada corre con los args que vio el cliente.

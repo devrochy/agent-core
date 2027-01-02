@@ -35,7 +35,7 @@ from core.shared.tenant import get_current_tenant_id
 from pack_calendar import agendas, google_api
 from pack_calendar import sandbox as sandbox_prueba
 from pack_calendar.agendas import Agenda
-from pack_calendar.config import CalendarConfig
+from pack_calendar.config import SIN_CORREO_CONECTADO, CalendarConfig
 from pack_calendar.datos import sobre_faltan_datos
 from pack_calendar.oauth import get_access_token
 
@@ -108,6 +108,35 @@ def _render_template(template: str, **values: str) -> str:
         return template.format_map(_KeepUnknown(values))
     except (ValueError, IndexError):
         return template
+
+
+def _resultado_del_correo(enviado: bool, motivo: str) -> dict[str, Any]:
+    """Lo que la tool cuenta del correo. Sin correo conectado no hubo ningún fallo: el modelo leía
+    `no_connection` y le decía al cliente «no salió por un problema de conexión»."""
+    resultado: dict[str, Any] = {"email_sent": enviado, "email_reason": motivo}
+    if not enviado and motivo == "no_connection":
+        resultado["email_note"] = SIN_CORREO_CONECTADO
+    return resultado
+
+
+def _es_este_chat(conversation_id: uuid.UUID | None, context: ToolContext) -> bool:
+    actual = getattr(context, "conversation_id", None)
+    return conversation_id is not None and bool(actual) and conversation_id == _as_uuid(actual)
+
+
+def _nombre_de(cita: Any) -> str:
+    return f" «{cita.title}»" if (cita.title or "").strip() else ""
+
+
+def _aviso_en_el_chat(plantilla: str, por_defecto: str, texto: str, **valores: str) -> str:
+    """El aviso de un cambio que el cliente pidió en este mismo chat: va dentro de la respuesta y no como otro mensaje.
+
+    Con el texto de fábrica, `texto` trae el nombre de la cita y la fecha larga, como los escribe el modelo: así
+    `cierre_repetido` reconoce la frase que lo repite. Si el negocio escribió el suyo, se respeta."""
+    propia = (plantilla or "").strip()
+    if propia and propia != por_defecto.strip():
+        return _render_template(propia, **valores)
+    return texto
 
 
 def _calendar_link(start: datetime, end: datetime, title: str, details: str, tz_name: str) -> str:
@@ -1017,8 +1046,7 @@ class CalendarSkill(BaseSkill):
             "event_id": google_event_id or (str(appt_id) if appt_id else None),
             "status": "created",
             **_local_when(start, tz),
-            "email_sent": email_sent,
-            "email_reason": email_reason,
+            **_resultado_del_correo(email_sent, email_reason),
             # SafeRenderer: la confirmación exacta (fecha, hora, zona y enlace de la reunión,
             # HU-SH-02) la adjunta el core; el modelo no la redacta.
             "_safe_append": texto_confirmacion(
@@ -1529,14 +1557,19 @@ class CalendarSkill(BaseSkill):
 
         fecha = start.astimezone(tz).strftime("%d/%m/%Y")
         hora = start.astimezone(tz).strftime("%H:%M")
-        notified = await self._send_client_notice(
-            appt.conversation_id,
-            getattr(config, "appointment_moved_message", "") or DEFAULT_MOVED_MESSAGE,
-            fecha=fecha,
-            hora=hora,
-            titulo=appt.title or "tu cita",
-            link=calendar_link,
-        )
+        plantilla = getattr(config, "appointment_moved_message", "") or DEFAULT_MOVED_MESSAGE
+        valores = {"fecha": fecha, "hora": hora, "titulo": appt.title or "tu cita", "link": calendar_link}
+        aviso = f"📅 Tu cita quedó reagendada para el {fecha} a las {hora}."
+        aviso_enviado: dict[str, bool] = {}
+        if _es_este_chat(appt.conversation_id, context):
+            aviso = _aviso_en_el_chat(
+                plantilla,
+                DEFAULT_MOVED_MESSAGE,
+                f"📅 Tu cita{_nombre_de(appt)} quedó reagendada para el {_long_date(start.astimezone(tz).date())} a las {hora}.",
+                **valores,
+            )
+        else:
+            aviso_enviado["notified"] = await self._send_client_notice(appt.conversation_id, plantilla, **valores)
         email_sent, email_reason = await self._notify_appointment_email(
             "moved",
             title=appt.title or "tu cita",
@@ -1549,14 +1582,12 @@ class CalendarSkill(BaseSkill):
             "status": "updated",
             "event_id": appt.google_event_id or str(appt.id),
             **_local_when(start, tz),
-            "notified": notified,
-            "email_sent": email_sent,
-            "email_reason": email_reason,
-            "_safe_append": (
-                f"📅 Tu cita quedó reagendada para el {fecha} a las {hora}: {link}"
-                if link
-                else f"📅 Tu cita quedó reagendada para el {fecha} a las {hora}."
-            ),
+            **aviso_enviado,
+            **_resultado_del_correo(email_sent, email_reason),
+            "_aviso_obligatorio": True,
+            # El enlace va una vez: la plantilla del negocio pudo traerlo con {link}.
+            "_safe_append": aviso
+            + (f"\n🗓️ Agregala a tu calendario: {link}" if link and calendar_link not in aviso else ""),
         }
 
     async def _resolve_by_reference(
@@ -1651,17 +1682,25 @@ class CalendarSkill(BaseSkill):
             )
             cancelled_ids.append(row.google_event_id or str(row.id))
 
+        # Un cambio pedido en este chat se cuenta en la respuesta, no en un mensaje aparte (ver `_aviso_en_el_chat`).
+        en_este_chat = _es_este_chat(rows[0].conversation_id, context)
+        aviso, aviso_enviado = "", dict[str, bool]()
         if len(rows) == 1:
-            tz = ZoneInfo(config.timezone)
+            # En la zona de la agenda de la cita, como al moverla.
+            tz = ZoneInfo(
+                agendas.config_de(agendas.por_id(getattr(rows[0], "calendar_id", None), lista), config).timezone
+            )
             fecha = rows[0].start_at.astimezone(tz).strftime("%d/%m/%Y") if rows[0].start_at else ""
             hora = rows[0].start_at.astimezone(tz).strftime("%H:%M") if rows[0].start_at else ""
-            notified = await self._send_client_notice(
-                rows[0].conversation_id,
-                getattr(config, "appointment_cancelled_message", "") or DEFAULT_CANCELLED_MESSAGE,
-                fecha=fecha,
-                hora=hora,
-                titulo=rows[0].title or "tu cita",
-            )
+            plantilla = getattr(config, "appointment_cancelled_message", "") or DEFAULT_CANCELLED_MESSAGE
+            valores = {"fecha": fecha, "hora": hora, "titulo": rows[0].title or "tu cita"}
+            if en_este_chat:
+                cuando = f" del {_long_date(rows[0].start_at.astimezone(tz).date())} a las {hora}" if rows[0].start_at else ""
+                aviso = _aviso_en_el_chat(
+                    plantilla, DEFAULT_CANCELLED_MESSAGE, f"✅ Tu cita{_nombre_de(rows[0])}{cuando} quedó cancelada.", **valores
+                )
+            else:
+                aviso_enviado["notified"] = await self._send_client_notice(rows[0].conversation_id, plantilla, **valores)
             email_sent, email_reason = await self._notify_appointment_email(
                 "cancelled",
                 title=rows[0].title or "tu cita",
@@ -1670,11 +1709,15 @@ class CalendarSkill(BaseSkill):
                 config=config,
             )
         else:
-            notified = await self._send_client_notice(
-                rows[0].conversation_id,
-                getattr(config, "appointments_cancelled_summary", "") or DEFAULT_CANCELLED_SUMMARY,
-                cantidad=str(len(rows)),
-            )
+            plantilla = getattr(config, "appointments_cancelled_summary", "") or DEFAULT_CANCELLED_SUMMARY
+            if en_este_chat:
+                aviso = _aviso_en_el_chat(
+                    plantilla, DEFAULT_CANCELLED_SUMMARY, f"✅ Tus {len(rows)} citas quedaron canceladas.", cantidad=str(len(rows))
+                )
+            else:
+                aviso_enviado["notified"] = await self._send_client_notice(
+                    rows[0].conversation_id, plantilla, cantidad=str(len(rows))
+                )
             email_sent, email_reason = await self._notify_appointment_email(
                 "cancelled",
                 title=rows[0].title or "tu cita",
@@ -1686,10 +1729,10 @@ class CalendarSkill(BaseSkill):
         return {
             "status": "cancelled",
             "cancelled": cancelled_ids,
-            "notified": notified,
-            "email_sent": email_sent,
-            "email_reason": email_reason,
+            **aviso_enviado,
+            **_resultado_del_correo(email_sent, email_reason),
             "event_id": cancelled_ids[0] if cancelled_ids else None,
+            **({"_safe_append": aviso, "_aviso_obligatorio": True} if aviso else {}),
         }
 
     async def _local_busy(
