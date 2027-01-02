@@ -17,8 +17,8 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from core.kernel.mensajes import LLAVE as LLAVES
-from core.kernel.mensajes import RUTA_VARIABLE  # noqa: F401
+from core.shared.mensajes import LLAVE as LLAVES
+from core.shared.mensajes import RUTA_VARIABLE  # noqa: F401
 
 # ---- límites del producto (los aplica el lint)
 MAX_OPCIONES = 10          # lista interactiva de WhatsApp; la plantilla admite 10 botones
@@ -36,7 +36,7 @@ ID_OPCION = re.compile(r"^[a-z0-9_]{1,12}$")
 NOMBRE_TOOL = re.compile(r"^[a-zA-Z0-9_]{1,80}$")
 CLAVE_RESULTADO = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 # `RUTA_VARIABLE` (`cliente.nombre`, `pedido.numero`) y `LLAVES` (`{cliente.nombre}`, `{ctx.pedido.numero}`,
-# `{result.estado}`) viven en `core.kernel.mensajes`, el módulo común de variables (ADR-0178 D1).
+# `{result.estado}`) viven en `core.shared.mensajes`, el módulo común de variables (ADR-0178 D1).
 
 # Topes duros de la forma (anti-abuso de tamaño): el lint reporta los límites reales.
 _Texto = Annotated[str, StringConstraints(max_length=4096)]

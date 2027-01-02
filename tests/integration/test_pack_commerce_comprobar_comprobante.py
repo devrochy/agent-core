@@ -5,7 +5,8 @@
 - Sin imagen (o una anterior al pedido) → `sin_comprobante`, sin cambios.
 - Reintento con el mismo archivo → mismo resultado, sin otra llamada a la visión.
 - El mismo archivo en otro pedido → `duplicado`, en revisión.
-- Sin cuota → error de negocio para escalar, sin evidencia ni llamada.
+- Sin cuota o sin visión → se guarda, queda en revisión y escala. La misma referencia en otro pedido → en revisión.
+- Si solo falta dinero, cuánto falta va en `_safe_append`; la segunda parte la mira una persona.
 - Otro cliente u otro negocio → `pedido_no_encontrado`.
 """
 
@@ -251,13 +252,245 @@ async def test_el_mismo_comprobante_en_otro_pedido_va_a_revision(vision) -> None
     assert (await _comprobar(tid, aid, q))["resultado"] == "en_revision"
 
 
-async def test_sin_cuota_escala_sin_evidencia(vision) -> None:  # type: ignore[no-untyped-def]
+async def _prueba(tid: uuid.UUID, order_id: uuid.UUID) -> Any:
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tid), get_session() as session:
+        return (
+            await session.execute(
+                text(
+                    "select status, match, extracted from pack_commerce_payment_proofs where order_id = :i "
+                    "order by created_at desc limit 1"
+                ),
+                {"i": order_id},
+            )
+        ).one()
+
+
+async def _otra_foto(tid: uuid.UUID, p: dict[str, Any]) -> None:
+    from core import almacenamiento
+    from core.db.models import Message
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope, tenant_slug
+
+    async with tenant_scope(tid):
+        ref = almacenamiento.guardar("media", _JPEG + uuid.uuid4().bytes, mimetype="image/jpeg", tenant_slug=await tenant_slug(tid))
+        async with get_session() as session:
+            session.add(Message(
+                tenant_id=tid, conversation_id=p["conversation_id"], direction="inbound", sender_type="customer",
+                content="[imagen]", media_type="image/jpeg", media_url=ref.key, created_at=datetime.now(UTC),
+            ))
+
+
+@pytest.mark.parametrize("motivo", ["sin_cuota", "vision_no_disponible", "vision_no_respondio"])
+async def test_un_comprobante_que_no_se_pudo_leer_se_guarda_y_lo_mira_una_persona(vision, motivo) -> None:  # type: ignore[no-untyped-def]
+    """Adenda 2026-12-29 de ADR-0203: el cliente ya pagó, así que su foto no se pierde."""
+    tid, aid = await _negocio_con_agente()
+    p = await _pedido(tid)
+    vision["error"] = motivo
+    r = await _comprobar(tid, aid, p)
+    assert r["resultado"] == "en_revision" and r["escalate"] is True and "error" not in r and r["detail"]
+    assert (await _estado(tid, p["order_id"]))[:2] == ("en_revision", 1)
+    assert (await _prueba(tid, p["order_id"])).match["motivos"] == [motivo]
+    # La misma foto otra vez: el mismo resultado, sin otra evidencia. Vuelve a pedir a una persona solo si el turno se
+    # cortó antes de avisarle.
+    vision["error"] = None
+    r2 = await _comprobar(tid, aid, p)
+    assert r2["resultado"] == "en_revision" and r2["repetido"] is True and r2["escalate"] is True
+    from core.orchestrator.escalation import escalate
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tid):
+        await escalate(p["conversation_id"], reason="plugin:comprobar_comprobante", summary=r2["detail"])
+    assert "escalate" not in await _comprobar(tid, aid, p)
+    assert vision["llamadas"] == 1
+
+
+async def test_una_foto_ilegible_no_escala(vision) -> None:  # type: ignore[no-untyped-def]
+    tid, aid = await _negocio_con_agente()
+    p = await _pedido(tid)
+    vision["error"] = "ilegible"
+    r = await _comprobar(tid, aid, p)
+    assert r["resultado"] == "en_revision" and "escalate" not in r
+
+
+async def test_la_misma_transferencia_en_otra_captura_no_paga_otro_pedido(vision) -> None:  # type: ignore[no-untyped-def]
+    tid, aid = await _negocio_con_agente()
+    vision["leido"] = {**FUERTE, "referencia": "M-1234 5678"}
+    p = await _pedido(tid)
+    assert (await _comprobar(tid, aid, p))["resultado"] == "pagado"
+    q = await _pedido(tid)  # otra foto: otro sha256
+    vision["leido"] = {**FUERTE, "referencia": "m12345678"}
+    r = await _comprobar(tid, aid, q)
+    assert r["resultado"] == "en_revision" and "pago_confirmado" not in r
+    assert await _estado(tid, q["order_id"]) == ("en_revision", 1, 0)
+    match = (await _prueba(tid, q["order_id"])).match  # quien lo revisa ve que ya se usó
+    assert match["motivos"] == ["duplicado"] and match["coincidencias"]["no_duplicado"] is False
+    # En otro negocio esa referencia no dice nada, y una muy corta no identifica una transferencia.
+    tid2, aid2 = await _negocio_con_agente()
+    assert (await _comprobar(tid2, aid2, await _pedido(tid2)))["resultado"] == "pagado"
+    vision["leido"] = {**FUERTE, "referencia": "123"}
+    assert (await _comprobar(tid, aid, await _pedido(tid)))["resultado"] == "pagado"
+    assert (await _comprobar(tid, aid, await _pedido(tid)))["resultado"] == "pagado"
+
+
+async def test_dos_pedidos_a_la_vez_con_la_misma_transferencia_pagan_uno_solo(vision) -> None:  # type: ignore[no-untyped-def]
+    import asyncio
+
+    tid, aid = await _negocio_con_agente()
+    vision["leido"] = {**FUERTE, "referencia": "REF900100"}
+    pedidos = [await _pedido(tid) for _ in range(3)]
+    salidas = await asyncio.gather(*(_comprobar(tid, aid, p) for p in pedidos))
+    assert sorted(r["resultado"] for r in salidas) == ["en_revision", "en_revision", "pagado"]
+
+
+async def test_si_solo_falta_dinero_el_servidor_dice_cuanto(vision) -> None:  # type: ignore[no-untyped-def]
+    tid, aid = await _negocio_con_agente()
+    p = await _pedido(tid)
+    vision["leido"] = {**FUERTE, "monto": 50000, "referencia": "PARTE0001"}
+    r = await _comprobar(tid, aid, p)
+    assert r["resultado"] == "rechazado"
+    bloque = r.pop("_safe_append")
+    assert "$50.000" in bloque and "$85.000" in bloque and "faltan $35.000" in bloque
+    assert "50" not in str(r["detalle"]) + str(r["hint"]) and "35" not in str(r["detalle"]) + str(r["hint"])
+    # La misma foto lo repite; otra captura de la misma transferencia tampoco es otra parte.
+    assert (await _comprobar(tid, aid, p))["_safe_append"] == bloque
+    await _otra_foto(tid, p)
+    assert (await _comprobar(tid, aid, p))["resultado"] == "rechazado"
+    # La segunda parte no se suma sola: la confirma una persona.
+    await _otra_foto(tid, p)
+    vision["leido"] = {**FUERTE, "monto": 35000, "referencia": "PARTE0002"}
+    r2 = await _comprobar(tid, aid, p)
+    assert r2["resultado"] == "en_revision" and "_safe_append" not in r2
+    assert (await _estado(tid, p["order_id"]))[0] == "en_revision"
+    assert "pago_en_partes" in (await _prueba(tid, p["order_id"])).match["motivos"]
+
+
+@pytest.mark.parametrize("cierre", ["cancelado", "expirado"])
+async def test_no_se_pide_mas_dinero_para_un_pedido_cerrado(vision, cierre) -> None:  # type: ignore[no-untyped-def]
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async def cerrar(p: dict[str, Any]) -> None:
+        async with tenant_scope(tid), get_session() as session:
+            await session.execute(text("update pack_commerce_orders set status = :e where id = :i"), {"e": cierre, "i": p["order_id"]})
+
+    tid, aid = await _negocio_con_agente()
+    p = await _pedido(tid)
+    await cerrar(p)
+    vision["leido"] = {**FUERTE, "monto": 50000}
+    r = await _comprobar(tid, aid, p)
+    assert r["resultado"] == "en_revision" and "_safe_append" not in r
+    assert (await _prueba(tid, p["order_id"])).match["motivos"] == ["monto_menor", "pedido_no_abierto"]
+    # Se cerró después de decirle cuánto faltaba: la misma foto ya no lo repite.
+    q = await _pedido(tid)
+    assert "_safe_append" in await _comprobar(tid, aid, q)
+    await cerrar(q)
+    assert "_safe_append" not in await _comprobar(tid, aid, q)
+
+
+async def test_no_se_pide_mas_dinero_si_ya_hay_un_pago_en_revision(vision) -> None:  # type: ignore[no-untyped-def]
     tid, aid = await _negocio_con_agente()
     p = await _pedido(tid)
     vision["error"] = "sin_cuota"
+    await _comprobar(tid, aid, p)
+    await _otra_foto(tid, p)
+    vision["error"], vision["leido"] = None, {**FUERTE, "monto": 50000}
     r = await _comprobar(tid, aid, p)
-    assert r["error"] == "sin_cuota" and r["escalar"] is True
-    assert (await _estado(tid, p["order_id"]))[:2] == ("pendiente", 0)
+    assert r["resultado"] == "en_revision" and "_safe_append" not in r
+
+
+async def _rechaza_una_persona(tid: uuid.UUID, order_id: uuid.UUID) -> None:
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    async with tenant_scope(tid), get_session() as session:
+        await session.execute(
+            text("update pack_commerce_payment_proofs set status = 'rechazado', reviewed_at = now() where order_id = :i"),
+            {"i": order_id},
+        )
+        await session.execute(text("update pack_commerce_orders set payment_status = 'rechazado' where id = :i"), {"i": order_id})
+
+
+async def test_otra_captura_no_revierte_lo_que_decidio_una_persona(vision) -> None:  # type: ignore[no-untyped-def]
+    tid, aid = await _negocio_con_agente()
+    p = await _pedido(tid)
+    vision["error"] = "sin_cuota"
+    await _comprobar(tid, aid, p)
+    await _rechaza_una_persona(tid, p["order_id"])
+    await _otra_foto(tid, p)
+    vision["error"], vision["leido"] = None, {**FUERTE, "referencia": "CAPTURA01"}
+    assert (await _comprobar(tid, aid, p))["resultado"] == "en_revision"
+    assert (await _prueba(tid, p["order_id"])).match["motivos"] == ["otro_comprobante_en_duda"]
+    # Rechazada una transferencia con su referencia a la vista, otra distinta sí paga.
+    q = await _pedido(tid)
+    vision["leido"] = {**FUERTE, "monto": 50000, "referencia": "RECHAZA01"}
+    await _comprobar(tid, aid, q)
+    await _rechaza_una_persona(tid, q["order_id"])
+    await _otra_foto(tid, q)
+    vision["leido"] = {**FUERTE, "referencia": "COMPLETA1"}
+    assert (await _comprobar(tid, aid, q))["resultado"] == "pagado"
+
+
+async def test_recortar_la_referencia_de_una_transferencia_ya_usada_no_paga(vision) -> None:  # type: ignore[no-untyped-def]
+    tid, aid = await _negocio_con_agente()
+    vision["leido"] = {**FUERTE, "referencia": "USADA0001"}
+    assert (await _comprobar(tid, aid, await _pedido(tid)))["resultado"] == "pagado"
+    q = await _pedido(tid)
+    assert (await _comprobar(tid, aid, q))["resultado"] == "en_revision"
+    await _otra_foto(tid, q)
+    vision["leido"] = FUERTE  # la misma, sin referencia a la vista
+    assert (await _comprobar(tid, aid, q))["resultado"] == "en_revision"
+
+
+async def test_la_misma_foto_a_la_vez_en_dos_pedidos_paga_uno_solo(vision) -> None:  # type: ignore[no-untyped-def]
+    import asyncio
+
+    tid, aid = await _negocio_con_agente()
+    imagen = _JPEG + uuid.uuid4().bytes
+    vision["leido"] = FUERTE  # sin referencia: solo la foto los une
+    pedidos = [await _pedido(tid, imagen=imagen) for _ in range(3)]
+    salidas = await asyncio.gather(*(_comprobar(tid, aid, p) for p in pedidos))
+    assert sorted(r["resultado"] for r in salidas) == ["en_revision", "en_revision", "pagado"]
+
+
+async def test_un_comprobante_sin_leer_dice_si_ya_se_uso(vision) -> None:  # type: ignore[no-untyped-def]
+    tid, aid = await _negocio_con_agente()
+    imagen = _JPEG + uuid.uuid4().bytes
+    vision["leido"] = FUERTE
+    assert (await _comprobar(tid, aid, await _pedido(tid, imagen=imagen)))["resultado"] == "pagado"
+    q = await _pedido(tid, imagen=imagen)
+    vision["error"] = "sin_cuota"
+    await _comprobar(tid, aid, q)
+    assert (await _prueba(tid, q["order_id"])).match["motivos"] == ["sin_cuota", "duplicado"]
+
+
+async def test_con_la_segunda_parte_en_revision_la_primera_foto_no_vuelve_a_pedir_dinero(vision) -> None:  # type: ignore[no-untyped-def]
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid, aid = await _negocio_con_agente()
+    p = await _pedido(tid)
+    vision["leido"] = {**FUERTE, "monto": 50000}
+    assert "_safe_append" in await _comprobar(tid, aid, p)
+    async with tenant_scope(tid), get_session() as session:
+        await session.execute(text("update pack_commerce_orders set payment_status = 'en_revision' where id = :i"), {"i": p["order_id"]})
+    assert "_safe_append" not in await _comprobar(tid, aid, p)
+    # Y una segunda parte con otro motivo encima (sin fecha a la vista) también la mira una persona.
+    q = await _pedido(tid)
+    await _comprobar(tid, aid, q)
+    await _otra_foto(tid, q)
+    vision["leido"] = {**FUERTE, "monto": 35000, "fecha": None}
+    assert (await _comprobar(tid, aid, q))["resultado"] == "en_revision"
+
+
+async def test_si_ademas_la_cuenta_no_es_la_del_negocio_no_se_dice_cuanto_falta(vision) -> None:  # type: ignore[no-untyped-def]
+    tid, aid = await _negocio_con_agente()
+    p = await _pedido(tid)
+    vision["leido"] = {**FUERTE, "monto": 50000, "cuenta_destino": "****1111"}
+    r = await _comprobar(tid, aid, p)
+    assert r["resultado"] == "rechazado" and "_safe_append" not in r
 
 
 async def test_otro_cliente_u_otro_negocio_no_comprueban(vision) -> None:  # type: ignore[no-untyped-def]
@@ -316,3 +549,70 @@ async def test_aislamiento_del_comprobante(vision) -> None:  # type: ignore[no-u
     llamadas = vision["llamadas"]
     assert (await _comprobar(tid, aid, s))["error"] == "sin_comprobante"
     assert vision["llamadas"] == llamadas
+
+
+async def test_un_comprobante_que_coincide_en_un_pedido_cancelado_espera_a_una_persona(vision) -> None:  # type: ignore[no-untyped-def]
+    """HU-TDA-06: el pedido ya no está abierto, así que nadie lo da por pagado solo."""
+    from sqlalchemy import text
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid, aid = await _negocio_con_agente()
+    p = await _pedido(tid)
+    async with tenant_scope(tid), get_session() as session:
+        await session.execute(text("update pack_commerce_orders set status = 'cancelado' where id = :i"), {"i": p["order_id"]})
+    vision["leido"] = FUERTE
+    r = await _comprobar(tid, aid, p)
+    assert r["resultado"] == "en_revision" and "pago_confirmado" not in r
+    assert await _estado(tid, p["order_id"]) == ("en_revision", 1, 0)
+    async with tenant_scope(tid), get_session() as session:
+        fila = (
+            await session.execute(
+                text("select status, match from pack_commerce_payment_proofs where order_id = :i"), {"i": p["order_id"]}
+            )
+        ).one()
+    assert fila.status == "en_revision" and "pedido_no_abierto" in fila.match["motivos"]
+
+
+async def test_la_misma_foto_no_confirma_un_pago_que_ya_se_devolvio(vision) -> None:  # type: ignore[no-untyped-def]
+    """HU-TDA-06: manda el pedido, no lo que dijo la foto en su momento."""
+    from sqlalchemy import text
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid, aid = await _negocio_con_agente()
+    p = await _pedido(tid)
+    vision["leido"] = FUERTE
+    assert (await _comprobar(tid, aid, p))["resultado"] == "pagado"
+    for pago, espera in (("devuelto", ("error", "pago_devuelto")), ("rechazado", ("resultado", "rechazado"))):
+        async with tenant_scope(tid), get_session() as session:
+            await session.execute(
+                text("update pack_commerce_orders set payment_status = :e where id = :i"), {"e": pago, "i": p["order_id"]}
+            )
+        r = await _comprobar(tid, aid, p)
+        assert r[espera[0]] == espera[1] and "pago_confirmado" not in r
+
+
+async def test_si_el_total_cambia_mientras_se_lee_la_foto_no_se_da_por_pagado(vision, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from pack_commerce import comprobantes
+    from sqlalchemy import text
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid, aid = await _negocio_con_agente()
+    p = await _pedido(tid)
+    vision["leido"] = FUERTE
+    original = comprobantes.leer_comprobante
+
+    async def leer(*a, **k):  # type: ignore[no-untyped-def]
+        async with tenant_scope(tid), get_session() as session:
+            await session.execute(text("update pack_commerce_orders set total = total + 1000 where id = :i"), {"i": p["order_id"]})
+        return await original(*a, **k)
+
+    monkeypatch.setattr(comprobantes, "leer_comprobante", leer)
+    r = await _comprobar(tid, aid, p)
+    assert r["resultado"] == "en_revision" and "pago_confirmado" not in r
+    assert (await _estado(tid, p["order_id"]))[0] == "en_revision"

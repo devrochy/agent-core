@@ -367,12 +367,29 @@ def _resolver_componentes(
     return salida
 
 
-def revisar_ruteo(instancias: list[_Instancia], componentes: list[man.Componente]) -> list[str]:
+async def _agentes_del_negocio(tenant_id: uuid.UUID) -> set[str]:
+    async with get_session() as session:
+        filas = await session.execute(text("SELECT key FROM agents WHERE tenant_id = :t"), {"t": tenant_id})
+        return set(filas.scalars())
+
+
+def revisar_ruteo(
+    instancias: list[_Instancia],
+    componentes: list[man.Componente],
+    *,
+    agentes_del_negocio: Iterable[str] = (),
+    procedimientos_del_negocio: Iterable[str] = (),
+) -> list[str]:
     """Referencias del `routing` del KernelSpec contra la release (HU-AOS-17, ADR-0138): cada
     `rules[].agent` es la key de un especialista de la conexión y cada `rules[].start` lo declara
     algún especialista. `defaultAgent` no se exige (el lector tolerante lo fija en `general` y el
     dueño puede quitar al General; `is_default` de la instancia gana, adenda HU-AOS-16 de
-    ADR-0117). Un `routing` que no valida lo rechaza antes el contrato."""
+    ADR-0117). Un `routing` que no valida lo rechaza antes el contrato.
+
+    Las reglas son del Coordinador y valen para todas las conexiones: si el agente (o el procedimiento)
+    existe en el negocio pero no está en esta conexión, la regla queda inerte aquí, como los enlaces A2A
+    (adenda 2027-01-01 de ADR-0138). Solo es un problema lo que no existe en el negocio."""
+    agentes, procedimientos = set(agentes_del_negocio), set(procedimientos_del_negocio)
     especialistas = {c.agent_key: c for c in componentes if c.role == "specialist"}
     declarados = {pid for c in especialistas.values() for pid, _v in c.procedures}
     problemas: list[str] = []
@@ -387,9 +404,15 @@ def revisar_ruteo(instancias: list[_Instancia], componentes: list[man.Componente
             rid = str(regla.get("id"))[:40]
             agente, start = regla.get("agent"), regla.get("start")
             if isinstance(agente, str) and agente not in especialistas:
-                problemas.append(f"{rid}: el agente '{agente[:40]}' no es especialista de la conexión")
+                if agente in agentes:
+                    log.info("ruteo_regla_inerte", rule_id=rid, agente=agente[:40])
+                else:
+                    problemas.append(f"{rid}: el agente '{agente[:40]}' no existe en el negocio")
             if isinstance(start, str) and start not in declarados:
-                problemas.append(f"{rid}: ningún especialista declara '{start[:80]}'")
+                if start in procedimientos:
+                    log.info("ruteo_regla_inerte", rule_id=rid, start=start[:80])
+                else:
+                    problemas.append(f"{rid}: el negocio no tiene el procedimiento '{start[:80]}'")
     return problemas
 
 
@@ -435,8 +458,8 @@ async def _grafo_a2a(tenant_id: uuid.UUID) -> dict[str, Any] | None:
 
 # ------------------------------------------------------------------ 4-5. textos y AppSettings
 def _overrides(slug: str | None, nombres: Iterable[str]) -> dict[str, str]:
-    from core.agents.playbooks import MAX_SIZE_BYTES
     from core.onboarding import tenant_dir
+    from core.shared.playbooks import MAX_SIZE_BYTES
 
     if not slug:
         return {}
@@ -602,7 +625,12 @@ async def armar_con_instancias(
         habilidades={h.pack_id for h in habilidades} | set(plugins_del_negocio),
         derivados_por_agente=derivados_por_agente,
     )
-    ruteo = revisar_ruteo(instancias, componentes)
+    ruteo = revisar_ruteo(
+        instancias,
+        componentes,
+        agentes_del_negocio=await _agentes_del_negocio(tenant_id),
+        procedimientos_del_negocio=derivados.union(*derivados_por_agente.values()),
+    )
     if ruteo:
         raise ErrorDelBuild("ruteo_invalido", "Una regla de enrutamiento no apunta a la release.", ruteo[:10])
     grafo = await _grafo_a2a(tenant_id)

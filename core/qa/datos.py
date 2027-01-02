@@ -25,10 +25,10 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from core.admin.auth import hash_password
-from core.admin.roles import DOMINIO_DE_PRUEBA, testers_habilitados
 from core.db.models import Admin, AdminPermission, AdminSession, QaTesterDataset, Tenant, TenantUser
 from core.db.session import get_session
 from core.qa.service import QaError
+from core.security.roles import DOMINIO_DE_PRUEBA, testers_habilitados
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)
@@ -329,6 +329,12 @@ async def _reservar_negocio(ds: QaTesterDataset, nombre: str) -> None:
     ajeno con ese slug."""
     from sqlalchemy.exc import IntegrityError
 
+    from core.alta_negocio import validar_slug_del_alta
+
+    try:
+        await validar_slug_del_alta(ds.slug)  # `onboard_tenant` ya lo verá como existente
+    except ValueError as exc:
+        raise QaError("conflicto", str(exc)) from exc
     try:
         async with get_session() as session:
             tenant = (await session.execute(select(Tenant).where(Tenant.slug == ds.slug))).scalar_one_or_none()

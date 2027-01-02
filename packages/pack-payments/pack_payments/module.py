@@ -186,7 +186,7 @@ async def _apply_webhook_event(
                 select(PaymentTransaction).where(
                     PaymentTransaction.tenant_id == get_current_tenant_id(),
                     PaymentTransaction.provider_reference == event.provider_reference,
-                )
+                ).with_for_update()  # el webhook y la comprobación activa pueden llegar a la vez
             )
         ).scalar_one_or_none()
         if transaction is None:
@@ -224,8 +224,8 @@ async def _apply_webhook_event(
             transaction.status = MONTO_DISTINTO
             transaction.last_webhook_payload = raw_payload
             await session.flush()
-        elif transaction.status == MONTO_DISTINTO and event.status != "aprobado":
-            # Ya hay plata en revisión manual: un evento posterior (rechazo de otro
+        elif transaction.status in (MONTO_DISTINTO, "aprobado") and event.status != "aprobado":
+            # Ya hay plata, en revisión manual o confirmada: un evento posterior (rechazo de otro
             # intento, pendiente) no la saca de ahí ni emite nada.
             transaction.last_webhook_payload = raw_payload
             await session.flush()

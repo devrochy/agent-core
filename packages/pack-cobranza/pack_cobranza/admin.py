@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -30,6 +31,7 @@ from core.db.models import Admin, Conversation, Escalation, TenantInvitation, Te
 from core.db.session import get_owned, get_session
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
+from core.shared.tiempo_negocio import a_local, zona_del_negocio
 from pack_cobranza import rutas
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
 from pack_cobranza.evidencias import ruta_evidencia
@@ -64,7 +66,9 @@ from pack_cobranza.models import (
     SyncEvento,
     Visita,
 )
+from pack_cobranza.movimientos import marcar_pago_de_cuota, motivo_para_no_eliminar
 from pack_cobranza.permisos import GESTOR_PERMISOS
+from pack_cobranza.recaudo import total_cobrado
 
 log = get_logger(__name__)
 
@@ -412,7 +416,7 @@ async def resumen(request: Request) -> HTMLResponse:
         prestamos = (await session.execute(select(func.count()).select_from(Prestamo).where(Prestamo.tenant_id == tid, Prestamo.estatus == "vigente", Prestamo.deleted_at.is_(None)))).scalar_one()
         saldo = (await session.execute(select(func.coalesce(func.sum(Cuota.valor_esperado), 0)).where(Cuota.tenant_id == tid, Cuota.estatus.in_(("pendiente", "atrasada")), Cuota.deleted_at.is_(None)))).scalar_one()
         mora = (await session.execute(select(func.coalesce(func.sum(Cuota.valor_esperado), 0)).where(Cuota.tenant_id == tid, Cuota.estatus == "atrasada", Cuota.deleted_at.is_(None)))).scalar_one()
-        cobrado = (await session.execute(select(func.coalesce(func.sum(Pago.valor), 0)).where(Pago.tenant_id == tid, Pago.fecha_hora >= desde_semana, Pago.deleted_at.is_(None)))).scalar_one()
+        cobrado = await total_cobrado(session, tid, desde=desde_semana)
         gastos = (await session.execute(select(func.coalesce(func.sum(Gasto.valor), 0)).where(Gasto.tenant_id == tid, Gasto.fecha_hora >= desde_mes, Gasto.estado == "activo", Gasto.deleted_at.is_(None)))).scalar_one()
 
     def _fmt(v: Any) -> str:
@@ -485,8 +489,8 @@ async def monitoreo(request: Request) -> HTMLResponse:
         return RedirectResponse("/admin?flash=sin_pack&flash_type=danger", status_code=303)
     tid = get_current_tenant_id()
     async with get_session() as session:
-        conversaciones = (await session.execute(select(func.count()).select_from(Conversation).where(Conversation.tenant_id == tid))).scalar_one()
-        escalaciones = (await session.execute(select(func.count()).select_from(Escalation).where(Escalation.tenant_id == tid))).scalar_one()
+        conversaciones = (await session.execute(select(func.count()).select_from(Conversation).where(Conversation.tenant_id == tid, Conversation.deleted_at.is_(None)))).scalar_one()
+        escalaciones = (await session.execute(select(func.count()).select_from(Escalation).where(Escalation.tenant_id == tid, Escalation.deleted_at.is_(None)))).scalar_one()
         promesas = (await session.execute(select(Promesa).where(Promesa.tenant_id == tid, Promesa.deleted_at.is_(None)).order_by(Promesa.created_at.desc()).limit(20))).scalars().all()
         clientes = {c.id: f"{c.nombre} {c.apellido or ''}".strip() for c in (await session.execute(select(Cliente).where(Cliente.tenant_id == tid))).scalars().all()}
         pendientes = sum(1 for p in promesas if p.estado == "pendiente")
@@ -603,9 +607,7 @@ async def reportes(request: Request) -> HTMLResponse:
                     Cuota.fecha_vencimiento < date.today(), Cuota.deleted_at.is_(None),
                 )
             )).scalar_one()
-            cobrado = (await session.execute(
-                select(func.coalesce(func.sum(Pago.valor), 0)).where(Pago.tenant_id == tid, Pago.cliente_id.in_([p.cliente_id for p in prestamos]) if prestamos else False, Pago.deleted_at.is_(None))
-            )).scalar_one()
+            cobrado = await total_cobrado(session, tid, clientes=[p.cliente_id for p in prestamos])
             gastos = (await session.execute(select(func.coalesce(func.sum(Gasto.valor), 0)).where(Gasto.tenant_id == tid, Gasto.cartera_id == c.id, Gasto.deleted_at.is_(None)))).scalar_one()
             caja = await _caja_de(session, c.id)
             filas.append({"cartera": c.nombre, "clientes": int(n_clientes), "prestamos": len(prestamos), "saldo": float(saldo), "vencidas": int(vencidas), "cobrado": float(cobrado), "caja": float(caja.saldo_actual), "gastos": float(gastos)})
@@ -946,6 +948,12 @@ async def entity_delete(request: Request, entity: str, record_id: str) -> Redire
         async with get_session() as session:
             obj = await get_owned(session, _MODELS[entity], rid)
             if obj is not None:
+                if motivo := await motivo_para_no_eliminar(session, obj):
+                    from urllib.parse import quote
+
+                    return RedirectResponse(
+                        f"/cobranza/{entity}?flash={quote(motivo)}&flash_type=danger", status_code=303
+                    )
                 obj.deleted_at = datetime.now(UTC)
                 if hasattr(obj, "estado"):
                     obj.estado = "eliminado"
@@ -1382,9 +1390,11 @@ async def prestamo_pago(request: Request, record_id: str) -> RedirectResponse:
         if prestamo is None:
             return RedirectResponse("/cobranza/clientes?flash=Préstamo no encontrado&flash_type=danger", status_code=303)
         cuota = await get_owned(session, Cuota, cuota_id) if cuota_id else None
+        if cuota is not None and cuota.prestamo_id != prestamo.id:
+            cuota = None  # una cuota de otro préstamo no se enlaza: contaría como pagado de esa cuota
+        if cuota is not None:
+            await marcar_pago_de_cuota(session, cuota, valor)  # antes del Pago: no lo cuenta dos veces
         session.add(Pago(tenant_id=tid, cliente_id=prestamo.cliente_id, prestamo_id=prestamo.id, cuota_id=cuota.id if cuota else None, valor=valor, metodo_pago=metodo, registrado_por="propietario"))
-        if cuota is not None and cuota.prestamo_id == prestamo.id:
-            cuota.estatus = "pagada"
         prestamo.saldo = prestamo.saldo - valor
         caja = await _caja_de(session, prestamo.cartera_id)
         caja.saldo_actual = caja.saldo_actual + valor
@@ -1564,7 +1574,7 @@ async def cartera_estadisticas(request: Request, record_id: str) -> HTMLResponse
         prestamo_ids = select(Prestamo.id).where(Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id)
         saldo = (await session.execute(select(func.coalesce(func.sum(Cuota.valor_esperado), 0)).where(Cuota.tenant_id == tid, Cuota.prestamo_id.in_(prestamo_ids), Cuota.estatus.in_(("pendiente", "atrasada")), Cuota.deleted_at.is_(None)))).scalar_one()
         mora = (await session.execute(select(func.coalesce(func.sum(Cuota.valor_esperado), 0)).where(Cuota.tenant_id == tid, Cuota.prestamo_id.in_(prestamo_ids), Cuota.estatus == "atrasada", Cuota.deleted_at.is_(None)))).scalar_one()
-        cobrado = (await session.execute(select(func.coalesce(func.sum(Pago.valor), 0)).where(Pago.tenant_id == tid, Pago.prestamo_id.in_(prestamo_ids), Pago.fecha_hora >= desde_mes, Pago.deleted_at.is_(None)))).scalar_one()
+        cobrado = await total_cobrado(session, tid, desde=desde_mes, prestamos=prestamo_ids)
         gastos = (await session.execute(select(func.coalesce(func.sum(Gasto.valor), 0)).where(Gasto.tenant_id == tid, Gasto.cartera_id == cartera.id, Gasto.estado == "activo", Gasto.deleted_at.is_(None)))).scalar_one()
         snapshots = (await session.execute(select(CarteraEstadisticasSnapshot).where(CarteraEstadisticasSnapshot.tenant_id == tid, CarteraEstadisticasSnapshot.cartera_id == cartera.id).order_by(CarteraEstadisticasSnapshot.fecha.desc()).limit(14))).scalars().all()
         reportes = (await session.execute(select(ReporteDiario).where(ReporteDiario.tenant_id == tid, ReporteDiario.cartera_id == cartera.id).order_by(ReporteDiario.fecha.desc()).limit(14))).scalars().all()
@@ -1705,23 +1715,30 @@ async def _caja_de(session, cartera_id: uuid.UUID) -> Caja:
     return caja
 
 
+def inicio_del_dia(dia: date, zona: ZoneInfo) -> datetime:
+    """La medianoche de `dia` en la zona del negocio, en UTC."""
+    return datetime.combine(dia, datetime.min.time(), tzinfo=zona).astimezone(UTC)
+
+
+def desde_de_liquidacion(periodo: str, fecha: date) -> date:
+    """Primer día que cubre una liquidación de `periodo` hecha en `fecha`. Un periodo desconocido vale como diario."""
+    return fecha - timedelta(days={"semanal": 7, "quincenal": 15, "mensual": 30}.get(periodo, 0))
+
+
 async def _generar_liquidacion(cartera_id: uuid.UUID, periodo: str) -> None:
-    hoy = date.today()
-    desde = {
-        "diario": hoy,
-        "semanal": hoy - timedelta(days=7),
-        "quincenal": hoy - timedelta(days=15),
-        "mensual": hoy - timedelta(days=30),
-    }.get(periodo, hoy)
+    # El día es el del negocio: en UTC, lo cobrado en Colombia después de las 7 p. m. caía en la liquidación de mañana.
+    zona = await zona_del_negocio(get_current_tenant_id())
+    hoy = a_local(datetime.now(UTC), zona).date()
+    desde = desde_de_liquidacion(periodo, hoy)
     tid = get_current_tenant_id()
-    desde_dt = datetime.combine(desde, datetime.min.time(), tzinfo=UTC)
-    hoy_dt = datetime.combine(hoy, datetime.min.time(), tzinfo=UTC)
+    desde_dt = inicio_del_dia(desde, zona)
+    hoy_dt = inicio_del_dia(hoy, zona)
     async with get_session() as session:
         cartera = await get_owned(session, Cartera, cartera_id)
         if cartera is None:
             return
         prestamo_ids = select(Prestamo.id).where(Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id)
-        cobrado = Decimal((await session.execute(select(func.coalesce(func.sum(Pago.valor), 0)).where(Pago.tenant_id == tid, Pago.prestamo_id.in_(prestamo_ids), Pago.fecha_hora >= desde_dt, Pago.deleted_at.is_(None)))).scalar_one() or 0)
+        cobrado = await total_cobrado(session, tid, desde=desde_dt, prestamos=prestamo_ids)
         prestado = Decimal((await session.execute(select(func.coalesce(func.sum(Prestamo.valor), 0)).where(Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id, Prestamo.fecha_otorgado >= desde, Prestamo.deleted_at.is_(None)))).scalar_one() or 0)
         gastos = Decimal((await session.execute(select(func.coalesce(func.sum(Gasto.valor), 0)).where(Gasto.tenant_id == tid, Gasto.cartera_id == cartera.id, Gasto.estado == "activo", Gasto.deleted_at.is_(None)))).scalar_one() or 0)
         inyeccion = Decimal((await session.execute(select(func.coalesce(func.sum(Inyeccion.valor), 0)).where(Inyeccion.tenant_id == tid, Inyeccion.cartera_id == cartera.id, Inyeccion.deleted_at.is_(None)))).scalar_one() or 0)
@@ -1735,10 +1752,10 @@ async def _generar_liquidacion(cartera_id: uuid.UUID, periodo: str) -> None:
         clientes = (await session.execute(select(Cliente).where(Cliente.tenant_id == tid, Cliente.cartera_id == cartera.id, Cliente.deleted_at.is_(None)))).scalars().all()
         vigentes = (await session.execute(select(Prestamo.cliente_id).where(Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id, Prestamo.estatus == "vigente", Prestamo.deleted_at.is_(None)))).scalars().all()
         con_prestamo = set(vigentes)
-        visitas = (await session.execute(select(Visita.cliente_id, Visita.resultado).where(Visita.tenant_id == tid, Visita.cartera_id == cartera.id, Visita.fecha == hoy, Visita.deleted_at.is_(None)))).all()
+        visitas = (await session.execute(select(Visita.cliente_id, Visita.resultado).where(Visita.tenant_id == tid, Visita.cartera_id == cartera.id, Visita.fecha >= hoy_dt.date(), Visita.created_at >= hoy_dt, Visita.deleted_at.is_(None)))).all()
         pagaron = {v.cliente_id for v in visitas if v.resultado == "pago"}
         pagos_hoy = (await session.execute(select(Pago.fecha_hora).where(Pago.tenant_id == tid, Pago.prestamo_id.in_(prestamo_ids), Pago.fecha_hora >= hoy_dt, Pago.deleted_at.is_(None)).order_by(Pago.fecha_hora))).scalars().all()
-        horas = [pg.strftime("%H:%M") for pg in pagos_hoy if pg is not None]
+        horas = [a_local(pg, zona).strftime("%H:%M") for pg in pagos_hoy if pg is not None]
         detalle = {
             "pagaron": len(pagaron),
             "faltan": max(len(con_prestamo - pagaron), 0),

@@ -374,6 +374,6 @@ Hallazgos que no se arreglan en este runbook:
 - `meta_private.meta_tokens` sin `FORCE ROW LEVEL SECURITY`: arreglado con la migración `0148`
   (agent-core#845).
 - `inbound_trim_blocked_by_pending` salta con un stream recién creado (`last-delivered-id 0-0`):
-  es un falso aviso de `core/orchestrator/retencion_streams.py`.
+  es un falso aviso de `core/shared/retencion_streams.py`.
 - La `0003` siembra `tenant-1` en toda base nueva: aquí se purga a mano (paso 6.1).
 - Después se siembra solo `solvershub`, con el preset `plataforma-suscripciones` (paso 6.2, HU-AOS-71).

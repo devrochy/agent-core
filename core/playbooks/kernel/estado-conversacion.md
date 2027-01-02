@@ -66,6 +66,8 @@ la acción {nombre} con resultado correcto: llámala tú cuando el cliente ya di
 Faltan estos datos, en este orden: {datos}. Si el cliente ya dijo alguno en la conversación, aunque sea con sus palabras (por ejemplo, el nombre de lo que quiere), guárdalo primero con actualizar_tarea en esta misma vuelta y no se lo vuelvas a pedir. Pide los que falten en un solo mensaje, como lista numerada con el nombre de cada dato en palabras simples (nunca su nombre interno ni un código), y cierra con «puedes enviármelos en un solo mensaje». Si acabas de explicar el plan, en el mismo mensaje pon primero lo esencial del plan en una lista corta. No pidas confirmaciones ni otros datos.
 ## dato_a_pedir
 {numero}. {rotulo} (se guarda como {dato})
+## dato_a_pedir_con_opciones
+{numero}. {rotulo} (se guarda como {dato}; aquí solo se puede: {opciones}; no menciones ni ofrezcas otra opción)
 ## no_pidas_datos
 En esta etapa no le pidas datos al cliente.
 ## dato_falta_en_pausa

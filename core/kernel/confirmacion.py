@@ -17,14 +17,17 @@ import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from functools import cache
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from core.kernel.tarjeta import RotulosInvalidos
+from core.shared.texto_seguro import MAX_VALOR, limpiar
+from core.shared.tiempo_negocio import fecha_y_hora_legible
 
 MAX_CUERPO = 1024           # cuerpo de un mensaje interactivo de WhatsApp
 MAX_TITULO_BOTON = 20       # título de un botón de respuesta
-MAX_VALOR = 80
 MAX_LINEAS = 10
 MAX_LINEAS_COMPLETO = 25
 # Con documentos que se aceptan (adenda 2026-10-13): si no caben en el cuerpo del botón, sale como
@@ -54,6 +57,8 @@ class Dato:
     es_monto: bool = False
     # Enlace de un documento que el cliente acepta al confirmar (adenda 2026-10-13).
     documento_aceptado: bool = False
+    # Tipo del dato en el procedimiento: un `datetime` se muestra legible (adenda 2026-12-29).
+    tipo: str = ""
 
 
 class ResumenInvalido(ValueError):
@@ -103,24 +108,9 @@ def parsear_rotulos(contenido: str) -> Rotulos:
 
 @cache
 def rotulos_del_playbook() -> Rotulos:
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_rotulos(load_core_playbook("confirmacion_boton"))
-
-
-# Marcas de formato de WhatsApp (negrita, cursiva, tachado, monoespaciado): un valor no puede
-# tachar ni resaltar lo que el cliente confirma.
-_MARCAS_WHATSAPP = str.maketrans("", "", "*_~`")
-
-
-def limpiar(valor: Any, limite: int = MAX_VALOR, *, marcas: bool = True) -> str:
-    """Una línea visible y acotada: sin controles ni formato Unicode (saltos, bidi, ancho cero:
-    categorías Cc, Cf, Zl y Zp), sin marcas de formato de WhatsApp (`marcas=False` las deja: un
-    correo `juan_perez@…` se muestra tal cual) y sin espacios repetidos."""
-    crudo = str(valor).translate(_MARCAS_WHATSAPP) if marcas else str(valor)
-    texto = "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c for c in crudo)
-    texto = re.sub(r"\s{2,}", " ", texto).strip()
-    return texto[:limite].rstrip()
 
 
 def _parece_tarjeta(texto: str) -> bool:
@@ -169,8 +159,18 @@ def _valor_completo(dato: Dato, r: Rotulos) -> str | None:
     return None
 
 
-def _valor(dato: Dato, r: Rotulos) -> str | None:
+def _instante_legible(valor: str, zona: ZoneInfo | None) -> str:
+    """El instante ISO como lo lee el cliente; un valor que no es ISO (o fuera de rango) sale tal cual."""
+    try:
+        return fecha_y_hora_legible(datetime.fromisoformat(valor.strip()), zona)
+    except (ValueError, OverflowError):
+        return valor
+
+
+def _valor(dato: Dato, r: Rotulos, zona: ZoneInfo | None = None) -> str | None:
     v = dato.valor
+    if dato.tipo == "datetime" and isinstance(v, str):
+        v = _instante_legible(v, zona)
     if isinstance(v, bool):
         return r.textos["verdadero"] if v else r.textos["falso"]
     if isinstance(v, int | float):
@@ -184,7 +184,7 @@ def _valor(dato: Dato, r: Rotulos) -> str | None:
     return None  # listas, objetos y None no se muestran
 
 
-def _rotulo(nombre: str, rotulos: Mapping[str, str] | None = None) -> str | None:
+def rotulo_visible(nombre: str, rotulos: Mapping[str, str] | None = None) -> str | None:
     """El rótulo que publicó la habilidad (`MCPHost.register_rotulos`, ya saneado) o el nombre con
     espacios: `metodo_entrega` → "Metodo entrega". Los ids no se muestran."""
     if nombre == "id" or nombre.endswith("_id") or nombre.endswith("_ids"):
@@ -205,6 +205,7 @@ def armar(
     rotulos: Mapping[str, str] | None = None,
     completo: bool = False,
     instrucciones: tuple[str, str] | None = None,
+    zona: ZoneInfo | None = None,
 ) -> Confirmacion:
     """El mensaje de confirmación de UNA petición. `payload` es el id firmado del botón.
 
@@ -221,7 +222,8 @@ def armar(
     cliente confirma TODO lo que ve, así que nada se recorta; si no cabe en el botón, sale como
     texto, y si tampoco cabe ahí, `ResumenInvalido`. El orden es el de `datos`.
     `instrucciones`: `(con botón, como texto)` en lugar de las del playbook (las opciones directas,
-    ADR-0172, confirman con «Confirmar» o «Cancelar» y no admiten pedir cambios por escrito)."""
+    ADR-0172, confirman con «Confirmar» o «Cancelar» y no admiten pedir cambios por escrito).
+    `zona`: la del negocio, para mostrar los datos de tipo `datetime` (nunca cambia lo que se firma)."""
     rot = r if r is not None else rotulos_del_playbook()
     vistos: set[str] = set()
     normales: list[str] = []
@@ -238,10 +240,10 @@ def armar(
             continue
         if dato.nombre in vistos and not completo:
             continue
-        rotulo = _rotulo(dato.nombre, rotulos)
+        rotulo = rotulo_visible(dato.nombre, rotulos)
         if rotulo is None:
             continue  # un id (`variant_id`): nunca se muestra
-        valor = _valor_completo(dato, rot) if completo else _valor(dato, rot)
+        valor = _valor_completo(dato, rot) if completo else _valor(dato, rot, zona)
         # Un valor de una lista (`pago_en_linea`) con rótulo de la habilidad (`payment_method.pago_en_linea`).
         propio = (rotulos or {}).get(f"{dato.nombre}.{dato.valor}") if isinstance(dato.valor, str) else None
         if propio and valor is not None:
@@ -308,7 +310,7 @@ def pregunta(datos: Sequence[str], rotulos: Mapping[str, str] | None = None, r: 
     habilidad (o el nombre con espacios), numerada, y el cierre. Los nombres sin rótulo mostrable se omiten; sin ninguno,
     lanza `ResumenInvalido` (quien llama escala como antes)."""
     rot = r if r is not None else rotulos_del_playbook()
-    visibles = [x for n in datos if (x := _rotulo(n, rotulos)) is not None]
+    visibles = [x for n in datos if (x := rotulo_visible(n, rotulos)) is not None]
     if not visibles:
         raise ResumenInvalido("nada que preguntar")
     lineas = [rot.textos["vineta"].format(numero=i, rotulo=x) for i, x in enumerate(visibles, start=1)]
@@ -322,6 +324,28 @@ def sin_resumen(r: Rotulos | None = None) -> Confirmacion:
     rot = r if r is not None else rotulos_del_playbook()
     texto = rot.textos["sin_resumen"]
     return Confirmacion(cuerpo=texto, payload="", titulo_boton="", texto=texto)
+
+
+def _letras(texto: str) -> str:
+    """Solo letras y números, sin tildes ni mayúsculas: «*Sí, confirmo*» y «si confirmo» son lo mismo."""
+    sin_tildes = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
+    return f" {' '.join(re.findall(r'[a-z0-9]+', sin_tildes.casefold()))} "
+
+
+@cache
+def _marcas_del_resumen() -> tuple[str, ...]:
+    """El encabezado del resumen y el final de sus instrucciones («si algo no, escríbeme qué cambiar»)."""
+    t = rotulos_del_playbook().textos
+    instrucciones = [t[f"instruccion_{x}"] for x in ("boton", "texto", "boton_documentos", "texto_documentos")]
+    frases = {t["encabezado"].split("{", 1)[0], *(i.rsplit(";", 1)[-1] for i in instrucciones)}
+    return tuple(sorted(m for m in map(_letras, frases) if len(m.split()) >= 4))  # una frase corta no identifica nada
+
+
+def imita_resumen(texto: str) -> bool:
+    """¿El texto del modelo copia el mensaje con el que el sistema pide confirmar? Ese mensaje solo lo arma `armar`; el
+    modelo lo lee en el historial y a veces escribe uno igual, que no registra nada (adenda 2027-01-01 de ADR-0113)."""
+    plano = _letras(texto)
+    return any(m in plano for m in _marcas_del_resumen())
 
 
 def datos_de_args(
@@ -345,6 +369,6 @@ def datos_de_args(
 rotulos = rotulos_del_playbook
 
 __all__ = [
-    "Confirmacion", "Dato", "ResumenInvalido", "Rotulos", "armar", "datos_de_args", "limpiar", "parsear_rotulos",
+    "Confirmacion", "Dato", "ResumenInvalido", "Rotulos", "armar", "datos_de_args", "imita_resumen", "limpiar", "parsear_rotulos",
     "pregunta", "rotulos", "rotulos_del_playbook", "sin_resumen",
 ]

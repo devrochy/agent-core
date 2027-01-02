@@ -486,7 +486,7 @@ async def test_el_aviso_lee_el_reporte_en_su_negocio(monkeypatch) -> None:
 
 
 async def test_feedback_pendientes_cuenta_entre_negocios_sin_scope(app_client, tenant_setup) -> None:
-    from core.observability.sondas import _feedback_pendientes
+    from core.composicion.sondas import _feedback_pendientes
 
     antes = await _feedback_pendientes()
     a, b = await _negocio(), await _negocio()

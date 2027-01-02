@@ -77,7 +77,6 @@ from core.admin.meta_templates_service import (
 )
 from core.admin.permissions import OWNER_GRANTABLE_SECTIONS
 from core.admin.permissions import catalog as sections_catalog
-from core.admin.roles import actua_como_master, es_master, es_tester
 from core.admin.settings_service import (
     format_business_ranges,
     parse_business_ranges,
@@ -134,7 +133,9 @@ from core.llm.difficulty_router import (
 )
 from core.mcp.host import mcp_host
 from core.plugin_manager import plugin_manager
+from core.security.roles import actua_como_master, es_master, es_tester
 from core.shared.crypto import get_secret_box
+from core.shared.identificador_cliente import identificador_visible
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id, negocios_de_cuenta, tenant_scope
 from core.shared.test_mode import TEST_CHANNEL, no_es_prueba
@@ -180,10 +181,10 @@ async def leads_global(request: Request) -> HTMLResponse:
     """
     from sqlalchemy import select as _select
 
-    from core.admin.lead_registry import lead_registry
     from core.admin.permissions import require_section
     from core.db.models import Customer
     from core.db.session import get_session
+    from core.shared.lead_registry import lead_registry
     from core.shared.tenant import get_current_tenant_id
 
     ctx = await _base_context(request, "leads")
@@ -202,6 +203,7 @@ async def leads_global(request: Request) -> HTMLResponse:
                     Customer.deleted_at.is_(None),
                     # El cliente sintético del playground no es un lead del negocio.
                     Customer.channel != TEST_CHANNEL,
+                    Customer.provisional.is_(False),
                 )
                 .order_by(Customer.created_at.desc())
                 .limit(500)
@@ -233,10 +235,10 @@ async def leads_global(request: Request) -> HTMLResponse:
     rows = []
     for c in customers:
         row: dict[str, Any] = {
-            "cliente": c.name or c.external_id,
+            "cliente": c.name or identificador_visible(c.external_id),
             "canal": c.channel,
             "alta": c.created_at.strftime("%Y-%m-%d") if c.created_at else "—",
-            "search": f"{c.name or ''} {c.external_id} {c.channel}",
+            "search": f"{c.name or ''} {identificador_visible(c.external_id)} {c.channel}",
         }
         row.update(pack_values.get(c.id, {}))
         rows.append(row)
@@ -1152,6 +1154,7 @@ async def dashboard(request: Request):
                 select(func.count(Conversation.id)).where(
                     Conversation.tenant_id == my_tenant,
                     Conversation.started_at >= week_ago,
+                    Conversation.deleted_at.is_(None),
                     Conversation.channel != TEST_CHANNEL,
                 )
             )
@@ -1175,6 +1178,7 @@ async def dashboard(request: Request):
                 select(func.count(Escalation.id)).where(
                     Escalation.tenant_id == my_tenant,
                     Escalation.status == "pendiente",
+                    Escalation.deleted_at.is_(None),
                 )
             )
         ).scalar() or 0
@@ -1202,6 +1206,7 @@ async def dashboard(request: Request):
                 .where(
                     Conversation.tenant_id == my_tenant,
                     Conversation.channel != TEST_CHANNEL,
+                    Conversation.deleted_at.is_(None),
                 )
                 .order_by(Conversation.started_at.desc())
                 .limit(8)
@@ -1230,7 +1235,7 @@ async def dashboard(request: Request):
             {
                 "id": conv.id,
                 "customer_name": cust.name,
-                "external_id": cust.external_id,
+                "external_id": identificador_visible(cust.external_id),
                 "status": conv.status,
             }
             for conv, cust in recent_rows
@@ -1250,7 +1255,7 @@ async def conversations_list(request: Request):
             await session.execute(
                 select(Conversation, Customer)
                 .join(Customer, Customer.id == Conversation.customer_id)
-                .where(Conversation.channel != TEST_CHANNEL)
+                .where(Conversation.channel != TEST_CHANNEL, Conversation.deleted_at.is_(None))
                 .order_by(Conversation.started_at.desc())
                 .limit(100)
             )
@@ -1259,7 +1264,7 @@ async def conversations_list(request: Request):
         {
             "id": conv.id,
             "customer_name": cust.name,
-            "external_id": cust.external_id,
+            "external_id": identificador_visible(cust.external_id),
             "channel": conv.channel,
             "status": conv.status,
             "bot_paused": conv.bot_paused,
@@ -1297,7 +1302,7 @@ async def conversation_detail(request: Request, conversation_id: uuid.UUID):
     ctx.update(
         conversation_id=conversation.id,
         customer_name=customer.name if customer else None,
-        external_id=customer.external_id if customer else "",
+        external_id=identificador_visible(customer.external_id) if customer else "",
         status=conversation.status,
         bot_paused=conversation.bot_paused,
         channel=conversation.channel,
@@ -1366,6 +1371,7 @@ async def escalations_list(request: Request):
                 select(Escalation, Conversation, Customer)
                 .join(Conversation, Conversation.id == Escalation.conversation_id)
                 .join(Customer, Customer.id == Conversation.customer_id)
+                .where(Escalation.deleted_at.is_(None))
                 .order_by(Escalation.created_at.desc())
                 .limit(100)
             )
@@ -1374,7 +1380,7 @@ async def escalations_list(request: Request):
         {
             "conversation_id": conv.id,
             "customer_name": cust.name,
-            "external_id": cust.external_id,
+            "external_id": identificador_visible(cust.external_id),
             "reason": esc.reason,
             "summary": esc.summary,
             "status": esc.status,

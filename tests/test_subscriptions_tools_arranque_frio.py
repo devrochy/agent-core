@@ -53,8 +53,8 @@ async def _ofrecidas(host) -> set[str]:  # type: ignore[no-untyped-def]
 async def test_core_registrado_antes_de_activar_el_pack(
     registro_vacio, negocio_con_suscripciones
 ) -> None:
+    from core.composicion.core_skill import register_core_skills
     from core.mcp.host import MCPHost
-    from core.tools.core_skill import register_core_skills
 
     host = MCPHost()
     register_core_skills(host)  # 1. skills del core, sin proveedores todavía
@@ -79,8 +79,8 @@ async def test_orden_del_servidor_api(registro_vacio, negocio_con_suscripciones)
 
 @pytest.mark.asyncio
 async def test_sin_el_pack_en_el_spec_no_se_ofrecen(registro_vacio, monkeypatch) -> None:
+    from core.composicion.core_skill import register_core_skills
     from core.mcp.host import MCPHost
-    from core.tools.core_skill import register_core_skills
 
     async def _packs() -> set[str]:
         return {"pack_commerce"}
@@ -95,8 +95,8 @@ async def test_sin_el_pack_en_el_spec_no_se_ofrecen(registro_vacio, monkeypatch)
 @pytest.mark.asyncio
 async def test_sin_negocio_en_contexto_no_se_ofrecen(registro_vacio) -> None:
     """Fail-closed con el `packs_del_negocio` real: sin tenant en contexto, no se ofrecen."""
+    from core.composicion.core_skill import register_core_skills
     from core.mcp.host import MCPHost
-    from core.tools.core_skill import register_core_skills
 
     host = MCPHost()
     register_core_skills(host)

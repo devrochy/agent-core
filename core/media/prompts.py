@@ -6,7 +6,7 @@ playbook versionado `core/playbooks/kernel/media.md`.
 
 from __future__ import annotations
 
-from core.agents.playbooks import load_core_playbook
+from core.shared.playbooks import load_core_playbook
 
 PLAYBOOK = "media"
 PLAYBOOK_RESPUESTAS = "media_respuestas"

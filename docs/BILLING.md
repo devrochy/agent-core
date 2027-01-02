@@ -138,6 +138,15 @@ cron no corre, el enforcement igual bloquea porque se evalúa al momento.
 Un admin `master` puede cambiar el plan o extender el período desde `/admin/tenants`
 (soporte); la acción se registra en `audit_log`.
 
+**Negocio de la casa exento** (enmienda 2026-12-22 de ADR-0045): los UUID de
+`BILLING_NEGOCIOS_EXENTOS` (hoy solo `solvershub`) nunca quedan no operacionales por su
+suscripción, no pasan a `past_due`/`expired` ni reciben cobros de renovación
+(`core/billing/exentos.py`). Las cuotas y el crédito del mes sí les aplican. Vacía = nadie exento.
+
+**Alerta al bloquear:** cuando el cron pasa a `past_due`/`expired` un negocio con conexiones
+activas (sin contar el Centro de pruebas), manda `send_alert` crítica y un push a los dueños de
+los negocios vendedores (`PROVISIONING_SELLER_TENANTS`).
+
 ## 6. Pago con Wompi
 
 - El cobro de **plataforma** usa credenciales propias (`.env`), nunca las del tenant.

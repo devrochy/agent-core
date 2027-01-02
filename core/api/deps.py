@@ -35,10 +35,10 @@ from core.admin.permissions import (
     pack_section_keys,
     permissions_for,
 )
-from core.admin.roles import actua_como_master
 from core.api.errors import ApiError
 from core.db.models import Admin
 from core.plugin_manager import plugin_manager
+from core.security.roles import actua_como_master
 from core.shared.tenant import negocios_de_cuenta, tenant_scope
 
 

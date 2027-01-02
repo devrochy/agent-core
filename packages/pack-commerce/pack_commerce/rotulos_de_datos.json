@@ -1,4 +1,9 @@
 {
+  "full_name": "Nombre",
+  "id_document": "Documento",
+  "phone": "Teléfono",
+  "email": "Correo",
+  "municipality": "Ciudad",
   "address": "Dirección",
   "payment_method": "Forma de pago",
   "payment_method.pago_en_linea": "Pago en línea",

@@ -1,7 +1,7 @@
 """Perfil del cliente y recuerdos de conversaciones pasadas en el prompt (HU-ARCH-35).
 
 Los dos entran al bloque dinámico como dato y nunca como instrucción (invariante 7): cada clave y
-cada valor se escapan y delimitan con `tarjeta.escapar`, como las notas del equipo y la relación con
+cada valor se escapan y delimitan con `texto_seguro.escapar`, como las notas del equipo y la relación con
 el negocio. El escape se hace al leer, así que protege también lo que ya estaba guardado. Los rótulos
 viven en el playbook del kernel `memoria-del-cliente` (invariante 3). Sin datos no hay bloque.
 """
@@ -13,7 +13,7 @@ from collections.abc import Iterable, Mapping
 from functools import cache
 from typing import Any
 
-from core.kernel.tarjeta import escapar
+from core.shared.texto_seguro import escapar
 
 PLAYBOOK = "memoria-del-cliente"
 MAX_BLOQUE_CHARS = 2000
@@ -53,7 +53,7 @@ def parsear_rotulos(contenido: str) -> dict[str, str]:
 @cache
 def rotulos() -> dict[str, str]:
     """Rótulos del playbook del kernel (fail-closed: si el archivo está roto, lanza)."""
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_rotulos(load_core_playbook(PLAYBOOK))
 

@@ -367,7 +367,7 @@ async def consolidar_y_purgar(
     (`medir_creditos`), así que no se cobra distinto de lo que mediría el cubo.
     """
     from core.billing.creditos import _creditos_de_la_fila
-    from core.billing.tarifario import TARIFARIO_V1, TARIFARIO_VIGENTE, trm_vigente
+    from core.ia.tarifario import TARIFARIO_V1, TARIFARIO_VIGENTE, trm_vigente
     from core.mcp.sandbox import SandboxPrueba
     from core.memory import working as working_memory
 
@@ -454,7 +454,7 @@ async def consolidar_y_purgar(
 def _credito_del_simulador(proveedor: Any, respuesta: Any) -> tuple[Decimal, Decimal, int, int]:
     """`(créditos, USD, tokens de entrada, de salida)` de una llamada del cliente simulado. Siempre con la llave de la
     plataforma. Un proveedor sin tarifas cuenta 0 (como `generar_estructurado`)."""
-    from core.billing.tarifario import creditos_por_evento, trm_vigente
+    from core.ia.tarifario import creditos_por_evento, trm_vigente
     from core.llm.base import costo_de_respuesta
 
     uso = getattr(respuesta, "usage", None)

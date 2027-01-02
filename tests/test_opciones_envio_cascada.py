@@ -325,7 +325,7 @@ def test_el_pie_viaja_en_el_interactivo_y_se_valida() -> None:
 
 # ---------------------------------------------------------------- la tool del agente
 def tool_core():
-    from core.tools.core_skill import CoreSkill
+    from core.composicion.core_skill import CoreSkill
 
     return next(t for t in CoreSkill().get_tools() if t.name == "enviar_plantilla_opciones")
 
@@ -359,8 +359,8 @@ async def test_la_tool_solo_se_ofrece_con_la_bandera_encendida() -> None:
 
 @pytest.mark.asyncio
 async def test_el_handler_solo_envia_a_la_conversacion_del_turno_con_su_clave_de_idempotencia(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.composicion.core_skill import CoreSkill
     from core.mcp.types import ToolContext
-    from core.tools.core_skill import CoreSkill
 
     capturado: dict[str, Any] = {}
 

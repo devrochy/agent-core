@@ -147,6 +147,36 @@ async def test_liquidacion_por_periodo(app_client) -> None:
         assert body["cobrado"] >= 0 and body["gastos"] >= 0 and body["comision"] >= 0
 
 
+async def test_la_liquidacion_del_panel_de_noche_cubre_el_dia_del_negocio(app_client, monkeypatch) -> None:
+    """A las 9 p. m. en Colombia ya es mañana en UTC: cuenta lo cobrado esa tarde y no lo de la noche anterior."""
+    from datetime import UTC, datetime, timedelta
+
+    import pack_cobranza.admin_api as admin_api
+    from pack_cobranza.models import Pago
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    esc = await _escenario(app_client, "caja-liq-noche")
+    h = await _owner(app_client, esc)
+    noche = datetime(2026, 3, 11, 2, 0, tzinfo=UTC)  # 10 de marzo, 9 p. m. en Bogotá
+
+    class Reloj(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return noche
+
+    async with tenant_scope(esc.tid):
+        async with get_session() as session:
+            comun = {"tenant_id": esc.tid, "cliente_id": esc.cliente_id, "prestamo_id": esc.prestamo_id}
+            session.add(Pago(**comun, valor=3000, fecha_hora=noche - timedelta(hours=5)))  # 4 p. m. del 10
+            session.add(Pago(**comun, valor=444, fecha_hora=noche - timedelta(hours=22)))  # 11 p. m. del 9
+    monkeypatch.setattr(admin_api, "datetime", Reloj)
+    r = await app_client.post(f"{ADMIN}/portfolios/{esc.cartera_id}/liquidations", json={"periodo": "diario"}, headers=h)
+    assert r.status_code == 201, r.text
+    assert r.json()["fecha"] == "2026-03-10" and r.json()["cobrado"] == 3000
+
+
 async def test_el_token_del_gestor_no_opera_la_caja_del_panel(app_client) -> None:
     esc = await _escenario(app_client, "caja-perm")
     await _fijar_permisos(esc, set(TODOS))

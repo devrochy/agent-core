@@ -7,6 +7,7 @@ texto del modelo; los rótulos, del playbook del kernel `confirmacion_boton`.
 from __future__ import annotations
 
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -150,3 +151,31 @@ def test_topes_del_interactivo_se_validan_antes_de_encolar() -> None:
     assert not interactivo_valido({**ok, "buttons": [{"id": "a", "title": "x" * 21}]})
     assert not interactivo_valido({**ok, "buttons": []})
     assert not interactivo_valido({**ok, "type": "list"})
+
+
+@pytest.mark.parametrize(
+    ("valor", "zona", "texto"),
+    [
+        ("2026-11-23T15:00:00-05:00", "America/Bogota", "lunes 23 de noviembre de 2026, 3:00 p. m."),
+        ("2026-11-24T02:30:00+00:00", "America/Bogota", "lunes 23 de noviembre de 2026, 9:30 p. m."),
+        ("2026-11-23T20:00:00Z", "America/Mexico_City", "lunes 23 de noviembre de 2026, 2:00 p. m."),
+        # Sin zona ya es la hora del negocio: no se mueve.
+        ("2026-11-23T12:05:00", "America/Mexico_City", "lunes 23 de noviembre de 2026, 12:05 p. m."),
+        ("2026-11-23T00:00:00", "America/Bogota", "lunes 23 de noviembre de 2026, 12:00 a. m."),
+        # No se pudo leer la zona del negocio: la del propio valor.
+        ("2026-11-23T15:00:00-05:00", None, "lunes 23 de noviembre de 2026, 3:00 p. m."),
+        # Lo que no es una fecha, o se sale de rango al convertir, sale tal cual: nunca rompe el resumen.
+        ("mañana a las 3", "America/Bogota", "mañana a las 3"),
+        ("0001-01-01T00:00:00+00:00", "America/Bogota", "0001-01-01T00:00:00+00:00"),
+    ],
+)
+def test_una_fecha_y_hora_se_muestra_legible_en_la_zona_del_negocio(valor: str, zona: str | None, texto: str) -> None:
+    dato = Dato("cuando", valor, tipo="datetime")
+    c = confirmacion.armar("t", [dato], PAYLOAD, zona=ZoneInfo(zona) if zona else None)
+    assert f"• Cuando: {texto}\n" in c.cuerpo and f"• Cuando: {texto}\n" in c.texto
+    assert dato.valor == valor and c.payload == PAYLOAD
+
+
+def test_solo_un_dato_de_tipo_datetime_se_reescribe() -> None:
+    iso = "2026-11-23T15:00:00-05:00"
+    assert f"• Nota: {iso}" in confirmacion.armar("t", [Dato("nota", iso)], PAYLOAD, zona=ZoneInfo("America/Bogota")).cuerpo

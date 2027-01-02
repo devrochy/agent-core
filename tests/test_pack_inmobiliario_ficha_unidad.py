@@ -158,3 +158,35 @@ async def test_un_link_de_mapa_inventado_se_quita_y_la_frase_falla() -> None:
 @pytest.mark.parametrize("texto", ["¿Quieres que te envíe la ficha?", "Si quieres, te mando la ficha después."])
 async def test_las_preguntas_y_los_condicionales_no_son_afirmaciones(texto: str) -> None:
     assert verificar(texto, Evidencia.desde([]), await afirmaciones()).passed is True
+
+
+@pytest.mark.parametrize(
+    ("texto", "tool"),
+    [
+        ("Listo, tu visita al apartamento quedó agendada para el sábado.", "inmo_agendar_visita"),
+        ("Ya agendé tu visita para el sábado.", "inmo_agendar_visita"),
+        ("Quedó reprogramada tu visita.", "inmo_reprogramar_visita"),
+        ("Tu visita quedó cancelada.", "inmo_cancelar_visita"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_una_visita_se_afirma_solo_con_su_accion_del_turno(texto: str, tool: str) -> None:
+    assert verificar(texto, Evidencia.desde([]), await afirmaciones()).passed is False
+    # `_ok` lo pone el loop según traiga `error`.
+    fallida = {"estado": "horario_ocupado", "error": "horario_ocupado", "_ok": False, "_tool_name": tool}
+    assert verificar(texto, Evidencia.desde([fallida]), await afirmaciones()).passed is False
+    assert verificar(texto, Evidencia.desde([{"estado": "ok", "_tool_name": tool}]), await afirmaciones()).passed is True
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Tu visita está agendada para el sábado a las 10:00.",  # recuerda una que ya existía
+        "Tu cita quedó agendada para el martes.",  # de un agente de citas que comparte la conexión
+        "¿Quieres que agende la visita para el sábado?",
+        "Tu visita no quedó agendada: ese horario se ocupó.",
+    ],
+)
+@pytest.mark.asyncio
+async def test_lo_que_no_afirma_una_visita_nueva_pasa(texto: str) -> None:
+    assert verificar(texto, Evidencia.desde([]), await afirmaciones()).passed is True

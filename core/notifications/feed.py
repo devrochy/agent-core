@@ -2,7 +2,8 @@
 
 Una notificación es del negocio, no de una persona: la ve el dueño, el master (que opera el
 negocio seleccionado) y el colaborador con acceso EXPLÍCITO a su `section` (heredar `read` por
-defecto no da avisos, mismo criterio que `notification_recipients`, ADR-0136). El estado de
+defecto no da avisos, mismo criterio que `notification_recipients`, ADR-0136). La excepción son las
+secciones de `SECCIONES_CON_AVISO_HEREDADO`: ahí basta el acceso que da el rol. El estado de
 lectura es por admin (`notification_reads`, `notification_state`).
 
 Todas las funciones reciben la sesión del llamador y asumen `tenant_scope` abierto.
@@ -18,7 +19,6 @@ from sqlalchemy import ColumnElement, and_, false, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core.admin.permissions import resolver_explicito
-from core.admin.roles import actua_como_master
 from core.db.models import (
     Admin,
     AdminPermission,
@@ -27,6 +27,11 @@ from core.db.models import (
     NotificationState,
     TenantUser,
 )
+from core.security.roles import actua_como_master
+
+# Clientes: quien los ve por su rol también recibe sus avisos, entre ellos los recordatorios de seguimiento
+# (enmienda 2027-01-01 de ADR-0167). Una fila `none` lo sigue apagando.
+SECCIONES_CON_AVISO_HEREDADO: frozenset[str] = frozenset({"leads"})
 
 
 def ve_notificacion(
@@ -40,8 +45,9 @@ def ve_notificacion(
     """¿Este admin ve una notificación de `section`? Función pura.
 
     Master (o tester habilitado) y dueño ven todo. Un colaborador, solo con una fila
-    explícita que le dé acceso a la sección (sub-sección > pack; `none` deniega). Sin rol en
-    el negocio y sin ser master, no ve nada. `section=None` = solo dueños y masters.
+    explícita que le dé acceso a la sección (sub-sección > pack; `none` deniega) o, en las
+    `SECCIONES_CON_AVISO_HEREDADO`, con el acceso que da su rol. Sin rol en el negocio y sin ser
+    master, no ve nada. `section=None` = solo dueños y masters.
     `es_destinatario`: la notificación va dirigida a este admin (la ve aunque no tenga la sección).
     """
     if actua_master or tenant_role == "owner":
@@ -53,7 +59,9 @@ def ve_notificacion(
     if section is None:
         return False
     hay_fila, acceso = resolver_explicito(explicitos, section)
-    return hay_fila and acceso is not None
+    if hay_fila:
+        return acceso is not None
+    return section in SECCIONES_CON_AVISO_HEREDADO and tenant_role == "colaborador"
 
 
 async def explicitos_de(

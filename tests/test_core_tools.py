@@ -12,7 +12,7 @@ import pytest
 
 from core.agents.responses import load_response
 from core.agents.turno import AgenteDelTurno, agente_desde_defaults
-from core.tools.core_skill import CoreSkill
+from core.composicion.core_skill import CoreSkill
 
 EXPECTED_TOOLS = {
     "escalate_to_human",

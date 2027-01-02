@@ -53,7 +53,10 @@ core/                  monolito modular (todo el runtime en un proceso)
   api/                 API JSON /api/v1 (ADR-0076/0077): realms admin+gestor, OpenAPI → tipos TS
   db/                  tenant_scope→set_config, RLS, migraciones
   tasks/               celery (crons), colas
+  composicion/         conecta las capas: handlers de eventos, avisos de packs, tools del core, sondas y
+                       puertos de la base (ADR-0239); nadie de abajo la importa
 packages/contracts     tipos compartidos (pydantic), congelados, sin dependencias
+packages/sdk           lo único que un pack migrado importa de la plataforma (ADR-0238)
 packages/pack-*        verticales instalables (pack-commerce, pack-calendar)
 plugins/               heredado del monolith (migrando a packages/pack-*)
 tenants/               artefactos por tenant, GITIGNORED (catalog.json · docs/ · evals/)
@@ -79,13 +82,21 @@ o `/admin/tenants/nuevo`), nunca código por cliente.
 - Toda tool nueva se crea con `/new-tool`.
 - Toda ruta de la API `/api/v1` se refleja en `docs/openapi.json` con
   `python scripts/export_openapi.py` (commiteado: el panel y la app generan tipos TS
-  desde ahí, ADR-0077).
+  desde ahí, ADR-0077). El mismo comando escribe `docs/openapi-tienda.json`, con las rutas públicas de la
+  tienda, para `solvershub-tienda` (ADR-0235).
 - Antes de cerrar cualquier tanda de cambios: correr el subagente `auditor-multitenant`.
 - El changelog de cada PR va en **un archivo nuevo** `changelog.d/AAAA-MM-DD-<tema>.md`, no
   en `CHANGELOG.md`: así los PRs en paralelo no chocan. La release los consolida
   (`scripts/changelog.py`, ver `changelog.d/README.md`).
 - Un cambio no está completo si `ruff check` && `pytest` no pasan.
 - Los PR a `develop` se abren con `/abrir-pr`.
+
+## Enlaces al panel y a la landing
+
+Las direcciones del panel y de la landing van en inglés (`/connections`, `/calendar`, `/checkout/confirm`). Los enlaces
+nuevos en correos, avisos y redirecciones usan esas; las de antes en español siguen vivas como 308 en cada frontend.
+Los mensajes de error y los rótulos de catálogos se escriben en español: panel y app los pasan a inglés con su
+`api.json`, así que un texto nuevo o cambiado necesita su fila allá.
 
 ## Herramientas de asistentes IA (OpenCode + Claude Code)
 

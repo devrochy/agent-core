@@ -16,6 +16,8 @@ import pytest
 from agentcore_channel_telegram.adapters import teclado_contacto
 from test_telegram_salida import CREDS, BotFalso, _con_telegram, _patch_cliente
 
+from core.composicion import core_skill
+from core.composicion.core_skill import CoreSkill, hay_canal_que_pide_contacto
 from core.gateway.channels.base import ProviderError
 from core.gateway.connection_types import (
     CAPACIDADES_POR_TIPO,
@@ -24,8 +26,6 @@ from core.gateway.connection_types import (
 )
 from core.gateway.sender import contacto_valido, interactivo_valido
 from core.mcp.types import ToolContext
-from core.tools import core_skill
-from core.tools.core_skill import CoreSkill, hay_canal_que_pide_contacto
 
 CONTACTO = {"type": "contacto", "body": "Para buscar tu cuenta necesito tu número.", "button": "Compartir mi teléfono"}
 

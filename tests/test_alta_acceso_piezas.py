@@ -14,7 +14,7 @@ def _inv(*, con_enlace: bool) -> InvitacionOwner:
         admin_id=uuid.uuid4(),
         email="dueno@example.test",
         con_enlace=con_enlace,
-        enlace="https://panel.example.test/invitacion#tok" if con_enlace else "https://panel.example.test",
+        enlace="https://panel.example.test/invitation#tok" if con_enlace else "https://panel.example.test",
         vence=datetime(2026, 11, 3, tzinfo=UTC),
     )
 
@@ -23,7 +23,7 @@ def test_el_correo_con_enlace_dice_la_vigencia_y_no_lleva_el_negocio_en_el_asunt
     asunto, cuerpo = asunto_y_cuerpo(_inv(con_enlace=True), negocio="Pizzería Ana", nombre=None, origen="panel")
     assert asunto == "Tu acceso a SolversHub"
     assert "Pizzería Ana" not in asunto
-    assert "«Pizzería Ana»" in cuerpo and "/invitacion#tok" in cuerpo and "03/11/2026" in cuerpo
+    assert "«Pizzería Ana»" in cuerpo and "/invitation#tok" in cuerpo and "03/11/2026" in cuerpo
 
 
 def test_la_invitacion_en_la_app_del_panel_no_habla_de_una_compra() -> None:

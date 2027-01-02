@@ -17,7 +17,9 @@ El protocolo vive en el core (dueño del connector); el paquete de canal
 from __future__ import annotations
 
 import json
+import time
 import uuid
+from contextvars import ContextVar
 from typing import Any
 
 from core.shared.logger import get_logger
@@ -25,6 +27,17 @@ from core.shared.logger import get_logger
 log = get_logger(__name__)
 
 REPLY_TIMEOUT_S = 45
+# El cliente de Redis corta toda lectura a los 5 s (`socket_timeout` por defecto de redis-py 8): un BLPOP más
+# largo falla aunque el connector esté enviando, y el reintento mandaba el mismo mensaje otra vez. La espera se
+# parte en tramos más cortos que ese corte hasta completar `REPLY_TIMEOUT_S`.
+_TRAMO_ESPERA_S = 2
+REPLY_TTL_S = 3600  # una respuesta que ya nadie espera no se queda en Redis para siempre
+# Marca `envío -> wamid` que deja el connector al enviar. Cubre todos los reintentos de la tarea de salida.
+_ENVIADO_PREFIX = "waweb:enviado:"
+ENVIADO_TTL_S = 6 * 3600
+# Id estable del envío (el de la fila `Message`): lo fija la tarea de salida. Con él, el connector reconoce el
+# reintento de algo que ya mandó y contesta con el mismo `wamid`, sin enviarlo otra vez.
+clave_de_envio: ContextVar[str | None] = ContextVar("waweb_clave_de_envio", default=None)
 _OUTBOX_PREFIX = "waweb:outbox:"
 _REPLY_PREFIX = "waweb:reply:"
 _QR_PREFIX = "waweb:qr:"
@@ -46,6 +59,10 @@ class WaWebPolicyBlocked(WaWebError):
 
 def outbox_key(tenant_id: str) -> str:
     return f"{_OUTBOX_PREFIX}{tenant_id}"
+
+
+def enviado_key(request_id: str) -> str:
+    return f"{_ENVIADO_PREFIX}{request_id}"
 
 
 def reply_key(request_id: str) -> str:
@@ -75,6 +92,15 @@ def get_redis():  # type: ignore[no-untyped-def]
     return _redis()
 
 
+async def _esperar_respuesta(r: Any, request_id: str) -> Any:
+    """Espera la respuesta del connector hasta `REPLY_TIMEOUT_S`, en tramos cortos. None si no llegó."""
+    limite = time.monotonic() + REPLY_TIMEOUT_S
+    while True:
+        popped = await r.blpop(reply_key(request_id), timeout=_TRAMO_ESPERA_S)
+        if popped is not None or time.monotonic() >= limite:
+            return popped
+
+
 async def request_send(
     *,
     tenant_id: str,
@@ -90,7 +116,8 @@ async def request_send(
     connector rechaza o no responde a tiempo (el caller lo trata como transitorio
     y reintenta con backoff).
     """
-    request_id = uuid.uuid4().hex
+    clave = clave_de_envio.get()
+    request_id = f"{tenant_id}:{clave}" if clave else uuid.uuid4().hex
     job = {
         "request_id": request_id,
         "connection_id": connection_id or "",
@@ -100,15 +127,27 @@ async def request_send(
         "audio_url": audio_url or "",
         "kind": "audio" if audio_url else ("image" if image_url else "text"),
     }
+    r = _redis()
+    if clave and (previo := await r.get(enviado_key(request_id))) is not None:
+        # Un intento anterior sí salió y su confirmación se perdió. Se mira antes que la sesión: si el QR se cayó
+        # después, el mensaje no puede quedar como fallido cuando el cliente ya lo tiene.
+        log.warning("waweb_envio_ya_confirmado", tenant_id=tenant_id, connection_id=connection_id)
+        return str(previo)
     if not await is_ready(tenant_id):
         # Fail-fast: sin sesión conectada, mejor reintentar (con backoff) que
         # encolar un envío que se va a quedar colgado 45s.
         raise WaWebError("WhatsApp (waweb) no está conectado para este negocio")
-    r = _redis()
-    await r.rpush(outbox_key(tenant_id), json.dumps(job))
-    popped = await r.blpop(reply_key(request_id), timeout=REPLY_TIMEOUT_S)
+    if clave:
+        await r.delete(reply_key(request_id))  # la respuesta tardía de un intento anterior no es la de este
+    crudo = json.dumps(job)
+    await r.rpush(outbox_key(tenant_id), crudo)
+    popped = await _esperar_respuesta(r, request_id)
     if popped is None:
-        log.warning("waweb_send_timeout", tenant_id=tenant_id, connection_id=connection_id)
+        # Si el connector no lo tomó, se retira de la cola: que no salga después, además del reintento.
+        retirado = bool(await r.lrem(outbox_key(tenant_id), 1, crudo))
+        log.warning(
+            "waweb_send_timeout", tenant_id=tenant_id, connection_id=connection_id, retirado=retirado
+        )
         raise WaWebError("El connector de WhatsApp no respondió a tiempo")
     _key, raw = popped
     try:
@@ -116,6 +155,8 @@ async def request_send(
     except (TypeError, ValueError) as exc:
         raise WaWebError("Respuesta inválida del connector") from exc
     if not reply.get("ok"):
+        # El error puede ser del intento anterior, que terminó tarde: si este sigue en cola, se retira.
+        await r.lrem(outbox_key(tenant_id), 1, crudo)
         mensaje = str(reply.get("error") or "el connector no pudo enviar")
         if reply.get("reason") == "policy":
             raise WaWebPolicyBlocked(mensaje)

@@ -34,6 +34,15 @@ class FakeRedis:
     async def rpush(self, key: str, val: str) -> None:
         self.replies.setdefault(key, []).append(val)
 
+    async def expire(self, key: str, ttl: int) -> None:
+        return None
+
+    async def get(self, key: str) -> str | None:
+        return None
+
+    async def set(self, key: str, val: str, ex: int | None = None) -> None:
+        return None
+
 
 class FakeBackend:
     def __init__(self, wamid: str = "WA-1", error: str | None = None) -> None:

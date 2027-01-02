@@ -173,7 +173,7 @@ async def opciones_del_prestamo(session: Any, prestamo: Any) -> list[OpcionDePro
 
 async def resumen_de_promesa(args: dict[str, Any], ctx: ToolContext) -> list[DatoDeResumen] | None:
     """Lo que el cliente confirma con `cob_registrar_promesa_saldo`: el monto del SERVIDOR para el
-    alcance elegido, el alcance y la fecha. None (el kernel manda el texto fijo, sin botón) si el
+    alcance elegido, el alcance y la fecha. None (el kernel niega la acción, sin pedir confirmación) si el
     alcance ya no se ofrece o si el monto firmado no es el del servidor (monto esperado)."""
     from core.db.session import get_owned, get_session
     from pack_cobranza.models import Cartera

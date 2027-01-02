@@ -14,6 +14,9 @@ El decorador:
 3. La tarea NO corre si el plugin está inactivo (guard automático).
 4. Cada ejecución queda en el historial de crons (pausa, lock e historial: ADR-0183). El cron
    debe estar en `core/tasks/cron_catalog.py`: un test lo exige.
+
+Un pack que ya usa el SDK declara con `agentcore_sdk.tarea_programada` y su `pack.json`; aquí se convierte en tarea
+(`registrar_tareas_de_packs`).
 """
 
 from __future__ import annotations
@@ -21,12 +24,13 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from agentcore_sdk import tareas
 from celery.schedules import crontab
 
 from core.shared.async_bridge import run_async
 from core.shared.logger import get_logger
 from core.tasks.celery_app import celery
-from core.tasks.cron_catalog import parse_expression
+from core.tasks.cron_catalog import get_meta, parse_expression
 
 log = get_logger(__name__)
 
@@ -70,6 +74,19 @@ def register_cron(plugin_id: str, cron_expression: str) -> Callable[[AsyncJob], 
         return fn
 
     return decorator
+
+
+def registrar_tareas_de_packs() -> None:
+    """Crea la tarea de Celery de cada `@tarea_programada` del SDK (ADR-0238), con el horario de su `pack.json`."""
+    for nombre, (pack_id, fn) in tareas.declaradas().items():
+        if nombre in celery.tasks:
+            continue
+        meta = get_meta(nombre)
+        if meta is None or meta.default is None:
+            # `tests/test_cron_catalogo.py` no lo deja llegar aquí; un pack mal declarado no tumba el worker.
+            log.error("tarea_de_pack_sin_manifiesto", plugin=pack_id, task=nombre)
+            continue
+        register_cron(pack_id, meta.default)(fn)
 
 
 AsyncTask = Callable[..., Awaitable[None]]

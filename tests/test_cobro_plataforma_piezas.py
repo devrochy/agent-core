@@ -77,7 +77,7 @@ def test_ya_pagado_dice_la_referencia_el_canal_y_hasta_cuando() -> None:
 
 # ------------------------------------------------------------------ eventos y handlers
 def test_los_eventos_de_los_dos_canales_tienen_su_handler_del_core() -> None:
-    from core.events.core_handlers import _HANDLERS
+    from core.composicion.core_handlers import _HANDLERS
     from core.shared.events import (
         ON_PLATFORM_PERIOD_PAID,
         ON_PLATFORM_RENEWAL_DUE,

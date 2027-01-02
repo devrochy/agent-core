@@ -20,6 +20,7 @@ from core.shared.logger import get_logger
 from core.shared.tenant import current_tenant_slug
 
 from .config import VoiceConfig
+from .montos import texto_para_voz
 from .policy import PLUGIN_ID, cargar_config
 
 log = get_logger(__name__)
@@ -68,7 +69,7 @@ def _llave(config: VoiceConfig) -> str:
 async def sintetizar(conversation_id, texto: str) -> VoiceSynthesis | None:  # type: ignore[no-untyped-def]
     """Sintetiza `texto` y lo deja guardado. `None` = el worker responde en texto."""
     config = await cargar_config()
-    if config is None or not config.enabled or config.modo == "nunca" or not texto.strip():
+    if config is None or config.respuesta == "solo_texto" or not texto.strip():
         return None
     api_key = _llave(config)
     if not api_key:
@@ -77,7 +78,7 @@ async def sintetizar(conversation_id, texto: str) -> VoiceSynthesis | None:  # t
 
     try:
         resultado = await sintetizar_audio(
-            texto,
+            await texto_para_voz(texto),
             model=config.model,
             voice=config.voice,
             speed=config.speed,

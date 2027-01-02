@@ -24,7 +24,7 @@ class Aviso:
 
 
 def borrador() -> str:
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     contenido = load_core_playbook("aviso-datos")
     return contenido.split("## borrador", 1)[1].strip()

@@ -306,15 +306,21 @@ async def listar_asesores(*, solo_activos: bool = True) -> list[Asesor]:
         return list((await session.execute(consulta.order_by(Asesor.orden_rotacion, Asesor.created_at))).scalars())
 
 
+def archivo_de(kind: str, key: str, slug: str | None, registro_id: uuid.UUID) -> bool:
+    """¿La `key` vive en la carpeta de ESTE registro del negocio (`<slug>/inmuebles/<id>/…`, `<slug>/captaciones/<id>/…`)?
+    La firma es la única autorización del servidor de archivos: se comprueba al guardar y otra vez antes de firmar."""
+    from core.almacenamiento import carpeta_de, key_limpia
+
+    return bool(slug) and key_limpia(key) and key.startswith(f"{carpeta_de(kind, slug)}/{registro_id}/")
+
+
 async def _validar_archivo_del_negocio(session: AsyncSession, storage_key: str, inmueble_id: uuid.UUID) -> None:
     """El archivo tiene que vivir en la carpeta del inmueble de ESTE negocio (`<slug>/inmuebles/<id>/…`, ADR-0156 §10):
     así una key de otro negocio nunca se sirve con una URL firmada de este."""
     from sqlalchemy import text
 
-    from core.almacenamiento import key_limpia
-
     slug = (await session.execute(text("select slug from tenants where id = :t"), {"t": _tenant()})).scalar_one_or_none()
-    if not slug or not key_limpia(storage_key) or not storage_key.startswith(f"{slug}/inmuebles/{inmueble_id}/"):
+    if not archivo_de("inmueble", storage_key, slug, inmueble_id):
         raise InventarioError("archivo_ajeno", "El archivo no pertenece a la carpeta de este inmueble.")
 
 

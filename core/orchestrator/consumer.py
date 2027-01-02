@@ -51,7 +51,6 @@ from core.kernel.procedures.ejecucion import entrada_sin_llm
 from core.memory.working import get_redis
 from core.orchestrator.debounce import schedule_debounce
 from core.orchestrator.loop import process_conversation
-from core.orchestrator.retencion_streams import recortar_dlq, recortar_inbound
 from core.orchestrator.ruta_de_conversacion import (
     actualizar_ruta,
     buscar_conversacion_abierta,
@@ -59,6 +58,7 @@ from core.orchestrator.ruta_de_conversacion import (
 from core.orchestrator.turn_gate import TurnQueueTimeout, run_turn
 from core.shared.events import ON_CONVERSATION_STARTED, ON_MESSAGE_RECEIVED, event_bus
 from core.shared.logger import get_logger
+from core.shared.retencion_streams import DEAD_LETTER_STREAM, recortar_dlq, recortar_inbound
 from core.shared.telefono import telefono_de_whatsapp
 from core.shared.tenant import get_current_tenant_id, tenant_scope
 
@@ -78,7 +78,6 @@ def consumer_name() -> str:
 
 CONSUMER = consumer_name()
 MAX_DELIVERIES = 3
-DEAD_LETTER_STREAM = "agent_core:inbound:dlq"
 # Campo de las entradas que siembra el escenario «Mensajes fallidos» del centro de pruebas (HU-QA-13):
 # se ven en la bandeja del negocio de prueba, pero no cuentan como fallos reales para las alertas.
 MARCA_ESCENARIO = "qa_escenario"
@@ -570,21 +569,26 @@ async def _handle_inbound_scoped(
     # de persistir. Un fallo transitorio se propaga para que el consumer reintente.
     from core.media.ingesta import procesar_media_entrante
 
-    # Si el bot está pausado o la conversación escalada, no se gasta en descargar ni
-    # transcribir: se persiste el marcador y `politicas_de_entrada` cierra el turno.
+    # Si el bot está pausado o la conversación escalada, el archivo se guarda sin gastar en STT/visión y
+    # `politicas_de_entrada` cierra el turno; al reanudar se transcribe lo que nadie contestó
+    # (`core.media.pendientes`). Con el interruptor global activo ni se descarga (HU-ARCH-38).
     from core.shared import kill_switch
 
+    apagado = await kill_switch.global_activo()
     pausado = bool(
         (app_settings.bot_paused if app_settings else False)
         or customer.bot_paused
         or conversation.bot_paused
         or conversation.status == "escalated"
-        or await kill_switch.global_activo()  # interruptor global (HU-ARCH-38): no se gasta en STT/OCR
     )
-    if pausado:
+    if apagado:
         from core.media.ingesta import MediaOutcome
 
         media_outcome = MediaOutcome.skipped()
+    elif pausado:
+        from core.media.ingesta import guardar_media_en_pausa
+
+        media_outcome = await guardar_media_en_pausa(fields, conversation, app_settings)
     else:
         media_outcome = await procesar_media_entrante(fields, conversation, app_settings)
     if media_outcome.handled:
@@ -1040,6 +1044,12 @@ async def _baja_de_promociones(
         log.warning("baja_de_promociones_fallo", customer_id=str(customer.id), exc_info=True)
 
 
+def _url_externa(valor: Any) -> str | None:
+    """La URL de un adjunto que manda el canal. `media_url` también guarda rutas de nuestro almacenamiento, y esas
+    solo las escribe la ingesta (`media_key`): lo que llega de fuera entra solo si es un enlace https."""
+    return valor if isinstance(valor, str) and valor.startswith("https://") else None
+
+
 async def _persist_inbound(
     conversation_id: uuid.UUID,
     fields: dict[str, str],
@@ -1073,7 +1083,7 @@ async def _persist_inbound(
                     sender_type="customer",
                     content=effective_message if content is None else content,
                     media_type=tipo_media,
-                    media_url=media_key or (media[0].get("url") if media else None),
+                    media_url=media_key or (_url_externa(media[0].get("url")) if media else None),
                     media_transcription=(
                         media_transcription
                         if media_transcription is not None

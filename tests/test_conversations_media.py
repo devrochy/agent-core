@@ -58,8 +58,50 @@ async def test_message_item_respeta_url_externa(monkeypatch: pytest.MonkeyPatch)
     assert items[0].media_transcription is None
 
 
+@pytest.fixture(autouse=True)
+def _slug(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _demo(_tenant_id: uuid.UUID) -> str:
+        return "demo"
+
+    monkeypatch.setattr(router_mod, "tenant_slug", _demo)
+
+
+@pytest.mark.parametrize(
+    "valor",
+    [
+        "otro-negocio/media/entrantes/audio.ogg",
+        "otro-negocio/catalog.json",
+        "demo/facturas/f1.pdf",
+        "demo/media",
+        "demo/media-2/audio.ogg",
+        "demo/media/../../otro-negocio/catalog.json",
+    ],
+)
+async def test_solo_se_firma_la_carpeta_de_media_del_negocio(monkeypatch: pytest.MonkeyPatch, valor: str) -> None:
+    monkeypatch.setattr(router_mod, "url_firmada", lambda key: "no debería firmarse")
+    [item] = await router_mod._message_items(object(), uuid.uuid4(), uuid.uuid4(), [_mensaje(media_url=valor)])
+    assert item.media_url is None
+
+
+@pytest.mark.parametrize(
+    ("valor", "esperado"),
+    [
+        ("https://api.twilio.com/media/1", "https://api.twilio.com/media/1"),
+        ("otro-negocio/catalog.json", None),
+        ("http://interno/archivo", None),
+        ("", None),
+        (None, None),
+        ({"url": "x"}, None),
+    ],
+)
+def test_del_canal_solo_se_guarda_un_enlace_https(valor: object, esperado: str | None) -> None:
+    from core.orchestrator.consumer import _url_externa
+
+    assert _url_externa(valor) == esperado
+
+
 def test_media_url_ignora_keys_inseguras(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(router_mod, "url_firmada", lambda key: "no debería firmarse")
 
-    assert router_mod._media_url(None) is None
-    assert router_mod._media_url("../otro-tenant/secreto.ogg") is None
+    assert router_mod._media_url(None, "demo/media") is None
+    assert router_mod._media_url("../otro-tenant/secreto.ogg", "demo/media") is None

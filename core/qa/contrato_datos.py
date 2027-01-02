@@ -24,6 +24,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from agentcore_sdk.modulo import EscenarioNoDisponible
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
@@ -98,10 +99,6 @@ class RegistroDescrito:
     ref: uuid.UUID
     nombre: str
     detalle: str | None = None
-
-
-class EscenarioNoDisponible(Exception):
-    """El pack no sabe crear ese escenario (o le falta algo); el mensaje es el motivo que ve el tester."""
 
 
 @dataclass(frozen=True)

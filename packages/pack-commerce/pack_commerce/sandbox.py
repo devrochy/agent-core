@@ -109,6 +109,20 @@ async def simular_generar_cotizacion(arguments: dict[str, Any], context: ToolCon
     }
 
 
+async def renglones_de_cotizacion_simulada(
+    quote_id: uuid.UUID, context: ToolContext
+) -> tuple[list[tuple[str, str, int]], float, float] | None:
+    """(renglones, descuento, total) de la cotización simulada en curso, para el resumen que confirma el cliente."""
+    quote = await (await _sandbox(context)).leer("quotes", str(quote_id))
+    if quote is None or quote["status"] != "draft":
+        return None
+    renglones = [
+        (r["product_name"], " ".join(str(v) for v in (r["attributes"] or {}).values()), int(r["quantity"]))
+        for r in quote["items"]
+    ]
+    return renglones, float(quote["discount"]), float(quote["total"])
+
+
 async def simular_aplicar_promocion(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     sandbox = await _sandbox(context)
     quote = await sandbox.leer("quotes", str(arguments.get("quote_id", "")))
@@ -236,6 +250,11 @@ async def simular_confirmar_pago_pedido(arguments: dict[str, Any], context: Tool
             "public_order_number": order["public_order_number"],
             "message": "Este pedido ya está pagado.",
         }
+    if order.get("payment_method") == "efectivo_contraentrega":
+        return {
+            "error": "Este pedido se paga al recibirlo: no lleva link de pago.",
+            "hint": "Dile al cliente que paga al recibir su pedido.",
+        }
     numero = order["public_order_number"]
     link = f"https://prueba.local/pago/{numero}"
     order["payment_reference"] = numero
@@ -303,6 +322,13 @@ __all__ = [
     "simular_generar_cotizacion",
     "simular_verificar_pago_pedido",
 ]
+
+
+async def simular_vincular_pedido_de_tienda(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    return {
+        "error": "solo_por_whatsapp",
+        "detail": "Un pedido de la tienda se vincula solo por WhatsApp. En la prueba no se puede.",
+    }
 
 
 async def simular_comprobar_comprobante(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:

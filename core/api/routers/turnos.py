@@ -19,11 +19,11 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from core.admin.permissions import effective_access
-from core.admin.roles import actua_como_master
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
 from core.db.session import get_session
 from core.observability import turno as svc
+from core.security.roles import actua_como_master
 
 router = APIRouter(prefix="/admin", tags=["admin · depurador"])
 

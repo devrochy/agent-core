@@ -33,10 +33,10 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from core.admin.roles import actua_como_master
 from core.db.models import MetaConnection, MetaProductionCheck, PlatformReadinessRun, utcnow
 from core.db.session import get_owned, get_session
 from core.gateway.meta_preflight import PreflightCheck
+from core.security.roles import actua_como_master
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
 

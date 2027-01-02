@@ -186,6 +186,8 @@ async def _count_metric_in_session(session, tenant_id: uuid.UUID, key: str, peri
                         # El cliente sintético del playground (channel "test") no
                         # es un cliente del negocio: no consume la métrica.
                         Customer.channel != TEST_CHANNEL,
+                        # Comprador de la tienda sin compra, o cuyo teléfono ya cuenta (ADR-0235 §5).
+                        Customer.cuenta_en_cuota.is_(True),
                         or_(Customer.channel != "manual", Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID),
                     )
                 )
@@ -283,7 +285,7 @@ async def _count_agents(session, tenant_id: uuid.UUID) -> int:
 
 
 # Cuentas de plataforma (ADR-0134): un master o un tester vinculado no es un colaborador del
-# negocio. Mismo conjunto que `core.admin.roles.ROLES_DE_PLATAFORMA` (no se importa para no
+# negocio. Mismo conjunto que `core.security.roles.ROLES_DE_PLATAFORMA` (no se importa para no
 # acoplar billing con el paquete del panel).
 _ROLES_DE_PLATAFORMA = ("master", "tester")
 

@@ -15,24 +15,28 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
+from core.datos_cliente.evaluar import conocidos_canonicos
 from core.datos_cliente.guardar import guardar as guardar_datos
 from core.datos_cliente.legado import base_desde_lista, requeridos_efectivos
 from core.datos_cliente.servicio import evaluar_accion
-from core.db.models import Conversation
+from core.db.models import Conversation, Customer
 from core.db.session import get_owned, get_session
 from core.kernel.oferta import solo_con_motor_activo
 from core.leads import servicio as leads_core
+from core.mcp.declarative import identidad_del_cliente
 from core.mcp.types import BaseSkill, MCPTool, Referencia, RegistroCreado, ToolContext
 from core.memory.facts import HechoInvalido, NamespaceNoConcedido
+from core.memory.perfil import normalizar_clave
 from core.shared.logger import get_logger
-from core.shared.tenant import get_current_tenant_id
+from core.shared.tenant import current_tenant_slug, get_current_tenant_id
 from core.shared.test_mode import is_panel_test
 from pack_commerce import sandbox as sandbox_prueba
 from pack_commerce.datos import A_LEGADO, ACCION_POR_ENTREGA
+from pack_commerce.estados_pedido import TIENDA, admite_confirmar
 from pack_commerce.foto_pedido import descripcion_de_variante, texto_descripcion
-from pack_commerce.fotos import url_foto
+from pack_commerce.fotos import url_foto, url_foto_para_canal
 from pack_commerce.models import (
     CategoryComplement,
     Inventory,
@@ -332,11 +336,12 @@ async def referencias_vigentes(conversation_id: uuid.UUID, customer_id: uuid.UUI
                     Order.conversation_id == conversation_id,
                     Order.deleted_at.is_(None),
                 )
-                .order_by(Order.created_at.desc())
+                # Uno de la tienda llega a la conversación cuando se vincula, no cuando se hizo.
+                .order_by(func.coalesce(Order.linked_at, Order.created_at).desc())
                 .limit(1)
             )
         ).scalar_one_or_none()
-    if quote is not None and order is not None and order.created_at >= quote.created_at:
+    if quote is not None and order is not None and (order.linked_at or order.created_at) >= quote.created_at:
         quote = None
     referencias: list[Referencia] = []
     if quote is not None:
@@ -459,12 +464,32 @@ async def _order_del_cliente(session, order_id, customer_id) -> Order | None:  #
     ).scalar_one_or_none()
 
 
-def _rechazo_del_link(code: str | None, public_order_number: str) -> dict[str, Any]:
+_FORMAS_SIN_LINK = {"transferencia": "transferencia", "efectivo_contraentrega": "contraentrega"}
+
+
+async def _otras_formas(agent_id: Any) -> str:
+    """Las formas de pago que el agente ofrece además del pago en línea («transferencia o contraentrega»), o "" si no
+    tiene otra. Va en los `hint` de un cobro en línea que no se puede hacer: nunca nombran una forma apagada."""
+    from pack_commerce.formas_de_pago import metodos_ofrecidos
+
+    activos = set(await metodos_ofrecidos(agent_id))
+    return " o ".join(nombre for m, nombre in _FORMAS_SIN_LINK.items() if m in activos)
+
+
+def _hint_otras_formas(otras: str) -> str:
+    if otras:
+        return f"Ofrecele {otras}."
+    return "El negocio no tiene otra forma de pago activa: decíselo y ofrecele hablar con una persona del equipo."
+
+
+def _rechazo_del_link(
+    code: str | None, public_order_number: str, otras: str = "transferencia o contraentrega"
+) -> dict[str, Any]:
     """Resultado de `confirmar_pago_pedido` cuando la capacidad rechaza el link.
 
     Antes todo rechazo salía como `monto_bajo_minimo`: un pedido ya pagado o con un pago en
     revisión se ofrecía por transferencia. Los casos que necesitan a una persona escalan
-    con `escalate` (el core lo hace, no el modelo).
+    con `escalate` (el core lo hace, no el modelo). `otras`: las formas que sí ofrece el agente (`_otras_formas`).
     """
     from core.payments import (
         EN_REVISION,
@@ -478,12 +503,12 @@ def _rechazo_del_link(code: str | None, public_order_number: str) -> dict[str, A
         return {
             "error": "monto_bajo_minimo",
             "detail": "El total es menor al mínimo de la pasarela en línea.",
-            "hint": "Ofrecele transferencia o contraentrega.",
+            "hint": _hint_otras_formas(otras),
         }
     if code == SIN_PASARELA:
         return {
             "error": "El pago en línea no está disponible para este negocio.",
-            "hint": "Ofrecele transferencia o contraentrega.",
+            "hint": _hint_otras_formas(otras),
         }
     if code == YA_PAGADO:
         # La pasarela ya aprobó el pago y el pedido todavía no lo refleja (el evento se
@@ -512,7 +537,7 @@ def _rechazo_del_link(code: str | None, public_order_number: str) -> dict[str, A
     return {
         "error": "pago_en_linea_no_disponible",
         "detail": "La pasarela no pudo generar el link de pago ahora.",
-        "hint": "Ofrecele reintentar en un momento, o transferencia o contraentrega.",
+        "hint": f"Ofrecele reintentar en un momento, o {otras}." if otras else "Ofrecele reintentar en un momento.",
     }
 
 
@@ -533,6 +558,25 @@ _ESTADO_DE_PAGO_VISIBLE = {
     "pagado": "pagado",
     "en_revision": "en revisión",
     "rechazado": "pago rechazado",
+    "devuelto": "pago devuelto",
+}
+
+# Un pedido de la tienda se arma y se paga en su página, y vence solo (ADR-0235 §8 y §10).
+_DE_LA_TIENDA = {
+    "error": "Este pedido se hizo en la tienda virtual: se paga y se cambia allí.",
+    "hint": "Dile al cliente que abra la página de su pedido. Si ya venció, que haga otro en la tienda.",
+}
+_PAGO_SIN_COBRO = {
+    "en_revision": {
+        "error": "pago_en_revision",
+        "detail": "El negocio está revisando un pago de este pedido.",
+        "hint": "Dile que una persona del negocio le confirma. No le mandes otro link ni le pidas que pague de nuevo.",
+    },
+    "devuelto": {
+        "error": "pago_devuelto",
+        "detail": "El pago de este pedido se devolvió y el pedido quedó cerrado.",
+        "hint": "Si todavía quiere comprar, ofrécele hacer un pedido nuevo.",
+    },
 }
 
 
@@ -560,7 +604,6 @@ async def _qr_de_transferencia(agent_id: Any, channel: str | None) -> tuple[str 
         from core import almacenamiento
         from core.gateway.channels.capacidades import soporta_imagenes
         from core.payments.tipos import qr_key_valida
-        from core.shared.tenant import current_tenant_slug
         from pack_commerce.formas_de_pago import qr_del_agente
 
         key = await qr_del_agente(agent_id)
@@ -618,12 +661,13 @@ async def _get_variant_with_stock(variant_id_or_sku) -> dict[str, Any] | None:  
 
 # Métodos de pago que se confirman después (comprobante manual o webhook de pack-payments).
 METODOS_DIFERIDOS = ("transferencia", "pago_en_linea")
+CONTRA_ENTREGA = "efectivo_contraentrega"
 
 
 def _estado_pago_inicial(payment_method: str) -> str:
-    """Estado de pago con el que nace un pedido: diferido si hay que confirmar el pago; la
-    contraentrega se da por pagada al entregar."""
-    return "pendiente" if payment_method in METODOS_DIFERIDOS else "pagado"
+    """Estado de pago con el que nace un pedido: `pendiente` si se confirma después o si se paga al recibir
+    (la contraentrega pasa a `pagado` cuando el pedido se marca entregado, `_emitir_pedido_entregado`)."""
+    return "pendiente" if payment_method in (*METODOS_DIFERIDOS, CONTRA_ENTREGA) else "pagado"
 
 
 async def _motor_activo_seguro() -> bool:
@@ -643,6 +687,47 @@ def _campos_requeridos(config, delivery_method: str) -> list[str]:
     if delivery_method in campos:
         return list(campos[delivery_method])
     return list(campos.get("domicilio", ["full_name", "id_document", "address", "municipality", "city"]))
+
+
+async def requeridos_del_pedido(config: Any, delivery_method: str, agent_id: uuid.UUID | None) -> list[str]:
+    """Lo que exige `crear_pedido` para esta entrega, con la política de datos del agente (HU-CRM-13): el ajuste del
+    dueño sube o baja campos de la lista de fábrica; sin ajustes la lista sale igual que entró."""
+    campos = _campos_requeridos(config, delivery_method)
+    try:
+        return await requeridos_efectivos(_accion_de_datos(delivery_method), campos, A_LEGADO, agent_id=agent_id)
+    except Exception:
+        log.warning("ventas_politica_datos_no_aplicada", exc_info=True)
+        return campos
+
+
+# A dónde se entrega ESTE pedido lo dice el cliente cada vez: la ciudad guardada puede ser de otra dirección.
+_DEL_PEDIDO = frozenset({"address", "municipio"})
+
+
+async def datos_conocidos(context: ToolContext) -> dict[str, Any]:
+    """Lo que ya se sabe de quien pide, con claves canónicas: su perfil y el teléfono que verificó el canal."""
+    async with get_session() as session:
+        cliente = await get_owned(session, Customer, context.customer_id)
+    if cliente is None:
+        return {}
+    verificado = identidad_del_cliente(cliente, context.conversation_id).get("customer_phone")
+    # `contact_phone` de un id `@lid` viejo no es un teléfono (HU-CONN-34), y `cliente.name` puede ser el apodo del canal:
+    # el nombre solo vale si el cliente lo dio.
+    guardado = None if str(cliente.external_id or "").endswith("@lid") else cliente.contact_phone
+    crudos = {**(cliente.attributes or {}), "phone": verificado or guardado}
+    return {k: v for k, v in conocidos_canonicos(crudos).items() if k not in _DEL_PEDIDO}
+
+
+async def _completar_checkout(
+    requeridos: list[str], customer_data: dict[str, Any], context: ToolContext
+) -> dict[str, Any]:
+    """`customer_data` con lo obligatorio que el modelo no mandó y el servidor ya sabe: el mismo dato con otro nombre
+    (`city` y `municipality`) o el perfil. Así no se le vuelve a pedir al cliente después de confirmar."""
+    if _validar_checkout(requeridos, customer_data)[0]:
+        return customer_data
+    conocidos = {**await datos_conocidos(context), **conocidos_canonicos(customer_data)}
+    faltan = _validar_checkout(requeridos, customer_data)[1]
+    return {**customer_data, **{f: conocidos[c] for f in faltan if (c := normalizar_clave(f)) in conocidos}}
 
 
 def _accion_de_datos(delivery_method: str) -> str:
@@ -716,6 +801,15 @@ async def _avisar_pedido_nuevo(session, order) -> None:  # type: ignore[no-untyp
     tenant_id = get_current_tenant_id()
     if tenant_id is None:
         return
+    titulo, cuerpo = "Pedido nuevo", f"El asistente tomó el pedido {order.public_order_number}."
+    if order.origin == TIENDA:
+        titulo, cuerpo = "Pedido nuevo en tu tienda", f"Un comprador hizo el pedido {order.public_order_number} en tu tienda web."
+        if admite_confirmar(order):
+            cuerpo += " Confírmalo o recházalo antes de 24 horas: si no, vence."
+        elif order.payment_method == "pago_en_linea":
+            cuerpo += " Falta que lo pague en línea: no lo despaches todavía. Si no paga a tiempo, vence solo."
+        elif order.payment_method == "transferencia":
+            cuerpo += " Falta que transfiera: no lo despaches todavía. Tu agente le recibe el comprobante por WhatsApp."
     await notify(
         session,
         tenant_id,
@@ -723,8 +817,8 @@ async def _avisar_pedido_nuevo(session, order) -> None:  # type: ignore[no-untyp
             event_key="commerce.pedido_nuevo",
             category="ventas",
             severity="success",
-            title="Pedido nuevo",
-            body=f"El asistente tomó el pedido {order.public_order_number}.",
+            title=titulo,
+            body=cuerpo,
             dedupe_key=f"pedido_nuevo:{order.id}",
             section="pack_commerce",
             data={"kind": "pedido_nuevo", "order_id": str(order.id)},
@@ -796,6 +890,8 @@ class CatalogSkill(BaseSkill):
             if len(token) >= 3 and token not in _SEARCH_STOPWORDS
         ]
 
+        slug = await current_tenant_slug()
+
         def _match(variant: ProductVariant, product: Product, inventory: Inventory | None) -> dict[str, Any]:
             match = {
                 "product_id": str(product.id),
@@ -812,7 +908,7 @@ class CatalogSkill(BaseSkill):
             # `tiene_foto` solo cuando hay foto: sin ella, el resultado queda igual que antes de
             # HU-CRM-01 (las grabaciones de los journeys en replay lo comparan). Mismo criterio que
             # `_foto_del_unico`: una URL http vieja no cuenta.
-            if (url_foto(product) or "").strip().lower().startswith("https://"):
+            if (url_foto(product, slug) or "").strip().lower().startswith("https://"):
                 match["tiene_foto"] = True
             return match
 
@@ -849,7 +945,9 @@ class CatalogSkill(BaseSkill):
 
             if matches:
                 resultado: dict[str, Any] = {"matches": matches}
-                fotos = {str(variant.id): (url_foto(product) or "") for variant, product, _ in rows}
+                # Solo un resultado único lleva foto: en una lista no se busca la copia de cada una.
+                unico = rows if len(rows) == 1 else []
+                fotos = {str(variant.id): (url_foto_para_canal(product, slug) or "") for variant, product, _ in unico}
                 foto = _foto_del_unico(sku, query, matches, fotos)
                 if foto:
                     # El core la adjunta a la última burbuja (safe_renderer); el LLM no la ve.
@@ -1211,8 +1309,26 @@ class OrderSkill(BaseSkill):
                     "required": ["order_id"],
                 },
                 handler=self.comprobar_comprobante,
+                # Lo que se leyó de la foto no se copia a la auditoría: ya está en el comprobante.
+                resumen_de_auditoria=lambda r: {k: v for k, v in r.items() if k != "_safe_append"},
                 side_effects=True,
                 simular=sandbox_prueba.simular_comprobar_comprobante,
+                connection_predicate=solo_con_motor_activo(),
+                side_effect="write",
+            ),
+            # ADR-0235 §2, HU-TDA-15: solo la ofrece el motor, en `pack_commerce.comprobar_transferencia`.
+            MCPTool(
+                name="vincular_pedido_de_tienda",
+                description=(
+                    "Une a esta conversación el pedido que el cliente hizo en la tienda virtual, para pagarlo por "
+                    "transferencia. Úsala cuando su mensaje traiga un código que empieza por PAGO-. El sistema lee el "
+                    "código del mensaje: no lo escribas."
+                ),
+                parameters={"type": "object", "properties": {}},
+                handler=self.vincular_pedido_de_tienda,
+                resumen_de_auditoria=lambda r: {k: v for k, v in r.items() if k not in ("_safe_append", "_image_url")},
+                side_effects=True,
+                simular=sandbox_prueba.simular_vincular_pedido_de_tienda,
                 connection_predicate=solo_con_motor_activo(),
                 side_effect="write",
             ),
@@ -1626,20 +1742,14 @@ class OrderSkill(BaseSkill):
                 # la regla del playbook ("ofrecé otro método").
                 return {
                     "error": "El pago en línea no está disponible para este pedido.",
-                    "hint": "Ofrecele transferencia o contraentrega en su lugar.",
+                    "hint": _hint_otras_formas(await _otras_formas(context.agent_id)),
                 }
 
-        requeridos = _campos_requeridos(config, delivery_method)
-        # Política de datos del cliente (HU-CRM-13): el ajuste del dueño sube o baja campos de la
-        # lista de fábrica; sin ajustes la lista sale igual que entró.
         accion_datos = _accion_de_datos(delivery_method)
-        requeridos_del_modulo = list(requeridos)
-        try:
-            requeridos = await requeridos_efectivos(
-                accion_datos, requeridos, A_LEGADO, agent_id=context.agent_id
-            )
-        except Exception:
-            log.warning("ventas_politica_datos_no_aplicada", exc_info=True)
+        requeridos_del_modulo = _campos_requeridos(config, delivery_method)
+        requeridos = await requeridos_del_pedido(config, delivery_method, context.agent_id)
+        dado = customer_data
+        customer_data = await _completar_checkout(requeridos, customer_data, context)
         complete, missing = _validar_checkout(requeridos, customer_data)
         if not complete:
             faltan: dict[str, Any] = {
@@ -1648,7 +1758,7 @@ class OrderSkill(BaseSkill):
                 "missing_fields": missing,
                 # Ordenado: según el camino, los datos llegan con el orden del modelo o el de
                 # JSONB, y la salida de la tool es parte del prompt (replay de journeys).
-                "existing_data": {k: customer_data[k] for k in sorted(customer_data) if str(customer_data[k] or "").strip()},
+                "existing_data": {k: dado[k] for k in sorted(dado) if str(dado[k] or "").strip()},
                 "hint": "Pide los datos que faltan uno a uno, sin repetir los que ya tenés.",
             }
             sobre = await _sobre_faltan_datos(
@@ -1682,7 +1792,7 @@ class OrderSkill(BaseSkill):
                 delivery_city=customer_data.get("city"),
                 status="abierto",
                 # transferencia/pago_en_linea se confirman después (comprobante manual o
-                # webhook de pack-payments); contraentrega se da por pagado al entregar.
+                # webhook de pack-payments); la contraentrega queda pagada al entregar.
                 payment_status=_estado_pago_inicial(payment_method),
             )
             session.add(order)
@@ -1787,14 +1897,13 @@ class OrderSkill(BaseSkill):
         else:
             symbol = getattr(config, "currency_symbol", "$") or "$"
             template = getattr(config, "order_confirmed_message", "") or ""
-            default = (
-                f"Tu pedido {public_order_number} quedó confirmado por {_money(quote.total, symbol)}."
-            )
+            total = _money(quote.total, symbol).replace(",", ".")  # «$65.000», como el resumen que el cliente confirmó
+            default = f"Tu pedido {public_order_number} quedó confirmado por {total}."
             result["_safe_append"] = _safe_format(
                 template,
                 default,
                 public_order_number=public_order_number,
-                total=_money(quote.total, symbol),
+                total=total,
             )
         return result
 
@@ -1816,10 +1925,17 @@ class OrderSkill(BaseSkill):
             # (ADR-0221 §4). Se relee el pedido bloqueado para que una carrera con el webhook no deje un total
             # mayor que lo pagado; la contraentrega sí admite renglones hasta que se entrega.
             await session.refresh(order, with_for_update=True)
+            if order.origin == TIENDA:
+                return dict(_DE_LA_TIENDA)
             if order.status != "abierto":
                 return {"error": "El pedido ya no está abierto; no se pueden agregar productos."}
-            if order.payment_status == "pagado" and order.payment_method != "efectivo_contraentrega":
+            # Una contraentrega que el negocio ya cobró tampoco crece: quedaría un total mayor que lo recibido.
+            if order.payment_status == "pagado" and (
+                order.payment_method != "efectivo_contraentrega" or order.paid_method is not None
+            ):
                 return {"error": "El pedido ya está pagado; no se pueden agregar productos. Hay que hacer otro pedido."}
+            if order.payment_status in _PAGO_SIN_COBRO:
+                return dict(_PAGO_SIN_COBRO[order.payment_status])
             existing_batch = (
                 await session.execute(
                     select(OrderItemBatch).where(
@@ -1862,7 +1978,9 @@ class OrderSkill(BaseSkill):
 
             batch = OrderItemBatch(order_id=order.id, idempotency_key=context.idempotency_key)
             session.add(batch)
-            for variant, quantity, price in additions:
+            # En orden de variante, como toda venta: sin bloqueos cruzados.
+            for variant, quantity, price in sorted(additions, key=lambda a: str(a[0].id)):
+                descontado = await self._decrement_stock(session, variant.id, quantity)
                 session.add(
                     OrderItem(
                         order_id=order.id,
@@ -1870,9 +1988,9 @@ class OrderSkill(BaseSkill):
                         quantity=quantity,
                         unit_price=price,
                         description=texto_descripcion(product_names.get(variant.id), variant.attributes),
+                        stock_descontado=descontado,
                     )
                 )
-                await self._decrement_stock(session, variant.id, quantity)
             order.total = new_total
             # El total cambió: el link de pago vigente queda obsoleto. Se sube la
             # versión para que la próxima `confirmar_pago_pedido` emita `-rN` y la
@@ -1912,6 +2030,15 @@ class OrderSkill(BaseSkill):
                     "public_order_number": order.public_order_number,
                     "message": "Este pedido ya está pagado.",
                 }
+            if order.origin == TIENDA:
+                return dict(_DE_LA_TIENDA)
+            if order.payment_method == CONTRA_ENTREGA:
+                return {
+                    "error": "Este pedido se paga al recibirlo: no lleva link de pago.",
+                    "hint": "Dile al cliente que paga al recibir su pedido.",
+                }
+            if order.payment_status in _PAGO_SIN_COBRO:
+                return dict(_PAGO_SIN_COBRO[order.payment_status])
             if order.status != "abierto":
                 return {"error": "El pedido ya no está abierto; no se puede generar un link."}
             total = _float(order.total)
@@ -1924,7 +2051,7 @@ class OrderSkill(BaseSkill):
         if capability is None:
             return {
                 "error": "El pago en línea no está disponible para este negocio.",
-                "hint": "Ofrecele transferencia o contraentrega.",
+                "hint": _hint_otras_formas(await _otras_formas(context.agent_id)),
             }
 
         # Si el pedido ya tenía link para el total actual, se reutiliza; si el
@@ -1942,7 +2069,7 @@ class OrderSkill(BaseSkill):
             # Rechazo de NEGOCIO: resultado controlado, NO una falla que apague el
             # pack (HU-ARCH-18). El `code` dice cuál (adenda 2026-10-10 de ADR-0067).
             log.warning("payment_link_rejected", order_id=order_id, code=exc.code, reason=str(exc))
-            return _rechazo_del_link(exc.code, base_reference)
+            return _rechazo_del_link(exc.code, base_reference, await _otras_formas(context.agent_id))
 
         async with get_session() as session:
             order = await _order_del_cliente(session, order_id, context.customer_id)
@@ -1964,6 +2091,12 @@ class OrderSkill(BaseSkill):
         from pack_commerce.comprobar_transferencia import comprobar
 
         return await comprobar(arguments, context)
+
+    async def vincular_pedido_de_tienda(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+        """El pedido de la tienda que esta persona va a pagar por transferencia (HU-TDA-15)."""
+        from pack_commerce.tienda.transferencia import vincular
+
+        return await vincular(context)
 
     async def verificar_pago_pedido(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
         """Estado del pago en línea del pedido del cliente (HU-AOS-07), solo lectura.
@@ -1990,6 +2123,8 @@ class OrderSkill(BaseSkill):
                 "hint": "Ofrécele reintentar con el link (confirmar_pago_pedido lo reenvía, o genera "
                 "uno nuevo si venció).",
             }
+        if estado in _PAGO_SIN_COBRO:
+            return dict(_PAGO_SIN_COBRO[estado])
         return {
             "error": "pago_pendiente",
             "detail": f"El pago del pedido {numero} todavía no se ha confirmado.",

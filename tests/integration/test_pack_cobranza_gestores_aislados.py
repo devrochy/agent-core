@@ -251,6 +251,34 @@ async def test_evidencia_solo_de_clientes_de_carteras_visibles(app_client) -> No
     assert dueno.status_code == 404 and dueno.json()["error"] == "archivo no disponible", dueno.text
 
 
+async def test_evidencia_de_un_cliente_borrado_no_se_sirve(app_client) -> None:
+    from datetime import UTC, datetime
+
+    from pack_cobranza.models import Cliente, ClienteEvidencia
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    esc, _ = await _listos(app_client)
+    clid, evid = uuid.uuid4(), uuid.uuid4()
+    async with tenant_scope(esc.tid):
+        async with get_session() as session:
+            session.add(Cliente(id=clid, tenant_id=esc.tid, cartera_id=esc.cartera_id, nombre="Por borrar"))
+            session.add(ClienteEvidencia(id=evid, tenant_id=esc.tid, cliente_id=clid, tipo="documento_frente", ruta_archivo="no-existe.jpg"))
+    url = f"{BASE}/clientes/{clid}/evidencia/{evid}"
+    # Vivo, el cliente pasa la visibilidad (el archivo de prueba no existe).
+    r = await app_client.get(url, headers=esc.h())
+    assert r.status_code == 404 and r.json()["error"] == "archivo no disponible", r.text
+
+    async with tenant_scope(esc.tid):
+        async with get_session() as session:
+            (await session.get(Cliente, clid)).deleted_at = datetime.now(UTC)  # type: ignore[union-attr]
+
+    for token in (esc.token_gestor, esc.token_owner):
+        r = await app_client.get(url, headers=esc.h(token))
+        assert r.status_code == 404 and r.json()["error"] == "evidencia no encontrada", r.text
+
+
 # ------------------------------------------------------------------ cuota de otro préstamo
 async def test_cuota_de_otro_prestamo_no_se_enlaza_ni_se_marca_pagada(app_client) -> None:
     from pack_cobranza.models import Cuota, Pago
@@ -270,7 +298,7 @@ async def test_cuota_de_otro_prestamo_no_se_enlaza_ni_se_marca_pagada(app_client
     assert await _contar(esc, Pago, cuota_id=ajena) == 0
 
 
-# ------------------------------------------------------------------ HTML de la liquidación
+# ------------------------------------------------------------------ PDF de la liquidación
 async def test_export_pdf_escapa_el_nombre_de_la_cartera(app_client) -> None:
     from pack_cobranza.models import Cartera
 
@@ -283,12 +311,13 @@ async def test_export_pdf_escapa_el_nombre_de_la_cartera(app_client) -> None:
     liq_id = r.json()["id"]
     async with tenant_scope(esc.tid):
         async with get_session() as session:
-            (await session.get(Cartera, esc.cartera_id)).nombre = "<script>alert(1)</script>"  # type: ignore[union-attr]
+            (await session.get(Cartera, esc.cartera_id)).nombre = "Centro) Tj (colado"  # type: ignore[union-attr]
 
     r = await app_client.get(f"{esc.ruta}/liquidaciones/{liq_id}/export-pdf", headers=esc.h())
 
     assert r.status_code == 200, r.text
-    assert "<script>" not in r.text and "&lt;script&gt;" in r.text
+    assert r.headers["content-type"] == "application/pdf" and r.content.startswith(b"%PDF-")
+    assert rb"Centro\) Tj \(colado" in r.content
 
 
 # ------------------------------------------------------------------ lecturas de otra cartera
@@ -305,6 +334,23 @@ async def test_lecturas_de_otra_cartera_dan_404_y_las_propias_siguen(app_client)
     assert (await app_client.get(propia_cuota, headers=esc.h())).status_code == 200
     # El propietario ve la cartera del otro por su propia ruta.
     assert (await app_client.get(f"{o.ruta}/clientes/{o.cliente_id}/prestamos", headers=esc.h(esc.token_owner))).status_code == 200
+
+
+async def test_la_tarjeta_del_cliente_solo_la_ve_su_gestor(app_client) -> None:
+    esc, o = await _listos(app_client)
+    del_otro = f"{o.ruta}/clientes/{o.cliente_id}/tarjeta"
+
+    # Por la cartera del otro y por la propia con el cliente del otro.
+    r = await app_client.get(del_otro, headers=esc.h())
+    assert r.status_code == 404 and r.json() == {"error": "cartera no encontrada"}, r.text
+    r = await app_client.get(f"{esc.ruta}/clientes/{o.cliente_id}/tarjeta", headers=esc.h())
+    assert r.status_code == 404 and r.json() == {"error": "cliente no encontrado"}, r.text
+
+    for token in (o.token, esc.token_owner):
+        r = await app_client.get(del_otro, headers=esc.h(token))
+        assert r.status_code == 200, r.text
+        assert r.json()["clienteId"] == str(o.cliente_id)
+        assert r.json()["fotoUrl"] == f"/clientes/{o.cliente_id}/evidencia/{o.evidencia_id}"
 
 
 # ------------------------------------------------------------------ casos de borde que no se rompen

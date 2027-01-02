@@ -119,7 +119,7 @@ async def _guardar(tenant_id: uuid.UUID, contenido: bytes, mimetype: str | None,
     if slug is None:
         raise ErrorDatosDePrueba(404, "not_found", "Negocio no encontrado.")
     try:
-        ref = almacenamiento.guardar(
+        ref = await almacenamiento.guardar_foto(
             "producto",
             contenido,
             mimetype=mimetype,

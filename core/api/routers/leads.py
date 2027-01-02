@@ -26,10 +26,8 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, File, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy import Select, exists, func, or_, select
+from sqlalchemy import Select, exists, func, or_, select, update
 
-from core.admin.lead_registry import LeadProvider, lead_registry
-from core.admin.roles import actua_como_master
 from core.agents.instalaciones_agente import packs_del_negocio
 from core.almacenamiento import (
     StorageInvalido,
@@ -43,10 +41,13 @@ from core.api.errors import ApiError
 from core.api.pagination import PageParams, page_params
 from core.db.models import (
     AgentRecord,
+    AuditLog,
     ChannelConnection,
     Conversation,
     Customer,
     CustomerNote,
+    Escalation,
+    Lead,
     MemoryFact,
     Message,
 )
@@ -57,8 +58,11 @@ from core.geocoding import disponible as geocoding_disponible
 from core.geocoding import geocodificar as geocodificar_direccion
 from core.memory import facts
 from core.memory import perfil as perfil_cliente
+from core.security.roles import actua_como_master
 from core.shared.cliente_mostrador import CLIENTE_MOSTRADOR_EXTERNAL_ID
 from core.shared.csv_seguro import celda as _celda
+from core.shared.identificador_cliente import coincide_identificador, identificador_visible
+from core.shared.lead_registry import LeadProvider, lead_registry
 from core.shared.logger import get_logger
 from core.shared.telefono import normalizar_telefono
 from core.shared.tenant import tenant_slug
@@ -354,16 +358,31 @@ async def _providers() -> tuple[set[str], list[LeadProvider]]:
     return enabled, lead_registry.providers_for(enabled)
 
 
-def _perfil_de(cliente: Customer) -> LeadPerfilOut:
+async def _carpeta_de_fotos(tenant_id: uuid.UUID) -> str | None:
+    slug = await tenant_slug(tenant_id)
+    return carpeta_de("avatar_cliente", slug) if slug else None
+
+
+def _borrar_foto(previo: object, slug: str) -> None:
+    """Borra el archivo de la foto anterior si es de la carpeta del negocio. Un valor viejo que no sirve se ignora."""
+    if not isinstance(previo, str) or previo.startswith(("http://", "https://")):
+        return
+    try:
+        borrar(previo, dentro_de=carpeta_de("avatar_cliente", slug))
+    except (OSError, ValueError) as exc:
+        log.warning("lead_avatar_no_borrado", error=type(exc).__name__)
+
+
+def _perfil_de(cliente: Customer, carpeta_fotos: str | None) -> LeadPerfilOut:
     datos = perfil_cliente.leer_perfil(
         cliente.attributes or {},
         telefono=cliente.contact_phone,
         nombre_cliente=cliente.name,
         external_id=cliente.external_id,
     )
-    # En la API el avatar siempre es una URL usable: externa tal cual o firmada para el
-    # almacenamiento del negocio (la APK/el panel lo pintan directo con <Image>/<img>).
-    datos["avatar_url"] = resolver_avatar(datos.get("avatar_url"))
+    # En la API el avatar siempre es una URL usable: externa tal cual o firmada si es una foto
+    # de la carpeta del negocio (la APK/el panel lo pintan directo con <Image>/<img>).
+    datos["avatar_url"] = resolver_avatar(datos.get("avatar_url"), dentro_de=carpeta_fotos)
     return LeadPerfilOut(**datos)
 
 
@@ -541,12 +560,13 @@ async def _consulta(
         Customer.tenant_id == tenant_id,
         Customer.deleted_at.is_(None),
         Customer.channel != TEST_CHANNEL,
+        Customer.provisional.is_(False),  # comprador de la tienda que todavía no compra de verdad (ADR-0235 §5)
         or_(Customer.channel != "manual", Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID),  # el genérico del mostrador no es un cliente
     )
     if q:
         like = f"%{q}%"
         query = query.where(
-            or_(Customer.name.ilike(like), Customer.external_id.ilike(like), Customer.contact_phone.ilike(like))
+            or_(Customer.name.ilike(like), coincide_identificador(Customer.external_id, like), Customer.contact_phone.ilike(like))
         )
     if channel:
         query = query.where(Customer.channel == _canal_del_filtro(channel))
@@ -832,6 +852,7 @@ async def _cliente(session: Any, tenant_id: uuid.UUID, lead_id: uuid.UUID) -> Cu
                 Customer.tenant_id == tenant_id,
                 Customer.deleted_at.is_(None),
                 Customer.channel != TEST_CHANNEL,
+                Customer.provisional.is_(False),
             )
         )
     ).scalar_one_or_none()
@@ -920,10 +941,11 @@ async def list_leads(
         if facetas
         else []
     )
+    carpeta_fotos = await _carpeta_de_fotos(tenant_id)
     items = []
     for cliente in customers:
         extras = pack_values.get(cliente.id, {})
-        perfil_cliente_ = _perfil_de(cliente)
+        perfil_cliente_ = _perfil_de(cliente, carpeta_fotos)
         items.append(
             LeadRow(
                 id=cliente.id,
@@ -1008,7 +1030,7 @@ async def export_leads_csv(
     )
     for c in customers:
         extras = pack_values.get(c.id, {})
-        p = _perfil_de(c)
+        p = _perfil_de(c, None)  # el CSV no lleva la foto
         agentes = _agentes_de_la_fila(providers, extras, meta, c.id, con_datos)
         writer.writerow(
             [
@@ -1202,13 +1224,13 @@ async def get_lead(
     extras = (await _valores_de_packs(providers, [cliente.id])).get(cliente.id, {})
     meta = _meta_de_agentes(providers, await _registros_de_agentes(tenant_id))
     editables = await _editables(providers, cliente.id)
-    perfil_out = _perfil_de(cliente)
+    perfil_out = _perfil_de(cliente, await _carpeta_de_fotos(tenant_id))
     return LeadDetail(
         id=cliente.id,
         cliente=perfil_out.nombre_visible,
         nombre=perfil_out.name,
         canal=cliente.channel,
-        identificador=cliente.external_id,
+        identificador=identificador_visible(cliente.external_id),
         telefono=perfil_out.phone,
         bot_paused=bool(cliente.bot_paused),
         alta=cliente.created_at,
@@ -1232,6 +1254,93 @@ async def get_lead(
         campos_perfil=[LeadCampoPerfil(**campo) for campo in perfil_cliente.campos_editables()],
         editables=editables,
     )
+
+
+@router.delete("/{lead_id}", status_code=204)
+async def delete_lead(
+    lead_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require("leads", write=True))],
+) -> Response:
+    """Elimina (lógico) un cliente con su lead, sus conversaciones y sus escalaciones (ADR-0236).
+
+    Solo el propietario del negocio o un admin de plataforma. Responde 409 `cliente_con_datos_activos` si un módulo
+    tiene algo vivo con él (suscripción, pedido sin entregar, cita agendada…). Si la persona vuelve a escribir, entra
+    como un cliente nuevo.
+    """
+    if not es_owner_o_master(principal):
+        raise ApiError.forbidden("Solo el propietario del negocio puede eliminar un cliente.")
+    tenant_id = principal.tenant_id
+    async with get_session() as session:
+        cliente = await _cliente(session, tenant_id, lead_id)
+    if cliente.channel == "manual" and cliente.external_id == CLIENTE_MOSTRADOR_EXTERNAL_ID:
+        raise ApiError.not_found("Cliente no encontrado.")  # el genérico del mostrador no es un cliente
+
+    # Todos los packs registrados, no solo los encendidos. Un fallo aquí corta el borrado a propósito.
+    motivos = [
+        motivo
+        for provider in lead_registry.providers_for(None)
+        if provider.impide_eliminar is not None and (motivo := await provider.impide_eliminar(lead_id))
+    ]
+    if motivos:
+        raise ApiError(
+            409,
+            "cliente_con_datos_activos",
+            f"No se puede eliminar todavía: {'; '.join(motivos)}.",
+            details={"motivos": motivos},
+        )
+
+    ahora = func.now()
+    conversaciones = select(Conversation.id).where(
+        Conversation.tenant_id == tenant_id, Conversation.customer_id == lead_id
+    )
+    async with get_session() as session:
+        cliente = await _cliente(session, tenant_id, lead_id)
+        # Lo que estaba en cola para él ya no sale.
+        await session.execute(
+            update(Message)
+            .where(
+                Message.tenant_id == tenant_id,
+                Message.conversation_id.in_(conversaciones),
+                Message.direction == "outbound",
+                Message.status == "queued",
+            )
+            .values(status="failed", error_reason="cliente_eliminado")
+        )
+        await session.execute(
+            update(Escalation)
+            .where(
+                Escalation.tenant_id == tenant_id,
+                Escalation.conversation_id.in_(conversaciones),
+                Escalation.deleted_at.is_(None),
+            )
+            .values(deleted_at=ahora)
+        )
+        await session.execute(
+            update(Conversation)
+            .where(
+                Conversation.tenant_id == tenant_id,
+                Conversation.customer_id == lead_id,
+                Conversation.deleted_at.is_(None),
+            )
+            .values(deleted_at=ahora)
+        )
+        await session.execute(
+            update(Lead)
+            .where(Lead.tenant_id == tenant_id, Lead.customer_id == lead_id, Lead.deleted_at.is_(None))
+            .values(deleted_at=ahora)
+        )
+        cliente.deleted_at = ahora
+        # En la misma transacción: sin registro no hay borrado. Solo ids, nunca datos de la persona.
+        session.add(
+            AuditLog(
+                tenant_id=tenant_id,
+                actor=f"admin:{principal.admin.id}",
+                action="cliente_eliminado",
+                input={"customer_id": str(lead_id)},
+            )
+        )
+    log.info("lead_eliminado", customer_id=str(lead_id), admin_id=str(principal.admin.id))
+    return Response(status_code=204)
 
 
 @router.post("/{lead_id}/geocodificar", response_model=LeadGeocodificacion)
@@ -1292,7 +1401,7 @@ async def geocodificar_lead(
 
     async with get_session() as session:
         cliente = await _cliente(session, tenant_id, lead_id)
-        perfil_actualizado = _perfil_de(cliente)
+    perfil_actualizado = _perfil_de(cliente, await _carpeta_de_fotos(tenant_id))
     log.info(
         "lead_geocodificado",
         customer_id=str(lead_id),
@@ -1365,8 +1474,8 @@ async def upload_lead_avatar(
         borrar(ref.key, dentro_de=carpeta_de("avatar_cliente", slug))
         raise ApiError.bad_request("No se pudo guardar la foto.", "avatar_invalido") from exc
 
-    if previo and not str(previo).startswith(("http://", "https://")) and previo != ref.key:
-        borrar(previo, dentro_de=carpeta_de("avatar_cliente", slug))
+    if previo != ref.key:
+        _borrar_foto(previo, slug)
     log.info(
         "lead_avatar_actualizado",
         customer_id=str(lead_id),
@@ -1404,8 +1513,7 @@ async def delete_lead_avatar(
             source="human",
         )
 
-    if previo and not str(previo).startswith(("http://", "https://")):
-        borrar(previo, dentro_de=carpeta_de("avatar_cliente", slug))
+    _borrar_foto(previo, slug)
     log.info(
         "lead_avatar_quitado",
         customer_id=str(lead_id),
@@ -1538,6 +1646,8 @@ async def update_lead(
             errores[clave] = "Este tipo de dato no se guarda en la ficha del cliente."
         elif isinstance(valor, str) and len(valor) > _MAX_VALOR:
             errores[clave] = f"Máximo {_MAX_VALOR} caracteres."
+    for clave in perfil_cliente.fotos_no_admitidas(datos):
+        errores[clave] = "La foto debe ser una URL https. Para subir un archivo, usa la foto de la ficha."
     if "name" in datos and not str(datos["name"]).strip():
         errores["name"] = "El nombre no puede quedar vacío."
     if errores:

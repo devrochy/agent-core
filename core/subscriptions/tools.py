@@ -547,7 +547,7 @@ class SubscriptionSkill(BaseSkill):
             # El link exacto lo adjunta el core (SafeRenderer), igual que el de un pedido:
             # si el modelo no copia la URL, el cliente igual la recibe (antes se quedaba
             # sin link; visto con los journeys de HU-SUB-12).
-            from core.events.core_handlers import format_amount
+            from core.shared.dinero import format_amount
 
             monto = format_amount(link.get("monto"), sub.get("moneda"))
             resultado["_safe_append"] = (
@@ -587,7 +587,7 @@ class SubscriptionSkill(BaseSkill):
         resultado: dict[str, Any] = {"encontrado": True, **vista}
         cargo = vista.get("cargo_cambio") or {}
         if cargo.get("link"):
-            from core.events.core_handlers import format_amount
+            from core.shared.dinero import format_amount
 
             resultado["_safe_append"] = (
                 f"💳 Para pasar a {plan.get('nombre')} pagas la diferencia de "
@@ -712,12 +712,15 @@ class SubscriptionSkill(BaseSkill):
         if cargo.get("instrucciones_transferencia"):
             resultado["instrucciones_transferencia"] = cargo["instrucciones_transferencia"]
         if cargo.get("link"):
-            from core.events.core_handlers import format_amount
+            from core.shared.dinero import format_amount
 
             resultado["_safe_append"] = (
                 f"💳 Para activar {vista.get('plan') or 'tu plan'} pagas "
                 f"{format_amount(cargo.get('monto'), vista.get('moneda'))} aquí: {cargo['link']}"
             )
+        elif cargo.get("datos_transferencia"):
+            resultado["mensaje"] = sandbox_prueba.AVISO_TRANSFERENCIA
+            resultado["_safe_append"] = str(cargo["datos_transferencia"])
         return resultado
 
     # ------------------------------------------------- procedimiento `cambiar_plan` (HU-AOS-08)
@@ -759,7 +762,7 @@ class SubscriptionSkill(BaseSkill):
             "proximo_cargo": vista.get("proximo_cargo"),
         }
         if cargo.get("link"):
-            from core.events.core_handlers import format_amount
+            from core.shared.dinero import format_amount
 
             resultado["_safe_append"] = (
                 f"💳 Para pasar a {plan.get('nombre')} pagas la diferencia de "

@@ -13,13 +13,13 @@ from typing import Any
 
 import pytest
 
+from core.composicion.core_skill import CoreSkill
 from core.datos_cliente import guardar as guardar_mod
 from core.mcp.host import new_tool_context
 from core.memory import entity as entity_mod
 from core.shared import release_vigente
 from core.shared.release_vigente import AgenteCongelado, ArtefactosDeRelease
 from core.shared.tenant import tenant_scope
-from core.tools.core_skill import CoreSkill
 
 T = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
 OTRO = uuid.UUID("00000000-0000-0000-0000-0000000000b2")

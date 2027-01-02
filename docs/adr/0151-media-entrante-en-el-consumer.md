@@ -30,3 +30,14 @@ El webhook debe responder a Meta en pocos segundos. Descargar y transcribir dent
 - Los archivos quedan sin retención automática hasta que se implemente `stored_files` + el job de limpieza. Es una deuda explícita, no un olvido.
 - El OCR de comprobantes no se activa por accidente: sin clasificación, una foto se describe como cualquier imagen; la ruta financiera sigue fuera del LLM.
 - La configuración queda en el panel nuevo (pestaña Multimedia). El panel SSR clásico no se toca en esta tanda.
+
+## Enmienda 2026-12-22: lo que llega con el asistente en pausa
+
+Con el asistente en pausa o la conversación escalada, el consumer se saltaba toda la ingesta para no gastar. El archivo se perdía (el de WhatsApp Web vive 6 horas en Redis) y, al reanudar, el agente leía «archivo multimedia que no puedo procesar».
+
+1. **En pausa se descarga y se guarda, sin STT ni visión.** El mensaje queda con su marca (`[Nota de voz]`, `[Imagen]`) y su archivo, así que la persona que atiende puede oírlo o verlo. Si la descarga falla dos veces, el mensaje se guarda igual, sin archivo. Con el interruptor global (ADR-0200) no se descarga nada, como antes.
+2. **El primer turno tras reanudar transcribe lo que nadie contestó** (`core/media/pendientes.py`): notas de voz posteriores a la última respuesta, del agente o de una persona, máximo 5 y de los últimos 7 días. Corre después de revisar saldo y presupuesto, y cada una se cobra como cualquier nota de voz.
+3. **Se paga una sola vez.** Un audio que no se entiende queda con `media_transcription = ''` y no se reintenta. Un fallo del proveedor no tumba el turno.
+4. **El agente lee la transcripción también desde la base.** El historial de respaldo y la recuperación de pendientes usaban solo `content`, donde una nota de voz es la marca sin texto.
+
+Reanudar no dispara un turno por sí solo: el agente retoma cuando el cliente vuelve a escribir o cuando la recuperación de pendientes toma la conversación. Las imágenes quedan guardadas, pero no se describen al reanudar. Los mensajes guardados antes de este cambio no se recuperan: su archivo ya no existe.

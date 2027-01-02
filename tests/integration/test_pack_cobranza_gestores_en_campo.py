@@ -58,6 +58,22 @@ async def _limpiar(esc: Escenario) -> None:
             )
 
 
+async def _fijar_mediodia(esc: Escenario, monkeypatch) -> datetime:
+    """El panel lee «ahora» como el mediodía de hoy: con la hora real, «hace 9 minutos» es ayer justo tras la medianoche."""
+    from pack_cobranza import admin_api
+
+    from core.shared.tiempo_negocio import zona_del_negocio
+
+    zona = await zona_del_negocio(esc.tid)
+    ahora = datetime.now(zona).replace(hour=12, minute=0, second=0, microsecond=0)
+
+    async def reloj(_tid):
+        return ahora.astimezone(UTC), ahora.date(), zona
+
+    monkeypatch.setattr(admin_api, "_reloj", reloj)
+    return ahora.astimezone(UTC)
+
+
 def _mio(cuerpo: list[dict], esc: Escenario) -> dict:
     return next(g for g in cuerpo if g["gestor_id"] == str(esc.gestor_id))
 
@@ -86,11 +102,12 @@ async def test_el_gestor_que_reporta_aparece_en_linea_y_con_recorrido(app_client
     assert len(body["real"]["puntos"]) == 3 and 0.2 < body["real"]["km"] < 0.25
 
 
-async def test_sin_reportar_mas_de_cinco_minutos_queda_sin_senal(app_client) -> None:
+async def test_sin_reportar_mas_de_cinco_minutos_queda_sin_senal(app_client, monkeypatch) -> None:
     esc = await _escenario(app_client, "campo-a")
     await _limpiar(esc)
     h = await _owner(app_client, esc)
-    await _posicion_en(esc, datetime.now(UTC) - timedelta(minutes=9), 5.06, -75.47)
+    ahora = await _fijar_mediodia(esc, monkeypatch)
+    await _posicion_en(esc, ahora - timedelta(minutes=9), 5.06, -75.47)
 
     g = _mio((await app_client.get(f"{ADMIN}/collectors/live", headers=h)).json(), esc)
     assert g["estado"] == "sin_senal" and g["lat"] == pytest.approx(5.06)

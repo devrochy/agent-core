@@ -21,6 +21,7 @@ cancela la cita en la Agenda se refleja aquí con `al_cambiar_cita` (`appointmen
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -33,12 +34,22 @@ from sqlalchemy.exc import IntegrityError
 from core.db.session import get_session
 from core.mcp.types import ToolContext
 from core.memory.working import get_redis
-from core.scheduling import SchedulingError, scheduling_registry
+from core.scheduling import (
+    RESPALDA_AGENDA,
+    RESPALDA_AGENDADA,
+    RESPALDA_CANCELADA,
+    RESPALDA_CITA_EXISTENTE,
+    RESPALDA_DISPONIBILIDAD,
+    RESPALDA_REAGENDADA,
+    SchedulingError,
+    scheduling_registry,
+)
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 from core.shared.tiempo_negocio import zona_del_negocio
 from pack_inmobiliario import desplazamiento, ficha
 from pack_inmobiliario.config import InmobiliarioConfig
+from pack_inmobiliario.inventario import listar_asesores
 from pack_inmobiliario.models import ESTADOS_VISITA_ACTIVA, Inmueble, Visita
 from pack_inmobiliario.suprimir import clave_redis
 
@@ -48,6 +59,7 @@ log = get_logger(__name__)
 SOLICITANTE = "pack_inmobiliario"
 PREFIJO_FILA = "vis:"
 CLAVE_HORARIOS = "visita_horarios"
+CLAVE_ULTIMA_OFERTA = "visita_ultima_oferta"
 TTL_HORARIOS_S = (
     21_600  # 6 h: un horario ofrecido envejece rápido; la reserva igual revalida el choque
 )
@@ -68,7 +80,7 @@ _AVISO_CONFIRMACION = (
     "no la repitas ni la inventes. Dile al cliente solo una frase corta de cierre."
 )
 _AVISO_HORARIOS = (
-    "Al cliente le llegó la lista de horarios (o van numerados abajo). Pídele que elija uno. Cuando elija y confirme, llama la "
+    "Al cliente le llegó la lista de horarios (o van numerados abajo). Pídele que elija uno. Cuando elija, llama la "
     "acción con el NÚMERO de `horario`: nunca con una hora que no esté en esta lista."
 )
 
@@ -91,7 +103,8 @@ def _tenant() -> uuid.UUID:
 
 def _rechazo(codigo: str, mensaje: str, **extra: Any) -> dict[str, Any]:
     """`error` falso → `_ok` falso: no respalda un «quedó agendada» del modelo (el verificador del core lo ve)."""
-    return {"estado": codigo, "error": codigo, "mensaje": mensaje, **extra}
+    # Sin nada que respalde, la clave deja constancia de que se intentó: «no pude agendarla» es verdad.
+    return {"estado": codigo, "error": codigo, "mensaje": mensaje, RESPALDA_AGENDA: [], **extra}
 
 
 # ------------------------------------------------------------------------------------------------ texto
@@ -154,6 +167,38 @@ async def ofrecidos(conversacion: uuid.UUID, objetivo: uuid.UUID) -> list[dateti
         return [datetime.fromisoformat(str(h)) for h in brutos]
     except (TypeError, ValueError, AttributeError):
         return []
+
+
+@dataclass(frozen=True)
+class Oferta:
+    """La última lista de horarios que se le ofreció al cliente y de qué era."""
+
+    accion: str  # `agendar` o `reprogramar`
+    argumentos: dict[str, Any]  # con qué se pidió: `indice`, `perdida` o `visita`
+    horarios: list[datetime]
+
+
+def _oferta(arguments: dict[str, Any], horarios: list[datetime]) -> dict[str, Any]:
+    if arguments.get("visita") is not None:
+        accion, claves = "reprogramar", ("visita",)
+    else:
+        accion, claves = "agendar", ("perdida",) if arguments.get("perdida") is True else ("indice",)
+    return {
+        "accion": accion,
+        "argumentos": {k: arguments[k] for k in claves if arguments.get(k) is not None},
+        "horarios": [h.isoformat() for h in horarios],
+    }
+
+
+async def ultima_oferta(context: ToolContext) -> Oferta | None:
+    if context.sandbox is not None:
+        cruda = await context.sandbox.leer(_OFRECIDOS_EN_PRUEBA, "ultimos")
+    else:
+        guardada = await get_redis().get(clave_redis(_tenant(), context.conversation_id, CLAVE_ULTIMA_OFERTA))
+        cruda = json.loads(guardada) if guardada else None
+    if not cruda or "accion" not in cruda:
+        return None
+    return Oferta(cruda["accion"], dict(cruda["argumentos"]), [datetime.fromisoformat(h) for h in cruda["horarios"]])
 
 
 def elegir_horario(horarios: list[datetime], numero: object) -> datetime | None:
@@ -365,6 +410,12 @@ async def _agenda(context: ToolContext) -> Any:
     return agenda
 
 
+async def _hay_equipo() -> bool:
+    """¿El negocio registró asesores? Sin ninguno lo atiende una sola persona: las visitas van a la agenda principal
+    (`admin_id=None`, ADR-0159). Con equipo, un inmueble sin asesor lo coordina una persona, como siempre."""
+    return bool(await listar_asesores(solo_activos=False))
+
+
 def _error_agenda(exc: SchedulingError) -> dict[str, Any]:
     mensajes = {
         "sin_agenda_del_asesor": "El asesor de este inmueble aún no tiene una agenda para visitas: dile al cliente que un asesor lo contactará.",
@@ -418,15 +469,22 @@ async def _ofrecer(
     config: InmobiliarioConfig,
     objetivo: uuid.UUID,
     horarios: list[datetime],
+    arguments: dict[str, Any],
     **extra: Any,
 ) -> dict[str, Any]:
     """Guarda lo ofrecido, manda la lista y devuelve al modelo solo números y etiquetas del servidor."""
     await _guardar_ofrecidos(context.conversation_id, objetivo, horarios)
+    await get_redis().set(
+        clave_redis(_tenant(), context.conversation_id, CLAVE_ULTIMA_OFERTA),
+        json.dumps(_oferta(arguments, horarios)),
+        ex=TTL_HORARIOS_S,
+    )
     enviada = await _enviar_lista(context, config, horarios)
     return {
         "horarios": [{"n": n, "etiqueta": etiqueta(h)} for n, h in enumerate(horarios, start=1)],
         "lista_enviada": enviada,
         "mensaje": _AVISO_HORARIOS,
+        RESPALDA_AGENDA: [RESPALDA_DISPONIBILIDAD],
         **extra,
     }
 
@@ -477,7 +535,7 @@ async def disponibilidad(
                     "ya_tiene_visita",
                     "El cliente ya tiene una visita agendada a este inmueble. Si quiere cambiarla, usa `visita` en lugar de `indice`.",
                 )
-        if asesor is None:
+        if asesor is None and arguments.get("visita") is None and await _hay_equipo():
             return _rechazo(
                 "sin_asesor",
                 "Este inmueble no tiene un asesor asignado: no ofrezcas horarios. Dile al cliente que un asesor lo contactará "
@@ -496,11 +554,41 @@ async def disponibilidad(
             "sin_horarios",
             f"El asesor no tiene horarios libres en los próximos {config.dias_ventana_visitas} días. No inventes uno: dile al "
             "cliente que un asesor lo contactará para coordinar y escala la conversación.",
+            **{RESPALDA_AGENDA: [RESPALDA_DISPONIBILIDAD]},
         )
     return {
         "estado": "ok",
         "inmueble": titulo,
-        **await _ofrecer(context, config, objetivo, horarios),
+        **await _ofrecer(context, config, objetivo, horarios, arguments),
+    }
+
+
+_OFRECIDOS_EN_PRUEBA = "visita_horarios"
+
+
+async def ofrecidos_en_prueba(context: ToolContext) -> list[datetime]:
+    """Los últimos horarios de ejemplo que ofreció la prueba del panel."""
+    guardado = await context.sandbox.leer(_OFRECIDOS_EN_PRUEBA, "ultimos") if context.sandbox is not None else None
+    return [datetime.fromisoformat(h) for h in (guardado or {}).get("horarios", [])]
+
+
+async def disponibilidad_simulada(
+    arguments: dict[str, Any], context: ToolContext, config: InmobiliarioConfig
+) -> dict[str, Any]:
+    """Prueba del panel: horarios de ejemplo en horas de oficina del día pedido (o de mañana), sin leer la agenda de nadie."""
+    zona = await zona_del_negocio()
+    ahora = datetime.now(zona)
+    desde, _ = _rango(config, zona, arguments.get("desde"), arguments.get("hasta"))
+    dia = max(desde.date(), ahora.date() + timedelta(days=1))
+    horarios = [datetime.combine(dia, time(hora), tzinfo=zona) for hora in (9, 10, 15)]
+    if context.sandbox is not None:
+        await context.sandbox.guardar(_OFRECIDOS_EN_PRUEBA, "ultimos", _oferta(arguments, horarios))
+    return {
+        "estado": "ok",
+        "simulado": True,
+        "horarios": [{"n": n, "etiqueta": etiqueta(h)} for n, h in enumerate(horarios, start=1)],
+        "mensaje": _AVISO_HORARIOS,
+        RESPALDA_AGENDA: [RESPALDA_DISPONIBILIDAD],
     }
 
 
@@ -552,7 +640,12 @@ def _reserva_inicio(reserva: dict[str, Any]) -> tuple[datetime, datetime]:
 
 
 async def _choque(
-    context: ToolContext, config: InmobiliarioConfig, objetivo: uuid.UUID, agenda: Any, asesor: uuid.UUID | None
+    context: ToolContext,
+    config: InmobiliarioConfig,
+    objetivo: uuid.UUID,
+    agenda: Any,
+    asesor: uuid.UUID | None,
+    arguments: dict[str, Any],
 ) -> dict[str, Any]:
     """Ese horario se ocupó entre la oferta y la confirmación: se vuelve a consultar la agenda y se reemplaza lo ofrecido.
     Se pide la disponibilidad (con zona) y no se interpretan las alternativas `HH:MM` del choque: así la hora nunca depende
@@ -567,11 +660,12 @@ async def _choque(
         return _rechazo(
             "sin_horarios",
             "Ese horario se ocupó y no quedan alternativas cercanas: dile al cliente que un asesor lo contactará y escala.",
+            **{RESPALDA_AGENDA: [RESPALDA_DISPONIBILIDAD]},
         )
     return {
         "estado": "choque",
         "error": "choque",  # no respalda «quedó agendada»: nada se agendó
-        **await _ofrecer(context, config, objetivo, horarios),
+        **await _ofrecer(context, config, objetivo, horarios, arguments),
         "mensaje": "Ese horario se acaba de ocupar. " + _AVISO_HORARIOS,
     }
 
@@ -613,7 +707,7 @@ async def _registrar_oportunidad(
 async def _crear_fila(
     context: ToolContext,
     inmueble: Inmueble,
-    asesor: uuid.UUID,
+    asesor: uuid.UUID | None,
     visita_id: uuid.UUID,
     referencia: str,
     reserva: dict[str, Any],
@@ -662,7 +756,7 @@ async def _crear_fila(
                     "visita_id": str(visita_id),
                     "inmueble_id": str(inmueble.id),
                     "customer_id": str(context.customer_id),
-                    "asesor_admin_id": str(asesor),
+                    "asesor_admin_id": str(asesor) if asesor is not None else None,
                     "inicio": inicio.isoformat(),
                 },
             )
@@ -691,7 +785,9 @@ def _confirmacion(
 ) -> str:
     local = inicio.astimezone(zona)
     return (
-        plantilla.replace("{inmueble}", titulo)
+        # La hora ya termina en punto («1:00 p. m.»): el de la plantilla lo duplicaría.
+        re.sub(r"\{hora\}\.(?!\.)", "{hora}", plantilla)
+        .replace("{inmueble}", titulo)
         .replace("{fecha}", fecha_texto(local))
         .replace("{hora}", hora_texto(local))
         .replace("{direccion}", extra.get("direccion", ""))
@@ -725,7 +821,7 @@ async def agendar(
             f"El cliente ya tiene una visita a este inmueble el {etiqueta(existente.inicio)}. Si quiere cambiarla, reprográmala.",
         )
     asesor = inmueble.asesor_admin_id
-    if asesor is None:
+    if asesor is None and await _hay_equipo():
         return _rechazo(
             "sin_asesor",
             "Este inmueble no tiene asesor asignado: no agendes. Un asesor contactará al cliente.",
@@ -747,7 +843,7 @@ async def agendar(
     except SchedulingError as exc:
         return _error_agenda(exc)
     if reserva.get("estado") == "choque":
-        return await _choque(context, config, inmueble.id, agenda, asesor)
+        return await _choque(context, config, inmueble.id, agenda, asesor, arguments)
     if reserva.get("estado") != "reservada":
         return _rechazo(
             "reserva_no_disponible", "No se pudo reservar el horario; no agendes. Ofrece otro."
@@ -774,6 +870,7 @@ async def agendar(
     )
     resultado: dict[str, Any] = {
         "estado": "agendada",
+        RESPALDA_AGENDA: [RESPALDA_AGENDADA, RESPALDA_CITA_EXISTENTE, RESPALDA_DISPONIBILIDAD],
         "visita": str(visita.id),
         "inmueble": titulo,
         "cuando": etiqueta(visita.inicio.astimezone(zona)),
@@ -887,7 +984,9 @@ async def reprogramar(
     except SchedulingError as exc:
         return _error_agenda(exc)
     if reserva.get("estado") == "choque":
-        return await _choque(context, config, visita.id, agenda, visita.asesor_admin_id)
+        return await _choque(
+            context, config, visita.id, agenda, visita.asesor_admin_id, {"visita": arguments.get("visita") or 1}
+        )
     nuevo_inicio, nuevo_fin = _reserva_inicio(dict(reserva))
     hecho = await _cambiar_fila(
         visita.id,
@@ -902,6 +1001,7 @@ async def reprogramar(
         return _rechazo("sin_visitas", "Esa visita ya no está vigente.")
     return {
         "estado": "reprogramada",
+        RESPALDA_AGENDA: [RESPALDA_REAGENDADA, RESPALDA_CITA_EXISTENTE, RESPALDA_DISPONIBILIDAD],
         "visita": str(visita.id),
         "inmueble": visita.titulo,
         "cuando": etiqueta(nuevo_inicio.astimezone(zona)),
@@ -956,6 +1056,7 @@ async def cancelar(
         return _rechazo("sin_visitas", "Esa visita ya no está vigente.")
     return {
         "estado": "cancelada",
+        RESPALDA_AGENDA: [RESPALDA_CANCELADA],
         "visita": str(visita.id),
         "inmueble": visita.titulo,
         "mensaje": _AVISO_CONFIRMACION,

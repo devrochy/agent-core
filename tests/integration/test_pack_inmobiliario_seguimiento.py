@@ -174,7 +174,7 @@ async def test_el_cron_recorre_los_negocios_y_el_aviso_declarado_valida() -> Non
     from pack_inmobiliario import seguimiento
     from pack_inmobiliario.module import AVISOS, AvisoVisitaEncuesta
 
-    from core.gateway.aviso_registry import AvisoDeclarado
+    from core.events.aviso_registry import AvisoDeclarado
 
     aviso = next(a for a in AVISOS if a.evento == "inmobiliario.visita_encuesta")
     assert isinstance(aviso, AvisoDeclarado) and aviso.esquema is AvisoVisitaEncuesta

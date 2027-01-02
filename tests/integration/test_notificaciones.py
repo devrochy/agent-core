@@ -66,7 +66,9 @@ async def _tenant_con_owner(slug: str) -> tuple[uuid.UUID, uuid.UUID, str]:
     return tid, admin_id, email
 
 
-async def _colaborador(tid: uuid.UUID, *, con_acceso: tuple[str, ...] = ()) -> tuple[uuid.UUID, str]:
+async def _colaborador(
+    tid: uuid.UUID, *, con_acceso: tuple[str, ...] = (), negado: tuple[str, ...] = ()
+) -> tuple[uuid.UUID, str]:
     from core.admin.auth import hash_password
     from core.db.models import Admin, AdminPermission, TenantUser
     from core.db.session import get_session
@@ -79,6 +81,8 @@ async def _colaborador(tid: uuid.UUID, *, con_acceso: tuple[str, ...] = ()) -> t
         session.add(TenantUser(tenant_id=tid, admin_id=admin.id, role="colaborador"))
         for seccion in con_acceso:
             session.add(AdminPermission(admin_id=admin.id, tenant_id=tid, section=seccion, access="read"))
+        for seccion in negado:
+            session.add(AdminPermission(admin_id=admin.id, tenant_id=tid, section=seccion, access="none"))
         admin_id = admin.id
     return admin_id, email
 
@@ -475,14 +479,14 @@ async def test_lead_y_pedido_nuevos_aparecen_en_el_feed_por_su_seccion(app_clien
     from core.shared.tenant import tenant_scope
 
     tid, _owner, owner_email = await _tenant_con_owner(uniq("nt-ev"))
-    _, con_leads = await _colaborador(tid, con_acceso=("leads",))
-    _, sin_acceso = await _colaborador(tid)
+    _, por_rol = await _colaborador(tid)  # ve Clientes solo por su rol (A-83)
+    _, sin_acceso = await _colaborador(tid, negado=("leads",))
     lead_id, order_id = uuid.uuid4(), uuid.uuid4()
 
     async with tenant_scope(tid):
         async with get_session() as session:
             await _avisar_lead_nuevo(session, lead_id)
-            await _avisar_pedido_nuevo(session, types.SimpleNamespace(id=order_id, public_order_number="P-1"))
+            await _avisar_pedido_nuevo(session, types.SimpleNamespace(id=order_id, public_order_number="P-1", origin="agente"))
             # Reintento del mismo evento: no duplica.
             await _avisar_lead_nuevo(session, lead_id)
 
@@ -493,8 +497,25 @@ async def test_lead_y_pedido_nuevos_aparecen_en_el_feed_por_su_seccion(app_clien
         return sorted(i["event_key"] for i in r.json()["items"])
 
     assert await claves(owner_email) == ["commerce.lead_nuevo", "commerce.pedido_nuevo"]
-    assert await claves(con_leads) == ["commerce.lead_nuevo"]
+    assert await claves(por_rol) == ["commerce.lead_nuevo"]
     assert await claves(sin_acceso) == []
+
+
+async def test_el_push_de_clientes_llega_a_quien_los_ve_por_su_rol(app_client, monkeypatch) -> None:
+    """A-83: un recordatorio de seguimiento es de Clientes; «Sin acceso» lo apaga."""
+    from core.notifications.service import enviar_push_de_notificacion
+    from core.shared.tenant import tenant_scope
+
+    tid, _owner, _ = await _tenant_con_owner(uniq("nt-rol"))
+    por_rol, _ = await _colaborador(tid)
+    negado, _ = await _colaborador(tid, negado=("leads",))
+    token = await _agregar_token(tid, por_rol)
+    await _agregar_token(tid, negado)
+    posts = _push_habilitado(monkeypatch)
+    nid = await _emitir(tid, uniq("seguimiento"), section="leads")
+    async with tenant_scope(tid):
+        await enviar_push_de_notificacion(nid)
+    assert [m["to"] for lote in posts for m in lote] == [token]
 
 
 async def test_lead_nuevo_apunta_al_cliente_para_abrir_su_ficha(app_client) -> None:

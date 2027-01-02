@@ -203,7 +203,7 @@ def test_cobros_al_propietario_ya_no_expone_rutas() -> None:
 def test_lead_provider_registra_columnas() -> None:
     import pack_cobranza.providers  # noqa: F401
 
-    from core.admin.lead_registry import SIEMPRE, lead_registry
+    from core.shared.lead_registry import SIEMPRE, lead_registry
 
     # Las del provider `leads` del core también salen siempre (ADR-0193, `lead_registry.SIEMPRE`), pero ningún otro
     # pack se cuela; las del pack son exactamente estas.

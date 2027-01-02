@@ -28,6 +28,7 @@ from core.db.models import Admin
 from core.db.session import get_session
 from core.qa.contrato_importacion import TOPE_BYTES
 from core.shared.audit import record_audit
+from core.shared.tenant import tenant_slug
 from pack_inmobiliario import captaciones, importacion, inventario
 from pack_inmobiliario.config import InmobiliarioConfig
 from pack_inmobiliario.inventario import InventarioError
@@ -270,15 +271,22 @@ def _resumen(i: Inmueble, portada: str | None = None) -> dict[str, Any]:
     }
 
 
-def _foto(m: Medio) -> FotoOut:
-    url = m.storage_key if m.tipo == "video_url" else almacenamiento.url(m.storage_key)
+def _foto(m: Medio, slug: str | None) -> FotoOut | None:
+    """`None` si el archivo no es de la carpeta del inmueble: no se firma."""
+    if m.tipo == "video_url":
+        url = m.storage_key
+    elif inventario.archivo_de("inmueble", m.storage_key, slug, m.inmueble_id):
+        url = almacenamiento.url(m.storage_key)
+    else:
+        return None
     return FotoOut(id=m.id, url=url, orden=m.orden, es_portada=m.es_portada, tipo=m.tipo)
 
 
 async def _detalle(inmueble_id: uuid.UUID) -> InmuebleOut:
     i = await inventario.obtener_inmueble(inmueble_id)
     medios = await inventario.listar_medios(inmueble_id)
-    fotos = [_foto(m) for m in medios]
+    slug = await tenant_slug(_tenant_id())
+    fotos = [f for m in medios if (f := _foto(m, slug)) is not None]
     portada = next((f.url for f in fotos if f.es_portada), fotos[0].url if fotos else None)
     return InmuebleOut(
         **_resumen(i, portada),
@@ -310,24 +318,25 @@ async def _detalle(inmueble_id: uuid.UUID) -> InmuebleOut:
     )
 
 
-def _es_de_la_captacion(key: str, captacion_id: uuid.UUID) -> bool:
-    return almacenamiento.key_limpia(key) and f"/captaciones/{captacion_id}/" in f"/{key}"
-
-
-def _captacion(c: Captacion) -> dict[str, Any]:
+def _captacion(c: Captacion, slug: str | None) -> dict[str, Any]:
     return {
         "id": c.id,
         "canal": c.canal,
         "estado": c.estado,
         "datos": c.datos,
         # Solo se firman claves de la carpeta de ESTA captación: firmar es la única frontera del servidor de archivos.
-        "fotos": [almacenamiento.url(k) for k in c.fotos if _es_de_la_captacion(k, c.id)],
+        "fotos": [almacenamiento.url(k) for k in c.fotos if inventario.archivo_de("captacion", k, slug, c.id)],
         "inmueble_id": c.inmueble_id,
         "asesor_admin_id": c.asesor_admin_id,
         "motivo_rechazo": c.motivo_rechazo,
         "created_at": c.created_at,
         "revisada_at": c.revisada_at,
     }
+
+
+async def _captacion_out(captacion_id: uuid.UUID) -> CaptacionOut:
+    c = await captaciones.obtener_captacion(captacion_id)
+    return CaptacionOut(**_captacion(c, await tenant_slug(_tenant_id())))
 
 
 def _tenant(principal: Principal) -> uuid.UUID:
@@ -385,6 +394,7 @@ async def _portadas(ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
     """URL firmada de la portada (o la primera foto) de cada inmueble de la página, en una sola consulta."""
     if not ids:
         return {}
+    slug = await tenant_slug(_tenant_id())
     async with get_session() as session:
         medios = (
             await session.execute(
@@ -395,7 +405,8 @@ async def _portadas(ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
         ).scalars()
         salida: dict[uuid.UUID, str] = {}
         for m in medios:
-            salida.setdefault(m.inmueble_id, almacenamiento.url(m.storage_key))
+            if inventario.archivo_de("inmueble", m.storage_key, slug, m.inmueble_id):
+                salida.setdefault(m.inmueble_id, almacenamiento.url(m.storage_key))
         return salida
 
 
@@ -670,7 +681,8 @@ async def listar_captaciones(
         )
     except InventarioError as exc:
         raise _error(exc) from exc
-    return build_page([CaptacionOut(**_captacion(c)) for c in filas], total, params)
+    slug = await tenant_slug(_tenant_id())
+    return build_page([CaptacionOut(**_captacion(c, slug)) for c in filas], total, params)
 
 
 async def _visible(principal: Principal, captacion_id: uuid.UUID) -> Captacion:
@@ -691,7 +703,7 @@ async def ver_captacion(
     _tenant(principal)
     c = await _visible(principal, captacion_id)
     validaciones = await captaciones.validaciones_de(captacion_id)
-    return CaptacionDetalle(**_captacion(c), validaciones=ValidacionesOut(**validaciones))
+    return CaptacionDetalle(**_captacion(c, await tenant_slug(_tenant_id())), validaciones=ValidacionesOut(**validaciones))
 
 
 @router.post("/captaciones", response_model=CaptacionOut, status_code=201)
@@ -707,7 +719,7 @@ async def crear_captacion(
         captacion_id = await captaciones.crear_captacion(
             datos, propietario_customer_id=cuerpo.propietario_customer_id, actor_admin_id=principal.admin.id
         )
-        return CaptacionOut(**_captacion(await captaciones.obtener_captacion(captacion_id)))
+        return await _captacion_out(captacion_id)
     except InventarioError as exc:
         raise _error(exc) from exc
 
@@ -726,7 +738,7 @@ async def foto_de_captacion(
         await captaciones.agregar_foto(captacion_id, contenido=contenido, mimetype=file.content_type, nombre=file.filename)
     except InventarioError as exc:
         raise _error(exc) from exc
-    return CaptacionOut(**_captacion(await captaciones.obtener_captacion(captacion_id)))
+    return await _captacion_out(captacion_id)
 
 
 @router.post("/captaciones/{captacion_id}/aprobar", response_model=AprobacionOut)
@@ -764,4 +776,4 @@ async def rechazar_captacion(
     await record_audit(
         f"admin:{principal.admin.id}", "inmobiliario.captacion_rechazada", input_data={"captacion_id": str(captacion_id)}
     )
-    return CaptacionOut(**_captacion(await captaciones.obtener_captacion(captacion_id)))
+    return await _captacion_out(captacion_id)

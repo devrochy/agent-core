@@ -318,7 +318,11 @@ async def _configure_flow(slug: str, skip_intro: bool) -> None:
         ).ask_async()
         if not crear:
             raise typer.Exit(1) from None
-        tid = await _create_minimal_tenant(slug)
+        try:
+            tid = await _create_minimal_tenant(slug)
+        except ValueError as exc:
+            console.print(f"[red]✗ {exc}[/red]")
+            raise typer.Exit(1) from exc
 
     if not skip_intro:
         console.print(Panel(CHECKLIST_MANUAL, title="1) Paso manual en Meta (una vez)", border_style="cyan"))

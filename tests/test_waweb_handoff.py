@@ -25,6 +25,16 @@ class FakeRedis:
     async def rpush(self, key: str, val: str) -> None:
         self.outbox.setdefault(key, []).append(val)
 
+    async def expire(self, key: str, ttl: int) -> None:
+        return None
+
+    async def lrem(self, key: str, count: int, val: str) -> int:
+        cola = self.outbox.get(key, [])
+        if val not in cola:
+            return 0
+        cola.remove(val)
+        return 1
+
     async def blpop(self, key: str, timeout: int | None = None) -> tuple[str, str] | None:
         if self.timeout:
             return None
@@ -63,8 +73,75 @@ async def test_request_send_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = FakeRedis(timeout=True)
     fake.kv["waweb:ready:t1"] = "1"
     monkeypatch.setattr(handoff, "_redis", lambda: fake)
+    monkeypatch.setattr(handoff, "REPLY_TIMEOUT_S", 0)
     with pytest.raises(handoff.WaWebError):
         await handoff.request_send(tenant_id="t1", connection_id=None, to="57300", text="x")
+    assert fake.outbox["waweb:outbox:t1"] == [], "lo que el connector no tomó no puede salir después"
+
+
+@pytest.mark.asyncio
+async def test_la_espera_supera_el_corte_de_lectura_del_cliente_de_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nota de voz duplicada (test, 2026-12-22): el cliente corta a los 5 s y el envío tarda más."""
+    fake = FakeRedis(reply={"ok": True, "wamid": "WA-LENTO"})
+    fake.kv["waweb:ready:t1"] = "1"
+    monkeypatch.setattr(handoff, "_redis", lambda: fake)
+    esperas: list[int | None] = []
+    responder = fake.blpop
+
+    async def _blpop(key: str, timeout: int | None = None) -> tuple[str, str] | None:
+        esperas.append(timeout)
+        return await responder(key, timeout) if len(esperas) > 4 else None
+
+    monkeypatch.setattr(fake, "blpop", _blpop)
+    assert await handoff.request_send(tenant_id="t1", connection_id=None, to="57300", text="x") == "WA-LENTO"
+    assert len(fake.outbox["waweb:outbox:t1"]) == 1
+    assert all(t is not None and 0 < t < 5 for t in esperas)
+
+
+@pytest.mark.asyncio
+async def test_el_reintento_del_mismo_envio_no_sale_dos_veces(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.waweb import outbound as outbound_mod
+    from core.waweb.policy import WaWebPolicy
+
+    fake = FakeRedis(reply={"ok": True, "wamid": "WA-1"})
+    fake.kv["waweb:ready:t1"] = "1"
+    monkeypatch.setattr(handoff, "_redis", lambda: fake)
+    enviados: list[str] = []
+
+    class Backend:
+        async def send_audio(self, *, to: str, audio_url: str, ptt: bool = True) -> str:
+            enviados.append(audio_url)
+            return "WA-1"
+
+    async def _pedir(clave: str) -> str:
+        ficha = handoff.clave_de_envio.set(clave)
+        try:
+            return await handoff.request_send(
+                tenant_id="t1", connection_id="c1", to="57300", text="", audio_url="https://api/files/a.ogg"
+            )
+        finally:
+            handoff.clave_de_envio.reset(ficha)
+
+    async def _connector(job: dict[str, Any]) -> dict[str, Any]:
+        politica = WaWebPolicy(send_min_delay_ms=0, send_max_delay_ms=0)
+        await outbound_mod.process_job(job, Backend(), politica)  # type: ignore[arg-type]
+        return json.loads(fake.outbox[handoff.reply_key(job["request_id"])][-1])
+
+    await _pedir("m1")
+    job = json.loads(fake.outbox["waweb:outbox:t1"].pop())
+    assert await _connector(job) == {"ok": True, "wamid": "WA-1"}
+    # El reintento ya estaba en cola cuando salió el primero: el connector no lo manda otra vez.
+    assert await _connector(job) == {"ok": True, "wamid": "WA-1"}
+    assert len(enviados) == 1
+    # Un reintento posterior ni se encola, aunque la sesión se haya caído.
+    del fake.kv["waweb:ready:t1"]
+    assert await _pedir("m1") == "WA-1"
+    assert fake.outbox["waweb:outbox:t1"] == []
+
+    fake.kv["waweb:ready:t1"] = "1"
+    await _pedir("m2")
+    await _connector(json.loads(fake.outbox["waweb:outbox:t1"].pop()))
+    assert len(enviados) == 2, "otro mensaje sí sale"
 
 
 @pytest.mark.asyncio

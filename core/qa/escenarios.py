@@ -310,13 +310,13 @@ async def _suscripciones(ctx: Contexto) -> Resultado:
     detalle = [*planes.detalle, *resumen.detalle]
     if activada:
         detalle.insert(0, "Activó la habilidad Suscripciones en tu negocio de prueba")
-    return Resultado(detalle=detalle, conteos={**planes.conteos, **resumen.conteos}, ruta="/suscripciones")
+    return Resultado(detalle=detalle, conteos={**planes.conteos, **resumen.conteos}, ruta="/subscriptions")
 
 
 # ------------------------------------------------------------------ cobranza
 async def _cobranza(ctx: Contexto) -> Resultado:
     resumen = await sembrar_en_pack("pack_cobranza", "cobranza-completa", entrada(ctx))
-    return Resultado(detalle=resumen.detalle, conteos=resumen.conteos, ruta="/cobranza")
+    return Resultado(detalle=resumen.detalle, conteos=resumen.conteos, ruta="/collections")
 
 
 # ------------------------------------------------------------------ notificaciones
@@ -447,7 +447,7 @@ def _registro() -> dict[str, Escenario]:
             "Un cliente ficticio y una conversación en el chat web con 3 turnos: uno normal, uno con una acción "
             "con datos personales ficticios y una consulta entre agentes, y uno con traspaso de Ventas a Agenda; "
             "comandos, consumo y un rechazo del verificador.",
-            "Tus datos preparados con el Agent OS listo.", "Conversaciones \u203a «Ver turno»", "/conversaciones",
+            "Tus datos preparados con el Agent OS listo.", "Conversaciones \u203a «Ver turno»", "/conversations",
             True, False, aos.conversacion_con_turnos,
         ),
         Escenario(
@@ -455,13 +455,13 @@ def _registro() -> dict[str, Escenario]:
             "Una conversación escalada y pendiente con dos trámites: «Contratar un plan» en «elegir plan» con "
             "nombre, correo y una referencia de pago, y un pedido que se cerró al pasar a una persona.",
             "Tus datos preparados con el Agent OS listo.", "Conversaciones \u203a tarjeta «En curso» y Escalaciones",
-            "/conversaciones", True, False, aos.escalacion_en_curso,
+            "/conversations", True, False, aos.escalacion_en_curso,
         ),
         Escenario(
             "calidad-con-muestra", "Calidad con muestra",
             "Unos 50 turnos de Ventas y Agenda, por encima de la muestra mínima, con escalaciones, recorridos "
             "completos e incompletos, rechazos del verificador y un veredicto de consistencia.",
-            "Tus datos preparados con el Agent OS listo.", "Agentes \u203a Calidad", "/agentes/calidad",
+            "Tus datos preparados con el Agent OS listo.", "Agentes \u203a Calidad", "/agents/quality",
             True, False, aos.calidad_con_muestra,
         ),
         Escenario(
@@ -469,7 +469,7 @@ def _registro() -> dict[str, Escenario]:
             "Una versión candidata en el chat web: cambia el nombre del asistente. Si vuelves a pulsar «Preparar "
             "mis datos», esa candidata se publica.",
             "Tus datos preparados con el Agent OS listo y sin una prueba en curso.", "Conexiones \u203a Versiones",
-            "/conexiones", True, True, aos.version_candidata,
+            "/connections", True, True, aos.version_candidata,
         ),
         Escenario(
             "canary-en-curso", "Prueba con una parte",
@@ -477,7 +477,7 @@ def _registro() -> dict[str, Escenario]:
             "versiones (por debajo de las 200 conversaciones). Si vuelves a pulsar «Preparar mis datos», la versión "
             "en prueba se publica.",
             "Tus datos preparados con el Agent OS listo y sin otra prueba en curso.",
-            "Conexiones \u203a Versiones, bloque de la prueba", "/conexiones", True, True, aos.canary_en_curso,
+            "Conexiones \u203a Versiones, bloque de la prueba", "/connections", True, True, aos.canary_en_curso,
         ),
         Escenario(
             "clientes-y-pedidos", "Clientes y pedidos",
@@ -490,7 +490,7 @@ def _registro() -> dict[str, Escenario]:
             "suscripciones", "Suscripciones",
             "Activa Suscripciones y crea 2 planes y suscripciones activa, por vencer y vencida, con cargos y "
             "pagos.",
-            "Tus datos preparados.", "Suscripciones", "/suscripciones", False, False, _suscripciones,
+            "Tus datos preparados.", "Suscripciones", "/subscriptions", False, False, _suscripciones,
         ),
         Escenario(
             "notificaciones", "Notificaciones",
@@ -507,7 +507,7 @@ def _registro() -> dict[str, Escenario]:
             "cobranza-completa", "Cobranza completa",
             "Sobre una cartera nueva: promesas, cobro al propietario, alertas de acceso (una denegada), un "
             "dispositivo por aprobar, reglas de negociación y un cierre de caja con su liquidación.",
-            "Tus datos preparados.", "Cobranza", "/cobranza", False, False, _cobranza,
+            "Tus datos preparados.", "Cobranza", "/collections", False, False, _cobranza,
         ),
     )
     return {e.slug: e for e in lista}
@@ -524,7 +524,7 @@ def escenarios() -> dict[str, Escenario]:
 
 # ------------------------------------------------------------------ ejecución
 def _exigir_habilitado() -> None:
-    from core.admin.roles import testers_habilitados
+    from core.security.roles import testers_habilitados
 
     if not testers_habilitados():
         raise QaError("no_encontrado", "Los escenarios de datos de prueba solo existen en el entorno de test.")

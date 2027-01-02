@@ -544,7 +544,8 @@ async def send_to_conversation(
     """
     async with get_session() as session:
         conversation = await session.get(Conversation, conversation_id)
-        if conversation is None:
+        # Conversación de un cliente eliminado (ADR-0236): no se le escribe más.
+        if conversation is None or getattr(conversation, "deleted_at", None) is not None:
             return False
         customer = await session.get(Customer, conversation.customer_id)
         if customer is None:
@@ -668,7 +669,7 @@ async def send_voice_to_conversation(
     """
     async with get_session() as session:
         conversation = await session.get(Conversation, conversation_id)
-        if conversation is None:
+        if conversation is None or getattr(conversation, "deleted_at", None) is not None:
             return False
 
     if await _registrar_si_frenada(conversation, text, sender_type):
@@ -740,7 +741,7 @@ async def send_template_to_conversation(
     """
     async with get_session() as session:
         conversation = await session.get(Conversation, conversation_id)
-        if conversation is None or conversation.channel == "web":
+        if conversation is None or conversation.channel == "web" or getattr(conversation, "deleted_at", None) is not None:
             return False
 
     if await _registrar_si_frenada(conversation, preview_text, sender_type, client_message_id=client_message_id):
@@ -908,7 +909,7 @@ async def send_interactive_to_conversation(
     se duplique (opciones directas, HU-OPC-02); sin él, uno nuevo por llamada."""
     async with get_session() as session:
         conversation = await session.get(Conversation, conversation_id)
-        if conversation is None:
+        if conversation is None or getattr(conversation, "deleted_at", None) is not None:
             return False
         customer = await session.get(Customer, conversation.customer_id)
         if customer is None:

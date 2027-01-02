@@ -210,9 +210,9 @@ async def test_cliente_de_otro_negocio_no_se_escribe_ni_se_ve() -> None:
 
 
 async def test_agente_sin_el_namespace_no_escribe() -> None:
+    from core.composicion.core_skill import CoreSkill
     from core.mcp.types import ToolContext
     from core.memory import facts
-    from core.tools.core_skill import CoreSkill
 
     tid = await _negocio()
     cliente = await _cliente(tid)

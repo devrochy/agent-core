@@ -22,6 +22,7 @@ from core.billing.plans import FREE_PLAN_ID, PLANS_BY_ID
 from core.config import get_settings
 from core.db.models import AuditLog
 from core.db.session import get_session
+from core.observability.metricas_negocio import PLANES_DE_REFERIDOS
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
 
@@ -29,7 +30,7 @@ log = get_logger(__name__)
 
 CLAVE = "referidos"
 _MAX_MOTIVO = 300
-PLANES_CON_RECOMPENSA: tuple[str, ...] = ("basic", "premium", "empresarial")
+PLANES_CON_RECOMPENSA: tuple[str, ...] = PLANES_DE_REFERIDOS
 PROVEEDORES_CONOCIDOS: frozenset[str] = frozenset({"wompi", "asistente", "plataforma"})
 _TOPE_DIAS = 3650
 _TOPE_CREDITOS = 100_000_000

@@ -23,7 +23,7 @@ def sin_cuentas() -> None:
 def con_cuentas_de_transferencia(monkeypatch):
     _ESTADO["cuentas"] = [CUENTA]
 
-    async def _cuentas() -> list[dict[str, Any]]:
+    async def _cuentas(_agente: Any = None) -> list[dict[str, Any]]:
         return list(_ESTADO["cuentas"])
 
     monkeypatch.setattr("core.payments.transferencia.cuentas_del_negocio", _cuentas)

@@ -124,3 +124,14 @@ def extract_monetary_values(node: Any, key: str | None = None) -> list[float]:
     ):
         values.append(float(node))
     return values
+
+
+def format_amount(monto: Any, moneda: str | None) -> str:
+    """`200000.00` + COP → `$200.000`; otras monedas con dos decimales y su código."""
+    try:
+        valor = Decimal(str(monto))
+    except (InvalidOperation, ValueError):
+        return str(monto or "")
+    if (moneda or "COP").upper() == "COP":
+        return "$" + f"{int(valor.quantize(Decimal('1'))):,}".replace(",", ".")
+    return f"{valor:,.2f} {(moneda or '').upper()}".strip()

@@ -353,9 +353,9 @@ async def test_el_aviso_diferido_vuelve_al_outbox_para_la_apertura_y_no_se_dupli
 
     from sqlalchemy import select
 
+    from core.composicion.avisos_de_pack import _diferir_a_la_apertura
     from core.db.models import DomainEvent
     from core.db.session import get_session
-    from core.events.avisos_de_pack import _diferir_a_la_apertura
     from core.shared.tenant import tenant_scope
 
     tid = await _negocio()

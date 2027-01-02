@@ -516,8 +516,8 @@ async def test_ref07_el_referido_no_ve_la_fila_ni_se_toca_una_atribucion_bajo_ot
 
 
 async def test_ref07_los_eventos_reales_del_outbox_llegan_a_los_consumidores(vendedor) -> None:
+    from core.composicion.core_handlers import ensure_core_handlers
     from core.db.session import get_session
-    from core.events.core_handlers import ensure_core_handlers
     from core.events.outbox import emit_domain
     from core.shared.events import ON_NEGOCIO_COMPLETADO
     from core.tasks.domain_events_dispatch import dispatch_due_events

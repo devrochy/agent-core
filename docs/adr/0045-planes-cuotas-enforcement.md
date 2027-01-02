@@ -87,3 +87,32 @@ Migración `0034` (`plans`, `tenant_subscriptions`, `subscription_payments`), mo
 (gate operacional + audio/OCR), `core/orchestrator/consumer.py` (gate + clientes/conversaciones),
 `core/plugin_manager.py` (cota de packs), `core/tasks/billing_lifecycle.py`, panel
 `/admin/plan` y barra de progreso. Ver `docs/BILLING.md` y HU-011.
+
+## Enmienda (2026-12-22): el negocio de la casa no se bloquea por su suscripción
+
+**Contexto.** El 2026-12-19 venció el período premium del negocio `solvershub` en producción, el
+negocio con el que la plataforma vende sus planes. El cron lo pasó a `past_due` y `tenant_operativo`
+descartó sus entrantes de WhatsApp: la plataforma se calló a sí misma por no pagarse. Se notó tarde
+porque el bloqueo no avisa a nadie de la plataforma, solo al dueño del negocio (renovación, § 6b de
+`docs/BILLING.md`).
+
+**Decisión (del dueño, 2026-12-22).**
+
+1. `BILLING_NEGOCIOS_EXENTOS` (UUID separados por coma; vacía = nadie) exime a esos negocios del
+   **bloqueo por vencimiento**: `tenant_operativo` los deja operar, `normalize_expired_subscriptions`
+   no los pasa a `past_due`/`expired` y `renovar_negocio` no les genera cobro. Es una variable de
+   entorno, no una opción del panel, por el mismo criterio que `PROVISIONING_SELLER_TENANTS`
+   (ADR-0121): ningún admin de un negocio puede eximirse. El ciclo de vida del tenant (`suspended`,
+   borrado), las cuotas del plan y el crédito del mes siguen aplicando.
+2. Cuando el cron pasa a `past_due`/`expired` un negocio con conexiones activas (sin la del Centro
+   de pruebas), alerta al master: `send_alert` crítica y push a los dueños de los vendedores. Solo
+   en la transición, no en cada corrida.
+
+**Alternativas.** Marcar «sin vencimiento» (`period_end` nulo) desde el panel: ya funciona en el
+backend, pero una extensión manual de días lo vuelve a poner con fecha y no deja explícito por qué
+ese negocio no vence. Solo alertar, sin exención: la casa seguiría pudiendo callarse.
+
+**Consecuencias.** Excepción deliberada al bloqueo duro de la § Decisión 3, acotada por configuración
+de cada ambiente. El panel del negocio exento puede mostrar el período vencido aunque opere. Lo que
+la alerta no cubre: un negocio que nunca pasa por el cron (el corte es en vivo; el cron corre cada hora).
+

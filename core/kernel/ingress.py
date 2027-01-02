@@ -67,6 +67,9 @@ async def conversacion_bloqueada(conversation: Any, customer: Any) -> bool:
     (la atiende una persona o el negocio la pausó)."""
     if customer is None:
         return True
+    # Cliente eliminado del panel (ADR-0236): un turno diferido o huérfano ya no le responde.
+    if getattr(customer, "deleted_at", None) is not None or getattr(conversation, "deleted_at", None) is not None:
+        return True
     # Interruptor global (HU-ARCH-38, ADR-0200): también frena los turnos diferidos y los que ya estaban en cola.
     from core.shared import kill_switch
 

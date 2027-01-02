@@ -67,6 +67,10 @@ def mensaje_es(error: Mapping[str, Any]) -> str:
     if tipo in ("literal_error", "enum"):
         esperado = ctx.get("expected")
         return f"Valor no admitido (se espera {esperado})." if esperado else "Valor no admitido."
+    if tipo == "union_tag_invalid":
+        return f"Tipo no admitido (se espera {ctx.get('expected_tags')})."
+    if tipo == "union_tag_not_found":
+        return "Falta indicar el tipo."
     if tipo == "string_pattern_mismatch":
         return "El formato no es válido."
     if tipo in ("value_error", "assertion_error"):

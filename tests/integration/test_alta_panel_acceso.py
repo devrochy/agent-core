@@ -49,7 +49,7 @@ def correos(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
 
 
 def _token_del(correo: dict[str, str]) -> str:
-    encontrado = re.search(r"/invitacion#(\S+)", correo["body"])
+    encontrado = re.search(r"/invitation#(\S+)", correo["body"])
     assert encontrado, correo["body"]
     return encontrado.group(1)
 

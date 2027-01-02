@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import types
 import uuid
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -163,6 +164,20 @@ async def test_una_tool_que_pide_escalar_escala_y_pausa_el_bot(monkeypatch) -> N
     assert [(e.reason, e.summary) for e in escalaciones] == [("plugin:crear_pedido", ERROR_MONTO)]
 
 
+async def test_una_tool_que_escala_sin_error_deja_su_detalle_en_el_resumen(monkeypatch) -> None:
+    # Un comprobante sin leer quedó recibido: no es un error, pero el equipo tiene que saber de qué pedido es.
+    t1 = await _negocio()
+    conversation_id = await _conversacion(t1)
+    detalle = "Comprobante del pedido OC-0001 sin leer: revisa el pago."
+    _tools_falsas(monkeypatch, {"crear_pedido": {"resultado": "en_revision", "detail": detalle, "escalate": True}})
+
+    result = await _turno(t1, conversation_id, monkeypatch, _Proveedor(["crear_pedido"]))
+
+    assert result is not None and result.escalated
+    _conv, escalaciones = await _estado(t1, conversation_id)
+    assert [e.summary for e in escalaciones] == [detalle]
+
+
 async def test_un_business_error_con_escalate_tambien_escala(monkeypatch) -> None:
     from core.shared.exceptions import BusinessError
 
@@ -273,3 +288,71 @@ async def test_una_tool_declarativa_nunca_escala(monkeypatch) -> None:
     assert result is not None and not result.escalated
     conv, escalaciones = await _estado(t1, conversation_id)
     assert escalaciones == [] and not conv.bot_paused
+
+
+async def test_lo_que_escribe_el_servidor_llega_una_vez_y_sin_pasar_por_el_modelo(monkeypatch) -> None:
+    # «Cuánto falta» de un comprobante: el modelo no ve la cifra y ningún verificador la quita.
+    from pack_commerce.comprobar_transferencia import _cuanto_falta
+
+    from core.orchestrator.safe_renderer import strip_reserved_keys
+
+    bloque = _cuanto_falta({"leido": "50000"}, Decimal("85000"))
+    salida = {"resultado": "rechazado", "total": 85000.0, "_safe_append": bloque}
+    assert "50.000" not in str(strip_reserved_keys(salida))
+    t1 = await _negocio()
+    conversation_id = await _conversacion(t1)
+    _tools_falsas(monkeypatch, {"crear_pedido": salida})
+
+    result = await _turno(t1, conversation_id, monkeypatch, _Proveedor(["crear_pedido"]))
+
+    assert result is not None and not result.escalated
+    assert result.text == f"Respuesta normal del modelo.\n\n{bloque}"
+
+
+@pytest.mark.parametrize("obligatorio", [True, False])
+async def test_si_el_turno_pasa_a_un_asesor_el_cliente_se_entera_de_que_su_cita_se_cancelo(monkeypatch, obligatorio) -> None:
+    """Cancelar una cita se avisa dentro de la respuesta: si otra tool escala en el mismo turno, esa respuesta no sale."""
+    aviso = "✅ Tu cita «Baño» quedó cancelada."
+    t1 = await _negocio()
+    conversation_id = await _conversacion(t1)
+    _tools_falsas(
+        monkeypatch,
+        {
+            "confirmar_pago_pedido": {"status": "ok", "_safe_append": aviso, "_aviso_obligatorio": obligatorio},
+            "crear_pedido": {"error": ERROR_MONTO, "escalate": True},
+        },
+    )
+
+    result = await _turno(t1, conversation_id, monkeypatch, _Proveedor(["confirmar_pago_pedido", "crear_pedido"]))
+
+    assert result is not None and result.escalated
+    assert result.text.startswith(f"{aviso}\n\n") is obligatorio and (aviso in result.text) is obligatorio
+
+
+async def test_la_confirmacion_de_otra_accion_lleva_antes_el_aviso_obligatorio(monkeypatch) -> None:
+    import uuid as _uuid
+    from types import SimpleNamespace
+
+    from core.kernel.egress import _entregar_confirmacion
+    from core.kernel.procedures.ejecucion import ConfirmacionDelTurno
+    from core.orchestrator.loop import _con_avisos_delante
+
+    enviados: list[str] = []
+
+    async def _texto(_c, mensaje, **_kw):
+        enviados.append(mensaje)
+        return True
+
+    async def _boton(_c, _interactivo, *, fallback_text):
+        enviados.append(fallback_text)
+        return True
+
+    monkeypatch.setattr("core.gateway.sender.send_to_conversation", _texto)
+    monkeypatch.setattr("core.gateway.sender.send_interactive_to_conversation", _boton)
+    pregunta = SimpleNamespace(texto="¿Agendo el jueves?", interactivo=lambda: {})
+    conf = ConfirmacionDelTurno(confirmacion=pregunta, modo="interactive_button")
+    assert _con_avisos_delante(conf, [{"_safe_append": "link"}]) is conf
+    conf = _con_avisos_delante(conf, [{"_safe_append": "Cita cancelada.", "_aviso_obligatorio": True}])
+    assert conf.texto == "Cita cancelada.\n\n¿Agendo el jueves?"
+    assert await _entregar_confirmacion(_uuid.uuid4(), conf.texto, conf)
+    assert enviados == ["Cita cancelada.", "¿Agendo el jueves?"]

@@ -324,7 +324,12 @@ def construir_consulta(
         donde.append("i.caracteristicas @> CAST(:caracteristicas AS text[])")
         p["caracteristicas"] = list(filtros.caracteristicas)
     if filtros.texto:
-        donde.append("i.tsv @@ websearch_to_tsquery('spanish'::regconfig, pack_inmobiliario_unaccent(:texto))")
+        # `tsv` no trae la ciudad: con «Manizales» como texto, un inmueble de Manizales no salía. Se suma aquí y no en la
+        # columna: bajo RLS el índice de `tsv` no se usa (`@@` no es leakproof), así que no cambia el plan.
+        donde.append(
+            "(i.tsv || to_tsvector('spanish'::regconfig, pack_inmobiliario_unaccent(coalesce(i.ciudad, '')))) "
+            "@@ websearch_to_tsquery('spanish'::regconfig, pack_inmobiliario_unaccent(:texto))"
+        )
         p["texto"] = filtros.texto
     for n, (categoria, metros) in enumerate(sorted(filtros.cercanias.items())):
         donde.append(

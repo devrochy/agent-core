@@ -66,6 +66,11 @@ class Evaluacion:
     coincidencias: dict[str, bool]
     motivos: list[str] = field(default_factory=list)
 
+    @property
+    def solo_falta_dinero(self) -> bool:
+        """La transferencia es buena y llegó a la cuenta del negocio, pero por menos del total."""
+        return self.motivos == ["monto_menor"]
+
     def como_json(self) -> dict[str, Any]:
         return {"resultado": self.status, "coincidencias": self.coincidencias, "motivos": self.motivos}
 
@@ -258,4 +263,6 @@ async def leer_comprobante(
         raise ComprobanteNoLeido("vision_no_respondio") from exc
     except ErrorFormato as exc:
         raise ComprobanteNoLeido("ilegible", cobrado=True) from exc
+    except ValueError as exc:  # el proveedor respondió 200 con un cuerpo que no es JSON
+        raise ComprobanteNoLeido("vision_no_respondio") from exc
     return leido.datos

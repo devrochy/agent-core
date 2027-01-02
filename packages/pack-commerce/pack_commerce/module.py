@@ -16,6 +16,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar
+from urllib.parse import quote_plus
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -30,10 +31,11 @@ from sqlalchemy import func, or_, select
 import pack_commerce.jobs  # noqa: F401
 from core.db.session import get_owned, get_session
 from core.leads import servicio as leads_core
-from core.mcp.types import Afirmacion, BaseModule, config_de_agente
+from core.mcp.types import Afirmacion, BaseModule, ResumenSupresion, config_de_agente
 from core.shared.cliente_mostrador import CLIENTE_MOSTRADOR_EXTERNAL_ID
 from core.shared.dinero import MONEY_IN_TEXT, MONEY_KEYS, parse_money  # noqa: F401 (API del pack)
 from core.shared.events import ON_PROCEDURE_SLOTS_SET
+from core.shared.identificador_cliente import identificador_visible
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 from core.shared.test_mode import TEST_CHANNEL
@@ -42,6 +44,7 @@ from core.shared.test_mode import TEST_CHANNEL
 from pack_commerce import providers as _lead_provider  # noqa: F401
 from pack_commerce.admin_api import router as admin_api_router
 from pack_commerce.config import CRMConfig
+from pack_commerce.estados_pedido import EstadoNoPermitido, cambiar_estado
 from pack_commerce.models import (
     Category,
     CategoryComplement,
@@ -53,12 +56,17 @@ from pack_commerce.models import (
     Promotion,
     Quote,
 )
+from pack_commerce.pagos_pedido import aplicar_pago, cobrar_al_entregar
 from pack_commerce.skills import (
     CatalogSkill,
     OrderSkill,
     classify_customer,
     referencias_vigentes,
 )
+from pack_commerce.stock import StockCambio
+from pack_commerce.stock import fijar as fijar_stock
+from pack_commerce.tienda.api import router as tienda_api_router
+from pack_commerce.tienda.publica import router as tienda_publica_router
 from pack_commerce.vivos import pedido_vivo
 
 if TYPE_CHECKING:
@@ -98,7 +106,9 @@ COMPLETION_CLAIMS: dict[str, tuple[re.Pattern[str], set[str]]] = {
         re.compile(
             # El artículo va con su propio espacio: `(?:tu)?\s*` era cuadrático ante
             # una racha de espacios (revisión de seguridad de HU-ARCH-29).
-            r"cerr\w*\s+(?:(?:tu|su|el|los?|la)\s+)?pedido|"
+            # «Lo confirmamos al cerrar el pedido» habla de algo que falta: sin esta excepción, el agente pasaba el
+            # cliente a una persona (journey 08, 2026-12-23). «Para cerrar…» ya lo descarta `core.shared.polaridad`.
+            r"(?<!\bal )cerr\w*\s+(?:(?:tu|su|el|los?|la)\s+)?pedido|"
             # Voz activa en pasado: "Ya creé tu pedido".
             r"\b(?:cre|gener|registr)é\s+(?:(?:tu|su|el)\s+)?pedido|"
             r"pedido\b(?:\W+\w+){0,3}\W+(?:confirmad\w*|cerrad\w*|cread\w*|generad\w*)|"
@@ -381,6 +391,7 @@ async def _leads_list() -> list[dict[str, Any]]:
                     Customer.tenant_id == tenant_id,
                     Customer.deleted_at.is_(None),
                     Customer.channel != TEST_CHANNEL,
+                    Customer.provisional.is_(False),
                     or_(Customer.channel != "manual", Customer.external_id != CLIENTE_MOSTRADOR_EXTERNAL_ID),
                 )
                 .order_by(Customer.created_at.desc())
@@ -468,7 +479,7 @@ async def _leads_list() -> list[dict[str, Any]]:
         rows.append(
             {
                 "_id": str(c.id),
-                "name": c.name or (lead.name if lead else None) or c.external_id,  # perfil primero (ADR-0149)
+                "name": c.name or (lead.name if lead else None) or identificador_visible(c.external_id),  # perfil primero (ADR-0149)
                 "interest": (lead.interest if lead else "") or "",
                 "segment": await classify_customer(c.id),
                 "estado": estado,
@@ -515,7 +526,7 @@ async def crm_products(request: Request):
             )
         ).scalars().all()
         variants = (
-            await session.execute(select(ProductVariant).where(ProductVariant.tenant_id == tenant_id))
+            await session.execute(select(ProductVariant).where(ProductVariant.tenant_id == tenant_id).order_by(ProductVariant.created_at, ProductVariant.id))
         ).scalars().all()
         inventory = (
             await session.execute(select(Inventory).where(Inventory.tenant_id == tenant_id))
@@ -570,6 +581,7 @@ async def product_save(
     sku: str = Form(default=""),
     price: float = Form(default=0),
     stock: int = Form(default=0),
+    stock_visto: int | None = Form(default=None),
 ):
     if await _require_admin(request) is None:
         return _login_redirect()
@@ -595,24 +607,20 @@ async def product_save(
                         select(ProductVariant).where(
                             ProductVariant.product_id == product.id,
                             ProductVariant.tenant_id == tenant_id,
-                        )
+                        ).order_by(ProductVariant.created_at, ProductVariant.id)
                     )
                 ).scalars().first()
                 if variant is not None:
                     variant.sku = sku or variant.sku
                     variant.price = price or variant.price
-                    inv = (
-                        await session.execute(
-                            select(Inventory).where(
-                                Inventory.variant_id == variant.id,
-                                Inventory.tenant_id == tenant_id,
-                            )
+                    try:
+                        await fijar_stock(session, variant.id, stock, visto=stock_visto)
+                    except StockCambio as exc:
+                        await session.rollback()  # ni el nombre ni el precio: se guarda todo o nada
+                        aviso = f"El stock cambió mientras editabas: ahora hay {exc.actual}. Revísalo y guarda de nuevo."
+                        return RedirectResponse(
+                            f"/crm/productos?flash={quote_plus(aviso)}&flash_type=danger", status_code=303
                         )
-                    ).scalar_one_or_none()
-                    if inv is None:
-                        session.add(Inventory(variant_id=variant.id, stock_quantity=stock))
-                    else:
-                        inv.stock_quantity = stock
         else:
             product = Product(name=name, description=description, category_id=resolved_category_id)
             session.add(product)
@@ -1053,16 +1061,17 @@ async def crm_orders(request: Request):
 
 @admin_router.post("/pedidos/{order_id}/estado")
 async def order_update_status(request: Request, order_id: uuid.UUID, status: str = Form(...)):
-    if await _require_admin(request) is None:
+    admin = await _require_admin(request)
+    if admin is None:
         return _login_redirect()
     async with get_session() as session:
-        order = await pedido_vivo(session, order_id, get_current_tenant_id())
+        order = await pedido_vivo(session, order_id, get_current_tenant_id(), bloquear=True)
         if order is not None and status in ("abierto", "despachado", "entregado", "cancelado", "expirado"):
-            antes = order.status
-            order.status = status
-            order.status_changed_at = datetime.now(UTC)
-            if status == "entregado" and antes != "entregado":
-                await CRMModule._emitir_pedido_entregado(session, get_current_tenant_id(), order)
+            try:
+                await cambiar_estado(session, order, status, actor=getattr(admin, "id", None))
+            except EstadoNoPermitido as exc:
+                await session.rollback()  # pudo apartar stock antes de saber que no se podía
+                return RedirectResponse(f"/crm/pedidos?flash={quote_plus(exc.mensaje)}&flash_type=danger", status_code=303)
     return RedirectResponse("/crm/pedidos?flash=Estado actualizado", status_code=303)
 
 
@@ -1076,6 +1085,7 @@ class CRMModule(BaseModule):
         "confirmar_pago_pedido": "pagos",
         "verificar_pago_pedido": "pagos",
         "comprobar_comprobante": "pagos",
+        "vincular_pedido_de_tienda": "pagos",
         "consultar_inventario": "catalogo",
         "recomendar_producto": "catalogo",
         "aplicar_promocion": "catalogo",
@@ -1086,7 +1096,8 @@ class CRMModule(BaseModule):
     config_agente = config_de_agente(CRMConfig, ("scoring_mode", "monto_alto_threshold", "order_status_visible", "order_confirmed_message", "order_confirmed_transfer_message", "completion_claims_disabled", "completion_claims_custom",), "ConfigDeAgenteDeVentas")
     id = PLUGIN_ID
     name = "CRM"
-    version = "4.13.0"  # 4.13: declara qué superpoderes activa el servidor solo (los de pago según el tipo de pago del negocio y `tomar_pedido` siempre). 4.12: `consultar_inventario` se ofrece sin una tarea en foco (always_available), así un cliente nuevo que pregunta precios no se queda sin catálogo. 4.11: se retiran de la config de Comercio las formas y cuentas de pago viejas (`payment_forms`, `transfer_accounts`, `transfer_proof_required`, `transfer_ocr_enabled`) y el shim `payment-forms` (ADR-0220, HU-PAG-08). 4.10: el tipo declara `pack_invoicing` como habilidad transversal (ADR-0221, HU-FAC-01). 4.9: formas de pago y cuentas de transferencia salen de los tipos del negocio; Pagos ya no es opcional del tipo (ADR-0220). 4.8: `order.paid` con la foto del pedido (`order/1`), evento `order.delivered`, descripción congelada en los renglones y `agregar_item_pedido` rechaza en pedido pagado (ADR-0221, HU-FAC-06). 4.7: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 4.6: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92). 4.5: ventas.md remite a las reglas de Captar leads ante un dato que contradice (HU-AOS-70). 4.4: el intake público de leads pasa al core (ADR-0193 §5). 4.3: pago_en_linea no atiende la mensualidad de una suscripción. SPEC-48: segundo comprobante (4.1 instrucciones, 4.2 la acción en «resultado»). ADR-0193: los leads pasan al core (LeadSkill, crons y provider de leads salen del pack)
+    version = "4.24.0"  # 4.24: `tomar_pedido` 1.4.0 no guarda una dirección a la que le falta el apartamento o el número. 4.23: cancelar un pedido con motivo y devolver parte de él; cancelar o vencer cualquier pedido repone el inventario y reabrirlo lo vuelve a tomar (HU-MOS-03). 4.22: pago manual del pedido con método, referencia, valor recibido y cambio (HU-MOS-02). 4.21: vista previa de una versión de la tienda sin publicarla. 4.20: el comprador de la tienda paga por transferencia con el agente, por WhatsApp. 4.19: un comprobante sin leer se guarda y pasa a una persona; dice cuánto falta. 4.18.1: avisa si la ciudad que falta puede venir dentro de la dirección. 4.18: el comprador de la tienda descarga su factura. 4.17: el comprador de la tienda paga en línea y consulta su pedido; aviso al negocio cuando se lo pagan. 4.16.2: solo ofrece las formas de pago y entrega activas. 4.16.1: un pedido de la tienda ya confirmado no informa vencimiento. 4.16: carrito y pedido público de la tienda, contra entrega (HU-TDA-07). 4.15: versiones livianas de las fotos (`image_url_mini`, `image_url_grande`) (HU-CRM-30). 4.14.1: «al cerrar el pedido» no cuenta como pedido hecho. 4.14: `tomar_pedido` 1.3.0 pide los datos que exige el pedido (nombre, documento…) antes del resumen y no después del sí. 4.13.1: en la prueba del panel, el resumen que confirma el cliente sale de la cotización simulada. 4.13: declara qué superpoderes activa el servidor solo (los de pago según el tipo de pago del negocio y `tomar_pedido` siempre). 4.12: `consultar_inventario` se ofrece sin una tarea en foco (always_available), así un cliente nuevo que pregunta precios no se queda sin catálogo. 4.11: se retiran de la config de Comercio las formas y cuentas de pago viejas (`payment_forms`, `transfer_accounts`, `transfer_proof_required`, `transfer_ocr_enabled`) y el shim `payment-forms` (ADR-0220, HU-PAG-08). 4.10: el tipo declara `pack_invoicing` como habilidad transversal (ADR-0221, HU-FAC-01). 4.9: formas de pago y cuentas de transferencia salen de los tipos del negocio; Pagos ya no es opcional del tipo (ADR-0220). 4.8: `order.paid` con la foto del pedido (`order/1`), evento `order.delivered`, descripción congelada en los renglones y `agregar_item_pedido` rechaza en pedido pagado (ADR-0221, HU-FAC-06). 4.7: el tipo declara las habilidades transversales que admite (ADR-0207, HU-AOS-94). 4.6: tipo de agente en el pack y efecto de cada acción (ADR-0207, HU-AOS-92). 4.5: ventas.md remite a las reglas de Captar leads ante un dato que contradice (HU-AOS-70). 4.4: el intake público de leads pasa al core (ADR-0193 §5). 4.3: pago_en_linea no atiende la mensualidad de una suscripción. SPEC-48: segundo comprobante (4.1 instrucciones, 4.2 la acción en «resultado»). ADR-0193: los leads pasan al core (LeadSkill, crons y provider de leads salen del pack)
+    objetos_de_cierre = ("pedido",)
     description = "Catálogo (menú), promociones, cotizaciones y pedidos para el negocio"
     display_name = "Comercio"
     category = "Ventas"
@@ -1127,7 +1138,12 @@ class CRMModule(BaseModule):
 
     def admin_api_routes(self) -> list[Any]:
         """API admin consumida por el panel nuevo (ADR-0079)."""
-        return [admin_api_router]
+        return [admin_api_router, tienda_api_router]
+
+    def public_routes(self) -> list[Any]:
+        """La vitrina de la tienda (ADR-0057, ADR-0235 §4): `/api/pack/pack_commerce/tienda`, solo lectura."""
+        return [tienda_publica_router]
+
     declared_skills: list[type] = [  # noqa: RUF012
         CatalogSkill,
         OrderSkill,
@@ -1197,6 +1213,11 @@ class CRMModule(BaseModule):
 
         return await sembrar_escenario(tenant_id, escenario, entrada)
 
+    async def suprimir_titular(self, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> ResumenSupresion:
+        from pack_commerce.suprimir import suprimir_titular
+
+        return await suprimir_titular(tenant_id, customer_id)
+
     async def contenido_cargado(self, tenant_id: uuid.UUID) -> ContenidoCargado:
         """Productos a la venta (con alguna variante activa) para el paso «catálogo o servicios»
         de los primeros pasos (HU-SH-06, ADR-0124). Solo lee."""
@@ -1236,6 +1257,22 @@ class CRMModule(BaseModule):
         from pack_commerce.procedimientos import registrar as registrar_procedimientos
 
         registrar_procedimientos(host)
+        # La alerta mira la edad y no los fallos: un cron en pausa o sin programar no deja ningún fallo.
+        from core.observability.gauges import registrar as registrar_sonda
+        from pack_commerce.vencimiento import atraso_s, retenida_s
+
+        registrar_sonda(
+            "commerce_store_overdue_reservation_age_seconds",
+            atraso_s,
+            unidad="s",
+            descripcion="Edad de la reserva vencida más vieja de las tiendas (0 si no hay)",
+        )
+        registrar_sonda(
+            "commerce_store_unanswered_reservation_age_seconds",
+            retenida_s,
+            unidad="s",
+            descripcion="Edad de la reserva más vieja en revisión porque la pasarela no contesta (0 si no hay)",
+        )
         # La cotización en curso y el último pedido de la conversación, para el prompt
         # (ADR-0130): sin esto el modelo no ve el `quote_id` en el turno siguiente.
         host.register_referencias(referencias_vigentes)
@@ -1362,15 +1399,15 @@ class CRMModule(BaseModule):
     async def _on_payment_confirmed(
         self, reference: str, provider: str, provider_reference: str, amount: float
     ) -> None:
-        await self._update_order_payment_status(reference, "pagado", amount)
+        await self._update_order_payment_status(reference, "pagado", amount, provider_reference)
 
     async def _on_payment_rejected(
         self, reference: str, provider: str, provider_reference: str, amount: float
     ) -> None:
-        await self._update_order_payment_status(reference, "rechazado", amount)
+        await self._update_order_payment_status(reference, "rechazado", amount, provider_reference)
 
     async def _update_order_payment_status(
-        self, reference: str, payment_status: str, amount: float | None = None
+        self, reference: str, payment_status: str, amount: float | None = None, pago: str = ""
     ) -> None:
         """Reacciona a eventos de `pack-payments` (ADR-0023) sin importarlo: por
         convención, `reference` es el `public_order_number` (o su versión `-rN`)
@@ -1386,11 +1423,8 @@ class CRMModule(BaseModule):
         tenant_id = get_current_tenant_id()
         if tenant_id is None:
             return
-        from core.agents.instalaciones_agente import packs_del_negocio
-
-        if self.id not in await packs_del_negocio(tenant_id):
-            return
-
+        # Sin mirar si el negocio tiene hoy un agente de Comercio (ADR-0235 §8): para aplicar un pago basta con que
+        # el pedido exista. Una referencia de otro pack no encuentra pedido y se ignora.
         # La referencia puede venir versionada (`OC-0001-r2`): se normaliza a la
         # base para localizar el pedido.
         base_reference = reference.split("-r", 1)[0] if "-r" in reference else reference
@@ -1412,33 +1446,12 @@ class CRMModule(BaseModule):
                 )
             ).scalar_one_or_none()
             if order is None:
-                log.warning("payment_event_no_matching_order", reference=reference, payment_status=payment_status)
+                log.info("payment_event_no_matching_order", reference=reference, payment_status=payment_status)
                 return
-            # Rechazo tardío: un pedido ya pagado no vuelve atrás.
-            if payment_status == "rechazado" and order.payment_status == "pagado":
-                log.info("order_payment_rejected_after_paid", order_id=str(order.id))
-                return
-            # Monto: solo se marca pagado si coincide con el total del servidor.
-            if payment_status == "pagado" and amount is not None:
-                expected = round(float(order.total), 2)
-                received = round(float(amount), 2)
-                if abs(expected - received) > 0.01:
-                    log.warning(
-                        "order_payment_amount_mismatch",
-                        order_id=str(order.id),
-                        expected=expected,
-                        received=received,
-                    )
-                    order.status_reason = (
-                        f"pago con monto distinto al total ({received} != {expected})"
-                    )
-                    return
-            ya_pagado = order.payment_status == "pagado"
-            order.payment_status = payment_status
-            order.status_changed_at = datetime.now(UTC)
-            log.info("order_payment_status_updated", order_id=str(order.id), payment_status=payment_status)
-            if payment_status == "pagado" and not ya_pagado:
-                await self._emitir_pedido_pagado(session, tenant_id, order)
+            aprobado = payment_status == "pagado"
+            await aplicar_pago(
+                session, order, "aprobado" if aprobado else "rechazado", monto=amount if aprobado else None, pago=pago
+            )
 
     @staticmethod
     async def _emitir_pedido_pagado(session, tenant_id, order: Order) -> None:  # type: ignore[no-untyped-def]
@@ -1459,7 +1472,7 @@ class CRMModule(BaseModule):
         )
 
     @staticmethod
-    async def _emitir_pedido_entregado(session, tenant_id, order: Order) -> None:  # type: ignore[no-untyped-def]
+    async def _emitir_pedido_entregado(session, tenant_id, order: Order, actor=None) -> None:  # type: ignore[no-untyped-def]
         """`order.delivered` al outbox en la MISMA transacción que pasa el pedido a `entregado`, solo en esa
         transición (la comprueba quien llama: el SSR `order_update_status` y la API `update_order_status`).
         Mismo payload `order/1` que `order.paid`. Idempotente por pedido: entregado → abierto → entregado no
@@ -1467,7 +1480,10 @@ class CRMModule(BaseModule):
         from core.events.outbox import emit_domain
         from core.shared.events import ON_ORDER_DELIVERED
         from pack_commerce.foto_pedido import construir_foto
+        from pack_commerce.skills import CONTRA_ENTREGA
 
+        if order.payment_method == CONTRA_ENTREGA:
+            cobrar_al_entregar(order, actor)
         await emit_domain(
             session,
             tenant_id=tenant_id,

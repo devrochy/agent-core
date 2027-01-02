@@ -2,6 +2,9 @@
 
 - follow_up_quotes: reengancha cotizaciones en borrador sin convertir dentro de
   la ventana de 3-20h (ag-sale: ventana de mensajería proactiva).
+- revisar_tiendas: retira la tienda de un negocio con 30 días sin derecho a ella y la devuelve cuando lo recupera
+  (HU-TDA-01, ADR-0235).
+- vencer_pedidos_de_tienda: vence los pedidos de la tienda sin pagar ni confirmar y devuelve su stock (HU-TDA-06).
 Los crons de leads (reenganche y recordatorios de seguimiento) son del core desde ADR-0193 (`core.leads.jobs`).
 
 El reenganche de cotizaciones es de campañas completas (Premium y Empresarial, HU-BILL-26, decisión del dueño del
@@ -37,6 +40,8 @@ log = get_logger(__name__)
 PACK_ID = "pack_commerce"
 
 CRON_QUOTES = f"{PACK_ID}.follow_up_quotes"
+CRON_TIENDAS = f"{PACK_ID}.revisar_tiendas"
+CRON_VENCER = f"{PACK_ID}.vencer_pedidos_de_tienda"
 
 
 async def _tenant_ids() -> list[uuid.UUID]:
@@ -163,3 +168,64 @@ async def _follow_up_quotes_del_negocio(tenant_id: uuid.UUID, config) -> tuple[i
         except Exception:
             log.exception("follow_up_quote_send_failed", quote_id=str(quote.id))
     return total_candidates, total_sent
+
+
+@register_cron(PACK_ID, "40 * * * *")
+async def revisar_tiendas() -> None:
+    await _revisar_tiendas(datetime.now(UTC))
+
+
+@register_cron(PACK_ID, "*/5 * * * *")
+async def vencer_pedidos_de_tienda() -> None:
+    """Con la bandera apagada no vence nada; la edad de la reserva más vieja se sigue midiendo. No depende de
+    `TIENDA_ENABLED`: cerrar las tiendas no puede dejar unidades apartadas para siempre."""
+    from core.config import get_settings
+    from pack_commerce.vencimiento import vencer_pedidos
+
+    if get_settings().tienda_vencimiento_enabled:
+        await vencer_pedidos()
+
+
+@register_cron(PACK_ID, "20 8 * * *")
+async def olvidar_compradores_de_la_tienda() -> None:
+    await _olvidar_compradores(datetime.now(UTC))
+
+
+async def _olvidar_compradores(ahora: datetime) -> int:
+    from pack_commerce.suprimir import olvidar_provisionales
+
+    total = 0
+    async with get_session() as session:
+        ids = (await session.execute(text("select id from tenants where deleted_at is null"))).scalars().all()
+    for raw in ids:
+        tenant_id = uuid.UUID(str(raw))
+        try:
+            async with tenant_scope(tenant_id):
+                total += await olvidar_provisionales(tenant_id, ahora=ahora)
+        except Exception as exc:
+            log.warning("tienda_olvidar_compradores_fallo", tenant_id=str(tenant_id), error=type(exc).__name__)
+    if total:
+        log.info("tienda_compradores_olvidados", total=total)
+    return total
+
+
+async def _revisar_tiendas(ahora: datetime) -> dict[str, int]:
+    """Todos los negocios, uno por uno: sin `tenant_scope` la RLS daría 0 filas. No usa `_tenant_ids`, que filtra por
+    agente activo: una tienda publicada se revisa aunque el negocio haya archivado su agente de Comercio."""
+    from pack_commerce.tienda.servicio import revisar_derecho
+
+    total = {"retirada": 0, "recuperada": 0}
+    async with get_session() as session:
+        ids = (await session.execute(text("select id from tenants where deleted_at is null"))).scalars().all()
+    for raw in ids:
+        tenant_id = uuid.UUID(str(raw))
+        try:
+            async with tenant_scope(tenant_id):
+                resultado = await revisar_derecho(tenant_id, ahora=ahora)
+        except Exception:
+            log.exception("tienda_revision_negocio_fallo", tenant_id=str(tenant_id))
+            continue
+        if resultado is not None:
+            total[resultado] += 1
+            log.info("tienda_revisada", tenant_id=str(tenant_id), resultado=resultado)
+    return total

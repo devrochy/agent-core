@@ -6,7 +6,8 @@ lo adjunta DETERMINÍSTICAMENTE a la respuesta final. El LLM puede anunciar
 "te envío los datos", pero el contenido exacto lo pone el core.
 
 Claves reservadas en el resultado de una tool:
-  _safe_append : str  -> texto que se agrega verbatim al final de la respuesta.
+  _safe_append : str  -> texto que se agrega verbatim: al final de la respuesta o en el lugar de la frase
+                          del modelo que decía lo mismo (`cierre_repetido`).
   _image_url   : str  -> imagen que se adjunta a la última burbuja.
   _tool_name   : str  -> nombre de la tool que produjo este resultado (inyectado
                           por el core, no por el pack) -- lo usan guardrails
@@ -23,11 +24,24 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.orchestrator import cierre_repetido
 from core.orchestrator.verificador.evidencia import URL_RE
+from core.plugin_manager import plugin_manager
+from core.releases.packs import es_de_plataforma
+from core.scheduling import RESPALDA_AGENDA
 
 SAFE_APPEND_KEY = "_safe_append"
 IMAGE_URL_KEY = "_image_url"
 TOOL_NAME_KEY = "_tool_name"
+# El `_safe_append` de esa tool cuenta un cambio que el cliente ya no puede deshacer leyendo el chat (se movió o se canceló
+# su cita): sale aunque el turno termine en un asesor, sin presupuesto o pidiendo otra confirmación.
+AVISO_OBLIGATORIO_KEY = "_aviso_obligatorio"
+
+
+def objetos_de_cierre() -> frozenset[str]:
+    """Lo que dejan hecho las acciones de todos los packs de la plataforma («visita», «pedido»), los use o no el negocio.
+    Un plugin propio de un negocio no cuenta: cambiaría las respuestas de los demás."""
+    return frozenset(o for m in plugin_manager.list_modules() if es_de_plataforma(m) for o in m.objetos_de_cierre)
 
 
 @dataclass
@@ -48,13 +62,23 @@ def extract_safe_extras(tool_results: list[dict[str, Any]]) -> SafeExtras:
     return extras
 
 
+def con_avisos_obligatorios(texto: str, tool_results: list[dict[str, Any]]) -> str:
+    """El texto de una salida que no lleva la respuesta del modelo, con los avisos obligatorios del turno delante."""
+    avisos = extract_safe_extras([r for r in tool_results if r.get(AVISO_OBLIGATORIO_KEY) is True]).safe_appends
+    nuevos = [a for a in dict.fromkeys(avisos) if a not in texto]
+    return "\n\n".join([*nuevos, texto] if texto else nuevos)
+
+
 def apply_safe_extras(response_text: str, extras: SafeExtras, *, por_enlace: bool = False) -> str:
     """El texto con los appends de las tools al final, sin repetir.
 
     `por_enlace` (solo con el motor de procedimientos activo, adenda 2026-10-13 de ADR-0113): si el
     texto del modelo ya trae el link de un append, se quitan del texto las líneas con ese link y el
     append del core queda (el cliente ve el link una sola vez, con el texto exacto de la tool). Un
-    append sin URL (los datos de una transferencia) se agrega como siempre."""
+    append sin URL (los datos de una transferencia) se agrega como siempre.
+
+    Si el modelo ya anunció el mismo cierre («tu visita quedó agendada»), su frase se quita y la confirmación de la tool
+    va en su lugar: el cliente la lee una vez (`cierre_repetido`)."""
     if not extras.safe_appends:
         return response_text
     if por_enlace:
@@ -72,8 +96,10 @@ def apply_safe_extras(response_text: str, extras: SafeExtras, *, por_enlace: boo
     if not pending:
         return response_text
     texto = _sin_lineas_huerfanas(response_text, pending).rstrip()
-    bloque = "\n\n".join(pending)
-    return f"{texto}\n\n{bloque}" if texto else bloque
+    intactas = [a for a in extras.safe_appends if a in response_text]
+    return cierre_repetido.unir(
+        texto, pending, objetos=objetos_de_cierre(), intactas=intactas, al_final=extras.image_url is not None
+    )
 
 
 def _sin_lineas_con_enlaces(texto: str, appends: list[str]) -> str:
@@ -118,6 +144,9 @@ def _sin_lineas_huerfanas(texto: str, appends: list[str]) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lineas))
 
 
+_RESERVADAS = frozenset({SAFE_APPEND_KEY, IMAGE_URL_KEY, TOOL_NAME_KEY, RESPALDA_AGENDA, AVISO_OBLIGATORIO_KEY})
+
+
 def strip_reserved_keys(result: dict[str, Any]) -> dict[str, Any]:
     """Lo que ve el LLM: el resultado SIN las claves reservadas (no puede parafrasearlas)."""
-    return {k: v for k, v in result.items() if k not in (SAFE_APPEND_KEY, IMAGE_URL_KEY, TOOL_NAME_KEY)}
+    return {k: v for k, v in result.items() if k not in _RESERVADAS}

@@ -7,19 +7,20 @@ tabla real. Validan con las mismas reglas que el handler real.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
+from decimal import Decimal
 from typing import Any
 
-from core.mcp.sandbox import SandboxPrueba
-from core.mcp.types import ToolContext
-from core.shared.tiempo_negocio import hoy_del_negocio, zona_del_negocio
+from agentcore_sdk import Sandbox, ToolContext
+from agentcore_sdk.plataforma import hoy_del_negocio, zona_del_negocio
+
 from pack_personal import avisado, reglas
 
 ESPACIO = "personal_recordatorios"
 NO_ENCONTRADO = {"error": "No encuentro ese recordatorio entre los tuyos."}
 
 
-def _sandbox(context: ToolContext) -> SandboxPrueba:
+def _sandbox(context: ToolContext) -> Sandbox:
     if context.sandbox is None:
         raise RuntimeError("El simulador del asistente personal requiere sandbox de prueba")
     return context.sandbox
@@ -36,6 +37,21 @@ def _ficha(rid: str, d: reglas.Datos) -> dict[str, Any]:
         "aviso_dias_antes": d.aviso_dias_antes,
         "hora": d.hora.strftime("%H:%M"),
     }
+
+
+async def vigente(context: ToolContext, rid: str) -> reglas.Datos | None:
+    """El recordatorio vigente de la prueba con ese id, o None: de aquí sale el resumen de la confirmación."""
+    f = await _sandbox(context).leer(ESPACIO, rid)
+    if f is None or f.get("cancelado"):
+        return None
+    return reglas.Datos(
+        titulo=f["titulo"],
+        fecha=date.fromisoformat(f["fecha"]),
+        monto=Decimal(str(f["monto"])) if f.get("monto") is not None else None,
+        recurrencia=f["recurrencia"],
+        aviso_dias_antes=f["aviso_dias_antes"],
+        hora=time.fromisoformat(f["hora"]),
+    )
 
 
 async def simular_crear(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:

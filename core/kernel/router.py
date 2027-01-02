@@ -14,6 +14,11 @@ En todo turno que enruta (ADR-0191: ya no es bandera del negocio); lo llama
 3. **Disparadores** (`core.kernel.disparadores`, léxico): con un candidato fuerte (≥
    `strongScore` y con `margin` sobre el segundo) atiende su dueño (`trigger`). No inicia nada:
    el hilo elige con `iniciar_procedimiento` (elección restringida de siempre).
+   Sin candidato fuerte en el mensaje entero, vale el de una de sus partes si es el único pedido
+   (`detectar_intenciones`: «me interesa el plan, ¿cómo me suscribo?»). Y en el **primer mensaje** (sin dueño
+   todavía) basta el mejor candidato con `margin` sobre el mejor de OTRO agente (`_claro_entre_agentes`), si el
+   agente por defecto no declara ese procedimiento: con la conversación andando, un parecido débil no se la
+   quita a quien atiende.
 4. **Por defecto**: el foco de siempre (`elegir_foco`: dueño vigente → `is_default` →
    `defaultAgent` → único) (`default`).
 
@@ -45,6 +50,7 @@ from core.shared.logger import get_logger
 if TYPE_CHECKING:
     from agentcore_contracts.kernelspec import Routing, RoutingRule
 
+    from core.kernel.disparadores import Puntaje
     from core.releases.cargar import ReleaseCongelada
     from core.shared.release_vigente import AgenteCongelado
 
@@ -94,7 +100,8 @@ class Ruta:
     agente: AgenteCongelado
     source: str
     rule_id: str | None = None
-    # El procedimiento que motivó la ruta: el de la tarea, el de la regla o el del disparador.
+    # El procedimiento que motivó la ruta: el de la tarea, el de la regla o el del disparador. None si el disparador
+    # solo dejó claro el agente (varios de sus procedimientos empatados, `_claro_entre_agentes`).
     procedure_id: str | None = None
     # Solo una regla `start`: el procedimiento que el motor inicia al empezar el turno.
     start: str | None = None
@@ -271,13 +278,16 @@ def decidir(
 
     puntajes = [Puntaje(c["procedure_id"], c["score"]) for c in candidatos]
     elegido = fuerte(puntajes, strong=routing.triggers.strongScore, margin=routing.triggers.margin)
+    empate = False
+    if elegido is None:
+        elegido, empate = _sin_fuerte(r, routing, entrada, legacy, puntajes, gen)
     if elegido is not None:
         agente = _elegir_dueno(r.duenos_de(elegido.procedure_id), entrada.dueno, gen)
         if agente is not None:
             ruta = Ruta(
                 agente=agente,
                 source="trigger",
-                procedure_id=elegido.procedure_id,
+                procedure_id=None if empate else elegido.procedure_id,
                 confidence=elegido.score,
                 candidates=candidatos,
             )
@@ -285,6 +295,53 @@ def decidir(
 
     # 4. Por defecto.
     return Ruta(agente=legacy, source="default", candidates=candidatos)
+
+
+def _declara(agente: AgenteCongelado, procedure_id: str) -> bool:
+    return any(pid == procedure_id for pid, _v in agente.procedimientos or ())
+
+
+def _claro_entre_agentes(
+    r: _Release, routing: Routing, legacy: AgenteCongelado, puntajes: Sequence[Puntaje], gen: uuid.UUID | None
+) -> tuple[Puntaje | None, bool]:
+    """El mejor candidato si está claro qué AGENTE atiende (adenda 2026-12-29 de ADR-0138): los que quedan a menos
+    de `margin` son todos de su mismo agente. Un empate entre «contratar» y «cambiar de plan» no deja duda de que
+    atiende Suscripciones. El segundo valor dice si hubo ese empate: ahí la ruta va sin procedimiento, que lo decide
+    el hilo. Si el agente por defecto declara alguno de los empatados, no hay a quién pasarle el turno."""
+    if not puntajes or puntajes[0].score < routing.triggers.minScore:
+        return None, False
+    mejor = puntajes[0]
+    empatados = [p for p in puntajes[1:] if not mejor.score - p.score >= routing.triggers.margin]
+    if not empatados:
+        return mejor, False
+    if any(_declara(legacy, p.procedure_id) for p in empatados):
+        return None, False
+    duenos = [_elegir_dueno(r.duenos_de(p.procedure_id), None, gen) for p in (mejor, *empatados)]
+    if any(d is None or duenos[0] is None or d.instance_id != duenos[0].instance_id for d in duenos):
+        return None, False
+    return mejor, True
+
+
+def _sin_fuerte(
+    r: _Release,
+    routing: Routing,
+    entrada: Entrada,
+    legacy: AgenteCongelado,
+    puntajes: Sequence[Puntaje],
+    gen: uuid.UUID | None,
+) -> tuple[Puntaje | None, bool]:
+    """El candidato que decide cuando ninguno es fuerte en el mensaje entero (paso 3), y si solo decide el agente
+    (`_claro_entre_agentes`). Nunca le quita el turno al agente por defecto si él también declara el procedimiento."""
+    if not puntajes:
+        return None, False
+    empate = False
+    unico = detectar_intenciones(r.release, routing, entrada)
+    elegido = next((p for p in puntajes if p.procedure_id == unico[0]), None) if len(unico) == 1 else None
+    if elegido is None and not unico and entrada.dueno is None:
+        elegido, empate = _claro_entre_agentes(r, routing, legacy, puntajes, gen)
+    if elegido is None or _declara(legacy, elegido.procedure_id):
+        return None, False
+    return elegido, empate
 
 
 def _por_regla(
@@ -297,8 +354,8 @@ def _por_regla(
 ) -> Ruta | None:
     if regla.agent is not None:
         agente = r.por_key.get(regla.agent)
-        if agente is None:  # el build lo rechaza; una release vieja no rompe el turno
-            log.warning("ruteo_regla_sin_agente", rule_id=regla.id)
+        if agente is None:  # no está en esta conexión: la regla es inerte aquí (ADR-0138, adenda 2027-01-01)
+            log.info("ruteo_regla_sin_agente", rule_id=regla.id)
             return None
         return Ruta(agente=agente, source="rule", rule_id=regla.id, confidence=1.0, candidates=candidatos)
     assert regla.start is not None
@@ -308,7 +365,7 @@ def _por_regla(
     elif not r.release.con_procedimientos_por_agente:
         agente = legacy  # `release/1`: sin procedimientos por agente, atiende el de siempre
     else:
-        log.warning("ruteo_regla_sin_dueno", rule_id=regla.id)
+        log.info("ruteo_regla_sin_dueno", rule_id=regla.id)
         return None
     assert agente is not None
     # Con una tarea en foco el motor no inicia otra (`tarea_en_curso`): no se pide.

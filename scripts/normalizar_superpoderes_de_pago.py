@@ -52,10 +52,10 @@ async def _ejecutar(
 ) -> list[dict[str, Any]]:
     from sqlalchemy import select
 
+    from core.composicion.core_skill import register_core_skills_lazy
     from core.db.models import Tenant
     from core.db.session import get_session
     from core.plugin_manager import plugin_manager
-    from core.tools.core_skill import register_core_skills_lazy
 
     plugin_manager.scan()  # los procedimientos y el catálogo salen de los packs instalados
     # Las acciones del agente salen de `mcp_host`, que solo se llena al activar los packs: sin esto un

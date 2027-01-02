@@ -118,6 +118,11 @@ def _dominio(pack: str, procedure_id: str) -> tuple[str, str]:
     return grupo, etiqueta or ("Otros" if grupo == "otros" else grupo)
 
 
+def _para_el_dueno(descripcion: str) -> str:
+    """La primera frase de la descripción: lo que sigue («No es para…, eso es otra acción») es para el modelo."""
+    return descripcion.split(". ", 1)[0].rstrip(".") + "." if descripcion else ""
+
+
 def superpoderes(habilitados: Iterable[str]) -> list[Superpoder]:
     salida: list[Superpoder] = []
     for p in _ofrecibles(habilitados):
@@ -128,7 +133,7 @@ def superpoderes(habilitados: Iterable[str]) -> list[Superpoder]:
                 version=p.version,
                 pack=p.owner,
                 title=p.title,
-                description=p.triggers.description,
+                description=_para_el_dueno(p.triggers.description),
                 phrases=tuple(p.triggers.examples),
                 group=grupo,
                 group_label=etiqueta,

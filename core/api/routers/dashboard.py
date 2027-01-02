@@ -31,6 +31,7 @@ from core.db.models import (
     UsageLedger,
 )
 from core.db.session import get_session
+from core.shared.identificador_cliente import identificador_visible
 from core.shared.test_mode import TEST_CHANNEL, no_es_prueba
 
 router = APIRouter(prefix="/admin", tags=["admin · dashboard"])
@@ -87,6 +88,7 @@ async def get_dashboard(
                 select(func.count(Conversation.id)).where(
                     Conversation.tenant_id == tenant_id,
                     Conversation.started_at >= week_ago,
+                    Conversation.deleted_at.is_(None),
                     Conversation.channel != TEST_CHANNEL,
                 )
             )
@@ -110,6 +112,7 @@ async def get_dashboard(
                 select(func.count(Escalation.id)).where(
                     Escalation.tenant_id == tenant_id,
                     Escalation.status == "pendiente",
+                    Escalation.deleted_at.is_(None),
                 )
             )
         ).scalar() or 0
@@ -137,6 +140,7 @@ async def get_dashboard(
             .where(
                 Conversation.tenant_id == tenant_id,
                 Conversation.channel != TEST_CHANNEL,
+                Conversation.deleted_at.is_(None),
             )
         )
         # Historial del plan (HU-BILL-25): las recientes no enlazan a una conversación oculta. Los KPI
@@ -169,7 +173,7 @@ async def get_dashboard(
             RecentConversation(
                 id=conv.id,
                 customer_name=cust.name,
-                external_id=cust.external_id,
+                external_id=identificador_visible(cust.external_id),
                 status=conv.status,
                 channel=conv.channel,
                 started_at=conv.started_at,

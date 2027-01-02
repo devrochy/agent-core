@@ -16,7 +16,6 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import func, or_, select
 
 from core.admin.plan_view import subscription_overview_or_none
-from core.admin.roles import actua_como_master, es_master, es_tester
 from core.api.deps import Principal, get_principal
 from core.api.errors import ApiError
 from core.api.pagination import Page, PageParams, build_page, page_params
@@ -24,6 +23,7 @@ from core.api.routers.plantillas_opciones import OpcionesErrorOut
 from core.api.schemas import ReadinessRun, readiness_run_out
 from core.db.models import Tenant, TenantSubscription
 from core.db.session import get_session
+from core.security.roles import actua_como_master, es_master, es_tester
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)
@@ -204,8 +204,7 @@ async def create_tenant(
         emitir_y_enviar_acceso,
         motivo_para_no_dar_acceso,
     )
-    from core.alta_negocio import onboard_tenant
-    from core.onboarding import _validate_slug
+    from core.alta_negocio import onboard_tenant, validar_slug_del_alta
 
     slug = payload.slug.strip() or _slugify(payload.name)
     if not payload.name.strip() or not slug:
@@ -217,7 +216,7 @@ async def create_tenant(
         )
     admin_email = payload.admin_email.strip().lower()
     try:
-        _validate_slug(slug)
+        await validar_slug_del_alta(slug)
     except ValueError as exc:
         raise ApiError.bad_request(str(exc)[:180], "invalid_tenant") from exc
     if es_tester(principal.admin):

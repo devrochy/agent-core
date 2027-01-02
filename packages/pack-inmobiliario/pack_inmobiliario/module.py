@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 import pack_inmobiliario.jobs
 import pack_inmobiliario.providers  # noqa: F401  (registra la contribución a la vista global de leads, ADR-0056)
-from core.gateway.aviso_registry import AvisoDeclarado
+from core.events.aviso_registry import AvisoDeclarado
 from core.mcp.types import BaseModule, ResumenSupresion
 from core.qa.contrato_datos import ContextoDeNegocio, FormaDeDatos, RegistroSembrado
 from pack_inmobiliario import cercanias
@@ -205,7 +205,7 @@ AVISOS: list[AvisoDeclarado] = [
 
 # Versión del pack: única fuente (el `pyproject.toml` la lee de aquí). Cambiar el contenido del pack exige subirla
 # (ADR-0118 §1); si choca con develop, `python scripts/resolver_versiones.py` la resuelve.
-VERSION = "0.23.1"
+VERSION = "0.25.2"
 
 
 class InmobiliarioModule(BaseModule):
@@ -215,6 +215,7 @@ class InmobiliarioModule(BaseModule):
     id = PLUGIN_ID
     name = "Inmobiliaria"
     version = VERSION
+    objetos_de_cierre = ("visita",)
     description = "Inventario de inmuebles con ubicación, precio y características para vender y arrendar por WhatsApp"
     display_name = "Inmobiliaria"
     category = "Inmuebles"

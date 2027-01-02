@@ -11,9 +11,9 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from core.billing.tarifario import creditos_congelados
 from core.db.models import UsageLedger
 from core.db.session import get_session
+from core.ia.tarifario import creditos_congelados
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 

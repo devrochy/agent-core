@@ -34,7 +34,7 @@ ACCESO_RESTRINGIDO = "restringido"
 TOPE_RECHAZOS_POR_REMITENTE_HORA = 3
 TOPE_RECHAZOS_POR_CONEXION_HORA = 200
 _HORA_S = 3600
-_PREFIJO_MEDIA = "waweb:media:"
+_PREFIJOS_MEDIA = ("waweb:media:", "webchat:media:")
 
 
 class _CodigoYaUsado(Exception):
@@ -86,7 +86,7 @@ async def _descartar_media(fields: dict[str, str], tenant_id: uuid.UUID | None) 
             str(d.get("redis_key"))
             for d in descriptores
             if isinstance(d, dict)
-            and str(d.get("redis_key") or "").startswith(f"{_PREFIJO_MEDIA}{tenant_id}:")
+            and str(d.get("redis_key") or "").startswith(tuple(f"{p}{tenant_id}:" for p in _PREFIJOS_MEDIA))
         ]
         if claves:
             from core.memory.working import get_redis

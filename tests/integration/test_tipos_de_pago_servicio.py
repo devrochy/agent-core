@@ -14,6 +14,7 @@ import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -251,3 +252,49 @@ async def test_la_migracion_puede_pasarse_del_tope_pero_un_alta_normal_no() -> N
             await _servicio().crear("transferencia", f"T{n}", {**BANCO, "accountNumber": str(n)}, respetar_tope=False)
         with pytest.raises(QuotaExceeded):
             await _servicio().crear("transferencia", "Nueva", {**BANCO, "accountNumber": "99"})
+
+
+async def test_las_opciones_del_pedido_son_las_del_agente_y_las_del_negocio() -> None:
+    """Adenda 2026-12-27 de ADR-0113: lo que el modelo ve como formas de pago sale de la elección del agente del turno. Dos
+    agentes del mismo negocio y otro negocio, en simultáneo y con los mismos datos en la tarea, no se mezclan."""
+    from types import SimpleNamespace
+
+    from _tipos_de_pago import crear_agente
+    from agentcore_contracts import Procedure
+
+    from core.kernel.procedures import ejecucion, registro
+    from core.plugin_manager import plugin_manager
+
+    plugin_manager.scan()
+    await plugin_manager.sync_registry()
+    await plugin_manager.ensure_process_activation()
+    pedido = Procedure.model_validate_json(
+        (Path(__file__).resolve().parents[2] / "packages/pack-commerce/procedures/tomar_pedido.json").read_text()
+    )
+    assert (r := registro.resolver("pack_commerce.metodo_de_pago", frozenset({"pack_commerce"}))) and r.candidatos
+    tid, otro = await _negocio(), await _negocio()
+    ana, beto, ajeno = await crear_agente(tid), await crear_agente(tid, "ventas_2"), await crear_agente(otro)
+    async with _scope(tid):
+        cuenta = await _servicio().crear("transferencia", "Banco", BANCO)
+        efectivo = next(t for t in await _servicio().listar() if t.kind == "contra_entrega")
+        await _servicio().guardar_seleccion(ana, [cuenta.id])
+        await _servicio().guardar_seleccion(beto, [efectivo.id])
+
+    async def _ve(negocio: uuid.UUID, agente: uuid.UUID) -> Any:
+        foco = ejecucion._Foco(  # type: ignore[arg-type]
+            fila=SimpleNamespace(owner_instance_id=None), tarea=SimpleNamespace(slots={}), proc=pedido, stage=pedido.stages[0]
+        )
+        async with _scope(negocio):
+            opciones = await ejecucion.opciones_vigentes(
+                foco, lambda: SimpleNamespace(agent_id=agente), frozenset({"pack_commerce"}), {}
+            )
+        return opciones.get("payment_method")
+
+    for _ in range(2):
+        assert await asyncio.gather(_ve(tid, ana), _ve(tid, beto), _ve(otro, ajeno)) == [
+            ("transferencia",), ("efectivo_contraentrega",), ("efectivo_contraentrega",),
+        ]
+    # El turno siguiente, con los mismos datos en la tarea, ya ve el cambio del dueño.
+    async with _scope(tid):
+        await _servicio().guardar_seleccion(beto, [cuenta.id])
+    assert await _ve(tid, beto) == ("transferencia",)

@@ -215,7 +215,7 @@ async def _mensajes(tid: uuid.UUID, conversation_id: uuid.UUID) -> list:
 
 
 async def _entregar(tid: uuid.UUID, evento) -> None:
-    from core.events.core_handlers import on_appointment_reminder
+    from core.composicion.core_handlers import on_appointment_reminder
     from core.events.outbox import payload_para_handlers
     from core.shared.tenant import tenant_scope
 

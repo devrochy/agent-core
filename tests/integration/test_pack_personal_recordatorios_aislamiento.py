@@ -252,3 +252,43 @@ async def test_el_resumen_de_cancelar_sale_de_la_base_y_solo_del_propio_asistent
         titulo = await resumen_de_cancelar({"recordatorio_id": "la luz"}, _ctx(agente))
     assert [d.nombre for d in propio] == ["titulo", "fecha", "monto"] and propio[2].es_monto is True
     assert ajeno is None and titulo is None
+
+
+async def test_en_la_prueba_del_panel_el_resumen_de_cambiar_y_cancelar_lee_el_sandbox() -> None:
+    """En «Probar» el recordatorio vive en el sandbox: el resumen se arma con él, no con la tabla real."""
+    from dataclasses import replace
+
+    from pack_personal import sandbox
+    from pack_personal.procedimientos import resumen_de_cambiar, resumen_de_cancelar
+
+    from core.mcp.sandbox import SandboxPrueba
+    from core.shared.tenant import tenant_scope
+
+    tid, agente = await _negocio(), uuid.uuid4()
+    real = await _crear(tid, agente, titulo="el arriendo")
+    async with tenant_scope(tid):
+        base = _ctx(agente)
+        prueba = replace(base, channel="test", sandbox=SandboxPrueba(tid, base.conversation_id))
+        creado = await sandbox.simular_crear(
+            {"titulo": "la luz", "fecha": FUTURO, "monto": 120000, "hora": "09:00"}, prueba
+        )
+        args = {"recordatorio_id": creado["recordatorio_id"]}
+        cancelar = await resumen_de_cancelar(args, prueba)
+        cambiar = await resumen_de_cambiar(
+            {**args, "fecha": "2999-02-10", "hora": "15:00", "monto": 130000}, prueba
+        )
+        # El de la tabla real no existe en la prueba, igual que para los simuladores.
+        ajeno = await resumen_de_cancelar({"recordatorio_id": real["recordatorio_id"]}, prueba)
+        await sandbox.simular_cancelar(args, prueba)
+        ya_cancelado = await resumen_de_cancelar(args, prueba)
+        await prueba.sandbox.limpiar()
+
+    assert cancelar is not None and cambiar is not None
+    assert {x.nombre: x.valor for x in cancelar} == {"titulo": "la luz", "fecha": FUTURO, "monto": 120000.0}
+    assert {x.nombre: x.valor for x in cambiar} == {
+        "titulo": "la luz",
+        "fecha": f"{FUTURO} → 2999-02-10",
+        "hora": "09:00 → 15:00",
+        "monto": 130000.0,
+    }
+    assert ajeno is None and ya_cancelado is None

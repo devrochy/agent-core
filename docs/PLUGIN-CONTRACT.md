@@ -14,6 +14,24 @@ está en el código de referencia:
   **panel admin propio** con plantillas (`pack_commerce/templates/crm/`).
 - `plugins/pack_calendar/` — el plugin mínimo con OAuth2 y rutas admin propias.
 
+## 0. SDK de packs (ADR-0238)
+
+Los packs están pasando a importar de la plataforma solo `agentcore_sdk` (`packages/sdk`). El primero es
+`packages/pack-personal/`: es el ejemplo a seguir. El SDK tiene hoy lo que ese pack usa:
+
+| Necesitas | En el SDK | Antes |
+|---|---|---|
+| Módulo, skills, tools, contexto | `from agentcore_sdk import BaseModule, BaseSkill, MCPTool, ToolContext` | `core.mcp.types` |
+| Base de datos y negocio en curso | `plataforma.sesion()`, `plataforma.negocio_actual()` | `core.db.session`, `core.shared.tenant` |
+| Zona horaria, día y moneda del negocio | `plataforma.hoy_del_negocio()`, `zona_del_negocio()`, `moneda_del_negocio()` | `core.shared.tiempo_negocio`, `AppSettings` |
+| Evento de dominio | `plataforma.emitir_evento(...)` | `core.events.outbox.emit_domain` |
+| Tarea programada | `@tarea_programada("pack_x")` y su ficha en `pack_x/pack.json` | `@register_cron` y `core/tasks/cron_catalog.py` |
+| Aviso por evento | `agentcore_sdk.avisos.AvisoDeclarado` | `core.events.aviso_registry` |
+| Probar sin core | `agentcore_sdk.pruebas` | — |
+
+Si tu pack necesita algo que no está, sigue con las secciones de abajo: valen para los packs sin migrar. Un pack migrado no
+mezcla: el linter le prohíbe `core`.
+
 ## 1. Qué es un plugin
 
 Un **paquete Python** que se instala con `pip install -e` y corre **en el mismo proceso**
@@ -381,6 +399,12 @@ Un pack no importa `httpx` (ni otro cliente HTTP). Declara sus dominios en
 
 `tests/test_packs_salida_a_red.py` falla si un archivo de `packages/pack-*` importa un cliente
 HTTP, o si la `network_allowlist` de un módulo no está en `network` de su manifest.
+
+### Confirmaciones sin repetir (ADR-0239)
+
+Si una acción devuelve su confirmación en `_safe_append`, declara en `BaseModule.objetos_de_cierre` qué deja hecho, en
+singular, minúscula y sin tildes: `("cita", "reserva")`. Con eso el motor quita la frase del modelo que dice lo mismo. Sin la
+declaración, el cliente puede leer la confirmación dos veces.
 
 ## 14. Checklist antes de publicar
 

@@ -200,3 +200,74 @@ def test_las_palabras_que_invierten_el_sentido_no_se_vuelven_eco() -> None:
     for texto in ("confirmo sin días", "confirmo salvo el anual", "confirmo solo el anual", "confirmo anular"):
         assert clasificador.es_confirmacion(texto, eco=resumen) is False, texto
     assert clasificador.es_confirmacion("Sí, confirmo el anual", eco=resumen) is True
+
+
+# ---------------------------------------------------------------- «sí» directo al resumen (adenda 2026-12-22)
+
+
+@pytest.mark.parametrize("texto", ["sí", "Si", "SI!!", "sii", "sip", "sí, gracias", "claro que sí", "sí, listo", "sí 👍", "ok, sí"])
+def test_un_si_directo_se_reconoce_pero_no_basta_por_si_solo(texto: str) -> None:
+    assert clasificador.es_si_directo(texto)
+    # `confirmar_tarea` sigue estricto: solo el kernel lo acepta, y si contesta el resumen.
+    for kind in ("action", "stage"):
+        assert not textos.confirmacion_suficiente(texto, kind=kind)
+    assert not textos.confirmacion_suficiente(texto, kind="slot", data_class="payment")
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["ok", "dale", "listo", "👍", "gracias", "¿sí?", "sí pero cámbialo", "sí, mañana", "si quieres", "si el pago es en línea",
+     "sí, el correo", "sí ❌", "no", "sí, espera", "sí, 2 unidades", "sí, mejor transferencia", ""],
+)
+def test_lo_ambiguo_no_es_un_si_directo(texto: str) -> None:
+    assert not clasificador.es_si_directo(texto)
+
+
+def test_contesta_el_resumen_exige_el_resumen_del_kernel() -> None:
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from core.kernel.confirmacion import Dato, armar, sin_resumen
+    from core.kernel.procedures.ejecucion import _MAX_ECO, _contesta_el_resumen
+
+    peticion = SimpleNamespace(data={"args_hash": "h"}, created_at=datetime.now(UTC))
+    accion = {"kind": "action", "name": "confirmar_cotizacion"}
+    resumen = armar("Pedido", [Dato("total", 65000, es_monto=True)], "confirmar:x")
+    con_documentos = armar(
+        "Plan", [Dato("Términos", "https://ejemplo.co/t", documento_aceptado=True)], "confirmar:x", completo=True
+    )
+    for texto in (resumen.texto, resumen.cuerpo):
+        assert _contesta_el_resumen(texto, peticion, accion)  # type: ignore[arg-type]
+        assert _contesta_el_resumen(texto, peticion, {"kind": "stage", "name": "x"})  # type: ignore[arg-type]
+    for texto in ("", "¿Confirmas tu cita? Responde sí", sin_resumen().texto, con_documentos.texto, resumen.texto.ljust(_MAX_ECO, "x")):
+        assert not _contesta_el_resumen(texto, peticion, accion)  # type: ignore[arg-type]
+    renovada = SimpleNamespace(data={"args_hash": "h", "renovada": True}, created_at=peticion.created_at)
+    assert not _contesta_el_resumen(resumen.texto, renovada, accion)  # type: ignore[arg-type]
+    assert not _contesta_el_resumen(resumen.texto, None, accion)
+    assert not _contesta_el_resumen(resumen.texto, peticion, {"kind": "slot", "name": "address"})  # type: ignore[arg-type]
+
+
+# El botón de un resumen rechazado seguía valiendo (test, 2026-12-31).
+@pytest.mark.parametrize(
+    "texto",
+    ["No, mejor no la agendes. Cancela, ya no quiero la cita", "cancélala por favor", "¿me la cancelas?", "Ya no la quiero", "Olvídalo"],
+)
+def test_rechazar_lo_pedido_vale_en_cualquier_turno(texto: str) -> None:
+    assert clasificador.rechaza_lo_pedido(texto, directo=False), texto
+
+
+@pytest.mark.parametrize("texto", ["No", "nop", "No, a las 4", "espera, cambia la hora", "No, está mal. ¿Cuál tienen?"])
+def test_una_negacion_solo_rechaza_si_contesta_la_peticion(texto: str) -> None:
+    assert clasificador.rechaza_lo_pedido(texto, directo=True), texto
+    assert not clasificador.rechaza_lo_pedido(texto, directo=False), texto
+
+
+@pytest.mark.parametrize("texto", ["Sí", "ok gracias", "¿puedo cancelar después?", "¿No incluye el secado?", "¿cuánto dura?", ""])
+def test_preguntar_o_asentir_no_rechaza(texto: str) -> None:
+    assert not clasificador.rechaza_lo_pedido(texto, directo=True), texto
+
+
+def test_nada_que_confirme_rechaza() -> None:
+    choques = [t for t, etiqueta in _etiquetado() if etiqueta and clasificador.es_confirmacion(t)
+               and clasificador.rechaza_lo_pedido(t, directo=True)]
+    assert choques == []

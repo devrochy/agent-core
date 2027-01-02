@@ -31,11 +31,12 @@ from sqlalchemy import select
 
 from core.access.devices import AccesoError, evaluar
 from core.admin.auth import verify_password
-from core.admin.roles import cuenta_habilitada
 from core.db.models import AccountDevice, Admin, Tenant, TenantUser
 from core.db.session import get_owned, get_session
+from core.security.roles import cuenta_habilitada
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
+from core.shared.tiempo_negocio import zona_del_negocio
 from pack_cobranza import acceso, checkin, movimientos, rutas
 from pack_cobranza.auth import (
     acceso_de_campo,
@@ -48,6 +49,7 @@ from pack_cobranza.auth import (
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
 from pack_cobranza.estadisticas import conteos_cartera
 from pack_cobranza.evidencias import EvidenciaError, guardar_archivo, guardar_evidencia
+from pack_cobranza.liquidacion_pdf import detalle_de_liquidacion, pdf_de_liquidacion
 from pack_cobranza.models import (
     Abono,
     AuditoriaCartera,
@@ -1020,6 +1022,8 @@ async def notificaciones(authorization: str | None = Header(default=None)) -> JS
     tenant_id, payload = auth
     async with tenant_scope(tenant_id):
         async with get_session() as session:
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             visibles = {c.id: c.nombre for c in await _carteras_visibles(session, tenant_id, payload)}
             cliente_nombre = {c.id: f"{c.nombre} {c.apellido or ''}".strip() for c in (await session.execute(select(Cliente).where(Cliente.tenant_id == tenant_id))).scalars().all()}
             items: list[dict[str, Any]] = []
@@ -1093,6 +1097,8 @@ async def trayecto_diario(cartera_id: str, authorization: str | None = Header(de
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             data = await _trayecto_data(session, tenant_id, cid)
     return JSONResponse(data)
 
@@ -1112,6 +1118,8 @@ async def estadisticas_cartera(cartera_id: str, authorization: str | None = Head
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             conteos = await conteos_cartera(session, tenant_id, cid)
             snap = (await session.execute(select(CarteraEstadisticasSnapshot).where(CarteraEstadisticasSnapshot.tenant_id == tenant_id, CarteraEstadisticasSnapshot.cartera_id == cid).order_by(CarteraEstadisticasSnapshot.fecha.desc()).limit(1))).scalar_one_or_none()
             anterior = None
@@ -1169,6 +1177,8 @@ async def clientes_de_cartera(cartera_id: str, authorization: str | None = Heade
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             clientes = (await session.execute(select(Cliente).where(Cliente.tenant_id == tenant_id, Cliente.cartera_id == cid, Cliente.deleted_at.is_(None)).order_by(Cliente.nombre))).scalars().all()
             out = []
             for c in clientes:
@@ -1192,16 +1202,21 @@ async def tarjeta(cartera_id: str, cliente_id: str, authorization: str | None = 
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             c = await _cliente_o_404(session, tenant_id, cid, clid)
             if c is None:
                 return JSONResponse({"error": "cliente no encontrado"}, status_code=404)
             prestamos = await _prestamos_de(session, tenant_id, c.id, solo_vigentes=True)
             saldo, mora = await _saldo_y_mora(session, tenant_id, prestamos)
+            # Dentro de la sesión: después de cerrarla, la consulta abriría otra transacción que nadie cierra y sin negocio.
+            foto = await _foto(session, tenant_id, c.id)
+            documento_frente = await _foto(session, tenant_id, c.id, "documento_frente")
+            documento_reverso = await _foto(session, tenant_id, c.id, "documento_reverso")
     return JSONResponse({
         "clienteId": str(c.id), "carteraId": str(c.cartera_id), "nombre": f"{c.nombre} {c.apellido or ''}".strip(),
         "negocio": c.negocio, "telefonoWhatsapp": c.telefono_whatsapp or "", "color": c.color_riesgo,
-        "fotoUrl": await _foto(session, tenant_id, c.id), "documentoFrenteUrl": await _foto(session, tenant_id, c.id, "documento_frente"),
-        "documentoReversoUrl": await _foto(session, tenant_id, c.id, "documento_reverso"),
+        "fotoUrl": foto, "documentoFrenteUrl": documento_frente, "documentoReversoUrl": documento_reverso,
         "tipoDocumento": c.tipo_documento, "numeroDocumento": c.numero_documento, "latitud": c.lat, "longitud": c.lng,
         "latitudDomicilio": c.lat_domicilio, "longitudDomicilio": c.lng_domicilio, "tipoPago": None,
         "direccionNegocio": c.direccion_negocio, "direccionDomicilio": c.direccion_domicilio, "geoEstado": c.geo_estado,
@@ -1223,6 +1238,8 @@ async def prestamos_de_cliente(cartera_id: str, cliente_id: str, authorization: 
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             if await _cliente_o_404(session, tenant_id, cid, clid) is None:
                 return JSONResponse({"error": "cliente no encontrado"}, status_code=404)
             prestamos = await _prestamos_de(session, tenant_id, clid)
@@ -1247,6 +1264,8 @@ async def estado_cuenta(cartera_id: str, prestamo_id: str, authorization: str | 
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             p = await _vivo(session, Prestamo, pid)
             if p is None or p.cartera_id != cid:
                 return JSONResponse({"error": "préstamo no encontrado"}, status_code=404)
@@ -1290,6 +1309,8 @@ async def detalle_cuota(cartera_id: str, prestamo_id: str, cuota_id: str, author
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             cuota = await _vivo(session, Cuota, quid)
             prestamo = await _vivo(session, Prestamo, pid)
             if cuota is None or cuota.prestamo_id != pid or prestamo is None or prestamo.cartera_id != cid:
@@ -1354,6 +1375,8 @@ async def notas(cartera_id: str, authorization: str | None = Header(default=None
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             rows = (await session.execute(select(CarteraNota).where(CarteraNota.tenant_id == tenant_id, CarteraNota.cartera_id == cid, CarteraNota.deleted_at.is_(None)).order_by(CarteraNota.created_at.desc()))).scalars().all()
     return JSONResponse([{"id": str(n.id), "carteraId": str(n.cartera_id), "nota": n.nota, "creadoPorRol": n.creado_por_rol or "", "creadoPorId": str(n.creado_por_id) if n.creado_por_id else None, "createdAt": _d(n.created_at), "updatedAt": _d(n.updated_at)} for n in rows])
 
@@ -1372,8 +1395,14 @@ async def liquidaciones(cartera_id: str, authorization: str | None = Header(defa
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
-            rows = (await session.execute(select(Liquidacion).where(Liquidacion.tenant_id == tenant_id, Liquidacion.cartera_id == cid, Liquidacion.deleted_at.is_(None)).order_by(Liquidacion.fecha.desc()))).scalars().all()
-    return JSONResponse([_liquidacion_public(liq) for liq in rows])
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
+            rows = (await session.execute(select(Liquidacion).where(Liquidacion.tenant_id == tenant_id, Liquidacion.cartera_id == cid, Liquidacion.deleted_at.is_(None)).order_by(Liquidacion.fecha.desc(), Liquidacion.created_at.desc()))).scalars().all()
+            # Los movimientos van solo en las del día más reciente (la app abre la de hoy): en todas, la respuesta
+            # crecería con cada día trabajado.
+            zona = await zona_del_negocio(tenant_id)
+            movs = {liq.id: await detalle_de_liquidacion(session, tenant_id, liq, zona) for liq in rows if liq.fecha == rows[0].fecha}
+    return JSONResponse([_liquidacion_public(liq, movs.get(liq.id)) for liq in rows])
 
 
 @router.get("/clientes/{cliente_id}/evidencia/{ev_id}")
@@ -1394,10 +1423,13 @@ async def servir_evidencia(cliente_id: str, ev_id: str, authorization: str | Non
     async with tenant_scope(tenant_id):
         async with get_session() as session:
             ev = await get_owned(session, ClienteEvidencia, evid)
-            cli = await get_owned(session, Cliente, clid) if ev is not None and ev.cliente_id == clid else None
-            # Solo la evidencia de un cliente de una cartera que el token puede ver (agent-core#701).
+            cli = await _vivo(session, Cliente, clid) if ev is not None and ev.cliente_id == clid else None
+            # Solo la evidencia de un cliente vivo de una cartera que el token puede ver (agent-core#701): borrar al
+            # cliente también retira su foto y su documento de esta API, aunque se conserve la URL.
             if ev is None or cli is None or await _cartera_visible(session, tenant_id, payload, cli.cartera_id) is None:
                 return JSONResponse({"error": "evidencia no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             ruta = await ruta_evidencia(tenant_id, ev.ruta_archivo)
             if ruta is None:
                 return JSONResponse({"error": "archivo no disponible"}, status_code=404)
@@ -1608,6 +1640,8 @@ async def generar_trayecto(cartera_id: str, authorization: str | None = Header(d
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             # Mismo módulo y mismos clientes que el panel (HU-COB-04): el orden no depende de quién lo pide.
             plan, clientes, sin_ubicar = await rutas.planificar_cartera(session, tenant_id, cid)
             if not plan.orden:
@@ -1805,9 +1839,9 @@ async def _aplicar_visita(session, tenant_id: uuid.UUID, cid: uuid.UUID, data: d
         if tipo_pago == "abono":
             session.add(Abono(tenant_id=tenant_id, prestamo_id=pid, cliente_id=clid, valor=valor, metodo_pago=metodo, registrado_por="gestor"))
         else:
-            session.add(Pago(tenant_id=tenant_id, cliente_id=clid, prestamo_id=pid, cuota_id=cuota_id, valor=valor, metodo_pago=metodo, registrado_por="gestor", **ci.columnas()))
             if cuota is not None and cuota_id:
-                cuota.estatus = "pagada"
+                await movimientos.marcar_pago_de_cuota(session, cuota, valor)  # antes del Pago: no lo cuenta dos veces
+            session.add(Pago(tenant_id=tenant_id, cliente_id=clid, prestamo_id=pid, cuota_id=cuota_id, valor=valor, metodo_pago=metodo, registrado_por="gestor", **ci.columnas()))
         p.saldo = p.saldo - valor
         await movimientos.sincronizar_estatus(session, p)
         caja = await _caja(session, tenant_id, p.cartera_id)
@@ -2084,7 +2118,7 @@ async def eliminar_pago(cartera_id: str, record_id: str, request: Request, autho
     return await _eliminar_movimiento(request, authorization, cartera_id, record_id, Pago, "pago")
 
 
-def _liquidacion_public(liq: Liquidacion) -> dict[str, Any]:
+def _liquidacion_public(liq: Liquidacion, movs: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, Any]:
     det = liq.detalle or {}
     return {
         "id": str(liq.id), "carteraId": str(liq.cartera_id), "fecha": _d(liq.fecha), "periodo": liq.periodo,
@@ -2094,7 +2128,7 @@ def _liquidacion_public(liq: Liquidacion) -> dict[str, Any]:
         "totalPrestado": _f(liq.total_prestado), "totalGastos": _f(liq.total_gastos),
         "sumaCartera": _f(liq.suma_cartera), "comisionPorcentaje": _f(liq.comision_porcentaje),
         "comisionValor": _f(liq.comision_valor), "comentario": liq.comentario,
-        "createdAt": _d(liq.created_at), "pagos": [], "abonos": [],
+        "createdAt": _d(liq.created_at), "pagos": (movs or {}).get("pagos", []), "abonos": (movs or {}).get("abonos", []),
         "pagaron": int(det.get("pagaron", 0)), "faltan": int(det.get("faltan", 0)),
         "totalDia": int(det.get("totalDia", 0)), "sinCuentas": int(det.get("sinCuentas", 0)),
         "horaPrimera": det.get("horaPrimera"), "horaUltima": det.get("horaUltima"),
@@ -2128,15 +2162,16 @@ async def generar_liquidacion(cartera_id: str, request: Request, authorization: 
             liq = (await session.execute(select(Liquidacion).where(Liquidacion.tenant_id == tenant_id, Liquidacion.cartera_id == cid, Liquidacion.deleted_at.is_(None)).order_by(Liquidacion.created_at.desc()).limit(1))).scalar_one_or_none()
             if liq is not None and body.get("comentario"):
                 liq.comentario = str(body["comentario"])
-            data = _liquidacion_public(liq) if liq is not None else None
+            # Los movimientos llevan el nombre del cliente: sin «Ver cartera» van solo los totales, como en las lecturas.
+            ve_cartera = await _exigir_permiso(session, tenant_id, payload, "ver_cartera") is None
+            movs = await detalle_de_liquidacion(session, tenant_id, liq, await zona_del_negocio(tenant_id)) if liq is not None and ve_cartera else None
+            data = _liquidacion_public(liq, movs) if liq is not None else None
     return JSONResponse(data, status_code=201)
 
 
 @router.get("/gestor/carteras/{cartera_id}/liquidaciones/{liquidacion_id}/export-pdf")
 async def exportar_liquidacion(cartera_id: str, liquidacion_id: str, authorization: str | None = Header(default=None)) -> Any:
-    """v1: documento HTML imprimible (sin dependencia de PDF)."""
-    from html import escape
-
+    """El PDF de la liquidación, con los totales y los pagos y abonos que la componen."""
     from fastapi import Response
 
     auth = await _auth(authorization)
@@ -2151,20 +2186,20 @@ async def exportar_liquidacion(cartera_id: str, liquidacion_id: str, authorizati
         async with get_session() as session:
             if await _cartera_visible(session, tenant_id, payload, cid) is None:
                 return JSONResponse({"error": "cartera no encontrada"}, status_code=404)
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             cartera = await get_owned(session, Cartera, cid)
             liq = await get_owned(session, Liquidacion, lid)
             if liq is None or liq.cartera_id != cid:
                 return JSONResponse({"error": "liquidación no encontrada"}, status_code=404)
-            html = (
-                "<!doctype html><html><head><meta charset='utf-8'><title>Liquidación</title>"
-                "<style>body{font-family:sans-serif;margin:2rem}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:6px 10px}</style>"
-                f"</head><body><h1>Liquidación · {escape(cartera.nombre) if cartera else ''}</h1>"
-                f"<p>Periodo: {escape(str(liq.periodo))} · Fecha: {_d(liq.fecha)}</p>"
-                "<table><tr><th>Cobrado</th><th>Prestado</th><th>Gastos</th><th>Comisión</th></tr>"
-                f"<tr><td>{_f(liq.total_cobrado):,.0f}</td><td>{_f(liq.total_prestado):,.0f}</td><td>{_f(liq.total_gastos):,.0f}</td><td>{_f(liq.comision_valor):,.0f}</td></tr></table>"
-                "</body></html>"
-            )
-    return Response(content=html.encode("utf-8"), media_type="text/html")
+            zona = await zona_del_negocio(tenant_id)
+            detalle = await detalle_de_liquidacion(session, tenant_id, liq, zona)
+            pdf = pdf_de_liquidacion(liq, cartera.nombre if cartera else "", detalle, moneda=cartera.moneda if cartera else None, zona=zona)
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="liquidacion-{_d(liq.fecha)}.pdf"'},
+    )
 
 
 # --------------------------------------------------------------- offline (F4)
@@ -2361,5 +2396,7 @@ async def sync_trayecto(carteraId: str | None = None, authorization: str | None 
                 if not carteras:
                     return JSONResponse({"clientes": [], "trayectos": None})
                 cid = carteras[0].id
+            if (denegado := await _exigir_permiso(session, tenant_id, payload, "ver_cartera")) is not None:
+                return denegado
             data = await _trayecto_data(session, tenant_id, cid)
     return JSONResponse(data)

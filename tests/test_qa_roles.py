@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.admin import roles
 from core.config import get_settings
+from core.security import roles
 
 
 @pytest.fixture

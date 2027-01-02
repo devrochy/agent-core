@@ -12,6 +12,8 @@ name: CI
 #   - Una PR → develop con la etiqueta `integracion-completa` corre la integración COMPLETA
 #     (para cambios del loop, el alta o la base; el gate de evals sigue en replay). Poner la
 #     etiqueta dispara el CI.
+#   - Un push → develop con el mismo árbol que probó la PR no repite lo que ella ya pasó: corre
+#     solo la integración que faltó (adenda 2026-12-31, scripts/ci_verificado.py).
 #   - push → develop (post-merge), PR → main y push → main: nivel COMPLETO.
 #     Integración completa, gitleaks sobre toda la historia, modelo C4 y, hacia main, drift de
 #     docs/openapi.json. El gate de evals y journeys con el LLM REAL corre SOLO en la
@@ -55,6 +57,10 @@ jobs:
   rapido:
     # Sin `needs`: lint y unitarios arrancan en t=0 y el feedback rápido nunca queda detrás de nada.
     runs-on: [self-hosted, linux, x64]
+    permissions:
+      contents: read
+      # Para buscar lo que la PR ya verificó (paso `previo`).
+      actions: read
     # Seguridad: no ejecutar workflows de PRs de forks en el runner self-hosted.
     if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ejecutar-ci'))) }}
     steps:
@@ -64,12 +70,28 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Lo que la PR ya verificó
+        # Push a develop con el mismo árbol que probó la PR: no se repiten lint, tipos, capas ni
+        # unitarios (ADR-0120, adenda 2026-12-31). Gitleaks, C4 y los demás drifts corren siempre.
+        id: previo
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PREVIO="$(python3 scripts/ci_verificado.py buscar rapido)" || PREVIO=""
+          if [ -n "$PREVIO" ]; then
+            echo "reusar=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Chequeos rápidos reutilizados::La PR ya los pasó sobre este mismo código."
+          fi
+
       - uses: ./.github/actions/preparar-entorno
 
       - name: Lint
+        if: steps.previo.outputs.reusar != 'true'
         run: ruff check core cli scripts alembic evals tests packages
 
       - name: Chequeo de tipos (basedpyright, módulos estrictos)
+        if: steps.previo.outputs.reusar != 'true'
         # HU-ARCH-24: verifica tipos y FALLA el build ante un error. Se usa
         # basedpyright (no mypy) porque mypy requiere sqlite en el metastore y
         # el Python del runner no trae `_sqlite3`. Alcance acotado por
@@ -77,14 +99,17 @@ jobs:
         run: basedpyright
 
       - name: Capas (import-linter)
+        if: steps.previo.outputs.reusar != 'true'
         # Invariante 5: ningún pack importa de otro pack; y contratos congelados.
-        # `packages/pack-*/` pone cada paquete fuente (packages/pack-X/pack_x) en
+        # Capas del core: los imports solo bajan; la deuda que ya existía está en `.importlinter`.
+        # `packages/pack-*/` y `channel-*/` ponen cada paquete fuente (packages/pack-X/pack_x) en
         # el path para que grimp los escanee además de `core`.
         run: |
-          export PYTHONPATH="$(printf '%s:' packages/pack-*/ packages/contracts)"
+          export PYTHONPATH="$(printf '%s:' packages/pack-*/ packages/channel-*/ packages/contracts packages/sdk)"
           lint-imports
 
       - name: Tests unitarios
+        if: steps.previo.outputs.reusar != 'true'
         # Sin Postgres ni Redis: `tests/conftest.py` fija URLs falsas por defecto. En paralelo
         # (xdist, 4 workers): sin estado compartido entre tests, y el runner comparte host con
         # otros jobs, así que no `auto`. Los de integración se saltan solos (sin
@@ -92,12 +117,14 @@ jobs:
         run: pytest -q -n 4
 
       - name: Linter de procedimientos (procedure/1)
+        if: steps.previo.outputs.reusar != 'true'
         # ADR-0113 / HU-AOS-03: el mismo validador y linter del CLI y de la API, contra las
         # acciones del binario. Hoy cubre los procedimientos críticos de ejemplo; los de las
         # habilidades se suman cuando las publiquen (HU-AOS-07/16).
         run: agent-core procedures lint tests/fixtures/procedures/*.json
 
       - name: Linter de agentes (agentspec/3 y kernelspec/1)
+        if: steps.previo.outputs.reusar != 'true'
         # ADR-0113 / HU-AOS-12: el mismo validador del CLI y de la API al guardar un borrador.
         run: agent-core agent lint tests/fixtures/agents/*.json
 
@@ -151,7 +178,7 @@ jobs:
         if: github.base_ref == 'main' || github.ref == 'refs/heads/main'
         run: |
           python scripts/export_openapi.py
-          git diff --exit-code docs/openapi.json
+          git diff --exit-code docs/openapi.json docs/openapi-tienda.json
 
       - name: Contrato OpenAPI compatible (PR a develop)
         # La APK instalada no se actualiza con el backend: un cambio incompatible en `/api/v1`
@@ -203,6 +230,24 @@ jobs:
           else
             "$BIN" detect --source . --redact -v
           fi
+
+      - name: Registrar lo verificado
+        id: registrar
+        if: github.event_name == 'pull_request' && github.base_ref != 'main'
+        run: |
+          python3 scripts/ci_verificado.py registrar rapido --salida "$RUNNER_TEMP/verificado.json"
+          echo "arbol=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        if: steps.registrar.outcome == 'success'
+        # Guardar el registro es un ahorro, no una verificación: si falla, develop corre todo.
+        continue-on-error: true
+        with:
+          name: verificado-rapido-${{ steps.registrar.outputs.arbol }}
+          path: ${{ runner.temp }}/verificado.json
+          # Corto a propósito: las dependencias no están fijadas, así que un registro viejo no se reutiliza.
+          retention-days: 3
+          overwrite: true
 
   integracion:
     # Seguridad: no ejecutar workflows de PRs de forks en el runner self-hosted.
@@ -300,6 +345,18 @@ jobs:
               else
                 echo "::notice title=Integración completa::Base de comparación: ${ANTES:-ninguna (corre todo)}"
                 echo "relevante=true" >> "$GITHUB_OUTPUT"
+                # Si la PR probó este mismo árbol, falta solo lo que ella no corrió (adenda 2026-12-31).
+                if python3 scripts/ci_verificado.py buscar integracion > "$RUNNER_TEMP/previo.json" \
+                   && [ -s "$RUNNER_TEMP/previo.json" ] \
+                   && python3 scripts/ci_verificado.py resto "$RUNNER_TEMP/previo.json" > "$RUNNER_TEMP/resto.txt"; then
+                  # `resto` termina siempre en salto de línea: sin nada pendiente, el archivo queda en blanco.
+                  if grep -q '[^[:space:]]' "$RUNNER_TEMP/resto.txt"; then
+                    echo "alcance=resto" >> "$GITHUB_OUTPUT"
+                  else
+                    echo "alcance=nada" >> "$GITHUB_OUTPUT"
+                  fi
+                  echo "::notice title=Integración reutilizada::La PR ya probó parte de este mismo código; corre lo que falta."
+                fi
               fi
               echo "replay=true" >> "$GITHUB_OUTPUT"
             else
@@ -354,10 +411,38 @@ jobs:
         run: pytest tests/integration -q -m aislamiento -n 5 --dist loadfile --durations=40 --junitxml="$RUNNER_TEMP/integracion-junit.xml"
 
       - name: Integración completa (aislamiento multi-tenant, RLS, webhooks)
-        if: steps.nivel.outputs.relevante == 'true' && steps.nivel.outputs.nivel == 'completo'
+        if: steps.nivel.outputs.relevante == 'true' && steps.nivel.outputs.nivel == 'completo' && steps.nivel.outputs.alcance == ''
         env:
           AGENT_CORE_INTEGRATION: "1"
         run: pytest tests/integration -q -n 5 --dist loadfile --durations=40 --junitxml="$RUNNER_TEMP/integracion-junit.xml"
+
+      - name: Integración — lo que la PR no corrió (push a develop, mismo árbol)
+        if: steps.nivel.outputs.relevante == 'true' && steps.nivel.outputs.nivel == 'completo' && steps.nivel.outputs.alcance == 'resto'
+        env:
+          AGENT_CORE_INTEGRATION: "1"
+        run: |
+          mapfile -t FALTA < "$RUNNER_TEMP/resto.txt"
+          pytest "${FALTA[@]}" -q -n 5 --dist loadfile --durations=40 --junitxml="$RUNNER_TEMP/integracion-junit.xml"
+
+      # Va antes del replay: solo afirma que pasó la integración, y sin `if: always()` no corre si algo falló.
+      - name: Registrar lo verificado
+        id: registrar
+        if: github.event_name == 'pull_request' && github.base_ref != 'main' && steps.nivel.outputs.relevante == 'true'
+        env:
+          NIVEL: ${{ steps.nivel.outputs.nivel }}
+        run: |
+          if [ "$NIVEL" = "completo" ]; then ALCANCE=(--completa); else ALCANCE=(--seleccion "$RUNNER_TEMP/seleccion.txt"); fi
+          python3 scripts/ci_verificado.py registrar integracion "${ALCANCE[@]}" --salida "$RUNNER_TEMP/verificado.json"
+          echo "arbol=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        if: steps.registrar.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: verificado-integracion-${{ steps.registrar.outputs.arbol }}
+          path: ${{ runner.temp }}/verificado.json
+          retention-days: 3
+          overwrite: true
 
       - name: Duraciones de la integración (junit)
         if: always() && steps.nivel.outputs.relevante == 'true'

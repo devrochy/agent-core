@@ -13,7 +13,8 @@
 #
 # Para sumar escenarios nuevos al golden sin regrabar todo el gate (unas pocas llamadas en lugar de cientos):
 #   GATE_SOLO_GOLDEN=53,54,55 VENV=/ruta/al/.venv bash scripts/grabar_gate_local.sh
-# graba solo esos escenarios y después exige que el gate completo pase en replay.
+# graba solo esos escenarios y después exige que el gate completo pase en replay. Con GATE_SOLO_PAGOS=06,07,08,09 hace lo
+# mismo con los journeys de formas de pago (sube la versión de un procedimiento que aparece en ellos).
 #
 # Ensayos sin LLM real (no gastan, graban en un directorio temporal, no en el repo):
 #   bash scripts/grabar_gate_local.sh --ensayo        # proveedor apuntando a 127.0.0.1:9 (cerrado): debe cortar
@@ -171,13 +172,13 @@ for i in 1 2; do
   fi
 done
 
-# Con GATE_SOLO_GOLDEN se grabaron solo algunos escenarios: el gate completo, en replay y sin clave, tiene
+# Con GATE_SOLO_GOLDEN o GATE_SOLO_PAGOS se grabaron solo algunos escenarios: el gate completo, en replay y sin clave, tiene
 # que pasar entero (lo nuevo y lo que ya estaba grabado).
-if [ -n "${GATE_SOLO_GOLDEN:-}" ]; then
+if [ -n "${GATE_SOLO_GOLDEN:-}${GATE_SOLO_PAGOS:-}" ]; then
   echo "== Base nueva y replay del gate completo sin LLM_API_KEY"
   stack_nuevo
   e=0
-  env -u LLM_API_KEY -u GATE_SOLO_GOLDEN LLM_API_KEY= bash scripts/gate_evals.sh replay > "$TRABAJO/replay-completo.log" 2>&1 || e=$?
+  env -u LLM_API_KEY -u GATE_SOLO_GOLDEN -u GATE_SOLO_PAGOS LLM_API_KEY= bash scripts/gate_evals.sh replay > "$TRABAJO/replay-completo.log" 2>&1 || e=$?
   if [ "$e" -ne 0 ]; then
     echo "   el gate completo NO pasa en replay (exit $e). Log: $TRABAJO/replay-completo.log" >&2
     exit 6

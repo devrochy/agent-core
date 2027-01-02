@@ -15,6 +15,7 @@ registro de métricas. Lo que queda en `limits` son topes estructurales, que sol
 `features` (ADR-0208 §9, ADR-0209): `canales` lista con el vocabulario de
 `ChannelConnection.channel` todos los canales conversacionales del plan; `nivel_ia`, `byok`,
 `acumulable_meses`, `descuento_recarga` (`None` = el plan no compra recargas), `marca_propia`,
+`tienda` (tienda virtual del negocio, HU-TDA-01),
 `historial_dias` (`None` = ilimitado; solo oculta en el panel, HU-BILL-25), `exportar` (CSV de
 conversaciones, HU-BILL-25), `campanas` y `soporte`.
 """
@@ -98,6 +99,7 @@ PLANS: tuple[Plan, ...] = (
             "acumulable_meses": 0,
             "descuento_recarga": None,
             "marca_propia": False,
+            "tienda": False,
             "historial_dias": 30,
             "exportar": False,
             "campanas": "ninguna",
@@ -127,6 +129,7 @@ PLANS: tuple[Plan, ...] = (
             "acumulable_meses": 0,
             "descuento_recarga": 0,
             "marca_propia": False,
+            "tienda": True,
             "historial_dias": 90,
             "exportar": False,
             "campanas": "recordatorios",
@@ -156,6 +159,7 @@ PLANS: tuple[Plan, ...] = (
             "acumulable_meses": 1,
             "descuento_recarga": 15,
             "marca_propia": True,
+            "tienda": True,
             "historial_dias": 365,
             "exportar": True,
             "campanas": "completas",
@@ -185,6 +189,7 @@ PLANS: tuple[Plan, ...] = (
             "acumulable_meses": 2,
             "descuento_recarga": 25,
             "marca_propia": True,
+            "tienda": True,
             "historial_dias": None,
             "exportar": True,
             "campanas": "completas",

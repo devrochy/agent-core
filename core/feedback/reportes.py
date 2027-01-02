@@ -358,7 +358,7 @@ def _base(reporte: FeedbackReport) -> dict[str, Any]:
     }
 
 
-def _clave_del_reporte(key: str, slug: str | None, report_id: uuid.UUID) -> bool:
+def clave_del_reporte(key: str, slug: str | None, report_id: uuid.UUID) -> bool:
     """La firma es la única autorización de `/api/v1/files`: solo se firma una clave de la carpeta del reporte."""
     if slug is None or not almacenamiento.key_limpia(key):
         return False
@@ -391,7 +391,7 @@ async def _detalle(tenant_id: uuid.UUID, reporte: FeedbackReport) -> dict[str, A
             "url_expira_en": expira,
         }
         for a in adjuntos
-        if _clave_del_reporte(a.storage_key, slug, reporte.id)
+        if clave_del_reporte(a.storage_key, slug, reporte.id)
     ]
     if len(salida["adjuntos"]) != len(adjuntos):
         log.warning("feedback.adjunto_fuera_de_carpeta", tenant_id=str(tenant_id), report_id=str(reporte.id))

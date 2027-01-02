@@ -20,8 +20,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from core.kernel.mensajes import a_meta, clean_param, nombre_de_parametro, render_llaves
 from core.kernel.opciones.definicion import MAX_BOTONES, Definicion, llaves_de
+from core.shared.mensajes import a_meta, clean_param, nombre_de_parametro, render_llaves
 
 TEXTO_BOTON_LISTA = "Ver opciones"
 EJEMPLO_POR_DEFECTO = "ejemplo"

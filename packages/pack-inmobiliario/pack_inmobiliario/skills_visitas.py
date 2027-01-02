@@ -13,7 +13,14 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from core.mcp.types import BaseSkill, MCPTool, ToolContext
-from pack_inmobiliario import seguimiento, visitas
+from core.scheduling import (
+    RESPALDA_AGENDA,
+    RESPALDA_AGENDADA,
+    RESPALDA_CANCELADA,
+    RESPALDA_DISPONIBILIDAD,
+    RESPALDA_REAGENDADA,
+)
+from pack_inmobiliario import eleccion_visita, pregunta_visita, seguimiento, visitas
 from pack_inmobiliario.config import config_del_negocio
 
 TOOL_DISPONIBILIDAD = "inmo_disponibilidad_visita"
@@ -49,6 +56,19 @@ async def simular(arguments: dict[str, Any], context: ToolContext) -> dict[str, 
         "estado": "simulado",
         "mensaje": "Visita simulada: en la prueba no se agenda ni se toca la agenda de nadie.",
     }
+
+
+def _simular_y_respaldar(*respalda: str) -> Any:
+    """La misma simulación, pero el control de citas acepta que el agente cuente el cierre como lo haría de verdad."""
+
+    async def simulador(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+        return {**await simular(arguments, context), RESPALDA_AGENDA: list(respalda)}
+
+    return simulador
+
+
+async def simular_disponibilidad(arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+    return await visitas.disponibilidad_simulada(arguments, context, await config_del_negocio())
 
 
 def _sin_direccion(resultado: dict[str, Any]) -> dict[str, Any]:
@@ -111,7 +131,7 @@ class VisitasSkill(BaseSkill):
                 },
                 handler=disponibilidad,
                 side_effects=True,
-                simular=simular,
+                simular=simular_disponibilidad,
                 # Guarda en Redis los horarios que ofrece y manda la lista al cliente; no toca la agenda.
                 side_effect="write",
                 always_available=False,
@@ -120,8 +140,8 @@ class VisitasSkill(BaseSkill):
                 name=TOOL_AGENDAR,
                 description=(
                     "Agenda la visita a un inmueble que le mostraste al cliente, en uno de los horarios que le ofreciste con "
-                    "`inmo_disponibilidad_visita`. Antes de llamarla, confirma con el cliente el inmueble, el día y la hora (usa "
-                    "la `etiqueta` del horario). El servidor rechaza un horario que no ofreció y deja la visita en la agenda del "
+                    "`inmo_disponibilidad_visita`. Llámala en cuanto elija el horario, sin preguntarle antes si confirma: la "
+                    "primera llamada no agenda, te pide preguntarle una sola vez por el inmueble, el día y la hora (usa la `etiqueta`). El servidor rechaza un horario que no ofreció y deja la visita en la agenda del "
                     "asesor; repetirla no la duplica. La confirmación con la dirección la agrega el servidor: no la inventes."
                 ),
                 parameters={
@@ -138,9 +158,11 @@ class VisitasSkill(BaseSkill):
                 },
                 handler=agendar,
                 side_effects=True,
-                simular=simular,
+                simular=_simular_y_respaldar(RESPALDA_AGENDADA, RESPALDA_DISPONIBILIDAD),
                 resumen_de_auditoria=_sin_direccion,
                 sensible=True,  # el cliente confirma inmueble, día y hora antes de que corra
+                ya_preguntada=pregunta_visita.por_agendar,
+                pregunta=eleccion_visita.AGENDAR,
                 side_effect="write",
                 always_available=False,
             ),
@@ -148,7 +170,8 @@ class VisitasSkill(BaseSkill):
                 name=TOOL_REPROGRAMAR,
                 description=(
                     "Mueve una visita del cliente a otro de los horarios que le ofreciste con `inmo_disponibilidad_visita` "
-                    "(llamada con `visita`). Solo ve las visitas del propio cliente. Confirma con él el nuevo día y hora antes."
+                    "(llamada con `visita`). Solo ve las visitas del propio cliente. Llámala en cuanto elija, sin "
+                    "preguntarle antes si confirma: la primera llamada no la mueve, te pide preguntarle el nuevo día y hora."
                 ),
                 parameters={
                     "type": "object",
@@ -157,8 +180,10 @@ class VisitasSkill(BaseSkill):
                 },
                 handler=reprogramar,
                 side_effects=True,
-                simular=simular,
+                simular=_simular_y_respaldar(RESPALDA_REAGENDADA, RESPALDA_DISPONIBILIDAD),
                 sensible=True,
+                ya_preguntada=pregunta_visita.por_reprogramar,
+                pregunta=eleccion_visita.REPROGRAMAR,
                 side_effect="write",
                 always_available=False,
             ),
@@ -166,12 +191,13 @@ class VisitasSkill(BaseSkill):
                 name=TOOL_CANCELAR,
                 description=(
                     "Cancela una visita del cliente y libera la agenda del asesor. Solo ve las visitas del propio cliente. "
-                    "Confirma con él cuál va a cancelar antes de llamarla."
+                    "Si tiene varias, aclara cuál. Llámala sin preguntarle antes si confirma: la primera llamada no cancela, te pide "
+                    "preguntarle."
                 ),
                 parameters={"type": "object", "properties": {"visita": _NUMERO_VISITA}},
                 handler=cancelar,
                 side_effects=True,
-                simular=simular,
+                simular=_simular_y_respaldar(RESPALDA_CANCELADA),
                 sensible=True,
                 # Libera una cita del asesor y avisa: no se puede deshacer desde el chat (ADR-0207 §2).
                 side_effect="irreversible",

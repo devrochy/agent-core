@@ -60,6 +60,7 @@ from core.marketing import (
     lista_permitida,
 )
 from core.marketing import digitos as _digitos
+from core.shared.identificador_cliente import identificador_visible
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 from core.shared.test_mode import TEST_CHANNEL
@@ -88,6 +89,7 @@ MOTIVOS = {
     "no_permitido_en_test": "No permitido en test",
     "conexion_pausada": "Conexión pausada",
     "otra_conexion": "Escribió por otra conexión después de armar el envío",
+    "cliente_eliminado": "El cliente se eliminó después de armar el envío",
     "sin_nombre": "Sin nombre y sin valor de respaldo",
     "negocio_pausado": "Asistente del negocio en pausa",
     "kill_switch": "Plataforma en pausa de emergencia",
@@ -186,6 +188,7 @@ async def registrar_consentimiento(
                     Customer.tenant_id == tenant_id,
                     Customer.deleted_at.is_(None),
                     Customer.channel != TEST_CHANNEL,
+                    Customer.provisional.is_(False),
                 )
                 .with_for_update(key_share=True)
             )
@@ -472,7 +475,7 @@ async def vista_previa(
     variables: dict[str, dict[str, str]],
 ) -> VistaPrevia:
     from core.billing.campanas_del_plan import COMPLETAS, exigir_campana
-    from core.billing.tarifario import TARIFARIO_VIGENTE
+    from core.ia.tarifario import TARIFARIO_VIGENTE
 
     # Campañas completas (Premium y Empresarial, HU-BILL-26): sin ellas no se arma un borrador que no se podrá
     # confirmar. 409 `plan_feature_not_included` antes de leer o escribir nada.
@@ -586,7 +589,7 @@ async def vista_previa(
         assert conv is not None
         destinatarios.append((c.id, conv))
         if len(muestra) < 5:
-            muestra.append(c.name or c.external_id)
+            muestra.append(c.name or identificador_visible(c.external_id))
 
     bloqueo = None
     if not destinatarios:
@@ -811,6 +814,9 @@ async def procesar_lote(send_id: str, lote: int = 1, **_: Any) -> None:
         conexion_del_envio = envio.connection_id
 
     for destinatario, conversacion, cliente in pendientes:
+        if cliente.deleted_at is not None or conversacion.deleted_at is not None:
+            await _marcar(destinatario.id, "omitido", motivo="cliente_eliminado")
+            continue
         if consentimientos.get(cliente.id) != "otorgado":
             await _marcar(destinatario.id, "omitido", motivo="baja" if consentimientos.get(cliente.id) == "revocado" else "sin_consentimiento")
             continue
@@ -954,5 +960,5 @@ async def detalle(tenant_id: uuid.UUID, envio_id: uuid.UUID) -> tuple[SegmentSen
         if (estado == "omitido" or status == "failed") and len(fallas) < 50:
             # Los encolados que frenó el worker traen el motivo en el mensaje (p. ej. `negocio_pausado`, HU-ARCH-37).
             codigo = motivo or error or ""
-            fallas.append((nombre or ext, MOTIVOS.get(codigo, codigo or "Falló")))
+            fallas.append((nombre or identificador_visible(ext), MOTIVOS.get(codigo, codigo or "Falló")))
     return envio, conteo, fallas

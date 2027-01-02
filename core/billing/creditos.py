@@ -36,7 +36,9 @@ from typing import Literal
 
 from sqlalchemy import and_, case, func, literal, or_, select, text
 
-from core.billing.tarifario import (
+from core.billing.tipos_de_uso import PRUEBA_AGENTE
+from core.db.models import AgentInstanceRecord, AgentRecord, Conversation, Message, UsageLedger
+from core.ia.tarifario import (
     TARIFARIO_V1,
     TARIFARIO_V2,
     Concepto,
@@ -45,8 +47,6 @@ from core.billing.tarifario import (
     creditos_por_evento,
     trm_vigente,
 )
-from core.billing.tipos_de_uso import PRUEBA_AGENTE
-from core.db.models import AgentInstanceRecord, AgentRecord, Conversation, Message, UsageLedger
 from core.shared.logger import get_logger
 from core.shared.test_mode import TEST_CHANNEL
 
@@ -641,6 +641,18 @@ async def decidir_turno(
     return decision
 
 
+async def alcanza_para_empezar(session, tenant_id: uuid.UUID, *, now: datetime | None = None) -> bool:  # type: ignore[no-untyped-def]
+    """¿Una conversación nueva recibiría respuesta? El criterio de `decidir_turno` antes de que exista la conversación, sin
+    candado. El colchón no cuenta: es de las conversaciones ya abiertas."""
+    from core.config import get_settings
+
+    _exigir_scope(tenant_id)
+    if not get_settings().billing_bloquear_por_creditos:
+        return True
+    saldo = await _saldo_del_mes(session, tenant_id, now=now, con_lock=False)
+    return saldo.limite is None or saldo.usado < saldo.limite
+
+
 async def _saldo_del_mes(
     session,  # type: ignore[no-untyped-def]
     tenant_id: uuid.UUID,
@@ -708,6 +720,7 @@ __all__ = [
     "SaldoDeCreditos",
     "UsoDeAbono",
     "alcanza",
+    "alcanza_para_empezar",
     "conversacion_abierta",
     "cotizar",
     "creditos_enteros",

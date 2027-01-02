@@ -197,3 +197,35 @@ de 45 min.
 - **Qué haría que revisáramos esto:** dos roturas en develop en el mismo mes que la selección hubiera podido ver; entonces
   se baja `MAX_TESTS_POR_MODULO` o se amplía el núcleo.
 - **Mantenimiento:** un test nuevo de aislamiento se agrega a `nucleo_aislamiento.txt` además de llevar el marker.
+
+## Adenda (2026-12-31): develop no repite lo que probó la PR, y el nivel rápido se acota mejor
+
+Fase 1 («destrabar el CI») de la propuesta de arquitectura del 2026-12-31. Medido sobre los 149 merges de diciembre,
+126 con rutas de integración; 100 % es el tiempo de una integración completa:
+
+| | Antes | Ahora (simulado) |
+|---|---|---|
+| PR que corren todo lo marcado | 95 de 126 | 24 de 126 |
+| Integración media en la PR | 70 % | 42 % |
+| Integración media en el push a develop | 100 % | 69 % |
+| Suma por cambio | 170 % | 111 % |
+
+- **Reutilizar lo probado** (`scripts/ci_verificado.py`). 109 de los 149 merges dejaron en develop el mismo árbol de git que
+  tenía la rama. Cuando un job de la PR pasa, sube el artifact `verificado-<job>-<árbol>` con lo que corrió. El push a develop
+  con ese mismo árbol no repite lint, tipos, capas ni unitarios, y en integración corre solo lo que faltó: entre los dos
+  corren toda la suite. Gitleaks, C4, los demás drifts y el replay corren siempre.
+- **Cuándo no se reutiliza:** árbol distinto (develop se movió antes del merge), API caída, registro que no cuadra, o que viene
+  de un fork, de otro workflow o de otro evento. Entonces corre todo, como antes. El registro vence a los 3 días porque las
+  dependencias de Python no están fijadas en el CI. Hacia `main` nunca se reutiliza.
+- **`MAX_TESTS_POR_MODULO` pasa de 60 a 150.** El corte se fijó con 306 archivos; hoy son 465 y módulos como
+  `core.orchestrator` (88) o `pack-commerce` (135) lo pasaban, así que se corrían 362 archivos en vez de los que los citan.
+  `core.db` y `core.shared` (más de 400) siguen corriendo todo lo marcado.
+- **Los `packages/*.lock.json` ya no piden la suite completa.** Solo los leen scripts y tests unitarios.
+- **El marker `aislamiento` sigue sin tocarse.** Quitarlo dejaría los cambios de base de datos, migraciones y conftest con solo
+  el núcleo; el corte nuevo consigue el ahorro sin eso.
+- **Qué se pierde.** Más fallos fuera de lo que cita la PR se verán en el push a develop. Con los 5 runs con fallos de integración
+  del 18 al 31 de diciembre, la regla nueva solo deja de elegir un archivo que antes sí elegía (`test_credito_mensual_medicion`),
+  y ese fallo fue un tiempo agotado de 300 s en Alembic, no un defecto de la PR.
+- **Qué haría que revisáramos esto:** dos roturas en develop en un mes que la selección anterior habría visto (se baja el
+  corte), o un fallo del «resto» que no salga con la suite completa (los tests dependen del orden: se apaga la reutilización
+  quitando el paso `previo` y la búsqueda en `nivel`).

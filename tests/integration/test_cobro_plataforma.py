@@ -795,7 +795,7 @@ async def test_renovacion_genera_el_cobro_y_avisa_por_el_asistente(
     """Gherkin «Renovación», canal asistente: cobro del siguiente con su referencia y aviso por
     WhatsApp (plantilla fuera de 24 h, ADR-0108)."""
     from core.billing.renovacion import on_platform_renewal_due, renovar_suscripciones
-    from core.events.core_handlers import on_subscription_charge_created
+    from core.composicion.core_handlers import on_subscription_charge_created
 
     esc = await _negocio_aprovisionado(vendedores, con_pagos=True)
     ahora = datetime.now(UTC)

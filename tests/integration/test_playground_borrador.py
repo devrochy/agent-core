@@ -238,6 +238,21 @@ async def test_la_prueba_del_borrador_esta_aislada_y_se_cierra_por_agente(app_cl
     assert vivas == [], "cerrar purga la prueba del borrador"
 
 
+async def test_una_prueba_abierta_no_bloquea_la_de_otro_agente(app_client, negocios, guion) -> None:  # type: ignore[no-untyped-def]
+    """Las pruebas de borrador van por la misma conexión interna, que admite una conversación abierta por cliente:
+    una que quedó abierta (recargar la página no la cierra) respondía 500 a la de los demás agentes."""
+    tid, _ = negocios
+    uno, otro = await _borrador(tid), await _borrador(tid)
+    h = await api_headers(app_client, tid)
+    for agente in (uno, otro):
+        guion([f"Hola desde {agente}."])
+        r = await app_client.post(f"{PG}/message", json={"text": "hola", "agent_id": str(agente)}, headers=h)
+        assert r.status_code == 200, r.text
+    for agente, ajeno in ((uno, otro), (otro, uno)):
+        turnos = str((await app_client.get(PG, params={"agent_id": str(agente)}, headers=h)).json()["turns"])
+        assert str(agente) in turnos and str(ajeno) not in turnos
+
+
 async def test_agente_de_otro_negocio_es_404_y_no_toca_su_prueba(app_client, negocios, guion) -> None:  # type: ignore[no-untyped-def]
     tid_a, tid_b = negocios
     ajeno = await _borrador(tid_b)

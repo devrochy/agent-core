@@ -49,13 +49,13 @@ class TestTurn:
     simulado: bool = False
 
 
-async def _get_or_create_customer(session, tenant_id: uuid.UUID) -> Customer:
+async def _get_or_create_customer(session, tenant_id: uuid.UUID, external_id: str = TEST_EXTERNAL_ID) -> Customer:
     customer = (
         await session.execute(
             select(Customer).where(
                 Customer.tenant_id == tenant_id,
                 Customer.channel == TEST_CHANNEL,
-                Customer.external_id == TEST_EXTERNAL_ID,
+                Customer.external_id == external_id,
                 Customer.deleted_at.is_(None),
             )
         )
@@ -64,7 +64,7 @@ async def _get_or_create_customer(session, tenant_id: uuid.UUID) -> Customer:
         customer = Customer(
             tenant_id=tenant_id,
             channel=TEST_CHANNEL,
-            external_id=TEST_EXTERNAL_ID,
+            external_id=external_id,
             name=TEST_CUSTOMER_NAME,
         )
         session.add(customer)
@@ -129,7 +129,11 @@ async def get_or_create_test_conversation(
         if agent_id is not None:
             await _exigir_borrador(session, tenant_id, agent_id)
             connection_id = None
-        customer = await _get_or_create_customer(session, tenant_id)
+        # Un cliente sintético por borrador: la conexión interna admite una conversación abierta por cliente, y una
+        # prueba que quedó abierta (recargar la página no la cierra) bloqueaba la de los demás agentes.
+        customer = await _get_or_create_customer(
+            session, tenant_id, f"{TEST_EXTERNAL_ID}:{agent_id}" if agent_id is not None else TEST_EXTERNAL_ID
+        )
         # El contract del Agent OS vuelve `connection_id` obligatorio: la conversación de prueba
         # también va por una conexión (la interna del negocio, o la elegida si es válida).
         if connection_id is None and agent_id is None:
@@ -324,7 +328,8 @@ async def tocar_opcion(
 ) -> tuple[str, list[Message]]:
     """Simula el toque de un botón de la conversación de prueba con el MISMO resolver que atiende WhatsApp
     (`opciones_toque.atender`: firma por negocio y conversación, vigencia, una sola ejecución; sin LLM). Devuelve el
-    `outcome` y los mensajes salientes que el toque produjo. **Ejecuta la tool de verdad.** Quien llama ya comprobó
+    `outcome` y los mensajes salientes que el toque produjo. La tool corre
+    en el sandbox de pruebas, sin efectos reales. Quien llama ya comprobó
     la bandera y que el payload es de opciones (`es_de_opciones`)."""
     from core.orchestrator import opciones_toque
 

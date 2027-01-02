@@ -3534,7 +3534,7 @@
           "admin · primeros pasos"
         ],
         "summary": "Dejar Listo",
-        "description": "Deja el agente del asistente listo para probar, de una vez y sin abrirlo a clientes: prepara un\nchat web cerrado, publica el agente ahí y activa su versión. Es idempotente y se puede\nreintentar. Si el gate de pass^k del negocio está cerrado, la activación queda\n`pendiente_de_revision` (no es un error: el agente queda publicado). Dueño o master.",
+        "description": "Deja el agente del asistente listo para probar, de una vez y sin abrirlo a clientes: prepara el\nchat web (activo, sin dominios: nadie de fuera le escribe), publica el agente ahí y activa su versión. Es idempotente y se puede\nreintentar. Si el gate de pass^k del negocio está cerrado, la activación queda\n`pendiente_de_revision` (no es un error: el agente queda publicado). Dueño o master.",
         "operationId": "dejar_listo_api_v1_admin_onboarding_dejar_listo_post",
         "parameters": [
           {
@@ -6416,6 +6416,74 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "api",
+          "admin · leads"
+        ],
+        "summary": "Delete Lead",
+        "description": "Elimina (lógico) un cliente con su lead, sus conversaciones y sus escalaciones (ADR-0236).\n\nSolo el propietario del negocio o un admin de plataforma. Responde 409 `cliente_con_datos_activos` si un módulo\ntiene algo vivo con él (suscripción, pedido sin entregar, cita agendada…). Si la persona vuelve a escribir, entra\ncomo un cliente nuevo.",
+        "operationId": "delete_lead_api_v1_admin_leads__lead_id__delete",
+        "parameters": [
+          {
+            "name": "lead_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lead Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -41962,6 +42030,100 @@
         }
       }
     },
+    "/api/v1/public/web-chat/{key}/audio": {
+      "post": {
+        "tags": [
+          "api",
+          "public · web-chat"
+        ],
+        "summary": "Post Audio",
+        "description": "Nota de voz del visitante (ADR-0234). Mismas barreras que un mensaje, más un cupo propio.\n\nEl cuerpo es la grabación (WebM, OGG o MP4); `X-Visitor-Id` y `X-Turnstile-Token` van en encabezados. Se\nconvierte y se encola al MISMO stream: la transcripción, su costo y las respuestas fijas son las de siempre.",
+        "operationId": "post_audio_api_v1_public_web_chat__key__audio_post",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/web-chat/{key}/audio/{message_id}": {
+      "get": {
+        "tags": [
+          "api",
+          "public · web-chat"
+        ],
+        "summary": "Get Audio",
+        "description": "El audio de un mensaje de la conversación del visitante. 202 mientras la voz se crea; 404 si no hay, con el\ntexto de respaldo cuando la nota no se pudo crear y nadie lo mandó escrito.",
+        "operationId": "get_audio_api_v1_public_web_chat__key__audio__message_id__get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pack/invoicing/settings": {
       "get": {
         "tags": [
@@ -46593,10 +46755,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Estado del pago: pendiente, en_revision, pagado o rechazado.",
+              "description": "Estado del pago: pendiente, en_revision, pagado, rechazado o devuelto.",
               "title": "Pago"
             },
-            "description": "Estado del pago: pendiente, en_revision, pagado o rechazado."
+            "description": "Estado del pago: pendiente, en_revision, pagado, rechazado o devuelto."
           },
           {
             "name": "q",
@@ -46829,6 +46991,82 @@
         }
       }
     },
+    "/api/v1/pack/commerce/orders/{order_id}": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Pedido",
+        "description": "El detalle de un pedido.",
+        "operationId": "ver_pedido_api_v1_pack_commerce_orders__order_id__get",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pack/commerce/orders/{order_id}/status": {
       "post": {
         "tags": [
@@ -46893,6 +47131,301 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/orders/{order_id}/cancel": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Cancelar Pedido",
+        "description": "Cancela un pedido sin entregar (HU-MOS-03): guarda quién, cuándo y por qué, y sus productos vuelven al inventario\nuna sola vez. No devuelve dinero ni cambia la factura. Repetirlo con la misma `Idempotency-Key` no cambia nada.",
+        "operationId": "cancelar_pedido_api_v1_pack_commerce_orders__order_id__cancel_post",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelarPedidoIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDetailOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`missing_reason` o `missing_note`, con el campo en `fields`."
+          },
+          "409": {
+            "description": "`order_closed`, `order_delivered` (registra una devolución) o `idempotency_key_en_uso`."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/orders/{order_id}/returns": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Devolver Pedido",
+        "description": "Devuelve parte de un pedido pagado o, si es contra entrega, entregado (HU-MOS-03): las unidades vuelven al inventario y la devolución\nqueda en el pedido con su valor. El pedido conserva su estado, su pago y su factura; no se devuelve dinero. Repetirlo\ncon la misma `Idempotency-Key` no cambia nada.",
+        "operationId": "devolver_pedido_api_v1_pack_commerce_orders__order_id__returns_post",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevolucionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderDetailOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`missing_reason`, `missing_note`, `invalid_item` o `return_exceeds_quantity`, con el campo o el renglón en `fields`."
+          },
+          "409": {
+            "description": "`order_closed`, `not_returnable` (falta pagarlo o, si es contra entrega, entregarlo) o `idempotency_key_en_uso`."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/orders/{order_id}/confirm": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Confirmar Pedido",
+        "description": "El negocio acepta un pedido contra entrega de la tienda: ya no vence y se puede despachar (HU-TDA-13).\nRepetirlo no cambia quién lo confirmó. Uno vencido responde 409 `order_expired`; con `reabrir` vuelve a tomar su\nstock y queda confirmado, o responde 409 `out_of_stock` sin cambiar nada.",
+        "operationId": "confirmar_pedido_api_v1_pack_commerce_orders__order_id__confirm_post",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Order Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmarPedidoIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`order_expired`, `order_closed`, `out_of_stock`, `already_refunded` o `confirmation_not_needed`."
           },
           "422": {
             "description": "Validation Error",
@@ -47144,7 +47677,7 @@
           "pack · comercio"
         ],
         "summary": "Cambiar Estado De Pago",
-        "description": "Revisión manual del pago. Queda quién, cuándo y la nota. Un pedido pagado no se vuelve a\nrechazar desde aquí (un reembolso no es un rechazo); rechazar un comprobante deja el pedido\n`rechazado` y el agente deja de presentarlo como pagado.",
+        "description": "Revisión manual del pago. Queda quién, cuándo y la nota. Un pedido pagado no se vuelve a\nrechazar desde aquí (un reembolso no es un rechazo); rechazar un comprobante deja el pedido\n`rechazado` y el agente deja de presentarlo como pagado. Un pago en revisión se acepta, se registra\ncomo devuelto o se marca que no llegó (ADR-0235 §7). 409 si el pedido no admite la acción.\n\n`marcar_pagado` con `metodo` registra cómo pagó el cliente (HU-MOS-02): en efectivo el servidor calcula el cambio.\nRepetirlo con la misma `Idempotency-Key` devuelve el pedido sin cobrarlo otra vez.",
         "operationId": "cambiar_estado_de_pago_api_v1_pack_commerce_orders__order_id__payment_status_post",
         "parameters": [
           {
@@ -47155,6 +47688,24 @@
               "type": "string",
               "format": "uuid",
               "title": "Order Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 8,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           },
           {
@@ -47210,6 +47761,895 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Faltan datos o sobran (`missing_reason`, `missing_reference`, `missing_cash`, `insufficient_cash`…)."
+          },
+          "409": {
+            "description": "El pedido no admite la acción (`already_paid`, `payment_in_review`, `proof_pending`, `order_closed`, `idempotency_key_en_uso`…)."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Tienda",
+        "description": "La tienda del negocio con su borrador y lo publicado. Sin tienda, `status = sin_crear`.",
+        "operationId": "ver_tienda_api_v1_pack_commerce_tienda_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/validar": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Validar Configuracion",
+        "description": "Revisa una configuración sin guardarla.",
+        "operationId": "validar_configuracion_api_v1_pack_commerce_tienda_validar_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TiendaValidarIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "`validation_error`: `error.fields` dice qué campo falla · `contraste_insuficiente`: además `error.details.colores = [{campo, actual, propuesto}]`."
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/borrador": {
+      "put": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Guardar Borrador",
+        "description": "Guarda la configuración como borrador (una versión nueva). La tienda publicada no cambia.",
+        "operationId": "guardar_borrador_api_v1_pack_commerce_tienda_borrador_put",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TiendaBorradorIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada."
+          },
+          "422": {
+            "description": "`validation_error`: `error.fields` dice qué campo falla · `contraste_insuficiente`: además `error.details.colores = [{campo, actual, propuesto}]`."
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/versiones": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Listar Versiones",
+        "operationId": "listar_versiones_api_v1_pack_commerce_tienda_versiones_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Solo versiones con número menor.",
+              "title": "Before"
+            },
+            "description": "Solo versiones con número menor."
+          },
+          {
+            "name": "publicadas",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Solo las que se publicaron alguna vez.",
+              "default": false,
+              "title": "Publicadas"
+            },
+            "description": "Solo las que se publicaron alguna vez."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaVersionesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/versiones/{version_id}": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Version",
+        "operationId": "ver_version_api_v1_pack_commerce_tienda_versiones__version_id__get",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Version Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaVersionDetalleOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/versiones/{version_id}/vista-previa": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Crear Vista Previa",
+        "description": "Un enlace de una hora para ver esa versión en la tienda, publicada o no. No cambia nada.",
+        "operationId": "crear_vista_previa_api_v1_pack_commerce_tienda_versiones__version_id__vista_previa_post",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Version Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaVistaPreviaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`comercio_inactivo`: el negocio no tiene Comercio."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/subdominio/disponible": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Disponibilidad",
+        "description": "La dirección que saldría de `nombre` y si se puede usar. No la aparta: se toma al publicar o al cambiarla.",
+        "operationId": "ver_disponibilidad_api_v1_pack_commerce_tienda_subdominio_disponible_get",
+        "parameters": [
+          {
+            "name": "nombre",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "title": "Nombre"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaSubdominioDisponibleOut"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/subdominio": {
+      "put": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Cambiar Subdominio",
+        "description": "Cambia la dirección de la tienda. La anterior sigue siendo suya y lleva a la nueva.",
+        "operationId": "cambiar_subdominio_api_v1_pack_commerce_tienda_subdominio_put",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TiendaSubdominioIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. De la dirección: `subdominio_no_disponible` (`error.details.alternativas`) · `direcciones_al_tope` · `ya_tiene_direccion`."
+          },
+          "422": {
+            "description": "`subdominio_invalido`: `error.details.alternativas` propone otros.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/publicar": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Publicar",
+        "description": "Publica una versión. La primera vez, la tienda toma su dirección. Con una anterior, la tienda vuelve a como estaba. Ninguna versión se borra.",
+        "operationId": "publicar_api_v1_pack_commerce_tienda_publicar_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TiendaPublicarIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. De la dirección: `subdominio_no_disponible` (`error.details.alternativas`) · `direcciones_al_tope` · `ya_tiene_direccion`."
+          },
+          "422": {
+            "description": "`subdominio_invalido`: `error.details.alternativas` propone otros.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: demasiados nombres seguidos (60 por minuto y negocio)."
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/pausar": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Pausar",
+        "operationId": "pausar_api_v1_pack_commerce_tienda_pausar_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TiendaCambioIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/reanudar": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Reanudar",
+        "operationId": "reanudar_api_v1_pack_commerce_tienda_reanudar_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TiendaCambioIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada."
           },
           "422": {
             "description": "Validation Error",
@@ -58479,6 +59919,91 @@
           }
         }
       }
+    },
+    "/api/v1/pack/commerce/tienda/logo": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Subir Logo",
+        "description": "Sube un logo (PNG, JPEG o WebP). No cambia la tienda: hay que guardarlo en el borrador y publicar.",
+        "operationId": "subir_logo_api_v1_pack_commerce_tienda_logo_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_subir_logo_api_v1_pack_commerce_tienda_logo_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaLogoOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "La imagen no sirve: tipo, tamaño (2 MB) o archivo dañado."
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -62633,6 +64158,17 @@
               }
             ],
             "title": "Calendar Id"
+          },
+          "referencia": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referencia"
           }
         },
         "type": "object",
@@ -62885,6 +64421,47 @@
         "type": "object",
         "title": "AsistenteRespuestas",
         "description": "Lo que el dueño contestó: id de pregunta → id de opción (o lista de ids en las de varias)."
+      },
+      "AsistenteTienda": {
+        "properties": {
+          "activo": {
+            "type": "boolean",
+            "title": "Activo",
+            "description": "Al publicar, el chat web queda abierto a los visitantes de la tienda.",
+            "default": false
+          },
+          "etiqueta": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etiqueta",
+            "description": "Texto del botón."
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color",
+            "description": "Fondo del botón. Vacío: el primario del tema."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AsistenteTienda",
+        "description": "El botón que abre el chat web del negocio. Solo se muestra si ese chat está encendido."
       },
       "AttemptOut": {
         "properties": {
@@ -63515,6 +65092,312 @@
         "type": "object",
         "title": "BlockPatch"
       },
+      "BloqueAnuncio": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "anuncio",
+            "title": "Tipo"
+          },
+          "texto": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Texto"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo",
+          "texto"
+        ],
+        "title": "BloqueAnuncio"
+      },
+      "BloqueCategorias": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "categorias",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "categoria_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Categoria Ids",
+            "description": "Vacía: todas."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo"
+        ],
+        "title": "BloqueCategorias"
+      },
+      "BloqueContacto": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "contacto",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "direccion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direccion"
+          },
+          "horario": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Horario"
+          },
+          "telefono": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\+?[0-9 ()-]{7,20}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Telefono"
+          },
+          "whatsapp": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[ ()-]*\\+[ ()-]*[1-9](?:[ ()-]*[0-9]){7,14}[ ()-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Whatsapp",
+            "description": "Con indicativo, por ejemplo `+573001234567`."
+          },
+          "correo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 254,
+                "pattern": "^[^@\\s<>\\\"']+@[^@\\s<>\\\"']+\\.[a-zA-Z]{2,}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correo"
+          },
+          "instagram": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._]{1,50}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instagram",
+            "description": "Usuario, sin @ ni enlace."
+          },
+          "facebook": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._]{1,50}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facebook",
+            "description": "Usuario, sin @ ni enlace."
+          },
+          "tiktok": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._]{1,50}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tiktok",
+            "description": "Usuario, sin @ ni enlace."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo"
+        ],
+        "title": "BloqueContacto"
+      },
+      "BloqueCuadricula": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "cuadricula",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "categoria_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categoria Id",
+            "description": "Vacía: todo el catálogo."
+          },
+          "columnas": {
+            "type": "integer",
+            "enum": [
+              2,
+              3,
+              4
+            ],
+            "title": "Columnas",
+            "default": 3
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo"
+        ],
+        "title": "BloqueCuadricula"
+      },
+      "BloqueDestacados": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "destacados",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "producto_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Producto Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo",
+          "producto_ids"
+        ],
+        "title": "BloqueDestacados"
+      },
       "BloqueGeneral": {
         "properties": {
           "kpis": {
@@ -63546,6 +65429,207 @@
           "kpis"
         ],
         "title": "BloqueGeneral"
+      },
+      "BloquePie": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "pie",
+            "title": "Tipo"
+          },
+          "texto": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Texto"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo"
+        ],
+        "title": "BloquePie"
+      },
+      "BloquePortada": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "portada",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Titulo"
+          },
+          "texto": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Texto"
+          },
+          "boton": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BotonTienda"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "producto_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Producto Id",
+            "description": "Producto cuya foto se usa de imagen."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo",
+          "titulo"
+        ],
+        "title": "BloquePortada"
+      },
+      "BloquePreguntas": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "preguntas",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "preguntas": {
+            "items": {
+              "$ref": "#/components/schemas/PreguntaTienda"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Preguntas"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo",
+          "preguntas"
+        ],
+        "title": "BloquePreguntas"
+      },
+      "BloqueTextoImagen": {
+        "properties": {
+          "visible": {
+            "type": "boolean",
+            "title": "Visible",
+            "default": true
+          },
+          "tipo": {
+            "type": "string",
+            "const": "texto_imagen",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "texto": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Texto"
+          },
+          "producto_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Producto Id",
+            "description": "Producto cuya foto se usa de imagen."
+          },
+          "imagen_a_la": {
+            "type": "string",
+            "enum": [
+              "izquierda",
+              "derecha"
+            ],
+            "title": "Imagen A La",
+            "default": "derecha"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tipo",
+          "texto"
+        ],
+        "title": "BloqueTextoImagen"
       },
       "Body_import_leads_api_v1_admin_leads_import_post": {
         "properties": {
@@ -63850,6 +65934,32 @@
         ],
         "title": "BotState"
       },
+      "BotonTienda": {
+        "properties": {
+          "texto": {
+            "type": "string",
+            "maxLength": 30,
+            "minLength": 1,
+            "title": "Texto"
+          },
+          "destino": {
+            "type": "string",
+            "enum": [
+              "catalogo",
+              "contacto"
+            ],
+            "title": "Destino",
+            "default": "catalogo"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "texto"
+        ],
+        "title": "BotonTienda",
+        "description": "Un botón lleva a una parte de la tienda, nunca a un enlace libre."
+      },
       "BrainSettings": {
         "properties": {
           "model_primary": {
@@ -64004,6 +66114,39 @@
           "created"
         ],
         "title": "BuildOut"
+      },
+      "BuscadoresTienda": {
+        "properties": {
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "descripcion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Descripcion"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "BuscadoresTienda"
       },
       "BusinessNumberItem": {
         "properties": {
@@ -65233,6 +67376,43 @@
         ],
         "title": "CanaryState"
       },
+      "CancelarPedidoIn": {
+        "properties": {
+          "nota": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nota",
+            "description": "Obligatoria si el motivo es `otro`."
+          },
+          "motivo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cliente_desistio",
+                  "sin_stock",
+                  "error_captura",
+                  "otro"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo",
+            "description": "Obligatorio."
+          }
+        },
+        "type": "object",
+        "title": "CancelarPedidoIn"
+      },
       "CanjeOut": {
         "properties": {
           "id": {
@@ -65638,6 +67818,43 @@
           "tipos_de_documento"
         ],
         "title": "CatalogoEntidadesOut"
+      },
+      "CatalogoTienda": {
+        "properties": {
+          "mostrar_agotados": {
+            "type": "boolean",
+            "title": "Mostrar Agotados",
+            "default": true
+          },
+          "orden": {
+            "type": "string",
+            "enum": [
+              "recientes",
+              "nombre",
+              "precio_asc",
+              "precio_desc"
+            ],
+            "title": "Orden",
+            "default": "recientes"
+          },
+          "mensaje_vacio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mensaje Vacio",
+            "description": "Lo que se lee cuando no hay productos."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CatalogoTienda"
       },
       "CategoryOut": {
         "properties": {
@@ -66979,6 +69196,53 @@
         ],
         "title": "CollectorPermissionsUpdate"
       },
+      "ColoresTienda": {
+        "properties": {
+          "fondo": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Fondo",
+            "default": "#ffffff"
+          },
+          "superficie": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Superficie",
+            "description": "Fondo de tarjetas y secciones alternas.",
+            "default": "#f5f5f5"
+          },
+          "texto": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Texto",
+            "default": "#1a1a1a"
+          },
+          "primario": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Primario",
+            "description": "Fondo de los botones principales.",
+            "default": "#1f3a8a"
+          },
+          "texto_primario": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Texto Primario",
+            "description": "Texto sobre el color primario.",
+            "default": "#ffffff"
+          },
+          "acento": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Acento",
+            "description": "Enlaces y precios.",
+            "default": "#1f3a8a"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ColoresTienda"
+      },
       "ColumnaOut": {
         "properties": {
           "nombre": {
@@ -67049,6 +69313,27 @@
           "orders"
         ],
         "title": "CommerceKpi"
+      },
+      "CompraTienda": {
+        "properties": {
+          "entregas": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "domicilio",
+                "recoger_en_tienda"
+              ]
+            },
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Entregas",
+            "description": "Formas de entrega que se ofrecen al comprar."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CompraTienda"
       },
       "ComprobanteOut": {
         "properties": {
@@ -67176,6 +69461,65 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "paid_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Method",
+            "description": "Con qué se pagó, si se registró a mano; `payment_method` es lo acordado."
+          },
+          "paid_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Reference"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "cash_received": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Received",
+            "description": "Efectivo que entregó el cliente."
+          },
+          "cash_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Change",
+            "description": "Cambio que se le devolvió. Lo calcula el servidor."
           }
         },
         "type": "object",
@@ -67469,6 +69813,110 @@
         ],
         "title": "ConexionTwilioOut"
       },
+      "ConfigTienda": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Schema Version",
+            "default": 1
+          },
+          "marca": {
+            "$ref": "#/components/schemas/MarcaTienda"
+          },
+          "tema": {
+            "$ref": "#/components/schemas/TemaTienda"
+          },
+          "bloques": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/BloqueAnuncio"
+                },
+                {
+                  "$ref": "#/components/schemas/BloquePortada"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueCategorias"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueDestacados"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueCuadricula"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueTextoImagen"
+                },
+                {
+                  "$ref": "#/components/schemas/BloquePreguntas"
+                },
+                {
+                  "$ref": "#/components/schemas/BloqueContacto"
+                },
+                {
+                  "$ref": "#/components/schemas/BloquePie"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "tipo",
+                "mapping": {
+                  "anuncio": "#/components/schemas/BloqueAnuncio",
+                  "categorias": "#/components/schemas/BloqueCategorias",
+                  "contacto": "#/components/schemas/BloqueContacto",
+                  "cuadricula": "#/components/schemas/BloqueCuadricula",
+                  "destacados": "#/components/schemas/BloqueDestacados",
+                  "pie": "#/components/schemas/BloquePie",
+                  "portada": "#/components/schemas/BloquePortada",
+                  "preguntas": "#/components/schemas/BloquePreguntas",
+                  "texto_imagen": "#/components/schemas/BloqueTextoImagen"
+                }
+              }
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Bloques"
+          },
+          "catalogo": {
+            "$ref": "#/components/schemas/CatalogoTienda"
+          },
+          "politicas": {
+            "$ref": "#/components/schemas/PoliticasTienda"
+          },
+          "buscadores": {
+            "$ref": "#/components/schemas/BuscadoresTienda"
+          },
+          "asistente": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AsistenteTienda"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "compra": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompraTienda"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "marca",
+          "bloques"
+        ],
+        "title": "ConfigTienda",
+        "description": "La configuración completa de una tienda."
+      },
       "ConfiguredSecret": {
         "properties": {
           "name": {
@@ -67506,6 +69954,18 @@
           "referencia"
         ],
         "title": "ConfirmarPagoBody"
+      },
+      "ConfirmarPedidoIn": {
+        "properties": {
+          "reabrir": {
+            "type": "boolean",
+            "title": "Reabrir",
+            "description": "Si el pedido venció, volver a tomar su stock y confirmarlo.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ConfirmarPedidoIn"
       },
       "ConnectIn": {
         "properties": {
@@ -71747,6 +74207,55 @@
         ],
         "title": "Devices"
       },
+      "DevolucionIn": {
+        "properties": {
+          "nota": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nota",
+            "description": "Obligatoria si el motivo es `otro`."
+          },
+          "motivo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "producto_danado",
+                  "producto_equivocado",
+                  "cliente_desistio",
+                  "otro"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo",
+            "description": "Obligatorio."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RenglonDevueltoIn"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "DevolucionIn"
+      },
       "DiscardIn": {
         "properties": {
           "reason": {
@@ -73151,10 +75660,13 @@
             "enum": [
               "confirmar",
               "rechazar",
-              "marcar_pagado"
+              "marcar_pagado",
+              "aceptar_pago",
+              "registrar_devolucion",
+              "no_llego"
             ],
             "title": "Accion",
-            "description": "`confirmar`: el comprobante en revisión es válido. `rechazar`: no lo es. `marcar_pagado`: el pago se verificó por fuera (sin comprobante)."
+            "description": "`confirmar`: el comprobante en revisión es válido. `rechazar`: no lo es. `marcar_pagado`: el pago se verificó por fuera (sin comprobante). Para un pago en revisión, con `nota` obligatoria: `aceptar_pago` lo da por bueno y reabre el pedido si estaba cerrado; `registrar_devolucion` anota que el dinero se devolvió (también en un pedido pagado y cancelado) y cancela el pedido abierto; `no_llego` deja el pago rechazado."
           },
           "proof_id": {
             "anyOf": [
@@ -73174,6 +75686,47 @@
             "maxLength": 300,
             "title": "Nota",
             "default": ""
+          },
+          "metodo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "efectivo",
+                  "datafono",
+                  "transferencia"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metodo",
+            "description": "Cómo pagó el cliente. Solo con `marcar_pagado`, sin `proof_id` y con la cabecera `Idempotency-Key`."
+          },
+          "referencia": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Referencia",
+            "description": "Número del recibo o de la transferencia. Obligatoria si no es efectivo.",
+            "default": ""
+          },
+          "recibido": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recibido",
+            "description": "Lo que entregó el cliente. Obligatorio en efectivo."
           }
         },
         "type": "object",
@@ -80756,6 +83309,49 @@
         ],
         "title": "MapeoPropuesto"
       },
+      "MarcaTienda": {
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Nombre"
+          },
+          "eslogan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eslogan"
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo",
+            "description": "El `logo` que devuelve `POST …/tienda/logo`."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "nombre"
+        ],
+        "title": "MarcaTienda",
+        "description": "La identidad visible. La voz de marca no se repite aquí: vive en los ajustes del asistente."
+      },
       "MarkReadRequest": {
         "properties": {
           "ids": {
@@ -84461,6 +87057,31 @@
           "unit_price": {
             "type": "number",
             "title": "Unit Price"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id",
+            "description": "Identifica el renglón al devolver parte del pedido."
+          },
+          "returned_quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Returned Quantity",
+            "description": "Unidades ya devueltas: quedan `quantity - returned_quantity`. Nulo en la lista de pedidos."
           }
         },
         "type": "object",
@@ -84575,6 +87196,162 @@
               }
             ],
             "title": "Created By"
+          },
+          "awaiting_confirmation": {
+            "type": "boolean",
+            "title": "Awaiting Confirmation",
+            "description": "El negocio debe confirmarlo o rechazarlo antes de `expires_at`; si no, vence.",
+            "default": false
+          },
+          "can_reopen_and_confirm": {
+            "type": "boolean",
+            "title": "Can Reopen And Confirm",
+            "description": "Venció sin confirmarse: `POST /orders/{id}/confirm` con `reabrir` lo recupera si hay stock.",
+            "default": false
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "Hasta cuándo aparta stock un pedido de la tienda."
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "confirmed_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason",
+            "description": "Por qué se canceló o venció."
+          },
+          "paid_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Method",
+            "description": "Con qué se pagó, si se registró a mano; `payment_method` es lo acordado."
+          },
+          "paid_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Reference"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "cash_received": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Received",
+            "description": "Efectivo que entregó el cliente."
+          },
+          "cash_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Change",
+            "description": "Cambio que se le devolvió. Lo calcula el servidor."
+          },
+          "cancel_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Reason",
+            "description": "Motivo del catálogo. Nulo si no se dio uno al cancelar."
+          },
+          "cancelled_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
           }
         },
         "type": "object",
@@ -84594,11 +87371,120 @@
         ],
         "title": "OrderOut"
       },
+      "OrderReturnLine": {
+        "properties": {
+          "order_item_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Order Item Id"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "restocked": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restocked",
+            "description": "Unidades que volvieron al inventario. Menos que `quantity` si se vendió sin stock; nulo si no se sabe cuántas salieron."
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_item_id",
+          "quantity",
+          "restocked"
+        ],
+        "title": "OrderReturnLine"
+      },
+      "OrderReturnOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "amount": {
+            "type": "number",
+            "title": "Amount",
+            "description": "Lo que el cliente pagó por lo devuelto, con el descuento del pedido. No es un reembolso."
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OrderReturnLine"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "reason",
+          "note",
+          "amount",
+          "created_by",
+          "created_at",
+          "items"
+        ],
+        "title": "OrderReturnOut"
+      },
       "OrderStatusUpdate": {
         "properties": {
           "status": {
             "type": "string",
             "title": "Status"
+          },
+          "motivo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo",
+            "description": "Por qué se cancela. Queda en `status_reason`."
           }
         },
         "type": "object",
@@ -87739,6 +90625,52 @@
         ],
         "title": "PluginSummary"
       },
+      "PoliticasTienda": {
+        "properties": {
+          "envios": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Envios"
+          },
+          "cambios": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cambios"
+          },
+          "datos_personales": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datos Personales"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PoliticasTienda"
+      },
       "Portfolio": {
         "properties": {
           "id": {
@@ -88205,6 +91137,29 @@
         ],
         "title": "Pregunta"
       },
+      "PreguntaTienda": {
+        "properties": {
+          "pregunta": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Pregunta"
+          },
+          "respuesta": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Respuesta"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pregunta",
+          "respuesta"
+        ],
+        "title": "PreguntaTienda"
+      },
       "PrimerosPasosResponse": {
         "properties": {
           "alta_en": {
@@ -88532,6 +91487,28 @@
             ],
             "title": "Image Url"
           },
+          "image_url_mini": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url Mini"
+          },
+          "image_url_grande": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url Grande"
+          },
           "image_url_externa": {
             "anyOf": [
               {
@@ -88639,6 +91616,19 @@
             "minimum": 0.0,
             "title": "Stock",
             "default": 0
+          },
+          "stock_visto": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stock Visto",
+            "description": "El stock que mostraba la pantalla al abrir el producto. Si es igual a `stock`, el inventario no se toca; si cambió mientras tanto, 409 `stock_changed` con el valor vigente. Sin él, `stock` se escribe tal cual."
           },
           "image_url": {
             "anyOf": [
@@ -94978,6 +97968,27 @@
         ],
         "title": "ReliabilityResponse"
       },
+      "RenglonDevueltoIn": {
+        "properties": {
+          "order_item_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Order Item Id"
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Quantity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_item_id",
+          "quantity"
+        ],
+        "title": "RenglonDevueltoIn"
+      },
       "ReportRow": {
         "properties": {
           "cartera": {
@@ -98087,6 +101098,56 @@
         ],
         "title": "TelegramRotarIn"
       },
+      "TemaTienda": {
+        "properties": {
+          "colores": {
+            "$ref": "#/components/schemas/ColoresTienda"
+          },
+          "tipografia_titulos": {
+            "type": "string",
+            "enum": [
+              "sistema",
+              "inter",
+              "lora",
+              "montserrat",
+              "nunito",
+              "playfair",
+              "poppins",
+              "roboto"
+            ],
+            "title": "Tipografia Titulos",
+            "default": "sistema"
+          },
+          "tipografia_textos": {
+            "type": "string",
+            "enum": [
+              "sistema",
+              "inter",
+              "lora",
+              "montserrat",
+              "nunito",
+              "playfair",
+              "poppins",
+              "roboto"
+            ],
+            "title": "Tipografia Textos",
+            "default": "sistema"
+          },
+          "bordes": {
+            "type": "string",
+            "enum": [
+              "rectos",
+              "suaves",
+              "redondos"
+            ],
+            "title": "Bordes",
+            "default": "suaves"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TemaTienda"
+      },
       "TemplateCreate": {
         "properties": {
           "name": {
@@ -98685,6 +101746,414 @@
           "language"
         ],
         "title": "TestTemplate"
+      },
+      "TiendaBorradorIn": {
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/ConfigTienda"
+          },
+          "lock_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Lock Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config",
+          "lock_version"
+        ],
+        "title": "TiendaBorradorIn"
+      },
+      "TiendaCambioIn": {
+        "properties": {
+          "lock_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Lock Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "lock_version"
+        ],
+        "title": "TiendaCambioIn"
+      },
+      "TiendaOut": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "La plataforma tiene encendida la tienda."
+          },
+          "included_in_plan": {
+            "type": "boolean",
+            "title": "Included In Plan",
+            "description": "El plan del negocio incluye la tienda (desde Basic)."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "sin_crear",
+              "borrador",
+              "publicada",
+              "pausada",
+              "retirada"
+            ],
+            "title": "Status"
+          },
+          "lock_version": {
+            "type": "integer",
+            "title": "Lock Version",
+            "description": "Se devuelve en cada escritura. 0 si todavía no hay tienda."
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TiendaVersionDetalleOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cambios guardados sin publicar."
+          },
+          "published": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TiendaVersionDetalleOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lo que ve el público."
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "subdominio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subdominio",
+            "description": "Se toma al publicar por primera vez."
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url",
+            "description": "Dirección pública de la tienda."
+          },
+          "asistente_visible": {
+            "type": "boolean",
+            "title": "Asistente Visible",
+            "description": "La tienda publicada muestra el botón del chat. `false` con el asistente encendido: el chat web está apagado o no admite la tienda, o la suscripción no está al día.",
+            "default": false
+          },
+          "ineligible_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ineligible Since",
+            "description": "Desde cuándo el plan o la suscripción no dan derecho a la tienda. A los 30 días se retira."
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled",
+          "included_in_plan",
+          "status",
+          "lock_version"
+        ],
+        "title": "TiendaOut"
+      },
+      "TiendaPublicarIn": {
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Version Id",
+            "description": "La versión que se revisó en la vista previa, o una anterior."
+          },
+          "lock_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Lock Version"
+          },
+          "subdominio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subdominio",
+            "description": "Dirección para la primera publicación. Sin él, sale del nombre de la marca."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version_id",
+          "lock_version"
+        ],
+        "title": "TiendaPublicarIn"
+      },
+      "TiendaValidarIn": {
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/ConfigTienda"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config"
+        ],
+        "title": "TiendaValidarIn"
+      },
+      "TiendaVersionDetalleOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "ia"
+            ],
+            "title": "Origin"
+          },
+          "base_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version Id"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "first_published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Published At"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ConfigTienda"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url",
+            "description": "Enlace firmado de vida corta del logo de esta versión."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "origin",
+          "base_version_id",
+          "created_by",
+          "created_at",
+          "first_published_at",
+          "config"
+        ],
+        "title": "TiendaVersionDetalleOut"
+      },
+      "TiendaVersionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "ia"
+            ],
+            "title": "Origin"
+          },
+          "base_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version Id"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "first_published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Published At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "origin",
+          "base_version_id",
+          "created_by",
+          "created_at",
+          "first_published_at"
+        ],
+        "title": "TiendaVersionOut"
+      },
+      "TiendaVersionesOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TiendaVersionOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before",
+            "description": "Valor de `before` para la página siguiente."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "TiendaVersionesOut"
+      },
+      "TiendaVistaPreviaOut": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Abre esa versión en la tienda, sin compra ni chat. Quien tenga el enlace puede verla."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "title": "TiendaVistaPreviaOut"
       },
       "TimelineItem": {
         "properties": {
@@ -100699,6 +104168,11 @@
             "type": "string",
             "title": "Codigo",
             "default": ""
+          },
+          "correo_obligatorio": {
+            "type": "boolean",
+            "title": "Correo Obligatorio",
+            "default": true
           }
         },
         "type": "object",
@@ -100774,6 +104248,17 @@
               }
             ],
             "title": "Codigo"
+          },
+          "correo_obligatorio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correo Obligatorio"
           }
         },
         "type": "object",
@@ -103175,6 +106660,341 @@
           "items"
         ],
         "title": "OrderCreateIn"
+      },
+      "OrderDetailOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "public_order_number": {
+            "type": "string",
+            "title": "Public Order Number"
+          },
+          "customer_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Customer Id"
+          },
+          "customer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Name"
+          },
+          "total": {
+            "type": "number",
+            "title": "Total"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "payment_status": {
+            "type": "string",
+            "title": "Payment Status"
+          },
+          "payment_method": {
+            "type": "string",
+            "title": "Payment Method"
+          },
+          "delivery_method": {
+            "type": "string",
+            "title": "Delivery Method"
+          },
+          "delivery_full_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Full Name"
+          },
+          "delivery_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Address"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "line_items": {
+            "items": {
+              "$ref": "#/components/schemas/OrderLine"
+            },
+            "type": "array",
+            "title": "Line Items"
+          },
+          "origin": {
+            "type": "string",
+            "title": "Origin",
+            "default": "agente"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "awaiting_confirmation": {
+            "type": "boolean",
+            "title": "Awaiting Confirmation",
+            "description": "El negocio debe confirmarlo o rechazarlo antes de `expires_at`; si no, vence.",
+            "default": false
+          },
+          "can_reopen_and_confirm": {
+            "type": "boolean",
+            "title": "Can Reopen And Confirm",
+            "description": "Venció sin confirmarse: `POST /orders/{id}/confirm` con `reabrir` lo recupera si hay stock.",
+            "default": false
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "Hasta cuándo aparta stock un pedido de la tienda."
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "confirmed_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason",
+            "description": "Por qué se canceló o venció."
+          },
+          "paid_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Method",
+            "description": "Con qué se pagó, si se registró a mano; `payment_method` es lo acordado."
+          },
+          "paid_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Reference"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "cash_received": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Received",
+            "description": "Efectivo que entregó el cliente."
+          },
+          "cash_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Change",
+            "description": "Cambio que se le devolvió. Lo calcula el servidor."
+          },
+          "cancel_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Reason",
+            "description": "Motivo del catálogo. Nulo si no se dio uno al cancelar."
+          },
+          "cancelled_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          },
+          "buyer_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Phone",
+            "description": "Sin verificar: lo escribió el comprador."
+          },
+          "buyer_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Email"
+          },
+          "delivery_city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery City"
+          },
+          "customer_visible": {
+            "type": "boolean",
+            "title": "Customer Visible",
+            "description": "`false`: comprador de la tienda sin compra confirmada; su ficha de cliente todavía no se abre.",
+            "default": true
+          },
+          "returns": {
+            "items": {
+              "$ref": "#/components/schemas/OrderReturnOut"
+            },
+            "type": "array",
+            "title": "Returns",
+            "description": "Devoluciones, de la más antigua a la más reciente.",
+            "default": []
+          },
+          "has_invoice": {
+            "type": "boolean",
+            "title": "Has Invoice",
+            "description": "Tiene factura, emitida o en camino. Cancelar o devolver no la cambia: la nota crédito se hace por fuera. También es `false` si no se pudo consultar.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "public_order_number",
+          "customer_id",
+          "total",
+          "status",
+          "payment_status",
+          "payment_method",
+          "delivery_method",
+          "delivery_full_name",
+          "delivery_address",
+          "created_at",
+          "line_items"
+        ],
+        "title": "OrderDetailOut",
+        "description": "Un pedido con el contacto de quien compró en la tienda. No va en la lista: solo hace falta para atenderlo."
       },
       "AccesoConexion": {
         "properties": {
@@ -107297,6 +111117,102 @@
           "has_more"
         ],
         "title": "Page[AjusteOut]"
+      },
+      "Body_subir_logo_api_v1_pack_commerce_tienda_logo_post": {
+        "properties": {
+          "archivo": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "Archivo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "archivo"
+        ],
+        "title": "Body_subir_logo_api_v1_pack_commerce_tienda_logo_post"
+      },
+      "TiendaLogoOut": {
+        "properties": {
+          "logo": {
+            "type": "string",
+            "title": "Logo",
+            "description": "Va en `config.marca.logo`."
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Enlace firmado de vida corta, para verlo en el editor."
+          }
+        },
+        "type": "object",
+        "required": [
+          "logo",
+          "url"
+        ],
+        "title": "TiendaLogoOut"
+      },
+      "TiendaSubdominioDisponibleOut": {
+        "properties": {
+          "subdominio": {
+            "type": "string",
+            "title": "Subdominio",
+            "description": "El nombre que sale del texto, sin tildes ni espacios. Puede quedar vacío."
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "disponible": {
+            "type": "boolean",
+            "title": "Disponible"
+          },
+          "alternativas": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Alternativas",
+            "description": "Hasta tres nombres libres, si ese no está disponible."
+          }
+        },
+        "type": "object",
+        "required": [
+          "subdominio",
+          "url",
+          "disponible",
+          "alternativas"
+        ],
+        "title": "TiendaSubdominioDisponibleOut"
+      },
+      "TiendaSubdominioIn": {
+        "properties": {
+          "subdominio": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Subdominio"
+          },
+          "lock_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Lock Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "subdominio",
+          "lock_version"
+        ],
+        "title": "TiendaSubdominioIn"
       }
     }
   }

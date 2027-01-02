@@ -74,6 +74,8 @@ class PaymentTransaction(TenantMixin, Base):
     # links pedidos con la config del negocio (hasta la resiembra, HU-AOS-65).
     cuenta_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    # Vencimiento propio del link (0005). Nulo: se calcula con `created_at` y la vigencia de la cuenta.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # Último payload de webhook recibido (auditoría/debug, nunca se muestra al LLM).
     last_webhook_payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB, default=None)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

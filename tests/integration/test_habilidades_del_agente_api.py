@@ -98,7 +98,7 @@ async def test_acciones_agrupadas_y_pagos_por_agente(app_client) -> None:
     grupos = {a["tool"]: a["group"] for a in r.json()["items"]}
     assert grupos["crear_pedido"] == "pedidos" and grupos["crear_lead"] == "leads"
     # Las de Captar leads son del core (ADR-0193); el resto, de la habilidad instalada.
-    from core.leads.tools import ACCIONES_CAPTAR_LEADS
+    from core.shared.captar_leads import ACCIONES_CAPTAR_LEADS
 
     por_dueno = {a["tool"]: a["pack_id"] for a in r.json()["items"]}
     assert {t: d for t, d in por_dueno.items() if t in ACCIONES_CAPTAR_LEADS} == dict.fromkeys(ACCIONES_CAPTAR_LEADS, "core")

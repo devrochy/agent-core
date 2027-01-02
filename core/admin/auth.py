@@ -17,9 +17,9 @@ import bcrypt
 from fastapi import Request
 from sqlalchemy import select
 
-from core.admin.roles import cuenta_habilitada
 from core.db.models import Admin, AdminSession
 from core.db.session import get_session
+from core.security.roles import cuenta_habilitada
 
 SESSION_COOKIE = "agent_core_session"
 

@@ -40,6 +40,10 @@ class WebOutbound(OutboundAdapter):
         # El chat web de Fase 1 es solo texto.
         raise NotImplementedError("El chat web todavía no envía imágenes")
 
+    async def send_audio(self, credentials: dict[str, Any], to_external_id: str, audio_url: str, caption: str = "") -> str:
+        """Nota de voz (ADR-0234): el audio ya está guardado y el widget lo pide por la ruta pública del chat web."""
+        return f"web:{uuid.uuid4().hex}"
+
     async def send_interactive(
         self, credentials: dict[str, Any], to_external_id: str, interactive: dict[str, Any]
     ) -> str:

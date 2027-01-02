@@ -85,6 +85,28 @@ async def test_instruccion_de_monto_lista_los_montos_del_turno(monkeypatch) -> N
 
 
 @pytest.mark.asyncio
+async def test_monto_sin_consulta_en_el_turno_pide_consultar(monkeypatch) -> None:
+    """2026-12-27: con un precio de memoria, «usa solo los verificados» terminaba en «te confirmo en un
+    momento». Un monto de otro turno no evita la instrucción: tampoco se consultó en este."""
+
+    async def respuesta(_spec, clave):
+        return "Usa solo estos: {montos}." if clave == "verificador_monto_sin_evidencia" else None
+
+    monkeypatch.setattr("core.agents.responses.load_response", respuesta)
+    anterior = {"price": 68000, "_current_turn": False}
+    veredicto = _verificar("Para perro pequeño cuesta $45.000.", [anterior])
+    assert not veredicto.passed and veredicto.montos_turno == []
+    texto = await instruccion_correctiva(None, veredicto)
+    assert "Consulta ahora" in texto and "{montos}" not in texto
+
+    async def del_negocio(_spec, clave):
+        return "Texto del negocio." if clave == "verificador_monto_sin_consulta" else None
+
+    monkeypatch.setattr("core.agents.responses.load_response", del_negocio)
+    assert await instruccion_correctiva(None, veredicto) == "Texto del negocio."
+
+
+@pytest.mark.asyncio
 async def test_instruccion_cae_al_texto_generico_sin_seccion(monkeypatch) -> None:
     async def sin_seccion(_spec, _clave):
         return None
@@ -378,3 +400,25 @@ def test_cotizacion_generada_solo_la_respalda_generar_cotizacion() -> None:
     assert not sin.passed and sin.motivo == "status_sin_evidencia"
     sin = verificar(texto, Evidencia.desde([{"_tool_name": "consultar_inventario"}]), [afirmacion])
     assert not sin.passed and sin.motivo == "status_sin_evidencia"
+
+
+@pytest.mark.parametrize(
+    ("texto", "afirma"),
+    [
+        ("Sobre el domicilio, no tengo el valor a la mano; lo confirmamos al cerrar el pedido.", False),
+        ("Para cerrar tu pedido necesito dos datos.", False),
+        ("Antes de cerrar el pedido, ¿me confirmas la dirección?", False),
+        ("Cerré tu pedido, en un momento te llega el link.", True),
+        ("Cerramos tu pedido del Pollo Broaster.", True),
+        ("Tu solicitud pasó y se cerró el pedido.", True),
+        ("Acabo de cerrar tu pedido.", True),
+        ("Ya pude cerrar el pedido.", True),
+    ],
+)
+def test_cerrar_el_pedido_solo_es_afirmacion_si_dice_que_ya_se_hizo(texto: str, afirma: bool) -> None:
+    from pack_commerce.module import COMPLETION_CLAIMS
+
+    patron, tools = COMPLETION_CLAIMS["pedido"]
+    afirmacion = Afirmacion(label="pedido", patron=patron, tools=frozenset(tools))
+    veredicto = verificar(texto, Evidencia.desde([{"_tool_name": "generar_cotizacion", "total": 50000}]), [afirmacion])
+    assert veredicto.passed is not afirma

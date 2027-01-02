@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentcore-sdk"
+version = "0.1.0"
+description = "SDK de packs de agent-core: lo único que un pack importa de la plataforma (ADR-0238)"
+requires-python = ">=3.12"
+# También necesita `agentcore-contracts`, que se instala antes desde `packages/contracts`. No se declara: no está en
+# PyPI y un nombre sin dueño allí lo podría publicar cualquiera.
+dependencies = ["pydantic>=2.8", "structlog>=24.0"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["agentcore_sdk*"]

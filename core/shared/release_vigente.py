@@ -10,7 +10,7 @@ ejecuta la del especialista en foco y el KernelSpec del Coordinador en vez del v
 HU-AOS-16: los procedimientos congelados de la release y, por agente, los que su versión
 declara; `procedimientos_del_agente` deriva del mismo `foco`.
 
-Módulo hoja (solo importa `core.shared.tenant`): lo leen `core.agents.playbooks`, `core.agents.flow` y
+Módulo hoja (solo importa `core.shared.tenant`): lo leen `core.shared.playbooks`, `core.agents.flow` y
 `core.kernel.tarjeta`, y así no se arma el ciclo agents → kernel → releases → agents.
 
 La ranura la abre `con_release` (decorador del turno) y la cierra al terminar, también si el

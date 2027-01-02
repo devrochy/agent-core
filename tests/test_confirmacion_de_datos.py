@@ -183,8 +183,8 @@ def test_un_dato_que_no_es_pii_sigue_estricto(clase: str | None) -> None:
 
 
 def test_el_lexico_no_admite_negaciones_dentro_de_una_frase_permitida() -> None:
-    from core.agents.playbooks import load_core_playbook
     from core.kernel.tarjeta import RotulosInvalidos
+    from core.shared.playbooks import load_core_playbook
 
     contenido = load_core_playbook("confirmacion").replace("## asiente_dato\n", "## asiente_dato\nno hay problema\n")
     with pytest.raises(RotulosInvalidos):
@@ -248,3 +248,131 @@ async def test_al_empezar_turno_sin_nada_pendiente_no_toca_la_base(monkeypatch: 
         stage=_etapa("datos"),
     )
     await ejecucion.ContextoMotor(foco=foco, **comunes).al_empezar_turno()  # nada que pedir
+
+
+@pytest.mark.parametrize(("texto", "tapa"), [
+    ("Ana Gómez, documento 1020304050, celular 3001234567", False),
+    ("Sí, soy Ana Gómez", False),
+    ("Soy Nora Sinisterra, de Nobsa", False),  # «no» y «sin» solo cuentan como palabra
+    ("", False),
+    ("No, está mal. Soy Juan", True),
+    ("Soy Juan ¿cuánto se demora", True),
+    ("Soy Juan, cuánto se demora\uff1f", True),  # el signo de ancho completo también
+])
+def test_pregunta_o_niega(texto: str, tapa: bool) -> None:
+    from core.kernel.procedures.clasificador import pregunta_o_niega
+
+    assert pregunta_o_niega(texto) is tapa
+
+
+@pytest.mark.parametrize(("texto", "va"), [
+    ("Soy Ana. ¿Cuánto se demora el domicilio?", True),
+    ("cuánto vale?", True),
+    ("¿Llega mañana?", True),  # la negación del léxico está dentro de la pregunta
+    ("No, está mal. ¿Cuál tienen?", False),
+    ("¿La puedes cambiar a la calle 50 # 10-20?", False),  # corrige preguntando
+    ("¿Está mal la dirección?", False),
+    ("¿No era en Torre Norte?", False),
+    ("Es la calle 50 # 10; casa azul", False),
+    ("Soy Ana Gómez", False),
+    ("", False),
+])
+def test_pregunta_sin_negar(texto: str, va: bool) -> None:
+    from core.kernel.procedures.clasificador import pregunta_sin_negar
+
+    assert pregunta_sin_negar(texto) is va
+
+
+_DIR = ("Dirección", "calle 10 # 20-30, Manizales")
+
+
+@pytest.mark.parametrize(("respuesta", "queda"), [
+    # Respuestas reales de deepseek-flash (medición del 2026-12-29).
+    ("No tengo ese dato.\n\nPara seguir solo falta que confirmes la dirección: calle 10 # 20-30, Manizales. ¿Está correcta?",
+     "No tengo ese dato.\n\nPara seguir solo falta que confirmes la dirección: calle 10 # 20-30, Manizales."),
+    ("No tengo ese dato.\n\n¿Confirmas la dirección calle 10 # 20-30, Manizales, para seguir con tu pedido?", "No tengo ese dato."),
+    ("No tengo ese dato.\n\nPara seguir, ¿me confirmas la dirección calle 10 # 20-30, Manizales?", "No tengo ese dato.\n\nPara seguir:"),
+    ("No tengo ese dato.\n\nCuando confirmes la dirección, seguimos con tu pedido.",
+     "No tengo ese dato.\n\nCuando confirmes la dirección, seguimos con tu pedido."),
+    # La respuesta va en la misma oración: no se pierde.
+    ("Llega en 2 días. ¿Confirmas la dirección?", "Llega en 2 días."),
+    ("Llega en dos días hábiles a tu ciudad, ¿confirmas la dirección?", "Llega en dos días hábiles a tu ciudad."),
+    ("Llega en dos días. Confirmas la dirección calle 10 # 20-30?", "Llega en dos días."),
+    ("¡Claro, Ana! Son $8.000, ¿me confirmas la dirección?", "¡Claro, Ana! Son $8.000:"),
+    ("Costos:\n- Domicilio: $8.000 ¿Confirmas la dirección?", "Costos:\n- Domicilio: $8.000"),
+    ("Claro. Llega en dos días hábiles, confirmas la dirección?", None),  # sin «¿» podría perderse la respuesta
+    ("Míralo en https://a.co/?id=1. ¿Confirmas la dirección?", "Míralo en https://a.co/?id=1."),
+    # Pide confirmar todo cuando falta la dirección (medición del 2026-12-30): ese «sí» no vale.
+    ("No tengo ese dato.\n\n¿Te confirmo el pedido así?", "No tengo ese dato."),
+    ("Arnés negro talla S: $65.000.\n\n¿Confirmas que cerramos el pedido del arnés talla S por $65.000?", None),  # nombra productos: se respeta
+    ("No tengo ese dato.\n\n¿Te confirmo el pedido con el total de $65.000?", "No tengo ese dato."),
+    ("Pedido: 1 unidad, talla 38.\n\nCuando confirmes la dirección, seguimos con el pedido: 1 unidad.",
+     "Pedido: 1 unidad, talla 38.\n\nCuando confirmes la dirección, seguimos con el pedido: 1 unidad."),
+    ("Va a la calle 10 # 20-30, Manizales.\nTotal: $65.000\n\n¿Confirmas el pedido con estos datos?",
+     "Va a la calle 10 # 20-30, Manizales.\nTotal: $65.000"),
+    ("Sí hay. ¿Confirmas que quieres el bozal?", None),  # otra cosa: no se tapa
+    ("Sí hay. ¿Confirmas otra unidad en el pedido?", None),
+    ("Sí hay. ¿Confirmas 2 unidades en el pedido?", None),
+    ("Claro. ¿Confirmas el pedido a la calle 50 # 10-20?", None),  # una dirección que no guardó
+    ("Claro. ¿Cómo confirmo tu pedido?", None),
+    ("Sí hay. ¿Confirmas que agrego el collar al pedido?", None),
+    ("Hay collar rojo. ¿Confirmas el pedido con el collar?", None),
+    ("Claro. ¿Confirmas que autorizas el tratamiento de tus datos?", None),
+    ("Claro, Ana. ¿Confirmas el pedido con el domicilio de $8.000?", None),
+    ("Sí, hoy llega a tu dirección. ¿Quieres agregar una bebida?", None),
+    ("Sí. ¿La dirección es casa o apartamento?", None),
+    ("Claro. ¿Confirmas la dirección Edificio Torre Norte?", None),
+    ("Claro. ¿Confirmas la dirección calle 20 # 10-30?", None),  # los mismos números en otro orden
+    ("Cuando confirmes la dirección calle 50 # 10-20, seguimos.", None),
+    # Una corrección que el modelo no guardó: no se tapa con el valor viejo.
+    ("Claro que sí. ¿Confirmas la nueva dirección calle 50 # 10-20?", None),
+    ("Listo. Falta la dirección: calle 50 # 10-20. ¿Está bien?", None),
+    ("¿Me confirmas que la dirección está bien?", None),  # no contestó nada
+    ("Claro. ¿Cuál es la nueva dirección?", None),  # pide un dato
+    ("Claro. ¿A qué dirección lo envío?", None),
+    ("Sí hay. ¿Quieres otra unidad?", None),  # el «sí» contestaría a otra cosa
+    ("¿Quieres otra? También falta la dirección. ¿Está correcta?", None),
+    ("¿Está bien la dirección? Avísame.", None),
+    ("", None),
+])
+def test_sin_la_repregunta(respuesta: str, queda: str | None) -> None:
+    from core.kernel.procedures.clasificador import sin_la_repregunta
+
+    assert sin_la_repregunta(respuesta, *_DIR) == queda
+
+
+@pytest.mark.parametrize(("cliente", "junta"), [
+    ("Documento 1000000001, celular 3000000001. ¿Cuánto se demora?", True),
+    ("Es la calle 10 # 20-30. ¿Cuánto se demora?", True),
+    ("¿Puede quedar en la calle 50 # 10-20?", False),  # otra dirección que nadie guardó
+    ("¿Y a la calle 20 # 10-30?", False),
+    ("Celular 3110000000. ¿Cuánto se demora?", False),  # un dato que tampoco se guardó
+])
+def test_no_se_junta_si_el_cliente_dio_otro_valor(cliente: str, junta: bool) -> None:
+    from core.kernel.procedures.clasificador import sin_la_repregunta
+
+    queda = sin_la_repregunta("Claro que sí.", *_DIR, cliente=cliente, guardados=("1000000001", "+573000000001"))
+    assert queda == ("Claro que sí." if junta else None)
+
+
+def test_no_se_pierde_el_precio_que_pregunto_el_cliente() -> None:
+    from core.kernel.procedures.clasificador import sin_la_repregunta
+
+    assert sin_la_repregunta("Claro. ¿Confirmas el pedido con el total de $65.000?", *_DIR, cliente="¿Cuánto es el total?") is None
+
+
+def test_dio_un_dato_nuevo() -> None:
+    from types import SimpleNamespace
+
+    from core.kernel.procedures.ejecucion import _dio_un_dato_nuevo
+
+    def _ev(seq: int, tipo: str, slot: str, valor: Any = None, source: str = "llm") -> Any:
+        return SimpleNamespace(seq=seq, type=tipo, data={"slot": slot, "value": valor, "source": source})
+
+    antes = [_ev(1, "slot_set", "ciudad", "Bogotá")]
+    assert not _dio_un_dato_nuevo(antes, 1)
+    assert not _dio_un_dato_nuevo([*antes, _ev(2, "slot_set", "ciudad", "Bogotá")], 1)  # repetido
+    assert not _dio_un_dato_nuevo([*antes, _ev(2, "slot_set", "total", 5, "action:cotizar")], 1)  # del servidor
+    assert _dio_un_dato_nuevo([*antes, _ev(2, "slot_set", "ciudad", "Cali")], 1)
+    assert _dio_un_dato_nuevo([*antes, _ev(2, "slot_set", "nombre", "Ana")], 1)
+    assert _dio_un_dato_nuevo([*antes, _ev(2, "slot_cleared", "ciudad"), _ev(4, "slot_set", "ciudad", "Bogotá")], 3)

@@ -50,6 +50,9 @@ dependencies = [
     "sentry-sdk>=2.69.2,<3",
     # Utilidades (QR de pago, ADR-0067)
     "qrcode[png]>=7.4",
+    # Versiones livianas de las fotos de producto (ADR-0085, adenda 2026-12-23). Procesa archivos que suben los
+    # usuarios: mantener al día. Desde 11.3 el guardado en WebP no hereda metadatos de la original.
+    "pillow>=11.3",
     # Catálogo del centro de pruebas (SPEC-30): YAML de solvershub-docs
     "pyyaml>=6.0",
     # Autoinstrumentación de trazas (ADR-0188): misma serie 0.66bN que semantic-conventions del SDK.
@@ -114,7 +117,8 @@ ignore = [
 # El contrato público de plugins declara `keywords` y `admin_menu` como
 # atributos de clase que las subclases sobrescriben con literales. Convertirlos
 # en ClassVar cambiaría la firma que siguen todos los plugins existentes.
-"core/mcp/types.py" = ["RUF012"]
+"packages/sdk/agentcore_sdk/herramientas.py" = ["RUF012"]
+"packages/sdk/agentcore_sdk/modulo.py" = ["RUF012"]
 "packages/pack-calendar/pack_calendar/module.py" = ["RUF012"]
 "packages/pack-calendar/pack_calendar/skills.py" = ["RUF012"]
 # Paginación genérica: usa `Generic[T]` (no PEP 695) porque mypy 1.11 todavía no
@@ -123,7 +127,8 @@ ignore = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["tests"]
+# Un pack que usa el SDK lleva sus pruebas consigo (ADR-0238); los nombres de archivo no se repiten entre carpetas.
+testpaths = ["tests", "packages/sdk/tests", "packages/pack-personal/tests"]
 # Los tests de integración comparten el engine async (singleton) y el stack real:
 # todas las corrutinas corren en un único loop de SESIÓN, no uno por test/módulo.
 asyncio_default_fixture_loop_scope = "session"

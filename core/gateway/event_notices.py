@@ -28,8 +28,19 @@ from sqlalchemy import select
 
 from core.db.models import AppSettings, Conversation, Message, MessageTemplate, WabaAccount
 from core.db.session import get_session
-from core.gateway.aviso_registry import aviso_registry
-from core.kernel.mensajes import (
+from core.events.aviso_registry import aviso_registry
+from core.marketing import CATEGORIA_MARKETING
+from core.shared.events import (
+    ON_APPOINTMENT_CONFIRMED,
+    ON_APPOINTMENT_NO_SHOW,
+    ON_APPOINTMENT_REMINDER,
+    ON_SUBSCRIPTION_CHARGE_REMINDER,
+    ON_SUBSCRIPTION_PAUSED,
+    ON_SUBSCRIPTION_TRIAL_ENDING,
+)
+from core.shared.exceptions import OutboundWindowExpiredError
+from core.shared.logger import get_logger
+from core.shared.mensajes import (
     EVENTOS,
     LLAVE_DE_RUTA,
     MAX_PARAM,  # noqa: F401  (reexport: nombre público desde ADR-0108)
@@ -42,10 +53,7 @@ from core.kernel.mensajes import (
     resolver_ruta,
     tiene_variables_fuera_del_cuerpo,
 )
-from core.kernel.mensajes import render_fallback as _render_fallback
-from core.marketing import CATEGORIA_MARKETING
-from core.shared.exceptions import OutboundWindowExpiredError
-from core.shared.logger import get_logger
+from core.shared.mensajes import render_fallback as _render_fallback
 from core.shared.tenant import get_current_tenant_id
 
 log = get_logger(__name__)
@@ -660,3 +668,21 @@ async def _aviso_por_canal(
             return pausa
         raise NoticeNotSentError(f"Aviso {event_key} sin encolar (pausa por uso o conversación)")
     return NoticeResult("texto", decision.tipo or "")
+
+
+def notice_key_for(topic: str, payload: dict[str, Any]) -> str:
+    """Clave estable del aviso: un reintento del evento no lo duplica (ADR-0108)."""
+    cargo = payload.get("charge_id")
+    if topic == ON_SUBSCRIPTION_CHARGE_REMINDER:
+        if payload.get("reenvio"):  # reenvío manual desde el panel (SPEC-35): no se funde con el del cron
+            return f"sub_resend:{cargo}:{payload['reenvio']}"
+        return f"sub_reminder:{cargo}:{payload.get('dias')}"
+    if topic == ON_SUBSCRIPTION_PAUSED:
+        return f"sub_paused:{payload.get('subscription_id')}:{cargo}"
+    if topic == ON_SUBSCRIPTION_TRIAL_ENDING:
+        return f"sub_trial_ending:{payload.get('subscription_id')}"
+    if topic == ON_APPOINTMENT_REMINDER:
+        return f"appt_reminder:{payload.get('appointment_id')}:{payload.get('horas')}"
+    if topic in (ON_APPOINTMENT_NO_SHOW, ON_APPOINTMENT_CONFIRMED):
+        return f"{topic}:{payload.get('appointment_id')}"
+    return f"sub_charge:{cargo}"

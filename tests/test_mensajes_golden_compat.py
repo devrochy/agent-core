@@ -17,9 +17,9 @@ from typing import Any
 import pytest
 
 import core.gateway.event_notices as notices
-from core.kernel import mensajes
 from core.kernel.opciones import mapeo
 from core.kernel.opciones.definicion import Definicion
+from core.shared import mensajes
 
 # --------------------------------------------------------------------------- código anterior (copia fiel)
 _ANTIGUO_PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z0-9_]+)\s*\}\}")

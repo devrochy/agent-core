@@ -245,9 +245,37 @@ async def _redis_get(tid: uuid.UUID, conversacion: uuid.UUID) -> str:
     return await get_redis().get(clave_redis(tid, conversacion, "visita_horarios"))
 
 
-async def test_inmueble_sin_asesor_no_ofrece_horarios() -> None:
+async def test_sin_equipo_registrado_la_visita_va_a_la_agenda_principal() -> None:
+    """Un negocio de una sola persona no registra asesores: se agenda en la agenda principal, sin responsable."""
+    from pack_inmobiliario.models import Visita
+    from sqlalchemy import select
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
     tid = await _negocio()
-    await _asesor(tid)
+    inmueble = await _inmueble(tid, None)
+    cliente = _Cliente(tid, await _cliente(tid))
+    await cliente.mostrar(inmueble)
+    r = await cliente.llamar("disponibilidad", {"indice": 1})
+    assert r.get("horarios"), r
+    r = await cliente.llamar("agendar", {"indice": 1, "horario": 1})
+    assert "error" not in r, r
+    async with tenant_scope(tid), get_session() as session:
+        visita = (await session.execute(select(Visita).where(Visita.tenant_id == tid))).scalar_one()
+    assert visita.asesor_admin_id is None and visita.reserva_id is not None
+
+
+async def test_con_equipo_un_inmueble_sin_asesor_no_ofrece_horarios() -> None:
+    from pack_inmobiliario.models import Asesor
+
+    from core.db.session import get_session
+    from core.shared.tenant import tenant_scope
+
+    tid = await _negocio()
+    admin = await _asesor(tid)
+    async with tenant_scope(tid), get_session() as session:
+        session.add(Asesor(tenant_id=tid, admin_id=admin, operaciones=["arriendo"]))
     inmueble = await _inmueble(tid, None)
     cliente = _Cliente(tid, await _cliente(tid))
     await cliente.mostrar(inmueble)
@@ -438,6 +466,36 @@ async def test_reprogramar_y_cancelar_solo_las_visitas_del_cliente() -> None:
     nueva = await cliente.llamar("disponibilidad", {"indice": 1})
     assert nueva["estado"] == "ok"
     assert (await cliente.llamar("agendar", {"indice": 1, "horario": 1}))["estado"] == "agendada"
+
+
+async def test_la_pregunta_del_agente_se_compara_con_el_estado_del_servidor() -> None:
+    """Adenda 2026-12-22 de ADR-0050: agendar y mover se reconocen solo con el horario y la visita reales."""
+    from pack_inmobiliario import pregunta_visita as p
+
+    from core.shared.tenant import tenant_scope
+
+    tid, _, inmueble, cliente = await _escenario()
+    ajeno = _Cliente(tid, await _cliente(tid))
+    await ajeno.mostrar(inmueble)
+
+    async def reconoce(fn: Any, args: dict[str, Any], texto: str, quien: _Cliente = cliente) -> bool:
+        async with tenant_scope(tid):
+            return await fn(args, quien.contexto(), texto)
+
+    r = await cliente.llamar("disponibilidad", {"indice": 1})
+    uno = r["horarios"][0]["etiqueta"]
+    agendo = f"Sería el {uno}. ¿Confirmas la visita al apartamento 1?"
+    assert await reconoce(p.por_agendar, {"indice": 1, "horario": 1}, agendo)
+    assert not await reconoce(p.por_agendar, {"indice": 1, "horario": 2}, agendo)
+    assert not await reconoce(p.por_agendar, {"indice": 2, "horario": 1}, agendo)
+    assert not await reconoce(p.por_agendar, {"indice": 1, "horario": 1}, agendo, ajeno)  # a él no se le ofreció
+
+    assert (await cliente.llamar("agendar", {"indice": 1, "horario": 1}))["estado"] == "agendada"
+    libres = (await cliente.llamar("disponibilidad", {"visita": 1}))["horarios"]
+    nuevo = libres[2]["etiqueta"]
+    muevo = f"Paso tu visita del {uno} al {nuevo}. ¿Confirmas el cambio?"
+    assert await reconoce(p.por_reprogramar, {"horario": 3}, muevo)
+    assert not await reconoce(p.por_reprogramar, {"horario": 1}, muevo)
 
 
 async def test_con_varias_visitas_pide_cual() -> None:

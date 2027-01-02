@@ -1044,7 +1044,12 @@ async def create_appointment(
                 raise ApiError.bad_request("El tipo de cita no es de este negocio.", "tipo_invalido")
         if payload.customer_id is not None:
             cliente = await session.get(Customer, payload.customer_id)
-            if cliente is None or cliente.tenant_id != principal.tenant_id or cliente.deleted_at is not None:
+            if (
+                cliente is None
+                or cliente.tenant_id != principal.tenant_id
+                or cliente.deleted_at is not None
+                or cliente.provisional  # comprador de la tienda sin compra confirmada
+            ):
                 raise ApiError.bad_request("El cliente no es de este negocio.", "cliente_invalido")
     zona = await _timezone_name()
     try:
@@ -1793,7 +1798,7 @@ async def oauth_start(
             "Configura las credenciales de Google del pack de Calendario antes de conectar.",
             "not_configured",
         )
-    destino = next if next.startswith("/") and not next.startswith("//") else "/calendario"
+    destino = next if next.startswith("/") and not next.startswith("//") else "/calendar"
     pista = ""
     if connection_id is not None:
         previos = await oauth._connection_tokens(connection_id)
@@ -1844,7 +1849,7 @@ async def oauth_callback(
 
     log = get_logger(__name__)
     marcador = request.cookies.get(_OAUTH_NEXT_COOKIE) or ""
-    destino = marcador if marcador.startswith("/") and not marcador.startswith("//") else "/calendario"
+    destino = marcador if marcador.startswith("/") and not marcador.startswith("//") else "/calendar"
 
     def volver(estado: str, **extra: str) -> RedirectResponse:
         respuesta = RedirectResponse(

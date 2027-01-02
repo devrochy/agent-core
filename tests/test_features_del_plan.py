@@ -66,6 +66,10 @@ async def test_config_publica_del_widget_expone_marca_propia(monkeypatch) -> Non
     async def resolver(key):
         return tid, {"enabled": True, "allowed_origins": ["https://a.test"], "turnstile": False}
 
+    async def _sin_audio() -> bool:
+        return False
+
+    monkeypatch.setattr(web_chat.chat_web_audio, "disponible", _sin_audio)
     monkeypatch.setattr(web_chat, "_resolve_by_key", resolver)
     estado = _con_plan(monkeypatch, "premium")
     r = await web_chat.web_chat_config("clave-publica")
@@ -75,6 +79,8 @@ async def test_config_publica_del_widget_expone_marca_propia(monkeypatch) -> Non
         "turnstile": False,
         "turnstile_site_key": "",
         "marca_propia": True,
+        "audio": False,
+        "audio_max_segundos": 60,
     }
     estado["plan"] = "basic"
     assert json.loads((await web_chat.web_chat_config("clave-publica")).body)["marca_propia"] is False

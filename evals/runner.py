@@ -286,8 +286,8 @@ async def run_scenario(
     # Antes se pasaban TODAS las skills del host, así que un escenario podía pasar
     # aunque el flujo del tenant excluyera la tool.
     from core.agents.flow import render_flow, resolve_flow
-    from core.leads.tools import es_de_captar_leads
     from core.referrals.acciones import es_de_referidos
+    from core.shared.captar_leads import es_de_captar_leads
     from core.shared.tenant import tenant_scope
 
     enabled = set(spec.packs) | {"core"}
@@ -439,8 +439,8 @@ async def main() -> int:
     # Tools del core (escalamiento, memoria, `sub_*`…): el loop real las tiene porque
     # `core/main.py` las registra al importar; el runner no importa `core.main`. Van ANTES de activar los
     # packs: el resumen de confirmación de un pack sobre una tool del core solo se registra si la tool ya existe.
+    from core.composicion.core_skill import register_core_skills
     from core.mcp.host import mcp_host as _host
-    from core.tools.core_skill import register_core_skills
 
     register_core_skills(_host)
     await plugin_manager.activate_all_configured()

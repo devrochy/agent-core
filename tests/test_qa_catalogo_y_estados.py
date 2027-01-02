@@ -196,8 +196,8 @@ def test_informe_markdown_y_correo():
     assert "### Falla · Prueba B" in md
     assert "[pantalla.png](/api/qa/attachments/abc)" in md
     assert "## Sin correr (1)" in md
-    correo = cuerpo_correo(inf, "https://panel/pruebas/informes/r1")
-    assert "Falla: Prueba B" in correo and "https://panel/pruebas/informes/r1" in correo
+    correo = cuerpo_correo(inf, "https://panel/testing/reports/r1")
+    assert "Falla: Prueba B" in correo and "https://panel/testing/reports/r1" in correo
 
 
 def test_captura_con_contenido_que_no_coincide_se_rechaza(tmp_path, monkeypatch):

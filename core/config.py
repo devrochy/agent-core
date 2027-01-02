@@ -87,6 +87,23 @@ class Settings(BaseSettings):
     # Reportes de clientes (SPEC-54, ADR-0213). Apagada hasta las pruebas del dueño: sin ella las rutas de
     # `/api/v1/feedback` responden 404.
     feedback_enabled: bool = Field(default=False, alias="FEEDBACK_ENABLED")
+    # Tienda virtual (SPEC-63, ADR-0235). Apagada: el panel no puede crear, publicar ni reanudar tiendas, y ninguna
+    # se muestra al público.
+    tienda_enabled: bool = Field(default=False, alias="TIENDA_ENABLED")
+    # Vence los pedidos de la tienda sin pagar y devuelve su stock (HU-TDA-06). Se enciende cuando API, worker y beat
+    # corren la misma versión.
+    tienda_vencimiento_enabled: bool = Field(default=False, alias="TIENDA_VENCIMIENTO_ENABLED")
+    # Turnstile de la plataforma para comprar en cualquier tienda (HU-TDA-07). Sin las dos llaves no hay compras: la
+    # tienda queda como vitrina.
+    tienda_turnstile_site_key: str = Field(default="", alias="TIENDA_TURNSTILE_SITE_KEY")
+    tienda_turnstile_secret: str = Field(default="", alias="TIENDA_TURNSTILE_SECRET")
+    # Dirección pública de cada tienda. En test, donde no hay comodín, el nombre va en la ruta:
+    # `https://tienda-test.solvershub.site/{subdominio}`.
+    tienda_url: str = Field(
+        default="https://{subdominio}.solvershub.site",
+        alias="TIENDA_URL",
+        pattern=r"^https?://(\{subdominio\}\.[a-z0-9.:-]+|[a-z0-9.:-]+/\{subdominio\})$",
+    )
     # HU-CRM-06 (ADR-0150): números (con o sin `+`) que pueden recibir un envío a un segmento
     # cuando el entorno no es producción real (desarrollo o test con QA_TESTERS_ENABLED). Vacío =
     # en esos entornos no sale ningún envío a un segmento. En producción no se mira.
@@ -382,6 +399,10 @@ class Settings(BaseSettings):
     # Días antes del fin del período en que el job de renovación genera el cobro del
     # siguiente y avisa por el canal preferido del negocio (HU-SH-04).
     billing_dias_renovacion: int = Field(default=5, ge=1, le=28, alias="BILLING_DIAS_RENOVACION")
+    # Negocios exentos del bloqueo por vencimiento, por UUID separados por coma: el de la casa
+    # (`solvershub`). No se bloquean, no pasan a `past_due` ni reciben cobros de renovación
+    # (`core/billing/exentos.py`, enmienda 2026-12-22 de ADR-0045). Vacío = nadie exento.
+    billing_negocios_exentos: str = Field(default="", alias="BILLING_NEGOCIOS_EXENTOS")
 
     # --- Aprovisionamiento automático de negocios (HU-SH-03, ADR-0121) ---
     # Negocios VENDEDORES por UUID, separados por coma (p. ej. el de `solvershub`): solo

@@ -423,6 +423,18 @@ class InmobiliarioConfig(BasePluginConfig):
         json_schema_extra={"mensaje": "whatsapp"},
     )
     boton_lista_horarios: str = Field(default="Ver horarios", max_length=20, description="Texto del botón que abre la lista de horarios")
+    texto_preguntar_visita: str = Field(
+        default="Visita a {inmueble}: {fecha} a las {hora}. ¿Confirmas?",
+        max_length=300,
+        description="Pregunta antes de agendar una visita; usa {inmueble}, {fecha} y {hora}",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
+    texto_preguntar_cambio_visita: str = Field(
+        default="Tu visita a {inmueble} pasaría al {fecha} a las {hora}. ¿Confirmas el cambio?",
+        max_length=300,
+        description="Pregunta antes de mover una visita; usa {inmueble}, {fecha} y {hora}",
+        json_schema_extra={"mensaje": "whatsapp"},
+    )
     texto_visita_confirmada: str = Field(
         default="¡Listo! Tu visita a {inmueble} quedó para el {fecha} a las {hora}. Te espera en {direccion}. Te recordaremos antes de la visita.",
         max_length=400,
@@ -558,6 +570,15 @@ class InmobiliarioConfig(BasePluginConfig):
         le=200,
         description="Inmuebles mínimos de una zona, tipo y operación para marcar precios atípicos al importar",
     )
+
+    @field_validator("texto_preguntar_visita", "texto_preguntar_cambio_visita")
+    @classmethod
+    def _dice_que_se_confirma(cls, texto: str) -> str:
+        """El «sí» del cliente vale por lo que leyó: la pregunta siempre nombra el inmueble, el día y la hora."""
+        faltan = [v for v in ("{inmueble}", "{fecha}", "{hora}") if v not in texto]
+        if faltan:
+            raise ValueError(f"A la pregunta le falta {', '.join(faltan)}")
+        return texto
 
     @field_validator("cma_pesos")
     @classmethod

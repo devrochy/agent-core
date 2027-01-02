@@ -28,6 +28,7 @@ from core.mcp.types import (
     MCPResource,
     MCPTool,
     ReferenciasFn,
+    RequisitosFn,
     Resolver,
     ResumenFn,
     ScopedHttp,
@@ -70,6 +71,8 @@ class MCPHost:
         self._resolvers: dict[str, Resolver] = {}
         # Resúmenes de confirmación por acción (HU-AOS-07): acción -> (fn, plugin_id).
         self._resumenes: dict[str, tuple[ResumenFn, str]] = {}
+        # Lo que falta antes de pedir la confirmación de una acción (adenda 2026-12-22 de ADR-0113).
+        self._requisitos: dict[str, tuple[RequisitosFn, str]] = {}
         # Respuestas por voz (ADR-0197): política y sintetizador por plugin.
         self._voice_policies: dict[str, VoicePolicyFn] = {}
         self._voice_synthesizers: dict[str, VoiceSynthesizerFn] = {}
@@ -123,7 +126,7 @@ class MCPHost:
             raise PluginError(self._active_plugin, f"Guardrail duplicado: {name}")
         # Los interruptores del verificador del core (y los nombres viejos que traducen)
         # son reservados: apagar uno de un pack apagaría el verificador (ADR-0119).
-        from core.orchestrator.verificador.verificador import ALIAS, TOGGLES
+        from core.shared.interruptores import ALIAS, TOGGLES
 
         if name in TOGGLES or name in ALIAS:
             raise PluginError(self._active_plugin, f"Nombre de guardrail reservado: {name}")
@@ -242,6 +245,21 @@ class MCPHost:
         """(fn, plugin_id) del resumen de una acción, o None (el motor filtra por packs permitidos)."""
         return self._resumenes.get(accion)
 
+    def register_requisitos(self, accion: str, fn: RequisitosFn) -> None:
+        """Registra qué falta antes de pedirle al cliente que confirme una acción del plugin que se activa.
+
+        Si `fn` devuelve una respuesta, el motor no muestra el resumen: se la da al modelo para que pida esos
+        datos primero. Solo para una tool que el mismo plugin ya registró; una por acción."""
+        plugin_id = self._active_plugin
+        tool = self._tools.get(accion)
+        if tool is None or tool.plugin_id != plugin_id or accion in self._requisitos:
+            raise PluginError(plugin_id, f"Requisitos inválidos o duplicados: {accion}")
+        self._requisitos[accion] = (fn, plugin_id)
+
+    def get_requisitos(self, accion: str) -> tuple[RequisitosFn, str] | None:
+        """(fn, plugin_id) de los requisitos de una acción, o None (el motor filtra por packs permitidos)."""
+        return self._requisitos.get(accion)
+
     def register_voice_policy(self, fn: VoicePolicyFn) -> None:
         """Registra la política de respuestas por voz del plugin que se activa (ADR-0197).
 
@@ -262,9 +280,28 @@ class MCPHost:
             raise PluginError(plugin_id, "Sintetizador de voz ya registrado")
         self._voice_synthesizers[plugin_id] = fn
 
-    async def resolve_voice(self, conversation_id: uuid.UUID, text: str) -> VoicePlan | None:
-        """Plan de voz del primer pack que lo pida, o None. Un fallo no frena a los demás."""
+    async def resolve_voice(
+        self, conversation_id: uuid.UUID, text: str, *, agent_id: uuid.UUID | None
+    ) -> VoicePlan | None:
+        """Plan de voz del primer pack que lo pida, o None. Un fallo no frena a los demás.
+
+        Solo se consultan los packs instalados en `agent_id`, el agente que contestó: la configuración del pack
+        es del negocio y no dice qué agente lo usa. Se mira la instalación viva, así que quitar la habilidad
+        apaga la voz al instante. Sin agente no hay voz."""
+        if agent_id is None or not self._voice_policies:
+            return None
+        from core.shared.puertos import puertos
+        from core.shared.tenant import get_current_tenant_id
+
+        tenant_id = get_current_tenant_id()
+        try:
+            instalados = await puertos().packs_del_agente(tenant_id, agent_id) if tenant_id is not None else []
+        except Exception:
+            log.exception("voice_installations_failed", agent_id=str(agent_id))
+            return None
         for plugin_id, fn in list(self._voice_policies.items()):
+            if plugin_id not in instalados:
+                continue
             try:
                 decision = await fn(conversation_id, text)
             except Exception:
@@ -299,7 +336,7 @@ class MCPHost:
         muestra sus argumentos: `title`, `duration_minutes`); el texto se sanea a una línea de
         hasta 40 caracteres. Son datos de la habilidad: sin override por negocio y fuera de la
         release (ver la adenda)."""
-        from core.kernel.confirmacion import limpiar
+        from core.shared.texto_seguro import limpiar
 
         plugin_id = self._active_plugin
         datos: set[str] = set()
@@ -334,9 +371,9 @@ class MCPHost:
 
     async def trigger_escalation(self, context: ToolContext, reason: str, summary: str = "") -> None:
         """API para que un plugin dispare el handoff nativo del core."""
-        from core.orchestrator.escalation import escalate
+        from core.shared.puertos import puertos
 
-        await escalate(context.conversation_id, reason=f"plugin:{reason}", summary=summary)
+        await puertos().escalar(context.conversation_id, reason=f"plugin:{reason}", summary=summary)
 
     # ------------------------------------------------------------ desregistro
     def remove_plugin(self, plugin_id: str) -> None:
@@ -348,6 +385,7 @@ class MCPHost:
         self._procedimientos.pop(plugin_id, None)
         self._resolvers = {k: v for k, v in self._resolvers.items() if v.plugin_id != plugin_id}
         self._resumenes = {k: v for k, v in self._resumenes.items() if v[1] != plugin_id}
+        self._requisitos = {k: v for k, v in self._requisitos.items() if v[1] != plugin_id}
         self._voice_policies.pop(plugin_id, None)
         self._voice_synthesizers.pop(plugin_id, None)
         self._rotulos.pop(plugin_id, None)

@@ -9,13 +9,15 @@ pago) y las acciones cuyo resumen arma la habilidad (`register_resumen`).
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from core.agents.credenciales import es_sensible
-from core.kernel.confirmacion import _rotulo
+from core.kernel.confirmacion import rotulo_visible
 from core.kernel.procedures import motor
 from core.mcp.host import MCPHost
 
@@ -61,7 +63,7 @@ PACKS: dict[str, Callable[[MCPHost], None]] = {
 
 @pytest.fixture(scope="module")
 def host() -> MCPHost:
-    from core.tools.core_skill import register_core_skills
+    from core.composicion.core_skill import register_core_skills
 
     h = MCPHost()
     register_core_skills(h)  # como en producción: las del core antes que los packs
@@ -73,8 +75,8 @@ def host() -> MCPHost:
 
 
 def _visible(nombre: str, pagos: frozenset[str]) -> bool:
-    # `_rotulo` sin rótulos devuelve None para lo que nunca se muestra (ids).
-    return _rotulo(nombre) is not None and not nombre.startswith("_") and not es_sensible(nombre) and nombre not in pagos
+    # `rotulo_visible` sin rótulos devuelve None para lo que nunca se muestra (ids).
+    return rotulo_visible(nombre) is not None and not nombre.startswith("_") and not es_sensible(nombre) and nombre not in pagos
 
 
 def _faltantes(host: MCPHost, pack_id: str) -> list[str]:
@@ -120,8 +122,16 @@ def test_la_confirmacion_de_agenda_sale_en_espanol(host: MCPHost) -> None:
         "duration_minutes": 60,
         "appointment_type_id": "17519655-56fc-4ae8-8811-72d4db895cbb",
     }
-    datos = datos_de_args(args, list(tool.parameters["properties"]))
-    cuerpo = armar("Agendar una cita", datos, "x", rotulos=host.get_rotulos("pack_calendar")).texto
+    slots = next(p for p in host.get_procedures()["pack_calendar"] if p.id == "pack_calendar.agendar_cita").slots
+    datos = [
+        dataclasses.replace(d, tipo=slots[d.nombre].type if d.nombre in slots else "")
+        for d in datos_de_args(args, list(tool.parameters["properties"]))
+    ]
+    cuerpo = armar(
+        "Agendar una cita", datos, "x", rotulos=host.get_rotulos("pack_calendar"), zona=ZoneInfo("America/Bogota")
+    ).texto
+    assert "• Fecha y hora: lunes 23 de noviembre de 2026, 3:00 p. m." in cuerpo and "2026-11-23T" not in cuerpo
+    assert args["start_datetime"] == "2026-11-23T15:00:00-05:00"  # lo que se firma y ejecuta no cambia
     for rotulo in ("Cita:", "Fecha y hora:", "Detalle:", "Correo:", "Duración (minutos):"):
         assert rotulo in cuerpo
     for tecnico in ("Title", "Start datetime", "Attendee email", "Duration minutes", "Appointment type"):

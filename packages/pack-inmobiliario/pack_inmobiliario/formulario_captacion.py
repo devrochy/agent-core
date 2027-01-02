@@ -32,6 +32,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from core import almacenamiento, consentimiento
+from core.almacenamiento.metadatos import quitar_exif_jpeg
 from core.almacenamiento.perfiles import StorageInvalido
 from core.datos_cliente import aviso as aviso_mod
 from core.db.models import AppSettings, Customer
@@ -78,41 +79,6 @@ def _respuesta(codigo: str, estado: int) -> JSONResponse:
 
 
 # ------------------------------------------------------------------------------------------------ piezas puras
-def quitar_exif_jpeg(datos: bytes) -> bytes:
-    """El JPEG sin los segmentos APP1 (Exif y XMP) y APP13 (IPTC): ahí van el GPS y el modelo de la cámara. Otros formatos
-    pasan igual.
-
-    Un JPEG mal formado levanta `ValueError`: no se guarda algo que no se pudo limpiar."""
-    if datos[:2] != b"\xff\xd8":
-        return datos
-    salida = bytearray(datos[:2])
-    pos = 2
-    while pos < len(datos):
-        if datos[pos] != 0xFF or pos + 1 >= len(datos):
-            raise ValueError("JPEG mal formado")
-        marcador = datos[pos + 1]
-        if marcador == 0xFF:  # relleno
-            pos += 1
-            continue
-        if marcador == 0xDA:  # inicio de los datos de imagen: el resto no lleva segmentos
-            salida += datos[pos:]
-            return bytes(salida)
-        if marcador == 0xD9 or 0xD0 <= marcador <= 0xD8 or marcador == 0x01:  # sin longitud
-            salida += datos[pos : pos + 2]
-            pos += 2
-            continue
-        if pos + 4 > len(datos):
-            raise ValueError("JPEG mal formado")
-        largo = int.from_bytes(datos[pos + 2 : pos + 4], "big")
-        fin = pos + 2 + largo
-        if largo < 2 or fin > len(datos):
-            raise ValueError("JPEG mal formado")
-        if marcador not in (0xE1, 0xED):
-            salida += datos[pos:fin]
-        pos = fin
-    return bytes(salida)
-
-
 def hostnames_permitidos(origenes: list[str]) -> list[str]:
     return [h for h in (turnstile.hostname_de(o) for o in origenes) if h]
 

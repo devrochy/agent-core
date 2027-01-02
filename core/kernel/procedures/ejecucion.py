@@ -31,8 +31,9 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from agentcore_contracts import Procedure, Slot, Stage
 from sqlalchemy import or_, select, text
@@ -42,12 +43,18 @@ from core.db.models import ConversationTask
 from core.kernel import state
 from core.kernel.procedures import comandos, motor, registro
 from core.kernel.procedures.catalogo import CORE_OWNER
-from core.kernel.procedures.textos import confirmacion_suficiente, error_de_resolver, mensaje
+from core.kernel.procedures.clasificador import es_si_directo, rechaza_lo_pedido
+from core.kernel.procedures.textos import (
+    confirmacion_suficiente,
+    error_de_resolver,
+    mensaje,
+    normalizar,
+)
 from core.kernel.state import Evento, Proyeccion
-from core.kernel.tarjeta import escapar
 from core.shared import turno as turno_vigente
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
+from core.shared.texto_seguro import MAX_VALOR_CHARS, escapar
 
 log = get_logger(__name__)
 
@@ -60,6 +67,9 @@ _TIMEOUT_RESOLVER_S = 3.0
 _TIMEOUT_RESUMEN_S = 2.0
 _SIN_RESUMEN_DEL_PACK = object()
 _MAX_LINEAS_RESUMEN = 20
+# Opciones vigentes de los datos con `enum` (adenda 2026-12-27 de ADR-0113): tope de todas juntas, como las referencias
+# del prompt (ADR-0130 §4). Es solo la oferta: si no alcanza, se ofrece el `enum` completo y el resolver decide al guardar.
+_TIMEOUT_OPCIONES_S = 0.5
 # Presupuesto de todos los resolvers de un `actualizar_tarea` (corren con la conversación bloqueada).
 _PRESUPUESTO_RESOLVERS_S = 5.0
 # Marca de "el último inbound fue un botón": ese turno no confirma por texto (el título del botón
@@ -106,6 +116,11 @@ class _EncargoIncompleto(Exception):
     def __init__(self, faltan: list[str]) -> None:
         super().__init__("encargo incompleto")
         self.faltan = faltan
+
+
+class _ResumenFallo(Exception):
+    """El resumen del pack no se pudo leer (excepción, timeout o resumen malformado): no dice nada de
+    los datos. Distinto de «el pack respondió sin líneas»."""
 
 
 class _NoGobierna(Exception):
@@ -245,10 +260,16 @@ async def _ultimo_inbound_respondido(session: AsyncSession, tenant_id: uuid.UUID
     ).scalar_one_or_none()
 
 
+def _dato_anulado(peticion: Evento) -> bool:
+    """¿Es la petición de un DATO cuyo mensaje no salió? (`_anular_peticion`): ningún «sí» la contesta y el
+    siguiente la vuelve a pedir. La de una acción la frena su hash."""
+    return (peticion.data.get("target") or {}).get("kind") == "slot" and peticion.data.get("args_hash") == "anulada"
+
+
 def _fresca(peticion: Evento | None, respondido: Any) -> bool:
     """¿La petición de confirmación es posterior al último mensaje del cliente que ya tuvo
     respuesta? (la hizo el turno inmediatamente anterior o este): solo a esa contesta un sí."""
-    return peticion is not None and respondido is not None and peticion.created_at > respondido
+    return peticion is not None and not _dato_anulado(peticion) and respondido is not None and peticion.created_at > respondido
 
 
 async def _ultimo_inbound(session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID) -> Any:
@@ -294,7 +315,7 @@ async def _contesta_el_mensaje_del_kernel(
     mensaje al cliente (no fallido: el del kernel) y el último mensaje del cliente es posterior a
     él. Un aviso proactivo ("¿confirmas tu cita? responde sí") o un mensaje de una persona del
     equipo en el medio, o un "sí" escrito antes de ver la pregunta, no confirman el dato."""
-    if peticion is None:
+    if peticion is None or _dato_anulado(peticion):
         return False
     fila = (
         await session.execute(
@@ -313,6 +334,11 @@ async def _contesta_el_mensaje_del_kernel(
     return bool(fila.entrada > fila.salida)
 
 
+_MAX_ECO = 2000  # caracteres del mensaje del kernel que se leen
+# Instagram rechaza un texto de más de 1000 bytes: la respuesta deja lugar a la pregunta del kernel.
+_MAX_ANTES_INSTAGRAM = 600
+
+
 async def _texto_del_mensaje_del_kernel(
     session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID, peticion: Evento | None
 ) -> str:
@@ -326,7 +352,7 @@ async def _texto_del_mensaje_del_kernel(
     filas = (
         await session.execute(
             text(
-                "SELECT left(content, 2000) AS content, created_at, "
+                f"SELECT left(content, {_MAX_ECO}) AS content, created_at, "
                 "(SELECT max(i.created_at) FROM messages i WHERE i.tenant_id = :t AND i.conversation_id = :c "
                 " AND i.deleted_at IS NULL AND i.direction = 'inbound' AND i.created_at > :p) AS entrada "
                 "FROM messages WHERE tenant_id = :t AND conversation_id = :c "
@@ -341,13 +367,76 @@ async def _texto_del_mensaje_del_kernel(
     return str(filas[0].content) if filas[0].entrada > filas[0].created_at else ""
 
 
+async def _mensaje_contestado_por_el_turno(
+    session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID, peticion: Evento | None, texto_cliente: str
+) -> str:
+    """Como `_texto_del_mensaje_del_kernel`, más estricto, para el «sí» a secas (revisión de seguridad
+    2026-12-22): el texto del único mensaje que salió después de la petición, o "" si
+    - hubo otra salida, aunque fallara (un resumen partido con un pedazo que no llegó);
+    - todavía está en cola: el cliente no lo ha visto;
+    - lo que el turno lee no es exactamente lo que el cliente escribió DESPUÉS de esa salida: un «sí»
+      escrito antes, que el debounce juntó con un «gracias» posterior, no contesta el resumen."""
+    if peticion is None:
+        return ""
+    filas = (
+        await session.execute(
+            text(
+                f"SELECT direction, status, left(content, {_MAX_ECO}) AS content FROM messages "
+                "WHERE tenant_id = :t AND conversation_id = :c AND deleted_at IS NULL AND created_at > :p "
+                "ORDER BY created_at, id LIMIT 12"
+            ),
+            {"t": tenant_id, "c": conversation_id, "p": peticion.created_at},
+        )
+    ).all()
+    salidas = [i for i, f in enumerate(filas) if f.direction == "outbound"]
+    if len(filas) == 12 or len(salidas) != 1 or filas[salidas[0]].status not in ("sent", "delivered", "read"):
+        return ""
+    escrito = " ".join(str(f.content or "") for f in filas[salidas[0] + 1 :])
+    if not normalizar(escrito) or normalizar(escrito) != normalizar(texto_cliente):
+        return ""
+    return str(filas[salidas[0]].content or "")
+
+
+def _contesta_el_resumen(eco: str, peticion: Evento | None, pendiente: Mapping[str, Any]) -> bool:
+    """¿`eco` (el único mensaje que salió después de la petición y que el cliente contesta) es el
+    resumen que armó el kernel? Solo a ese mensaje un «sí» a secas confirma una acción o una etapa
+    (adenda 2026-12-22 de ADR-0113). No vale si la petición se renovó (el mensaje que contesta es un
+    aviso, no el resumen), si el resumen pide aceptar documentos (ahí se exige la frase explícita) ni
+    si el texto llegó cortado y no se sabe si los pide."""
+    if not eco or len(eco) >= _MAX_ECO or pendiente.get("kind") not in ("action", "stage"):
+        return False
+    if peticion is None or peticion.data.get("renovada"):
+        return False
+    from core.kernel.confirmacion import rotulos_del_playbook
+
+    rotulos = rotulos_del_playbook().textos
+    encabezado = rotulos["encabezado"].partition("{")[0].strip()
+    return bool(encabezado) and encabezado in eco and rotulos["encabezado_documentos"] not in eco
+
+
 def _datos_de_peticion(peticion: Evento | None, pendiente: Mapping[str, Any]) -> dict[str, Any]:
     """Los datos para volver a pedir la MISMA confirmación (target, hash de args y huella)."""
     data: dict[str, Any] = {"target": {"kind": pendiente.get("kind"), "name": pendiente.get("name")}}
     for clave in ("args_hash", "resumen"):
-        if peticion is not None and peticion.data.get(clave):
+        if peticion is not None and peticion.data.get(clave) and not _dato_anulado(peticion):
             data[clave] = peticion.data[clave]
     return data
+
+
+def _dio_un_dato_nuevo(eventos: Sequence[Evento], al_empezar: int) -> bool:
+    """¿En este turno el modelo guardó un dato del cliente que no estaba, o con otro valor? (repetir
+    uno igual también deja `slot_set`)."""
+    antes: dict[str, Any] = {}
+    for e in eventos:
+        if e.type == "slot_cleared" and e.seq <= al_empezar:
+            antes.pop(str(e.data.get("slot")), None)
+        elif e.type == "slot_set":
+            nombre, valor = str(e.data.get("slot")), e.data.get("value")
+            if e.seq <= al_empezar:
+                antes[nombre] = valor
+            elif e.data.get("source") == "llm" and (nombre not in antes or antes[nombre] != valor):
+                return True
+    return False
 
 
 def rotulos_de(proc: Procedure | None) -> dict[str, str]:
@@ -593,12 +682,255 @@ async def _validar_dato(
     return (veredicto.value if veredicto.value is not None else v), None
 
 
+Opciones = dict[str, tuple[str, ...]]
+# Lo ya resuelto en el turno, por procedimiento, versión y datos. `None` en la clave sin datos = falló: no se reintenta.
+CacheDeOpciones = dict[tuple[str, str, str], Opciones | None]
+# Lo mismo para los requisitos adelantados; `None` = falló en este turno.
+CacheDeRequisitos = dict[tuple[str, str, str], tuple[str, ...] | None]
+# (dato que falta, dato guardado que puede traerlo) por los datos de la tarea.
+CacheDeDentro = dict[str, tuple[tuple[str, str], ...]]
+
+
+def _enum_con_opciones(proc: Procedure, permitidos: frozenset[str]) -> dict[str, tuple[Slot, Any]]:
+    """Los datos que escribe el modelo con `enum` y un resolver que sabe cuáles valen hoy: (dato, `candidatos`)."""
+    salida: dict[str, tuple[Slot, Any]] = {}
+    for n, slot in comandos.escribibles(proc).items():
+        r = registro.resolver(slot.resolver, permitidos) if slot.enum and slot.resolver else None
+        if r is not None and r.candidatos is not None:
+            salida[n] = (slot, r.candidatos)
+    return salida
+
+
+async def _leer_opciones(con_enum: Mapping[str, tuple[Slot, Any]], ctx: Any, datos: Mapping[str, Any]) -> Opciones:
+    """Las opciones que valen hoy de cada dato, en el orden del procedimiento (vacía si no vale ninguna)."""
+    salida: Opciones = {}
+    for nombre, (slot, candidatos) in con_enum.items():
+        activas = {str(o) for o in await candidatos(ctx, dict(datos))}
+        salida[nombre] = tuple(v for v in slot.enum or () if v in activas)
+    return salida
+
+
+async def opciones_vigentes(
+    foco: _Foco | None, ctx: Callable[[], Any], permitidos: frozenset[str], cache: CacheDeOpciones
+) -> Opciones:
+    """Las opciones que valen hoy de los datos con `enum` de la tarea en foco, según los `candidatos` de su resolver
+    (las formas de pago activas del agente). Solo los datos RECORTADOS: si valen todas, si no vale ninguna o si el
+    resolver falla, el dato no sale y el modelo ve lo de siempre. Nunca lanza. Va sin una sesión de base abierta: el
+    resolver abre la suya."""
+    if foco is None or _de_otro_agente(foco.fila):
+        return {}
+    con_enum = _enum_con_opciones(foco.proc, permitidos)
+    if not con_enum:
+        return {}
+    datos = motor.valores(foco.tarea)
+    fallo = (foco.proc.id, foco.proc.version, "")
+    clave = (foco.proc.id, foco.proc.version, motor.hash_args(datos))
+    if fallo in cache:
+        return {}
+    if (sabidas := cache.get(clave)) is not None:
+        return sabidas
+    salida: Opciones = {}
+    try:
+        async with asyncio.timeout(_TIMEOUT_OPCIONES_S):
+            leidas = await _leer_opciones(con_enum, ctx(), datos)
+        for nombre, vigentes in leidas.items():
+            if not vigentes:
+                log.warning("motor_dato_sin_opciones", procedure_id=foco.proc.id, dato=nombre)
+            elif len(vigentes) < len(con_enum[nombre][0].enum or ()):
+                salida[nombre] = vigentes
+    except Exception as exc:
+        log.warning("motor_opciones_fallo", procedure_id=foco.proc.id, error=type(exc).__name__)
+        cache[fallo] = None
+        return {}
+    cache[clave] = salida
+    return salida
+
+
+def datos_al_iniciar(proc: Procedure, permitidos: frozenset[str]) -> dict[str, tuple[Slot, Any]]:
+    """Los datos que se pueden guardar al abrir el recorrido (adenda 2026-12-28 de ADR-0113): solo los que se eligen de
+    una lista que el servidor conoce, públicos y sin confirmación propia. Los demás dependen del orden de las etapas."""
+    return {
+        n: (s, c) for n, (s, c) in _enum_con_opciones(proc, permitidos).items()
+        if s.dataClass == "public" and not s.confirm
+    }
+
+
+async def opciones_al_iniciar(
+    candidatos: Sequence[Procedure], ctx: Callable[[], Any], permitidos: frozenset[str], cache: CacheDeOpciones
+) -> Opciones:
+    """Los datos que ofrece `iniciar_procedimiento`, con TODAS las opciones que valen hoy. Al revés que con la tarea en
+    foco, un dato que no se pudo leer o sin opciones no se ofrece: nunca sale el `enum` completo. Tampoco un nombre que
+    dos recorridos usan con opciones distintas: el modelo no sabría cuál vale. Nunca lanza."""
+    salida: Opciones = {}
+    ambiguos: set[str] = set()
+    for proc in candidatos:
+        con_enum = datos_al_iniciar(proc, permitidos)
+        if not con_enum:
+            continue
+        clave = ("iniciar", proc.id, proc.version)
+        if clave not in cache:
+            try:
+                async with asyncio.timeout(_TIMEOUT_OPCIONES_S):
+                    cache[clave] = await _leer_opciones(con_enum, ctx(), {})
+            except Exception as exc:
+                log.warning("motor_opciones_fallo", procedure_id=proc.id, error=type(exc).__name__)
+                cache[clave] = None
+        for nombre, vigentes in (cache[clave] or {}).items():
+            if not vigentes:
+                continue
+            if salida.setdefault(nombre, vigentes) != vigentes:
+                ambiguos.add(nombre)
+    if ambiguos:
+        log.warning("motor_datos_de_inicio_ambiguos", datos=sorted(ambiguos))
+    return {n: v for n, v in salida.items() if n not in ambiguos}
+
+
+async def _consultar_requisitos(
+    foco: _Foco, accion: str, args: Mapping[str, Any], ctx: Callable[[], Any], permitidos: frozenset[str], timeout: float
+) -> dict[str, Any] | None:
+    """Lo que responde el pack (`register_requisitos`) sobre una acción por confirmar. Lanza si falla o tarda."""
+    from core.mcp.host import mcp_host
+
+    registrado = mcp_host.get_requisitos(accion)
+    if registrado is None or registrado[1] not in permitidos:
+        return None
+    # Solo lo que el modelo puede guardar en ESTA versión del procedimiento: en una release congelada sin esos
+    # datos, pedirlos sería un bucle.
+    guardables = frozenset(n for n, slot in foco.proc.slots.items() if not str(slot.setBy or "").startswith("action:"))
+    async with asyncio.timeout(timeout):
+        falta = await registrado[0](dict(args), ctx(), motor.valores(foco.tarea), guardables)
+    return dict(falta) if falta else None
+
+
+async def requisitos_adelantados(
+    foco: _Foco | None, ctx: Callable[[], Any], permitidos: frozenset[str], cache: CacheDeRequisitos
+) -> tuple[str, ...]:
+    """Los datos que la acción por confirmar de la etapa SIGUIENTE va a exigir, para pedirlos junto con los de esta
+    (adenda 2026-12-28 de ADR-0113). Vacío si la etapa no le pide nada al cliente. Es solo la oferta: no frena la etapa.
+    Nunca lanza y va sin una sesión de base abierta, como `opciones_vigentes`."""
+    if foco is None or _de_otro_agente(foco.fila) or not motor.siguientes_datos(foco.proc, foco.stage, foco.tarea):
+        return ()
+    proxima = motor.siguiente(foco.proc, foco.stage)
+    accion = proxima.exitWhen.action if proxima is not None and proxima.exitWhen is not None else None
+    if proxima is None or not accion or not motor.requiere_confirmacion(proxima, accion):
+        return ()
+    fallo = (foco.proc.id, foco.proc.version, "")
+    clave = (foco.proc.id, foco.proc.version, f"{foco.stage.id}:{motor.hash_args(motor.valores(foco.tarea))}")
+    if fallo in cache:
+        return ()
+    if (sabidos := cache.get(clave)) is not None:
+        return sabidos
+    try:
+        falta = await _consultar_requisitos(foco, accion, {}, ctx, permitidos, _TIMEOUT_OPCIONES_S)
+    except Exception as exc:
+        log.warning("motor_requisitos_fallo", accion=accion, error=type(exc).__name__)
+        cache[fallo] = None
+        return ()
+    salida = _faltantes(foco, falta)
+    cache[clave] = salida
+    return salida
+
+
+def _accion_con_requisitos(proc: Procedure) -> str | None:
+    from core.mcp.host import mcp_host
+
+    return next((a for s in proc.stages for a in s.actions if mcp_host.get_requisitos(a) is not None), None)
+
+
+async def datos_que_exige_la_accion(
+    foco: _Foco, ctx: Callable[[], Any], permitidos: frozenset[str]
+) -> tuple[str, ...]:
+    """Los datos que el modelo puede guardar, que exige la acción por confirmar y que todavía no están. En cualquier etapa.
+    Puede lanzar; va sin una sesión de base abierta."""
+    accion = _accion_con_requisitos(foco.proc)
+    if accion is None:
+        return ()
+    falta = await _consultar_requisitos(foco, accion, {}, ctx, permitidos, _TIMEOUT_OPCIONES_S)
+    return _faltantes(foco, falta)
+
+
+def _faltantes(foco: _Foco, falta: Mapping[str, Any] | None) -> tuple[str, ...]:
+    nombres = (falta or {}).get("missing_fields")
+    vals, escribibles = motor.valores(foco.tarea), comandos.escribibles(foco.proc)
+    return tuple(
+        n for n in dict.fromkeys(nombres if isinstance(nombres, list | tuple) else ())
+        if isinstance(n, str) and n in escribibles and vals.get(n) is None
+    )
+
+
+async def _datos_del_recorrido_anterior(
+    tenant_id: uuid.UUID, conversation_id: uuid.UUID, customer_id: uuid.UUID, procedure_id: str, dueno: uuid.UUID | None
+) -> dict[str, Any]:
+    """Lo que el cliente dio en el último recorrido igual, del mismo agente, que empezó y TERMINÓ en este tramo de la
+    conversación. {} si no hay, si retiró el permiso de tratar sus datos o si son de antes de borrar su memoria."""
+    from core import consentimiento
+    from core.db.session import get_session
+
+    async with get_session() as s:
+        permiso = await consentimiento.ultima_fila(s, tenant_id, customer_id)
+        if permiso is not None and permiso.estado == consentimiento.REVOCADO:
+            return {}
+        slots = (
+            await s.execute(
+                text(
+                    "SELECT t.slots FROM conversation_tasks t "
+                    "JOIN conversations c ON c.tenant_id = t.tenant_id AND c.id = t.conversation_id "
+                    "JOIN customers cu ON cu.tenant_id = c.tenant_id AND cu.id = c.customer_id "
+                    "WHERE t.tenant_id = :t AND t.conversation_id = :c AND c.customer_id = :cu AND t.procedure_id = :p "
+                    "AND t.status = 'completed' AND t.parent_task_id IS NULL AND t.created_at >= c.episode_started_at "
+                    "AND (cu.memory_purged_at IS NULL OR t.created_at > cu.memory_purged_at) "
+                    "AND t.owner_instance_id IS NOT DISTINCT FROM CAST(:dueno AS uuid) "
+                    "ORDER BY t.completed_at DESC LIMIT 1"
+                ),
+                {"t": tenant_id, "c": conversation_id, "cu": customer_id, "p": procedure_id, "dueno": dueno},
+            )
+        ).scalar_one_or_none()
+    return {
+        str(n): m["value"] for n, m in (slots or {}).items()
+        if isinstance(m, Mapping) and m.get("source") == "llm" and m.get("value") is not None
+    }
+
+
+async def datos_dentro_de_otros(
+    foco: _Foco | None, ctx: Callable[[], Any], permitidos: frozenset[str], cache: CacheDeDentro
+) -> tuple[tuple[str, str], ...]:
+    """Los datos que exige la acción por confirmar y que, según el pack, pueden venir dentro de otro ya guardado (la ciudad
+    en la dirección). Vale en cualquier etapa: se avisa al guardar, no al pedir (adenda 2026-12-28 c de ADR-0113). El
+    motor no los separa: lo decide el modelo. Nunca lanza y va sin una sesión de base abierta."""
+    if foco is None or _de_otro_agente(foco.fila):
+        return ()
+    accion = _accion_con_requisitos(foco.proc)
+    if accion is None:
+        return ()
+    vals = motor.valores(foco.tarea)
+    clave = f"{foco.proc.id}:{foco.proc.version}:{motor.hash_args(vals)}"
+    if clave not in cache:
+        cache[clave] = ()
+        try:
+            falta = await _consultar_requisitos(foco, accion, {}, ctx, permitidos, _TIMEOUT_OPCIONES_S)
+        except Exception as exc:
+            log.warning("motor_requisitos_fallo", accion=accion, error=type(exc).__name__)
+            return ()
+        dentro, escribibles = (falta or {}).get("inside_of"), comandos.escribibles(foco.proc)
+        cache[clave] = tuple(
+            (n, en) for n, en in (dentro.items() if isinstance(dentro, Mapping) else ())
+            if n in escribibles and vals.get(n) is None and en in escribibles and vals.get(en) is not None
+        )
+    return cache[clave]
+
+
 def _contexto_de_herramienta(
-    conversation_id: uuid.UUID, customer_id: uuid.UUID, channel: str, clave: str, identidad: Any = None
+    conversation_id: uuid.UUID,
+    customer_id: uuid.UUID,
+    channel: str,
+    clave: str,
+    identidad: Any = None,
+    en_prueba: bool = False,
 ) -> Any:
     """`identidad` (HU-AOS-19): el agente destino de un encargo; sus resolvers corren con su
     identidad y sin escribir memoria."""
     from core.mcp.host import new_tool_context
+    from core.mcp.sandbox import SandboxPrueba
     from core.shared import release_vigente
 
     agente = identidad or release_vigente.agente_del_turno()
@@ -614,6 +946,7 @@ def _contexto_de_herramienta(
         agent_id=agente.agent_id if agente is not None else None,
         agent_version_id=agente.version_id if agente is not None else None,
         knowledge=conocimiento if isinstance(conocimiento, dict) else None,
+        sandbox=SandboxPrueba.de_contexto(conversation_id) if en_prueba else None,
     )
 
 
@@ -648,7 +981,20 @@ class ContextoMotor:
         declaradas_por_el_agente: frozenset[str] | None = None,
         a2a: Any = None,
         colaboracion: Any = None,
+        opciones: Opciones | None = None,
+        cache_de_opciones: CacheDeOpciones | None = None,
+        cache_de_requisitos: CacheDeRequisitos | None = None,
     ) -> None:
+        # Opciones recortadas de los datos de la tarea en foco (`opciones_vigentes`): se renuevan con el foco.
+        self._opciones: Opciones = dict(opciones or {})
+        self._cache_de_opciones: CacheDeOpciones = cache_de_opciones if cache_de_opciones is not None else {}
+        self._cache_de_requisitos: CacheDeRequisitos = cache_de_requisitos if cache_de_requisitos is not None else {}
+        self._cache_de_dentro: CacheDeDentro = {}
+        # Datos que ofrece `iniciar_procedimiento` (`opciones_al_iniciar`): solo sin tarea en foco.
+        self._al_iniciar: Opciones = {}
+        # Prueba del panel (HU-ARCH-14): lo que escriben las acciones vive en su sandbox, y el resumen se lee de ahí.
+        # Lo fija `contexto_del_motor` con lo que sabe el loop.
+        self.en_prueba = False
         # HU-AOS-20: banderas de la colaboración del negocio (`banderas.Colaboracion`), ya leídas
         # con el resto de banderas del turno; las usa el verificador (horarios y preguntas).
         self.colaboracion = colaboracion
@@ -671,11 +1017,13 @@ class ContextoMotor:
         # Datos de la tarea en foco que el motor fijó en ESTE turno por `actualizar_tarea` (todo o
         # nada: solo los aceptados). Evidencia del verificador para "anoté tu dirección" (ADR-0119).
         self.datos_fijados: set[str] = set()
+        # El modelo ya intentó guardar un dato personal en este turno: no se le insiste con los del recorrido anterior.
+        self._intento_guardar = False
         self._base = list(herramientas_base)
         self._candidatas = list(candidatas)
         # Captar leads es del core pero se comporta como la acción de una habilidad (ADR-0193 §2): no se ofrece en
         # cualquier etapa ni se salta el lock.
-        from core.leads.tools import ACCIONES_CAPTAR_LEADS
+        from core.shared.captar_leads import ACCIONES_CAPTAR_LEADS
 
         self._core = frozenset(
             t.name
@@ -683,6 +1031,7 @@ class ContextoMotor:
             if getattr(t, "plugin_id", "") == CORE_OWNER and t.name not in ACCIONES_CAPTAR_LEADS
         )
         self._foco = foco
+        self._foco_al_empezar = foco is not None
         self._seq_al_empezar = dict(seq_al_empezar or {})
         # Procedimientos con una tarea abierta: no son candidatos de `iniciar_procedimiento`.
         self._abiertas = frozenset(abiertas)
@@ -935,6 +1284,28 @@ class ContextoMotor:
             destinos_de_handoff=self._destinos_de_handoff(),
             oferta_encargos=self._oferta_encargos() if comandos.ENCARGAR in nombres else (),
             oferta_consultas=self._oferta_consultas() if comandos.CONSULTAR in nombres else (),
+            opciones=self._opciones,
+            al_iniciar=self._al_iniciar,
+        )
+
+    async def cargar_datos_de_inicio(self) -> None:
+        """Lee los datos que se pueden dar al abrir un recorrido. Con una tarea en foco no hay nada que abrir."""
+        self._al_iniciar = {}
+        if self._foco is not None:
+            return
+        self._al_iniciar = await opciones_al_iniciar(
+            self._candidatos()[: comandos.MAX_CANDIDATOS], self._ctx_resolver, self._permitidos, self._cache_de_opciones
+        )
+
+    def _ctx_resolver(self) -> Any:
+        return _contexto_de_herramienta(
+            self.conversation_id, self.customer_id, self.channel, f"{self.conversation_id}:resolver"
+        )
+
+    def _ctx_requisitos(self) -> Any:
+        return _contexto_de_herramienta(
+            self.conversation_id, self.customer_id, self.channel, f"{self.conversation_id}:requisitos",
+            en_prueba=self.en_prueba,
         )
 
     def afirmaciones(self) -> list[Any]:
@@ -951,6 +1322,130 @@ class ContextoMotor:
                 log.warning("motor_afirmaciones_fallo", procedure_id=proc.id, error=type(exc).__name__)
         return salida
 
+    @property
+    def tarjeta_para_la_accion(self) -> str:
+        """La tarjeta que acompaña el resultado de la acción que cambió la etapa. "" si la tarea en foco la sigue otro
+        agente (una pausada que se retomó): sus datos no se repiten en el hilo de este."""
+        return "" if self._foco is not None and _de_otro_agente(self._foco.fila) else self.tarjeta
+
+    def aviso_sin_abrir(self, accion: str) -> str:
+        """Lo que acompaña el resultado de una consulta que es el primer paso de un recorrido sin abrir: si el cliente ya
+        lo pidió, se abre en vez de ofrecérselo. Solo los recorridos que guardan al abrir lo que el cliente ya eligió. ""
+        si no aplica. Nunca lanza."""
+        try:
+            if self._foco is not None or self._sin_gobierno is not None or not self._al_iniciar:
+                return ""
+            if comandos.INICIAR not in self._comandos_aplicables():
+                return ""
+            ids = [
+                p.id for p in self._candidatos()[: comandos.MAX_CANDIDATOS]
+                if p.stages and accion in p.stages[0].actions
+                and self._al_iniciar.keys() & datos_al_iniciar(p, self._permitidos).keys()
+            ]
+            return mensaje("recorrido_sin_abrir", procedimientos=", ".join(ids)) if ids else ""
+        except Exception as exc:
+            log.warning("motor_aviso_sin_abrir_fallo", error=type(exc).__name__)
+            return ""
+
+    async def aviso_dentro_de_otro(self) -> str:
+        """Lo que acompaña el último resultado si un dato guardado en ESTE turno puede traer adentro uno que falta. "" si no
+        aplica. Nunca lanza."""
+        try:
+            # Sin tarjeta falló la relectura: el foco puede ser de una tarea que ya se cerró.
+            if self._foco is None or not self.tarjeta or not self.datos_fijados:
+                return ""
+            pares = await datos_dentro_de_otros(
+                self._foco, self._ctx_requisitos, self._permitidos, self._cache_de_dentro
+            )
+            rotulos, vals = rotulos_de(self._foco.proc), motor.valores(self._foco.tarea)
+            return " ".join(
+                mensaje(
+                    "dato_dentro_de_otro", guardado=escapar(rotulos.get(en) or en), valor=escapar(vals[en]),
+                    rotulo=escapar(rotulos.get(n) or n), dato=n,
+                )
+                for n, en in pares if en in self.datos_fijados
+            )
+        except Exception as exc:
+            log.warning("motor_aviso_dentro_de_otro_fallo", error=type(exc).__name__)
+            return ""
+
+    async def aviso_de_datos_anteriores(self) -> str:
+        """Lo que acompaña el último resultado si este recorrido va a pedir datos personales que el cliente ya dio en el
+        anterior de este tramo de la conversación (adenda 2027-01-01 b de ADR-0113). Solo los que exige la acción por
+        confirmar (`register_requisitos`) o la etapa. No escribe nada: los guarda el modelo. "" si no aplica. Nunca lanza."""
+        try:
+            foco = self._foco
+            if foco is None or not self.tarjeta or self._intento_guardar or _de_otro_agente(foco.fila):
+                return ""
+            # En el primer paso todavía se elige qué se pide: los datos personales van después.
+            if _accion_con_requisitos(foco.proc) is None or foco.stage.id == foco.proc.stages[0].id:
+                return ""
+            de_la_etapa = motor.siguientes_datos(foco.proc, foco.stage, foco.tarea)
+            exigidos = await datos_que_exige_la_accion(foco, self._ctx_requisitos, self._permitidos)
+            escribibles = comandos.escribibles(foco.proc)
+            pedir = [
+                n for n in dict.fromkeys((*de_la_etapa, *exigidos))
+                if n in escribibles and foco.proc.slots[n].dataClass == "pii"
+            ]
+            if not pedir:
+                return ""
+            antes = await _datos_del_recorrido_anterior(
+                self.tenant_id, self.conversation_id, self.customer_id, foco.proc.id, foco.fila.owner_instance_id
+            )
+            rotulos = rotulos_de(foco.proc)
+            datos = ", ".join(
+                f"{escapar(rotulos.get(n) or n)} ({n}): {escapar(antes[n])}" for n in pedir
+                # Más largo saldría cortado, y el modelo guardaría el dato incompleto.
+                if n in antes and len(str(antes[n])) <= MAX_VALOR_CHARS
+            )
+            return mensaje("datos_del_anterior", datos=datos) if datos else ""
+        except Exception as exc:
+            log.warning("motor_aviso_de_datos_anteriores_fallo", error=type(exc).__name__)
+            return ""
+
+    async def aviso_sin_guardar(self) -> str:
+        """Lo que se le dice al modelo si va a responder sin guardar nada mientras un dato espera el «sí» del cliente y
+        el pedido todavía exige otros: con esa espera la tarjeta ya no los pide, y el modelo preguntaba «¿están
+        correctos?» en vez de guardarlos (adenda 2026-12-29 de ADR-0113). "" si no aplica. Nunca lanza."""
+        from core.kernel.procedures.clasificador import es_asentimiento
+
+        try:
+            foco = self._foco
+            pendiente = foco.tarea.pending_confirmation if foco is not None else None
+            if foco is None or _de_otro_agente(foco.fila) or not pendiente or pendiente.get("kind") != "slot":
+                return ""
+            if int(pendiente.get("seq") or 0) > self._seq_al_empezar.get(foco.fila.id, 0):
+                return ""  # pedida en este turno: sale el mensaje del kernel
+            if self.por_boton or not self.texto_cliente.strip() or es_asentimiento(self.texto_cliente):
+                return ""
+            faltan = await datos_que_exige_la_accion(foco, self._ctx_requisitos, self._permitidos)
+            if not faltan:
+                return ""
+            rotulos = rotulos_de(foco.proc)
+            log.info("motor_aviso_sin_guardar", procedure_id=foco.proc.id, etapa=foco.stage.id, faltan=len(faltan))
+            return mensaje("datos_sin_guardar", datos=", ".join(f"{escapar(rotulos.get(n) or n)} ({n})" for n in faltan))
+        except Exception as exc:
+            log.warning("motor_aviso_sin_guardar_fallo", error=type(exc).__name__)
+            return ""
+
+    def aviso_de_resumen_propio(self, respuesta: str) -> str:
+        """Lo que se le dice al modelo si va a responder con una copia del resumen del sistema sin un recorrido abierto: el
+        cliente confirmaría algo que no existe (adenda 2027-01-01 de ADR-0113). "" si no aplica. Nunca lanza."""
+        from core.kernel.confirmacion import imita_resumen
+
+        try:
+            if self._foco is not None or self._sin_gobierno is not None or not imita_resumen(respuesta):
+                return ""
+            if self._foco_al_empezar:
+                return ""  # el recorrido se cerró en este turno: lo que resume ya se hizo
+            if comandos.INICIAR not in self._comandos_aplicables():
+                return ""
+            ids = [p.id for p in self._candidatos()[: comandos.MAX_CANDIDATOS]]
+            return mensaje("resumen_sin_recorrido", procedimientos=", ".join(ids))
+        except Exception as exc:
+            log.warning("motor_aviso_de_resumen_propio_fallo", error=type(exc).__name__)
+            return ""
+
     def es_comando(self, nombre: str) -> bool:
         """¿Lo despacha el motor? Solo los nombres reservados de los comandos."""
         return nombre in comandos.NOMBRES
@@ -961,6 +1456,9 @@ class ContextoMotor:
 
         Un comando que no aplica al estado actual (no se ofreció o el estado cambió en el lote) o
         con argumentos fuera del schema no se aplica. Nunca lanza."""
+        if nombre == comandos.ACTUALIZAR and self._foco is not None and isinstance(slots := args.get("slots"), Mapping):
+            definidos = self._foco.proc.slots
+            self._intento_guardar |= any(n in definidos and definidos[n].dataClass == "pii" for n in slots)
         try:
             error = comandos.argumentos_invalidos(nombre, args)
             if error is None and nombre not in self._comandos_aplicables():
@@ -1030,9 +1528,20 @@ class ContextoMotor:
                             args, h = firmados
                             gobernada.args = args
                             gobernada.con_lo_confirmado = True
+                    if not motor.accion_confirmada(eventos, accion, h):
+                        # Adenda 2026-12-22: lo que el servidor va a exigir después del sí se pide antes del resumen.
+                        falta = await self._requisitos_que_faltan(foco, accion, args)
+                        if falta is not None:
+                            log.info("motor_requisitos_sin_cumplir", accion=accion, etapa=foco.stage.id)
+                            return Previo(Decision(falta, "denied", h))
                     # HU-AOS-07: con resumen del pack, la confirmación vale para ESE resumen (el
                     # total leído del estado): si cambió con los mismos args, se pide otra vez.
                     huella = await self._huella_del_pack(foco, accion, args)
+                    if huella == "":
+                        # El pack no arma un resumen con estos argumentos: pedir el sí sería un
+                        # bucle. No se registra petición; el modelo lee el error y corrige.
+                        log.info("motor_resumen_rechazado", accion=accion, etapa=foco.stage.id)
+                        return Previo(Decision({"error": mensaje("resumen_rechazado", accion=accion)}, "denied", h))
                     confirmada = motor.accion_confirmada(eventos, accion, h) and (
                         huella is None or (huella != "" and huella == motor.huella_pedida(eventos, accion, h))
                     )
@@ -1255,14 +1764,22 @@ class ContextoMotor:
                 filas = await state.tareas_abiertas(s, tenant_id=self.tenant_id, conversation_id=self.conversation_id)
                 self._abiertas = frozenset(f.procedure_id for f in filas)
                 self._abiertas_propias = _propias(filas)
-                tarjeta = _tarjeta(filas, self._sobrantes)
                 self._foco = await _foco(s, self.tenant_id, self.conversation_id, self._permitidos)
-                self._sin_gobierno = _sin_gobierno(filas, self._foco)
-                self.tarjeta = self._con_pista_sin_foco(tarjeta)
+            self._sin_gobierno = _sin_gobierno(filas, self._foco)
+            self._opciones = await opciones_vigentes(
+                self._foco, self._ctx_resolver, self._permitidos, self._cache_de_opciones
+            )
+            tambien = await requisitos_adelantados(
+                self._foco, self._ctx_requisitos, self._permitidos, self._cache_de_requisitos
+            )
+            await self.cargar_datos_de_inicio()
+            self.tarjeta = self._con_pista_sin_foco(_tarjeta(filas, self._sobrantes, self._opciones, tambien))
             return True
         except Exception as exc:
             log.warning("motor_releer_foco_fallo", error=type(exc).__name__)
             self.tarjeta = ""
+            self._opciones = {}
+            self._al_iniciar = {}
             self._sin_gobierno = None  # fail-closed: las puertas siguen ocultas
             return False
 
@@ -1319,7 +1836,14 @@ class ContextoMotor:
         - Sin pendiente y con un dato que es lo único que bloquea la etapa (una tarea que quedó
           así, p. ej. por un dato que llegó con un botón): se pide.
 
-        Acciones y etapas no cambian: siguen con su confirmación estricta. Sin nada de eso en la
+        - Pendiente de una acción o una etapa y el cliente contesta «sí» a secas al resumen del
+          kernel: la confirma el kernel, como el toque del botón (adenda 2026-12-22 de ADR-0113).
+          La confirmación explícita («Sí, confirmo») sigue entrando por `confirmar_tarea`.
+
+        - Pendiente de una acción y el cliente dice que no: la petición se anula, así el botón de ese
+          resumen deja de valer aunque el modelo no llame `cancelar_tarea` (adenda 2026-12-31).
+
+        Sin nada de eso en la
         proyección que ya se leyó, no toca la base. Best-effort: un fallo se loguea y el turno sigue.
 
         Antes, una regla `start` del router (HU-AOS-17) inicia su procedimiento por `_iniciar`
@@ -1330,7 +1854,10 @@ class ContextoMotor:
         tarea, proc, stage = self._foco.tarea, self._foco.proc, self._foco.stage
         pendiente = tarea.pending_confirmation
         de_dato = isinstance(pendiente, Mapping) and pendiente.get("kind") == "slot"
-        if not de_dato and motor.dato_por_confirmar(proc, stage, tarea) is None:
+        de_accion = isinstance(pendiente, Mapping) and pendiente.get("kind") in ("action", "stage")
+        si_directo = de_accion and es_si_directo(self.texto_cliente)
+        puede_rechazar = de_accion and rechaza_lo_pedido(self.texto_cliente, directo=True)
+        if not de_dato and not si_directo and not puede_rechazar and motor.dato_por_confirmar(proc, stage, tarea) is None:
             return
         task_id = self._foco.fila.id
         try:
@@ -1438,7 +1965,7 @@ class ContextoMotor:
             await self._releer_seguro()
 
     async def _confirmaciones_al_empezar(self, task_id: uuid.UUID) -> bool:
-        """True si confirmó un dato. Todo se relee bajo el lock (el botón del consumer compite)."""
+        """True si confirmó lo pendiente. Todo se relee bajo el lock (el botón del consumer compite)."""
         async with _con_lock(self.tenant_id, self.conversation_id) as s:
             foco = await _foco(s, self.tenant_id, self.conversation_id, self._permitidos)
             if foco is None or foco.fila.id != task_id:
@@ -1451,7 +1978,9 @@ class ContextoMotor:
                     log.info("motor_dato_por_confirmar", procedure_id=foco.proc.id, etapa=foco.stage.id)
                 return False
             if pendiente.get("kind") != "slot":
-                return False
+                if await self._no_al_resumen(s, foco, pendiente):
+                    return False
+                return await self._si_al_resumen(s, foco, pendiente)
             slot = foco.proc.slots.get(str(pendiente.get("name") or ""))
             clase = slot.dataClass if slot is not None else "payment"
             if not confirmacion_suficiente(self.texto_cliente, kind="slot", data_class=clase):
@@ -1464,6 +1993,44 @@ class ContextoMotor:
             await _confirmar_pendiente(s, foco)
             log.info("motor_dato_confirmado_al_empezar", procedure_id=foco.proc.id)
             return True
+
+    async def _no_al_resumen(self, s: AsyncSession, foco: _Foco, pendiente: Mapping[str, Any]) -> bool:
+        """El cliente rechazó la acción que esperaba su «sí»: se reemplaza por una petición anulada, como en
+        `_anular_peticion`. Cambia el `seq`, así que el botón del resumen ya no vale, y la acción vuelve a
+        pedir la confirmación si se llama otra vez. No cierra la tarea: «No» también puede ser «cambia
+        algo», y eso lo decide el modelo. Bajo el lock."""
+        if pendiente.get("kind") != "action":
+            return False
+        peticion = _evento_por_seq(await _eventos(s, foco), pendiente.get("seq"))
+        if peticion is None or peticion.data.get("args_hash") == "anulada":
+            return False
+        directo = _fresca(peticion, await _ultimo_inbound_respondido(s, self.tenant_id, self.conversation_id))
+        if not rechaza_lo_pedido(self.texto_cliente, directo=directo):
+            return False
+        fila = await _registrar(
+            s, foco.fila, "confirmation_requested",
+            {"target": {"kind": "action", "name": str(pendiente.get("name") or "")}, "args_hash": "anulada"}, "kernel",
+        )
+        # No es una petición de este turno: sale la respuesta del modelo, no el mensaje del kernel.
+        self._seq_al_empezar[foco.fila.id] = int(fila.last_seq)
+        log.info("motor_peticion_rechazada", procedure_id=foco.proc.id, accion=pendiente.get("name"), directo=directo)
+        return True
+
+    async def _si_al_resumen(self, s: AsyncSession, foco: _Foco, pendiente: Mapping[str, Any]) -> bool:
+        """Un «sí» a secas que contesta directo el resumen confirma la acción o la etapa. Bajo el lock."""
+        if not es_si_directo(self.texto_cliente):
+            return False
+        peticion = _evento_por_seq(await _eventos(s, foco), pendiente.get("seq"))
+        if not _fresca(peticion, await _ultimo_inbound_respondido(s, self.tenant_id, self.conversation_id)):
+            return False
+        eco = await _mensaje_contestado_por_el_turno(
+            s, self.tenant_id, self.conversation_id, peticion, self.texto_cliente
+        )
+        if not _contesta_el_resumen(eco, peticion, pendiente):
+            return False
+        await _confirmar_pendiente(s, foco)
+        log.info("motor_resumen_confirmado_al_empezar", procedure_id=foco.proc.id, kind=pendiente.get("kind"))
+        return True
 
     async def _avanzar(self, task_id: uuid.UUID) -> None:
         for _ in range(_MAX_AVANCES):
@@ -1550,7 +2117,10 @@ class ContextoMotor:
     async def aplicar_comando(self, nombre: str, args: Mapping[str, Any]) -> ResultadoComando:
         try:
             if nombre == "iniciar_procedimiento":
-                return await self._iniciar(str(args.get("procedure_id") or ""))
+                datos = args.get("datos")
+                return await self._iniciar(
+                    str(args.get("procedure_id") or ""), datos if isinstance(datos, Mapping) else {}
+                )
             if nombre == "actualizar_tarea":
                 slots = args.get("slots")
                 return await self._actualizar(slots if isinstance(slots, Mapping) else {})
@@ -1598,7 +2168,9 @@ class ContextoMotor:
         await self._releer_seguro()
         return ResultadoComando(True, [], self._acciones(), self.tarjeta)
 
-    async def _iniciar(self, procedure_id: str) -> ResultadoComando:
+    async def _iniciar(self, procedure_id: str, datos: Mapping[str, Any] | None = None) -> ResultadoComando:
+        """Abre la tarea y, con `datos`, guarda lo que el cliente ya había dicho. La tarea queda abierta aunque un dato
+        no sirva: el error vuelve con `ok` y el modelo lo corrige con `actualizar_tarea`."""
         from core.kernel import decisions
 
         if decisions.handoff_pendiente():
@@ -1619,7 +2191,26 @@ class ContextoMotor:
             )
             task_id = fila.id
         self._seq_al_empezar[task_id] = 1
-        return await self._terminar_comando(task_id)
+        resultado = await self._terminar_comando(task_id)
+        # Se recalcula para el procedimiento elegido: el schema junta los de todos los candidatos.
+        admitidos = datos_al_iniciar(proc, self._permitidos) if datos else {}
+        # De a uno, por el camino de siempre (`_actualizar` es todo o nada): uno inválido no pierde los demás.
+        errores = [
+            mensaje("dato_despues_de_iniciar", dato=n) if n in proc.slots
+            else mensaje("dato_desconocido", dato=_nombre_seguro(n))
+            for n in list(datos or {})[:40] if n not in admitidos
+        ]
+        for nombre in (n for n in admitidos if (datos or {}).get(n) is not None):
+            try:
+                r = await self._actualizar({nombre: (datos or {})[nombre]}, solo_en=task_id)
+            except Exception as exc:
+                log.warning("motor_dato_al_iniciar_fallo", dato=nombre, error=type(exc).__name__)
+                errores.append(mensaje("resolver_no_disponible", dato=nombre))
+                continue
+            errores.extend(r.errores)
+            if r.ok:
+                resultado = r
+        return ResultadoComando(True, errores, resultado.acciones, resultado.tarjeta)
 
     async def _pasar(self, clave: str) -> ResultadoComando:
         """Fase 1 del handoff (HU-AOS-19): la guarda decide y, si acepta, el turno guarda el
@@ -1875,11 +2466,12 @@ class ContextoMotor:
             return False
         return registro.gobernable(proc, self._permitidos - rotos)
 
-    async def _actualizar(self, slots: Mapping[str, Any]) -> ResultadoComando:
+    async def _actualizar(self, slots: Mapping[str, Any], solo_en: uuid.UUID | None = None) -> ResultadoComando:
+        """`solo_en`: la tarea que tiene que seguir en foco (la recién abierta); si es otra, no se escribe."""
         await self._exigir_foco_sano()
         async with _con_lock(self.tenant_id, self.conversation_id) as s:
             foco = await _foco(s, self.tenant_id, self.conversation_id, self._permitidos)
-            if foco is None:
+            if foco is None or (solo_en is not None and foco.fila.id != solo_en):
                 raise _NoGobierna
             proc = foco.proc
             # El servidor usa la misma lista que el schema del comando: un dato con `setBy`, de
@@ -2038,6 +2630,8 @@ class ContextoMotor:
                 if pedida_en_este_turno or (kind == "slot" and clase == "pii")
                 else await _texto_del_mensaje_del_kernel(s, self.tenant_id, self.conversation_id, peticion)
             )
+            # El «sí» a secas al resumen ya se resolvió al empezar el turno (`_si_al_resumen`): aquí
+            # solo llega lo que no cumplió, y sigue el criterio estricto.
             suficiente = confirmacion_suficiente(self.texto_cliente, kind=kind, data_class=clase, eco=eco)
             if kind == "slot" and slot is not None and slot.dataClass == "pii":
                 # El sí a secas de un dato contesta solo el mensaje que llevó la petición.
@@ -2083,7 +2677,9 @@ class ContextoMotor:
         """La etapa en foco declara `risk: high` (con la proyección del inicio del turno)."""
         return self.en_foco and self._foco is not None and self._foco.stage.risk == "high"
 
-    async def confirmacion_del_turno(self) -> ConfirmacionDelTurno | None:
+    async def confirmacion_del_turno(
+        self, *, hubo_acciones: bool = False, respuesta: str = ""
+    ) -> ConfirmacionDelTurno | None:
         """El mensaje de confirmación que reemplaza el texto del turno, o None.
 
         Solo si la tarea en foco quedó esperando una confirmación pedida EN ESTE turno. El cuerpo
@@ -2092,10 +2688,21 @@ class ContextoMotor:
         la acción que el procedimiento declara como fuente (`claims` de tipo `amount`); nunca del
         texto del modelo. Fail-closed: si la petición es de este turno pero no hay un resumen fiel
         (faltan los args, un monto es ambiguo o choca con un argumento, o algo falla), sale el
-        texto fijo `sin_resumen`, sin datos ni botón. Solo si no se pudo leer la tarea, None."""
+        texto fijo `sin_resumen`, sin datos ni botón. Solo si no se pudo leer la tarea, None.
+
+        `hubo_acciones`: en el turno corrió alguna acción; su respuesta no se tapa repitiendo la
+        pregunta por un dato (`_repedir_dato_sin_contestar`).
+        `respuesta`: el texto del modelo, ya verificado. Si el cliente preguntó algo, sale antes de la
+        pregunta por el dato (`ConfirmacionDelTurno.antes`)."""
         pedida: tuple[uuid.UUID, int, dict[str, Any]] | None = None
+        antes = ""
         try:
-            pedida = await self._pedir_accion_debida()
+            if (repedida := await self._repedir_dato_sin_contestar(hubo_acciones, respuesta)) is not None:
+                pedida, antes = repedida
+        except Exception as exc:  # best-effort: el turno sigue con el texto del modelo
+            log.warning("motor_repedir_dato_fallo", error=type(exc).__name__)
+        try:
+            pedida = pedida or await self._pedir_accion_debida()
         except Exception as exc:  # best-effort: el turno sigue con el texto del modelo
             log.warning("motor_pedir_accion_fallo", error=type(exc).__name__)
         try:
@@ -2129,25 +2736,114 @@ class ContextoMotor:
             if datos is None:
                 log.info("motor_confirmacion_sin_resumen", task_id=str(foco.fila.id))
                 await self._anular_peticion(foco.fila.id, seq, pendiente)
-                return ConfirmacionDelTurno(confirmacion=sin_resumen(), modo="explicit")
+                # Con una respuesta del modelo que entregar, sale esa: el cliente preguntó algo.
+                return None if antes else ConfirmacionDelTurno(confirmacion=sin_resumen(), modo="explicit")
             boton = payload_de_confirmacion(self.tenant_id, foco.fila.id, seq, args_hash)
+            zona = await self._zona_para_mostrar(datos)
             if pendiente.get("kind") == "slot":
+                if pedida is None:  # el dato se dio en este turno: la respuesta a su pregunta tampoco se pierde
+                    antes = self._respuesta_antes_del_dato(foco, str(pendiente.get("name") or ""), respuesta) or ""
                 # Un dato sale siempre como texto, y basta un sí (adenda 2026-10-12 de ADR-0113).
                 return ConfirmacionDelTurno(
-                    confirmacion=armar(foco.proc.title, datos, boton, es_dato=True, rotulos=rotulos_de(foco.proc)),
+                    confirmacion=armar(
+                        foco.proc.title, datos, boton, es_dato=True, rotulos=rotulos_de(foco.proc), zona=zona
+                    ),
                     modo="explicit",
+                    antes=antes,
                 )
             modo = "interactive_button" if foco.stage.confirmation == "interactive_button" else "explicit"
             # El resumen único (con los datos del cliente) no se recorta (adenda 2026-10-13).
             completo = pendiente.get("kind") == "action" and self._resumen_registrado(str(pendiente.get("name") or "")) is not None
             return ConfirmacionDelTurno(
-                confirmacion=armar(foco.proc.title, datos, boton, rotulos=rotulos_de(foco.proc), completo=completo),
+                confirmacion=armar(
+                    foco.proc.title, datos, boton, rotulos=rotulos_de(foco.proc), completo=completo, zona=zona
+                ),
                 modo=modo,
             )
         except Exception as exc:
             log.warning("motor_confirmacion_del_turno_fallo", error=type(exc).__name__)
             await self._anular_peticion(foco.fila.id, seq, pendiente)
-            return ConfirmacionDelTurno(confirmacion=sin_resumen(), modo="explicit")
+            return None if antes else ConfirmacionDelTurno(confirmacion=sin_resumen(), modo="explicit")
+
+    async def _zona_para_mostrar(self, datos: Sequence[Any]) -> ZoneInfo | None:
+        """La zona del negocio si el resumen trae un `datetime`. Solo cambia cómo se lee la hora: si no se pudo
+        leer, None (la hora sale en la zona del propio valor) y la confirmación sigue."""
+        if not any(d.tipo == "datetime" for d in datos):
+            return None
+        from core.shared.tiempo_negocio import zona_del_negocio
+
+        try:
+            return await zona_del_negocio(self.tenant_id)
+        except Exception as exc:
+            log.warning("motor_zona_del_negocio_fallo", error=type(exc).__name__)
+            return None
+
+    async def _repedir_dato_sin_contestar(
+        self, hubo_acciones: bool, respuesta: str
+    ) -> tuple[tuple[uuid.UUID, int, dict[str, Any]], str] | None:
+        """El kernel pidió confirmar un dato y el cliente contestó dando OTROS datos (adenda
+        2026-12-28, d, de ADR-0113) o preguntando algo (adenda 2026-12-29, c).
+        Sin esto el modelo lo repreguntaba con sus palabras y el «sí» a ese texto no valía
+        (`_contesta_el_mensaje_del_kernel`): el cliente confirmaba dos veces.
+        Se vuelve a registrar la misma petición y sale el mensaje del kernel, si:
+
+        - es de un dato y de un turno anterior (la de este turno ya sale);
+        - el cliente dio en este turno un dato nuevo o distinto, no preguntó ni negó nada y no corrió
+          ninguna acción: sale solo la pregunta del kernel; o
+        - preguntó algo sin negar: sale la respuesta del modelo y, al final, la pregunta del kernel en
+          lugar de la repregunta del modelo, si se pueden juntar (`sin_la_repregunta`);
+        - confirmar ese dato sigue siendo lo único que falta para salir de la etapa.
+
+        Devuelve (tarea, seq, pendiente) de la petición, para anularla si después no se puede enviar, y
+        el texto del modelo que va antes ("" si no va)."""
+        from core.kernel.procedures.clasificador import pregunta_o_niega, pregunta_sin_negar
+
+        previa = self._foco.tarea.pending_confirmation if self._foco is not None else None
+        if previa is None or previa.get("kind") != "slot":
+            return None
+        pregunto = bool(respuesta) and pregunta_sin_negar(self.texto_cliente)
+        if not pregunto and (hubo_acciones or pregunta_o_niega(self.texto_cliente)):
+            return None
+        async with _con_lock(self.tenant_id, self.conversation_id) as s:
+            foco = await _foco(s, self.tenant_id, self.conversation_id, self._permitidos)
+            pendiente = foco.tarea.pending_confirmation if foco is not None else None
+            if foco is None or _de_otro_agente(foco.fila) or not pendiente or pendiente.get("kind") != "slot":
+                return None
+            al_empezar = self._seq_al_empezar.get(foco.fila.id, 0)
+            if int(pendiente.get("seq") or 0) > al_empezar:
+                return None
+            eventos = await _eventos(s, foco)
+            if not pregunto and not _dio_un_dato_nuevo(eventos, al_empezar):
+                return None
+            debido = motor.dato_por_confirmar(foco.proc, foco.stage, replace(foco.tarea, pending_confirmation=None))
+            if debido is None or debido != pendiente.get("name"):
+                return None
+            antes = self._respuesta_antes_del_dato(foco, debido, respuesta) if pregunto else ""
+            if antes is None:
+                return None
+            peticion = _evento_por_seq(eventos, pendiente.get("seq"))
+            fila = await _registrar(s, foco.fila, "confirmation_requested", _datos_de_peticion(peticion, pendiente), "kernel")
+            pedida = (fila.id, int(fila.last_seq), {"kind": "slot", "name": debido})
+        log.info("motor_dato_sin_contestar_repedido", procedure_id=foco.proc.id, etapa=foco.stage.id, con_respuesta=pregunto)
+        return pedida, antes
+
+    def _respuesta_antes_del_dato(self, foco: _Foco, nombre: str, respuesta: str) -> str | None:
+        """Lo que contestó el modelo, para llevarlo antes de la pregunta del kernel por el dato `nombre`,
+        o None si el cliente no preguntó o no se pueden juntar (adenda 2026-12-29, c, de ADR-0113)."""
+        from core.kernel.confirmacion import rotulo_visible
+        from core.kernel.procedures.clasificador import pregunta_sin_negar, sin_la_repregunta
+
+        slot = foco.proc.slots.get(nombre)
+        # Solo un dato personal: en los demás el mensaje del kernel sirve de eco para confirmar
+        # (`_texto_del_mensaje_del_kernel`) y no puede llevar palabras del modelo.
+        if not respuesta or slot is None or slot.dataClass != "pii" or not pregunta_sin_negar(self.texto_cliente):
+            return None
+        if self.channel == "instagram" and len(respuesta.encode()) > _MAX_ANTES_INSTAGRAM:
+            return None
+        valores = {n: str(v) for n, v in motor.valores(foco.tarea).items() if v}
+        valor = valores.pop(nombre, "")
+        rotulo = rotulo_visible(nombre, rotulos_de(foco.proc)) or ""
+        return sin_la_repregunta(respuesta, rotulo, valor, cliente=self.texto_cliente, guardados=tuple(valores.values()))
 
     async def _pedir_accion_debida(self) -> tuple[uuid.UUID, int, dict[str, Any]] | None:
         """Punto de reposo de la ACCIÓN de salida (smoke de test 2026-10-20, hermano de
@@ -2177,6 +2873,9 @@ class ContextoMotor:
             eventos = await _eventos(s, foco)
             del_turno = [e for e in eventos if e.seq > al_empezar]
             entro = any(e.type == "stage_entered" and e.data.get("to_stage") == stage.id for e in del_turno)
+            if not entro and mcp_host.get_requisitos(accion) is not None:
+                # El cliente acaba de dar un dato que se pidió antes del resumen (adenda 2026-12-22).
+                entro = any(e.type == "slot_set" for e in del_turno)
             if not entro or any(e.data.get("action") == accion for e in motor.eventos_de_la_etapa(eventos)):
                 return None
             propiedades = _propiedades(mcp_host.get_tool(accion))
@@ -2185,6 +2884,9 @@ class ContextoMotor:
                 return None
             args, distinto = await self._ligar(foco, accion, {p: valores[p] for p in propiedades})
             if distinto is not None:
+                return None
+            if await self._requisitos_que_faltan(foco, accion, args) is not None:
+                # Faltan datos que el servidor va a exigir después del sí: el resumen no sale todavía.
                 return None
             huella = await self._huella_del_pack(foco, accion, args)
             if not huella:  # sin resumen del pack (o no se pudo armar): el modelo sigue como siempre
@@ -2204,8 +2906,9 @@ class ContextoMotor:
         adenda 2026-10-13): el cliente no vio lo que confirmaría (ni los documentos que aceptaría).
         Se reemplaza por una petición anulada (`args_hash` que ninguna llamada produce), así un «Sí,
         confirmo» a `sin_resumen` no confirma nada y la acción, al volver a llamarse, pide otra vez
-        con su resumen. Bajo el lock; si la petición ya no es la vigente, no hace nada."""
-        if pendiente.get("kind") != "action":
+        con su resumen. La de un dato igual (`_dato_anulado`). Bajo el lock; si la petición ya no es la vigente, no hace nada."""
+        kind = pendiente.get("kind")
+        if kind not in ("action", "slot"):
             return
         try:
             async with _con_lock(self.tenant_id, self.conversation_id) as s:
@@ -2215,14 +2918,14 @@ class ContextoMotor:
                     return
                 await _registrar(
                     s, foco.fila, "confirmation_requested",
-                    {"target": {"kind": "action", "name": str(pendiente.get("name") or "")}, "args_hash": "anulada"},
+                    {"target": {"kind": kind, "name": str(pendiente.get("name") or "")}, "args_hash": "anulada"},
                     "kernel",
                 )
             log.info("motor_peticion_anulada_sin_resumen", task_id=str(task_id))
         except Exception as exc:
             log.warning("motor_anular_peticion_fallo", error=type(exc).__name__)
 
-    async def salida_al_agotar(self) -> tuple[str, ConfirmacionDelTurno | None] | None:
+    async def salida_al_agotar(self, *, hubo_acciones: bool = False) -> tuple[str, ConfirmacionDelTurno | None] | None:
         """Se agotaron las vueltas del turno con el motor activo (adenda 2026-10-13 de ADR-0113):
         en vez de escalar, el kernel responde con lo que falta, si lo sabe.
 
@@ -2234,7 +2937,7 @@ class ContextoMotor:
         None (el loop escala como siempre) sin foco, si falta una acción o un dato del servidor, o
         si algo falla. Se audita sin valores."""
         try:
-            confirmacion = await self.confirmacion_del_turno()
+            confirmacion = await self.confirmacion_del_turno(hubo_acciones=hubo_acciones)
             if confirmacion is not None:
                 return await self._auditar_sin_vueltas("confirmacion", confirmacion.confirmacion.texto, confirmacion)
             async with _con_lock(self.tenant_id, self.conversation_id) as s:
@@ -2253,7 +2956,7 @@ class ContextoMotor:
                 from core.kernel.confirmacion import pregunta
 
                 return await self._auditar_sin_vueltas("pregunta", pregunta(datos, rotulos_de(foco.proc)), None)
-            confirmacion = await self.confirmacion_del_turno()
+            confirmacion = await self.confirmacion_del_turno(hubo_acciones=hubo_acciones)
             if confirmacion is None:
                 return None
             return await self._auditar_sin_vueltas("confirmacion_de_dato", confirmacion.confirmacion.texto, confirmacion)
@@ -2280,27 +2983,49 @@ class ContextoMotor:
         registrado = mcp_host.get_resumen(accion)
         return registrado[0] if registrado is not None and registrado[1] in self._permitidos else None
 
+    async def _requisitos_que_faltan(
+        self, foco: _Foco, accion: str, args: Mapping[str, Any]
+    ) -> dict[str, Any] | None:
+        """Lo que responde el pack si todavía no se puede pedir la confirmación (adenda 2026-12-22 de ADR-0113).
+        Si no se pudo leer, None: la acción que ejecuta vuelve a validar y el recorrido sigue como antes."""
+        try:
+            falta = await _consultar_requisitos(
+                foco, accion, args, self._ctx_requisitos, self._permitidos, _TIMEOUT_RESUMEN_S
+            )
+            # `inside_of` es para el motor: el `hint` del pack ya se lo dice al modelo.
+            return {k: v for k, v in (falta or {}).items() if k != "inside_of"} or None
+        except Exception as exc:
+            log.warning("motor_requisitos_fallo", accion=accion, error=type(exc).__name__)
+            return None
+
     async def _lineas_del_pack(self, accion: str, args: Mapping[str, Any]) -> list[Any] | None:
-        """Las líneas del resumen del pack para esos args, o None si falla, tarda, viene vacío, se
-        pasa de 20 líneas (se perdería el total) o trae un monto que no es número."""
+        """Las líneas del resumen del pack para esos args; None si el pack respondió sin líneas.
+        Lanza `_ResumenFallo` si no se pudo leer: falla, tarda, se pasa de 20 líneas (se perdería
+        el total) o trae un monto que no es número."""
         fn = self._resumen_registrado(accion)
         if fn is None:
             return None
         ctx = _contexto_de_herramienta(
-            self.conversation_id, self.customer_id, self.channel, f"{self.conversation_id}:resumen"
+            self.conversation_id,
+            self.customer_id,
+            self.channel,
+            f"{self.conversation_id}:resumen",
+            en_prueba=self.en_prueba,
         )
         try:
             async with asyncio.timeout(_TIMEOUT_RESUMEN_S):
                 lineas = await fn(dict(args), ctx)
         except Exception as exc:
             log.warning("motor_resumen_del_pack_fallo", accion=accion, error=type(exc).__name__)
+            raise _ResumenFallo(accion) from exc
+        if not lineas:
             return None
-        if not lineas or len(lineas) > _MAX_LINEAS_RESUMEN:
-            return None
+        if len(lineas) > _MAX_LINEAS_RESUMEN:
+            raise _ResumenFallo(accion)
         for linea in lineas:
             valor = getattr(linea, "valor", None)
             if getattr(linea, "es_monto", False) and (isinstance(valor, bool) or not isinstance(valor, int | float)):
-                return None
+                raise _ResumenFallo(accion)
         return list(lineas)
 
     async def _lineas_del_resumen(self, foco: _Foco, accion: str, args: Mapping[str, Any]) -> list[Any] | None:
@@ -2371,8 +3096,12 @@ class ContextoMotor:
         vals = motor.valores(foco.tarea)
         de_pago = frozenset(n for n, slot in proc.slots.items() if slot.dataClass == "payment")
 
+        def tipo(nombre_dato: str) -> str:
+            slot = proc.slots.get(nombre_dato)
+            return str(slot.type) if slot is not None else ""
+
         def de_la_tarea(nombres: Sequence[str]) -> list[Dato]:
-            return [Dato(n, vals.get(n)) for n in nombres if n in proc.slots and n not in de_pago and vals.get(n) is not None]
+            return [Dato(n, vals.get(n), tipo=tipo(n)) for n in nombres if n in proc.slots and n not in de_pago and vals.get(n) is not None]
 
         args: dict[str, Any] = {}
         if kind == "action":
@@ -2382,7 +3111,8 @@ class ContextoMotor:
             accion, args = pedida
             herramienta = mcp_host.get_tool(accion)
             propiedades = ((herramienta.parameters if herramienta is not None else {}) or {}).get("properties") or {}
-            datos = datos_de_args(args, list(propiedades), de_pago)
+            # Los argumentos se llaman como los datos: el tipo del dato dice cómo se muestra.
+            datos = [replace(d, tipo=tipo(d.nombre)) for d in datos_de_args(args, list(propiedades), de_pago)]
         elif kind == "stage":
             salida = foco.stage.exitWhen
             datos = de_la_tarea([*(salida.slots if salida else []), *(salida.confirmed if salida else [])])
@@ -2443,6 +3173,12 @@ class ConfirmacionDelTurno:
 
     confirmacion: Any  # core.kernel.confirmacion.Confirmacion
     modo: str
+    # Lo que contestó el modelo a la pregunta del cliente: va antes, en el MISMO mensaje (solo un dato).
+    antes: str = ""
+
+    @property
+    def texto(self) -> str:
+        return f"{self.antes}\n\n{self.confirmacion.texto}" if self.antes else str(self.confirmacion.texto)
 
 
 def payload_de_confirmacion(tenant_id: uuid.UUID, task_id: uuid.UUID, seq: int, args_hash: str = "") -> str:
@@ -2568,9 +3304,15 @@ def _de_otro_agente(fila: Any) -> bool:
     return turno is not None and dueno is not None and dueno != turno
 
 
-def _tarjeta(filas: Sequence[Any], sobrantes: Sequence[str] = ()) -> str:
+def _tarjeta(
+    filas: Sequence[Any],
+    sobrantes: Sequence[str] = (),
+    opciones: Mapping[str, Sequence[str]] | None = None,
+    tambien: Sequence[str] = (),
+) -> str:
     """La tarjeta del turno con lo de la pila de tareas (HU-AOS-20): tope de pausadas por
-    `maxStack`, los sobrantes y la tarea en foco que sigue otro agente."""
+    `maxStack`, los sobrantes y la tarea en foco que sigue otro agente. `opciones`: las recortadas del foco;
+    `tambien`: los datos que conviene pedir desde ya."""
     from core.kernel.tarjeta import renderizar_tarjeta
     from core.shared import release_vigente
 
@@ -2585,6 +3327,8 @@ def _tarjeta(filas: Sequence[Any], sobrantes: Sequence[str] = ()) -> str:
         max_en_pausa=release_vigente.max_stack() - 1,
         sobrantes=sobrantes,
         foco_de_otro=de_otro,
+        opciones=opciones,
+        tambien=tambien,
     )
 
 
@@ -2624,6 +3368,7 @@ async def contexto_del_motor(
     candidatas: list[Any],
     texto_cliente: str,
     confirmar_tambien: frozenset[str] = frozenset(),
+    en_prueba: bool = False,
 ) -> ContextoMotor | None:
     """El motor del turno, o None sin negocio en contexto.
 
@@ -2668,8 +3413,24 @@ async def contexto_del_motor(
             idle_minutes=release_vigente.idle_minutes(DEFAULT_IDLE_MINUTES),
         )
         filas = await state.tareas_abiertas(session, tenant_id=tenant_id, conversation_id=conversation_id)
-        tarjeta = _tarjeta(filas)
         foco = await _foco(session, tenant_id, conversation_id, comunes["permitidos"])
+    cache_de_opciones: CacheDeOpciones = {}
+    opciones = await opciones_vigentes(
+        foco,
+        lambda: _contexto_de_herramienta(conversation_id, customer_id, channel, f"{conversation_id}:resolver"),
+        comunes["permitidos"],
+        cache_de_opciones,
+    )
+    cache_de_requisitos: CacheDeRequisitos = {}
+    tambien = await requisitos_adelantados(
+        foco,
+        lambda: _contexto_de_herramienta(
+            conversation_id, customer_id, channel, f"{conversation_id}:requisitos", en_prueba=en_prueba
+        ),
+        comunes["permitidos"],
+        cache_de_requisitos,
+    )
+    tarjeta = _tarjeta(filas, opciones=opciones, tambien=tambien)
     # HU-AOS-19: colaboración A2A del turno (solo con release `release/2` y grafo congelado).
     if "de_la_release" in comunes:
         from core.kernel import decisions
@@ -2683,13 +3444,17 @@ async def contexto_del_motor(
     por_boton = await _tomar_marca_interactivo(tenant_id, conversation_id)
     if por_boton:
         texto_cliente = ""
-    return ContextoMotor(
+    del_turno = ContextoMotor(
         procedimientos=registro.disponibles(enabled, disabled), tarjeta=tarjeta,
         foco=foco, texto_cliente=texto_cliente, por_boton=por_boton, seq_al_empezar={f.id: f.last_seq for f in filas},
         confirmar_tambien=confirmar_tambien, abiertas=frozenset(f.procedure_id for f in filas),
         abiertas_propias=_propias(filas), colaboracion=banderas.colaboracion,
-        sin_gobierno=_sin_gobierno(filas, foco), **comunes,
+        sin_gobierno=_sin_gobierno(filas, foco), opciones=opciones, cache_de_opciones=cache_de_opciones,
+        cache_de_requisitos=cache_de_requisitos, **comunes,
     )
+    del_turno.en_prueba = en_prueba
+    await del_turno.cargar_datos_de_inicio()
+    return del_turno
 
 
 # ---------------------------------------------------------------- entradas sin LLM (consumer)

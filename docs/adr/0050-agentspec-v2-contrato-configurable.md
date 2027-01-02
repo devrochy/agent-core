@@ -183,3 +183,65 @@ y aun activado el modelo podía pedir la confirmación y concedérsela sin que e
   motor: la acción no ocurrió.
 - Aplica a todo lo que el motor no gobierna: legacy, v3 en sombra y v3 sin tarea en foco o en acciones del core que
   no son puerta de un procedimiento. La acción gobernada sigue con la confirmación del motor.
+
+## Adenda (2026-12-22): el «sí» a la pregunta que hizo el agente
+
+**Estado:** propuesta; el dueño pidió evitar la segunda pregunta en las visitas (2026-12-22). La aprueba al aceptar el PR.
+
+**Caso.** En el chat web de test el agente de Inmobiliaria preguntó «¿Confirmas la visita…?» sin llamar la acción. El cliente dijo «Sí», y esa primera llamada abrió el pendiente: se le preguntó otra vez lo mismo.
+
+**Decisión.** La primera llamada de una acción que pide confirmación ejecuta solo si se cumple todo; ante cualquier duda o error se pregunta como siempre:
+- la tool define `MCPTool.ya_preguntada` y reconoce en lo último que escribió el agente la misma acción con los mismos datos;
+- todo lo que el cliente escribió después es un «sí» directo (`es_si_directo`); «confirmo el pedido» o «acepto los términos» no valen;
+- cada salida desde el mensaje anterior del cliente es del agente y está enviada (un aviso automático también entra en el texto que revisa la tool);
+- no hay otra acción esperando respuesta y ese «sí» no confirmó ya otra acción (`confirmation_used_by`) ni algo del motor (`task_events`);
+- bajo el bloqueo de la conversación, ese «sí» sigue siendo lo último que dijo el cliente.
+
+**Alcance.** Solo `inmo_agendar_visita` e `inmo_reprogramar_visita`. Cancelar es irreversible y siempre lo pregunta el sistema: el core ignora `ya_preguntada` si la acción no es `write`.
+
+**Qué pregunta vale** (revisión de seguridad). La pregunta completa tiene que ser una de las formas cerradas («¿confirmas la visita…?», «¿la agendo así?», «¿confirmas el cambio?») y el mensaje tiene que decir cuál inmueble; no basta con que mencione «agendar».
+
+**Queda abierto.** El pendiente normal guarda la posición del horario, no la hora: si la lista cambia entre la pregunta y el «sí», puede agendarse otra (ya pasaba antes). Y lo que alguien del equipo escribe desde su celular no se guarda: un «sí» dirigido a esa persona puede validar la pregunta anterior del agente.
+
+**Riesgo aceptado.** La evidencia es un texto que escribió el modelo. Lo acota que la fecha, la hora y el inmueble se comparan con lo que el servidor tiene ofrecido.
+
+**Caducidad.** Es un puente: el campo se retira cuando exista el procedimiento `agendar_visita` (ADR-0156), que pregunta con el resumen del servidor. El agente `arquitecto` recomienda ese camino y no extender este a otras tools.
+
+## Segunda adenda (2026-12-22): la pregunta la hace el sistema
+
+**Estado:** propuesta; el dueño eligió este comportamiento («Pregunta el sistema»). La aprueba al aceptar el PR.
+
+**Caso.** En la prueba real siguiente el agente escribió «…para visitar el apartamento de Palermo. ¿Confirmas?» sin llamar la acción. La adenda anterior no reconoció el inmueble (no estaba el título completo) y el cliente tuvo que decir «Sí» dos veces. Mientras la pregunta la escriba el modelo, siempre habrá una redacción que no se reconozca.
+
+**Decisión.** Una tool `sensible` y `write` puede definir `MCPTool.pregunta` (`core/kernel/pregunta_del_sistema.py`). Sin tarea del motor en foco:
+- si el cliente elige con claridad algo que el servidor le acaba de ofrecer, el turno sale con la pregunta del servidor, sin llamar al modelo, y deja el pendiente abierto;
+- si el modelo llama la acción y queda esperando, sale esa misma pregunta en vez de la suya;
+- si el cliente contesta «sí» a secas y lo último que leyó es esa pregunta, el sistema llama la acción con los argumentos preguntados; el modelo solo escribe el cierre: su prompt ya no trae la acción por confirmar y, si la repite, recibe el mismo resultado. Antes se redacta otra vez: si el texto cambió (otra hora, inmueble retirado) o no se puede comprobar, el pendiente se descarta y se vuelve a preguntar, también si es el modelo quien repite la llamada. Y si entró otro mensaje después del «sí», no se ejecuta.
+
+La compuerta no cambia: todo pasa por `confirmacion_pendiente.resolver_llamada`, con sus permisos y su auditoría. Ante una duda o un error, sigue el modelo como antes.
+
+**Alcance.** `inmo_agendar_visita` e `inmo_reprogramar_visita`. Los textos son configuración del pack. Funciona con los agentes ya publicados.
+
+**Por qué no el procedimiento `agendar_visita` todavía.** Habría que agregarlo a cada agente y publicarlo, y seguiría dependiendo de que el modelo lo inicie y anote el horario, que es el paso que falló. Sigue siendo el destino de ADR-0156; cuando exista, `pregunta` y `ya_preguntada` se retiran de estas tools.
+
+**Cierra** el riesgo que quedaba abierto arriba (el pendiente guarda la posición y no la hora) para las dos acciones.
+
+**Sigue abierto** el riesgo de la adenda anterior: lo que el equipo escribe desde su celular no se guarda, y un «sí» dirigido a esa persona puede contestar la última pregunta del agente. Ahora pesa más, porque el modelo no lee la conversación antes de ejecutar.
+
+## Adenda (2027-01-01): el agente preguntó sin llamar la acción
+
+**Estado:** propuesta; el dueño pidió quitar la segunda pregunta al cancelar una cita (2027-01-01). La aprueba al aceptar el PR.
+
+**Caso.** En dos pruebas con IA real en test, el agente canceló una cita de dos formas. En una llamó `cancel_calendar_event`, preguntó y ejecutó con el «sí». En la otra escribió «¿Confirmas que cancelo tu cita…?» sin llamarla: el «sí» del cliente abrió el pendiente y se le preguntó otra vez.
+
+**Decisión.** Una tool `sensible` puede declarar cómo se ve esa pregunta (`MCPTool.pregunta_propia`, un patrón). Si la respuesta final del modelo la contiene y no llamó la acción en el turno, el bucle le da un aviso interno, una sola vez por turno, para que la llame. El pendiente queda abierto, el modelo escribe la pregunta con lo que llamó y el «sí» siguiente pasa por la compuerta de siempre.
+
+**Candado.** Desde el aviso hasta el final del turno, `resolver_llamada(solo_abrir=True)` abre o renueva el pendiente y nunca confirma, tampoco para una acción que permitiría el recorrido en foco: la llamada la pidió el sistema, no el cliente.
+
+**Lo que no cambia.** Lo irreversible lo sigue confirmando el sistema: `ya_preguntada` y `pregunta` siguen siendo solo para `write`. El texto del modelo nunca cuenta como confirmación; un patrón que acierta de más abre una pregunta, no ejecuta. Las reglas para confirmar un pendiente son las mismas de antes.
+
+**Alcance.** Solo `cancel_calendar_event`, sin tarea del motor en foco. Funciona con los agentes ya publicados y no cambia el prompt ni el esquema de las tools. El aviso vive en el playbook del kernel `confirmacion-pendiente`.
+
+**Límite.** Cuesta hasta dos llamadas más al modelo, solo en ese turno, y necesita el motor de procedimientos (todo negocio lo tiene, ADR-0191). El modelo puede ignorar el aviso, o repetir la llamada con otros argumentos: entonces se pregunta dos veces, como antes.
+
+**Alternativas descartadas.** Aceptar el «sí» a la pregunta del modelo (`ya_preguntada`) para algo irreversible; reforzar el playbook, que ya lo dice y falló una de dos veces; un procedimiento `cancelar_cita`, que sigue siendo el destino y exige publicar cada agente.

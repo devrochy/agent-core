@@ -130,7 +130,10 @@ async def _inscribir_desde_panel(body: CrearSuscripcionBody, principal: Principa
         existe = (
             await session.execute(
                 select(Customer.id).where(
-                    Customer.tenant_id == tid, Customer.id == body.customer_id, Customer.deleted_at.is_(None)
+                    Customer.tenant_id == tid,
+                    Customer.id == body.customer_id,
+                    Customer.deleted_at.is_(None),
+                    Customer.provisional.is_(False),
                 )
             )
         ).scalar_one_or_none()
@@ -539,7 +542,7 @@ async def avisos_del_cargo(
 
     from core.db.models import DomainEvent, Message
     from core.db.session import get_session
-    from core.events.core_handlers import notice_key_for
+    from core.gateway.event_notices import notice_key_for
     from pack_subscriptions.models import SubscriptionCharge
 
     async with get_session() as session:
@@ -825,8 +828,8 @@ async def reenviar_link_de_cargo(
 
     from core.db.models import AuditLog
     from core.db.session import get_session
-    from core.events.core_handlers import _whatsapp_conversation_for
     from core.events.outbox import emit_domain
+    from core.gateway.avisos_canal import conversacion_de_whatsapp
     from core.shared.events import ON_SUBSCRIPTION_CHARGE_REMINDER
     from core.subscriptions import SubscriptionError
     from pack_subscriptions.capability import SubscriptionCapabilityImpl, _config
@@ -867,7 +870,7 @@ async def reenviar_link_de_cargo(
     if not cargo.link_url:
         raise ApiError(409, "sin_link", "El cobro todavía no tiene un link de pago.")
 
-    conversacion = await _whatsapp_conversation_for(sub.customer_id)
+    conversacion = await conversacion_de_whatsapp(sub.customer_id)
     ahora = datetime.now(UTC)
     enviado = conversacion is not None
     async with get_session() as session:

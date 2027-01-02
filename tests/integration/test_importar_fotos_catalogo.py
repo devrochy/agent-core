@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import uuid
 from decimal import Decimal
@@ -19,6 +20,7 @@ from typing import Any
 import pytest
 from _api_helpers import api_headers
 from _ayudas_sql import _sql
+from PIL import Image
 from test_qa_datos_generados import DESCRIPCION, _agente
 
 pytestmark = [
@@ -31,12 +33,15 @@ pytestmark = [
 ]
 
 _BASE = "/api/v1/admin/agents"
-# PNG 1x1 válido (firma correcta); el segundo cambia un byte del final para otra huella.
-PNG = bytes.fromhex(
-    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
-    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
-)
-OTRA = PNG[:-1] + b"\x83"
+
+
+def _png(color: str) -> bytes:
+    salida = io.BytesIO()
+    Image.new("RGB", (8, 8), color).save(salida, "PNG")
+    return salida.getvalue()
+
+
+PNG, OTRA = _png("teal"), _png("orange")
 
 
 class Vision:

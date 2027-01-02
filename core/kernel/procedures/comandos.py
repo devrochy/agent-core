@@ -5,8 +5,9 @@ y el motor (`ejecucion.ContextoMotor.aplicar_comando`) los aplica. Este módulo 
 **qué** comandos se ofrecen, arma sus schemas y valida la forma de los argumentos.
 
 - Solo se ofrecen los que aplican al estado (demasiados comandos confunden al modelo):
-  - `iniciar_procedimiento(procedure_id)`: sin tarea en foco y con candidatos; `procedure_id` es
-    un enum de esos candidatos, y el motor rechaza cualquier otro id sin crear la tarea;
+  - `iniciar_procedimiento(procedure_id, datos?)`: sin tarea en foco y con candidatos; `procedure_id` es
+    un enum de esos candidatos, y el motor rechaza cualquier otro id sin crear la tarea. `datos`, lo que el cliente ya
+    dijo, solo aparece si algún candidato tiene datos de `ejecucion.datos_al_iniciar` (adenda 2026-12-28);
   - `actualizar_tarea(slots)`: con tarea en foco y datos que el modelo puede escribir (sin
     `setBy`, ni ubicación ni archivo); `slots` tiene una propiedad por dato, con su tipo, `enum`
     y `format`, y `additionalProperties: false`;
@@ -25,7 +26,7 @@ y el motor (`ejecucion.ContextoMotor.aplicar_comando`) los aplica. Este módulo 
   PII en `task_events`, que no se puede redactar. Pausar y retomar quedan para HU-AOS-20.
 - Las descripciones viven en el playbook del kernel `comandos` (invariante 3); los schemas son
   estructura y van aquí. Los títulos y descripciones de los procedimientos son dato de la
-  habilidad: van como cadenas JSON escapadas (`tarjeta.escapar`).
+  habilidad: van como cadenas JSON escapadas (`texto_seguro.escapar`).
 """
 
 from __future__ import annotations
@@ -38,9 +39,10 @@ from typing import Any
 from agentcore_contracts import Procedure, Slot
 
 from core.kernel.state import Proyeccion
-from core.kernel.tarjeta import RotulosInvalidos, escapar
+from core.kernel.tarjeta import RotulosInvalidos
 from core.mcp.types import MCPTool, ToolContext
 from core.shared.logger import get_logger
+from core.shared.texto_seguro import escapar
 
 log = get_logger(__name__)
 
@@ -57,7 +59,7 @@ CONSULTAR = "consultar"
 NOMBRES = frozenset({INICIAR, ACTUALIZAR, CONFIRMAR, CANCELAR, PASAR, ENCARGAR, CONSULTAR})
 # Argumentos de primer nivel de cada comando (`additionalProperties: false`).
 _ARGUMENTOS: dict[str, frozenset[str]] = {
-    INICIAR: frozenset({"procedure_id"}),
+    INICIAR: frozenset({"procedure_id", "datos"}),
     ACTUALIZAR: frozenset({"slots"}),
     CONFIRMAR: frozenset(),
     CANCELAR: frozenset(),
@@ -73,6 +75,7 @@ _FORMATO_DE_DATO = {"email": "email", "uri": "uri"}
 TEXTOS = {
     INICIAR: (),
     "iniciar_procedimiento_id": (),
+    "iniciar_procedimiento_datos": (),
     "candidatos": (),
     "candidato": ("id", "titulo", "descripcion"),
     ACTUALIZAR: (),
@@ -138,7 +141,7 @@ def parsear_textos(contenido: str) -> dict[str, str]:
 @cache
 def textos() -> dict[str, str]:
     """Textos del playbook del kernel (fail-closed: si el archivo está roto, lanza)."""
-    from core.agents.playbooks import load_core_playbook
+    from core.shared.playbooks import load_core_playbook
 
     return parsear_textos(load_core_playbook(PLAYBOOK))
 
@@ -202,14 +205,15 @@ def aplicables(
 # ---------------------------------------------------------------- schemas
 
 
-def schema_de_dato(slot: Slot) -> dict[str, Any]:
-    """JSON Schema de un dato (el motor vuelve a validar tipo, opciones, formato y resolver)."""
+def schema_de_dato(slot: Slot, opciones: Sequence[str] | None = None) -> dict[str, Any]:
+    """JSON Schema de un dato (el motor vuelve a validar tipo, opciones, formato y resolver). `opciones` son las del
+    `enum` que valen hoy para este agente (`ejecucion.opciones_vigentes`); sin ellas, el `enum` completo."""
     tipo = slot.type or "string"
     schema: dict[str, Any] = {"type": tipo if tipo in ("string", "integer", "number", "boolean") else "string"}
     if tipo in _FORMATO_JSON:
         schema["format"] = _FORMATO_JSON[tipo]
     if slot.enum is not None:
-        schema = {"type": "string", "enum": list(slot.enum)}
+        schema = {"type": "string", "enum": list(opciones or slot.enum)}
     if slot.format in _FORMATO_DE_DATO:
         schema["format"] = _FORMATO_DE_DATO[slot.format]
     return schema
@@ -262,8 +266,12 @@ def herramientas(
     destinos_de_handoff: Sequence[str] = (),
     oferta_encargos: Sequence[tuple[str, Procedure]] = (),
     oferta_consultas: Sequence[tuple[str, Any]] = (),
+    opciones: Mapping[str, Sequence[str]] | None = None,
+    al_iniciar: Mapping[str, Sequence[str]] | None = None,
 ) -> list[MCPTool]:
-    """Los `MCPTool` de los comandos `nombres` (salida de `aplicables`)."""
+    """Los `MCPTool` de los comandos `nombres` (salida de `aplicables`). `opciones` recorta el `enum` de los datos de
+    `actualizar_tarea`; los de un encargo no: son de otro agente. `al_iniciar`: los datos, con sus opciones, que se pueden
+    guardar al abrir un recorrido."""
     salida: list[MCPTool] = []
     for nombre in nombres:
         if nombre == INICIAR:
@@ -271,18 +279,23 @@ def herramientas(
                 log.warning("comandos_candidatos_recortados", cantidad=len(candidatos), tope=MAX_CANDIDATOS)
                 candidatos = list(candidatos)[:MAX_CANDIDATOS]
             ids = [p.id for p in candidatos]
-            salida.append(_tool(
-                INICIAR,
-                _descripcion_de_inicio(candidatos),
-                {"procedure_id": {"type": "string", "enum": ids, "description": texto("iniciar_procedimiento_id")}},
-                ["procedure_id"],
-            ))
+            propiedades: dict[str, Any] = {
+                "procedure_id": {"type": "string", "enum": ids, "description": texto("iniciar_procedimiento_id")}
+            }
+            if al_iniciar:
+                propiedades["datos"] = {
+                    "type": "object",
+                    "description": texto("iniciar_procedimiento_datos"),
+                    "properties": {n: {"type": "string", "enum": list(v)} for n, v in al_iniciar.items()},
+                    "additionalProperties": False,
+                }
+            salida.append(_tool(INICIAR, _descripcion_de_inicio(candidatos), propiedades, ["procedure_id"]))
         elif nombre == ACTUALIZAR and foco is not None:
             datos = escribibles(foco[1])
             slots = {
                 "type": "object",
                 "description": texto("actualizar_tarea_slots"),
-                "properties": {n: schema_de_dato(s) for n, s in datos.items()},
+                "properties": {n: schema_de_dato(s, (opciones or {}).get(n)) for n, s in datos.items()},
                 "additionalProperties": False,
             }
             salida.append(_tool(ACTUALIZAR, texto(ACTUALIZAR), {"slots": slots}, ["slots"]))

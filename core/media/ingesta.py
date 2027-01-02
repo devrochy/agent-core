@@ -39,6 +39,10 @@ log = get_logger(__name__)
 
 _CACHE_TTL_S = 3600
 
+# Lo que se ve en la bandeja cuando el mensaje es solo un archivo.
+MARCA_AUDIO = "[Nota de voz]"
+MARCA_IMAGEN = "[Imagen]"
+
 # Fallbacks determinísticos si el playbook `respuestas` no está disponible. El
 # texto real vive en core/playbooks/respuestas.md (invariante 3).
 RESPUESTAS_FALLBACK: dict[str, str] = {
@@ -78,6 +82,20 @@ class MediaOutcome:
 def _combinar(caption: str, bloque: str) -> str:
     caption = (caption or "").strip()
     return f"{caption}\n{bloque}".strip() if caption else bloque
+
+
+def texto_para_agente(content: str, media_type: str | None, transcripcion: str | None) -> str:
+    """Lo que el agente lee de un mensaje entrante guardado: `content` solo trae la marca visible («[Nota de voz]»)
+    y el texto vive en `media_transcription`. Sin media, o si ya lo trae, `content` sale idéntico."""
+    if not transcripcion or transcripcion in content:
+        return content
+    tipo = media_type or ""
+    if tipo.startswith("audio/"):
+        return _combinar("" if content == MARCA_AUDIO else content, f"{MARCA_AUDIO} {transcripcion}")
+    if tipo.startswith("image/"):
+        bloque = f"[Foto] El cliente mandó una foto. Descripción automática: {transcripcion}"
+        return _combinar("" if content == MARCA_IMAGEN else content, bloque)
+    return content
 
 
 def _nombre_archivo(tenant_id: uuid.UUID, external_message_id: str) -> str:
@@ -306,16 +324,7 @@ async def _procesar_audio(
         language=(getattr(app_settings, "language", None) or "es"),
     )
     latencia = int((time.monotonic() - inicio) * 1000)
-    if not resultado.text:
-        return await _outcome_fijo(
-            "media_audio_unreadable",
-            content=caption or "[Nota de voz]",
-            media_type=mime_type,
-            media_key=media_key,
-            media_transcription=None,
-            decision="audio_ilegible",
-        )
-
+    # Antes de mirar el texto: un audio en silencio también se le paga al proveedor.
     await _registrar_consumo(
         kind="stt",
         conversation_id=conversation_id,
@@ -331,6 +340,15 @@ async def _procesar_audio(
             "media_key": media_key,
         },
     )
+    if not resultado.text:
+        return await _outcome_fijo(
+            "media_audio_unreadable",
+            content=caption or "[Nota de voz]",
+            media_type=mime_type,
+            media_key=media_key,
+            media_transcription=None,
+            decision="audio_ilegible",
+        )
     log.info(
         "media_audio_transcrito",
         conversation_id=str(conversation_id),
@@ -457,8 +475,12 @@ async def procesar_media_entrante(
     fields: dict[str, str],
     conversation: Any,
     app_settings: Any,
+    *,
+    solo_guardar: bool = False,
 ) -> MediaOutcome:
-    """Procesa el primer media del mensaje. `handled=False` = sigue el camino actual."""
+    """Procesa el primer media del mensaje. `handled=False` = sigue el camino actual.
+
+    `solo_guardar`: descarga y guarda, sin transcribir ni describir (`guardar_media_en_pausa`)."""
     if fields.get("media_context"):
         return MediaOutcome.skipped()
     try:
@@ -481,7 +503,11 @@ async def procesar_media_entrante(
     # Los demás canales conservan su camino actual.
     es_whatsapp = fields.get("provider") in ("meta", "twilio", "waweb") and fields.get("channel") == "whatsapp"
     es_telegram = fields.get("provider") == "telegram" and fields.get("channel") == "telegram"
-    if not (es_whatsapp or es_telegram):
+    # Chat web (ADR-0234): solo notas de voz; el widget no sube imágenes.
+    es_chat_web = (
+        fields.get("provider") == "web" and fields.get("channel") == "web" and mime_type.startswith("audio/")
+    )
+    if not (es_whatsapp or es_telegram or es_chat_web):
         log.info(
             "media_canal_no_soportado",
             provider=fields.get("provider"),
@@ -497,11 +523,18 @@ async def procesar_media_entrante(
             return cacheado
 
     provider_esperado = fields.get("provider", "")
-    if provider_esperado == "waweb":
-        # El connector ya descargó el archivo y lo dejó en Redis: no hay
+    if provider_esperado in ("waweb", "web"):
+        # El connector (o la ruta pública del chat web) ya dejó el archivo en Redis: no hay
         # credenciales de Meta/Twilio que resolver.
         try:
-            media = await descargar_media_waweb(item, tenant_id=tenant_id)
+            if es_chat_web:
+                from core.media.waweb_media import PREFIJO_CHAT_WEB
+
+                media = await descargar_media_waweb(
+                    item, tenant_id=tenant_id, prefijo_media=PREFIJO_CHAT_WEB, provider="web"
+                )
+            else:
+                media = await descargar_media_waweb(item, tenant_id=tenant_id)
         except MediaProviderError as exc:
             if exc.transient:
                 raise
@@ -524,10 +557,10 @@ async def procesar_media_entrante(
     else:
         # Credenciales de la conexión de la conversación (Meta, Twilio o el bot de Telegram): la que el webhook validó,
         # nunca una buscada por número o por bot.
-        from core.gateway.sender import resolve_credentials
+        from core.shared.puertos import puertos
 
         try:
-            provider, creds = await resolve_credentials(
+            provider, creds = await puertos().credenciales(
                 getattr(conversation, "connection_id", None),
                 getattr(conversation, "meta_connection_id", None),
                 tenant_id,
@@ -573,9 +606,7 @@ async def procesar_media_entrante(
 
         try:
             if provider == "telegram":
-                from core.media.telegram_media import descargar_media_telegram
-
-                media = await descargar_media_telegram(
+                media = await puertos().media_de_telegram(
                     media_id, str(creds.get("bot_token") or ""), mime_esperado=mime_type
                 )
             elif provider == "twilio":
@@ -611,6 +642,17 @@ async def procesar_media_entrante(
 
     media_key = await _guardar(media.contenido, media.mime_type, external_id)
     caption = fields.get("content", "")
+    if solo_guardar:
+        # Sin caché: si el reintento llega ya reanudado, debe procesarse completo.
+        marca = caption or (MARCA_AUDIO if mime_type.startswith("audio/") else MARCA_IMAGEN)
+        return MediaOutcome(
+            handled=True,
+            content=marca,
+            effective_message=marca,
+            media_type=media.mime_type,
+            media_key=media_key,
+            decision="guardado_en_pausa",
+        )
     if mime_type.startswith("audio/"):
         outcome = await _procesar_audio(
             contenido=media.contenido,
@@ -634,4 +676,48 @@ async def procesar_media_entrante(
     return outcome
 
 
-__all__ = ["MediaOutcome", "procesar_media_entrante"]
+async def guardar_media_en_pausa(
+    fields: dict[str, str], conversation: Any, app_settings: Any
+) -> MediaOutcome:
+    """El archivo que llega con el asistente en pausa: se guarda y no se gasta en IA. Sin esto se perdía (el de
+    WhatsApp Web vive 6 horas en Redis) y al reanudar no había qué transcribir. Una descarga que falla no
+    impide guardar el mensaje: la persona que atiende debe verlo igual."""
+    for intento in (1, 2):
+        try:
+            outcome = await procesar_media_entrante(fields, conversation, app_settings, solo_guardar=True)
+        except MediaProviderError as exc:
+            log.warning(
+                "media_en_pausa_error", conversation_id=str(conversation.id), code=exc.code, intento=intento
+            )
+            continue
+        outcome.reply = outcome.reply_key = None  # en pausa no se contesta
+        return outcome
+    return MediaOutcome.skipped()
+
+
+async def transcribir_guardado(
+    *,
+    contenido: bytes,
+    mime_type: str,
+    media_key: str,
+    conversation_id: uuid.UUID,
+    app_settings: Any,
+) -> MediaOutcome:
+    """Transcribe una nota de voz que ya estaba guardada, con el mismo costo y registro que al llegar."""
+    return await _procesar_audio(
+        contenido=contenido,
+        mime_type=mime_type,
+        caption="",
+        media_key=media_key,
+        conversation_id=conversation_id,
+        app_settings=app_settings,
+    )
+
+
+__all__ = [
+    "MediaOutcome",
+    "guardar_media_en_pausa",
+    "procesar_media_entrante",
+    "texto_para_agente",
+    "transcribir_guardado",
+]

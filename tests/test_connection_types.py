@@ -45,7 +45,7 @@ def test_wompi_es_un_tipo_de_pagos_que_no_es_canal():
     assert wompi.category == CATEGORY_PAYMENTS
     assert wompi.available is True
     assert wompi.produces_conversations is False
-    assert wompi.setup_path == "/conexiones/pagos"
+    assert wompi.setup_path == "/connections/payments"
     assert "wompi_payments" not in messaging_type_ids()
     grupos = {g["category"]: g for g in types_by_category()}
     assert [t.id for t in grupos["pagos"]["items"]] == ["wompi_payments"]

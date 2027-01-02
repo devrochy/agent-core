@@ -28,7 +28,6 @@ from core.admin.permissions import (
     pack_section_keys,
     seccion_padre,
 )
-from core.admin.roles import ROLES_DE_PLATAFORMA, es_tester
 from core.db.models import (
     AccountDevice,
     Admin,
@@ -42,6 +41,7 @@ from core.db.models import (
 from core.db.session import get_session
 from core.mcp.types import PackProfile
 from core.plugin_manager import plugin_manager
+from core.security.roles import ROLES_DE_PLATAFORMA, es_tester
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id, tenant_scope
 
@@ -500,14 +500,15 @@ def filas_a_escribir(
       la sub-sección no tiene fila): la grilla manda las sub-secciones con su valor heredado, y ese
       valor no se escribe. Solo una sub-sección con un valor distinto al heredado queda como
       excepción explícita.
-    - `none` solo se guarda si hay algo que tapar (`tapan`, ADR-0136) y el pack no lo deniega ya.
+    - `none` solo se guarda si hay algo que tapar: lo que da el rol (`tapan`, ADR-0136) o la fila del pack que se
+      está guardando. Si el pack ya deniega, no hace falta.
     """
     filas: dict[str, str] = {}
     for section, access in sorted(permissions.items(), key=lambda kv: seccion_padre(kv[0]) is not None):
         padre = seccion_padre(section)
         fila_padre = filas.get(padre) if padre else None
         if access == ACCESS_NONE:
-            if section not in tapan or fila_padre == ACCESS_NONE:
+            if fila_padre == ACCESS_NONE or (section not in tapan and fila_padre is None):
                 continue
         elif section not in OWNER_ONLY_SECTIONS:
             por_rol = acceso_por_rol(section, role, tenant_id)

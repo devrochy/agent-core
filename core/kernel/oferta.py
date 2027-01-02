@@ -66,7 +66,7 @@ def permitida_para_el_agente(
         return True
     if plugin_id == CORE_OWNER:
         # Las del core se ofrecen siempre, salvo Captar leads: esas necesitan binding (ADR-0193 §2).
-        from core.leads.tools import es_de_captar_leads
+        from core.shared.captar_leads import es_de_captar_leads
 
         if not es_de_captar_leads(nombre):
             return True

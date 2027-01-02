@@ -23,7 +23,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select, text, true
 
-from core.almacenamiento import key_limpia
+from core.almacenamiento import carpeta_de, key_limpia
 from core.almacenamiento import url as url_firmada
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
@@ -53,8 +53,9 @@ from core.orchestrator import motivos_escalacion as motivos
 from core.orchestrator.motivos_escalacion import MotivoCodigo
 from core.shared.csv_seguro import celda
 from core.shared.exceptions import OutboundWindowExpiredError
+from core.shared.identificador_cliente import coincide_identificador, identificador_visible
 from core.shared.logger import get_logger
-from core.shared.tenant import tenant_scope
+from core.shared.tenant import tenant_scope, tenant_slug
 from core.shared.test_mode import TEST_CHANNEL
 
 router = APIRouter(prefix="/admin/conversations", tags=["admin · conversaciones"])
@@ -209,6 +210,7 @@ async def _owned_conversation(conversation_id: uuid.UUID, tenant_id) -> Conversa
                 select(Conversation).where(
                     Conversation.id == conversation_id,
                     Conversation.tenant_id == tenant_id,
+                    Conversation.deleted_at.is_(None),
                 )
             )
         ).scalar_one_or_none()
@@ -228,7 +230,7 @@ def _summary(
     return ConversationSummary(
         id=conv.id,
         customer_name=cust.name if cust else None,
-        external_id=cust.external_id if cust else None,
+        external_id=identificador_visible(cust.external_id) if cust else None,
         channel=conv.channel,
         status=conv.status,
         bot_paused=conv.bot_paused,
@@ -244,13 +246,25 @@ def _summary(
     )
 
 
-def _media_url(value: str | None) -> str | None:
-    """URL para el panel: respeta una URL externa y firma una `key` del storage."""
+def _media_url(value: str | None, carpeta: str | None) -> str | None:
+    """URL para el panel: respeta una URL externa y firma una `key` de `carpeta`, la de media del negocio.
+
+    La firma es la única autorización de `/api/v1/files`: fuera de esa carpeta no se firma nada."""
     if not value:
         return None
     if value.startswith(("http://", "https://")):
         return value
-    return url_firmada(value) if key_limpia(value) else None
+    if carpeta is None or not key_limpia(value) or not value.startswith(f"{carpeta}/"):
+        return None
+    return url_firmada(value)
+
+
+async def _carpeta_media(tenant_id: uuid.UUID, messages: list[Message]) -> str | None:
+    """Carpeta de media del negocio, solo si algún mensaje trae un archivo guardado."""
+    if not any(m.media_url and not m.media_url.startswith(("http://", "https://")) for m in messages):
+        return None
+    slug = await tenant_slug(tenant_id)
+    return carpeta_de("media", slug) if slug else None
 
 
 def _pendientes(messages: list[Message]) -> int:
@@ -317,6 +331,7 @@ async def _message_items(session: Any, tenant_id: uuid.UUID, conversation_id: uu
                 )
             ).all()
             primero = {turn_id: message_id for turn_id, message_id in primeros}
+    carpeta = await _carpeta_media(tenant_id, messages)
     return [
         MessageItem(
             id=m.id,
@@ -330,7 +345,7 @@ async def _message_items(session: Any, tenant_id: uuid.UUID, conversation_id: uu
             tool_calls=herramientas.get(m.turn_id, []) if m.turn_id and primero.get(m.turn_id) == m.id else [],
             turn_id=m.turn_id if m.sender_type == "agent" else None,
             media_type=m.media_type,
-            media_url=_media_url(m.media_url),
+            media_url=_media_url(m.media_url, carpeta),
             media_transcription=m.media_transcription,
         )
         for m in messages
@@ -417,7 +432,7 @@ async def list_conversations(
         base = base.where(Conversation.status == status)
     if q:
         like = f"%{q}%"
-        base = base.where(or_(Customer.name.ilike(like), Customer.external_id.ilike(like)))
+        base = base.where(or_(Customer.name.ilike(like), coincide_identificador(Customer.external_id, like)))
     if connection_id is not None:
         base = base.where(Conversation.connection_id == connection_id)
 
@@ -626,7 +641,7 @@ async def export_conversations_csv(
                             [
                                 str(conv.id),
                                 celda(cust.name or ""),
-                                celda(cust.external_id or ""),
+                                celda(identificador_visible(cust.external_id) or ""),
                                 conv.channel,
                                 celda(conexion or ""),
                                 conv.status,

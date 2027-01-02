@@ -165,8 +165,8 @@ async def test_ni_por_un_agente_que_no_atiende_esa_conexion_ni_pausado_ni_de_otr
 async def test_sin_destino_no_envia_y_deja_el_motivo() -> None:
     from pack_personal.aviso import AVISOS
 
-    from core.events import avisos_de_pack
-    from core.gateway.aviso_registry import aviso_registry
+    from core.composicion import avisos_de_pack
+    from core.events.aviso_registry import aviso_registry
     from core.shared.tenant import tenant_scope
 
     d = await _destino(acceso="publico", packs=["pack_personal"])
@@ -194,8 +194,8 @@ async def test_sin_destino_no_envia_y_deja_el_motivo() -> None:
 async def test_el_aviso_sale_como_texto_por_telegram_y_respeta_el_modo_del_qr(canal: str, enviados: int) -> None:
     from pack_personal.aviso import AVISOS
 
-    from core.events import avisos_de_pack
-    from core.gateway.aviso_registry import aviso_registry
+    from core.composicion import avisos_de_pack
+    from core.events.aviso_registry import aviso_registry
     from core.shared.tenant import tenant_scope
 
     d = await _destino(packs=["pack_personal"])

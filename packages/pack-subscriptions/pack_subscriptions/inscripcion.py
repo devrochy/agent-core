@@ -861,6 +861,11 @@ async def _cargo_en_vista(
         salida["promocion"] = (cargo.descuento or {}).get("etiqueta")
     if not link and config.instrucciones_transferencia:
         salida["instrucciones_transferencia"] = config.instrucciones_transferencia
+    elif not link:
+        # Las cuentas de Formas de pago (ADR-0220): las adjunta el core al mensaje, no las escribe el modelo.
+        from core.payments.transferencia import datos_de_transferencia
+
+        salida["datos_transferencia"] = await datos_de_transferencia(_agente_del_turno()) or None
     return salida
 
 

@@ -33,6 +33,8 @@ from core.admin.plan_view import (
 from core.api.deps import Principal, require
 from core.api.errors import ApiError
 from core.api.schemas import UsageMetric
+from core.billing.features_del_plan import FEATURE_TIENDA
+from core.config import get_settings
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)
@@ -263,7 +265,7 @@ async def get_plan(
                 is_free=plan.is_free,
                 current=plan.id == current_plan_id,
                 limits=plan.limits,
-                features=plan.features,
+                features=_features_visibles(plan.features),
                 monthly_credits=plan.monthly_credits,
             )
             for plan in public_plans()
@@ -273,6 +275,13 @@ async def get_plan(
         plan_por_el_asistente=por_el_asistente,
         recargas=[TopUpPackage(**r) for r in recargas],
     )
+
+
+def _features_visibles(features: dict[str, Any]) -> dict[str, Any]:
+    """Sin `tienda` mientras la plataforma la tenga apagada: el panel pinta cada feature que recibe (HU-TDA-01)."""
+    if get_settings().tienda_enabled:
+        return features
+    return {clave: valor for clave, valor in features.items() if clave != FEATURE_TIENDA}
 
 
 class SubscribeRequest(BaseModel):

@@ -16,7 +16,8 @@
         "historial_dias": 30,
         "marca_propia": false,
         "nivel_ia": "estandar",
-        "soporte": "comunidad"
+        "soporte": "comunidad",
+        "tienda": false
       },
       "id": "free",
       "limits": {
@@ -50,7 +51,8 @@
         "historial_dias": 90,
         "marca_propia": false,
         "nivel_ia": "estandar",
-        "soporte": "email"
+        "soporte": "email",
+        "tienda": true
       },
       "id": "basic",
       "limits": {
@@ -86,7 +88,8 @@
         "historial_dias": 365,
         "marca_propia": true,
         "nivel_ia": "avanzado",
-        "soporte": "prioritario"
+        "soporte": "prioritario",
+        "tienda": true
       },
       "id": "premium",
       "limits": {
@@ -122,7 +125,8 @@
         "historial_dias": null,
         "marca_propia": true,
         "nivel_ia": "avanzado",
-        "soporte": "dedicado"
+        "soporte": "dedicado",
+        "tienda": true
       },
       "id": "empresarial",
       "limits": {

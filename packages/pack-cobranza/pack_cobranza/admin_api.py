@@ -39,12 +39,14 @@ from core.db.models import (
 )
 from core.db.session import get_owned, get_session
 from core.shared.audit import record_audit
-from core.shared.tiempo_negocio import zona_del_negocio
+from core.shared.tiempo_negocio import a_local, zona_del_negocio
 from pack_cobranza import en_campo, movimientos, rutas
 from pack_cobranza.acceso import adoptar_legado
+from pack_cobranza.admin import desde_de_liquidacion, inicio_del_dia
 from pack_cobranza.checkin import radio_valido
 from pack_cobranza.enlazar import enlazar_cliente, telefono_para_guardar
 from pack_cobranza.permisos import GESTOR_PERMISOS
+from pack_cobranza.recaudo import total_cobrado
 from pack_cobranza.ubicacion import geolocalizar_cliente, geolocalizar_pendientes, limpiar_direccion
 
 # Registra los providers de búsqueda global del pack (ADR-0096).
@@ -157,15 +159,7 @@ async def cobranza_summary(
                 )
             )
         ).scalar_one()
-        cobrado = (
-            await session.execute(
-                select(func.coalesce(func.sum(Pago.valor), 0)).where(
-                    Pago.tenant_id == tid,
-                    Pago.fecha_hora >= semana,
-                    Pago.deleted_at.is_(None),
-                )
-            )
-        ).scalar_one()
+        cobrado = await total_cobrado(session, tid, desde=semana)
         gastos = (
             await session.execute(
                 select(func.coalesce(func.sum(Gasto.valor), 0)).where(
@@ -528,12 +522,14 @@ async def monitoring(
             await session.execute(
                 select(func.count())
                 .select_from(Conversation)
-                .where(Conversation.tenant_id == tid)
+                .where(Conversation.tenant_id == tid, Conversation.deleted_at.is_(None))
             )
         ).scalar_one()
         escalaciones = (
             await session.execute(
-                select(func.count()).select_from(Escalation).where(Escalation.tenant_id == tid)
+                select(func.count())
+                .select_from(Escalation)
+                .where(Escalation.tenant_id == tid, Escalation.deleted_at.is_(None))
             )
         ).scalar_one()
         rows = (
@@ -1199,17 +1195,7 @@ async def reports(
                     )
                 )
             ).scalar_one()
-            cobrado = (
-                await session.execute(
-                    select(func.coalesce(func.sum(Pago.valor), 0)).where(
-                        Pago.tenant_id == tid,
-                        Pago.cliente_id.in_([p.cliente_id for p in prestamos])
-                        if prestamos
-                        else False,
-                        Pago.deleted_at.is_(None),
-                    )
-                )
-            ).scalar_one()
+            cobrado = await total_cobrado(session, tid, clientes=[p.cliente_id for p in prestamos])
             gastos = (
                 await session.execute(
                     select(func.coalesce(func.sum(Gasto.valor), 0)).where(
@@ -1450,16 +1436,7 @@ async def portfolio_detail(
                 )
             )
         ).scalar_one()
-        cobrado_30d = (
-            await session.execute(
-                select(func.coalesce(func.sum(Pago.valor), 0)).where(
-                    Pago.tenant_id == tid,
-                    Pago.prestamo_id.in_(prestamo_ids),
-                    Pago.fecha_hora >= desde_mes,
-                    Pago.deleted_at.is_(None),
-                )
-            )
-        ).scalar_one()
+        cobrado_30d = await total_cobrado(session, tid, desde=desde_mes, prestamos=prestamo_ids)
         gastos_total = (
             await session.execute(
                 select(func.coalesce(func.sum(Gasto.valor), 0)).where(
@@ -1660,6 +1637,8 @@ async def delete_portfolio(
         cartera = await _get_active(session, Cartera, cartera_id, tid)
         if cartera is None:
             raise ApiError.not_found("Cartera no encontrada.")
+        if motivo := await movimientos.motivo_para_no_eliminar(session, cartera):
+            raise ApiError(409, "cartera_con_deuda", motivo)
         cartera.deleted_at = datetime.now(UTC)
         _audit(session, tid, "cartera", cartera.id, "eliminar", despues={"nombre": cartera.nombre})
     return Response(status_code=204)
@@ -1722,7 +1701,7 @@ async def create_collector(
         ).scalar_one_or_none()
         if existente is not None:
             from core.admin.invitations_service import crear_invitacion
-            from core.admin.roles import es_tester
+            from core.security.roles import es_tester
 
             if es_tester(principal.admin):
                 # Invitar una cuenta existente a un negocio es gestionar cuentas (ADR-0134).
@@ -1995,6 +1974,8 @@ async def delete_client(
         cliente = await _get_active(session, Cliente, client_id, tid)
         if cliente is None:
             raise ApiError.not_found("Cliente no encontrado.")
+        if motivo := await movimientos.motivo_para_no_eliminar(session, cliente):
+            raise ApiError(409, "cliente_con_deuda", motivo)
         cliente.deleted_at = datetime.now(UTC)
         _audit(session, tid, "cliente", cliente.id, "eliminar", despues={"nombre": cliente.nombre})
     return Response(status_code=204)
@@ -2310,6 +2291,8 @@ async def register_loan_payment(
         valor = Decimal(str(payload.valor))
         if movimientos.excede_saldo(prestamo, valor):
             raise ApiError.bad_request("El pago es mayor al saldo del préstamo.", "exceeds_balance")
+        if cuota is not None:
+            await movimientos.marcar_pago_de_cuota(session, cuota, valor)  # antes del Pago: no lo cuenta dos veces
         session.add(
             Pago(
                 tenant_id=tid,
@@ -2321,8 +2304,6 @@ async def register_loan_payment(
                 registrado_por=principal.admin.email,
             )
         )
-        if cuota is not None:
-            cuota.estatus = "pagada"
         prestamo.saldo = (prestamo.saldo or Decimal(0)) - valor
         await movimientos.sincronizar_estatus(session, prestamo)
         caja = await _caja_de(session, tid, prestamo.cartera_id)
@@ -2686,16 +2667,12 @@ async def create_liquidation(
 ) -> Liquidation:
     """Genera la liquidación del período (misma cuenta que el panel clásico)."""
     periodo = payload.periodo if payload.periodo in LIQUIDATION_PERIODS else "diario"
-    hoy = date.today()
-    desde = {
-        "diario": hoy,
-        "semanal": hoy - timedelta(days=7),
-        "quincenal": hoy - timedelta(days=15),
-        "mensual": hoy - timedelta(days=30),
-    }[periodo]
-    desde_dt = datetime.combine(desde, datetime.min.time(), tzinfo=UTC)
-    hoy_dt = datetime.combine(hoy, datetime.min.time(), tzinfo=UTC)
     tid = principal.tenant_id
+    zona = await zona_del_negocio(tid)
+    hoy = a_local(datetime.now(UTC), zona).date()
+    desde = desde_de_liquidacion(periodo, hoy)
+    desde_dt = inicio_del_dia(desde, zona)
+    hoy_dt = inicio_del_dia(hoy, zona)
     async with get_session() as session:
         cartera = await _get_active(session, Cartera, cartera_id, tid)
         if cartera is None:
@@ -2703,19 +2680,7 @@ async def create_liquidation(
         prestamo_ids = select(Prestamo.id).where(
             Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id
         )
-        cobrado = Decimal(
-            (
-                await session.execute(
-                    select(func.coalesce(func.sum(Pago.valor), 0)).where(
-                        Pago.tenant_id == tid,
-                        Pago.prestamo_id.in_(prestamo_ids),
-                        Pago.fecha_hora >= desde_dt,
-                        Pago.deleted_at.is_(None),
-                    )
-                )
-            ).scalar_one()
-            or 0
-        )
+        cobrado = await total_cobrado(session, tid, desde=desde_dt, prestamos=prestamo_ids)
         prestado = Decimal(
             (
                 await session.execute(
@@ -2824,7 +2789,8 @@ async def create_liquidation(
                 select(Visita.cliente_id, Visita.resultado).where(
                     Visita.tenant_id == tid,
                     Visita.cartera_id == cartera.id,
-                    Visita.fecha == hoy,
+                    Visita.fecha >= hoy_dt.date(),
+                    Visita.created_at >= hoy_dt,
                     Visita.deleted_at.is_(None),
                 )
             )
@@ -2846,7 +2812,7 @@ async def create_liquidation(
             .scalars()
             .all()
         )
-        horas = [pg.strftime("%H:%M") for pg in pagos_hoy if pg is not None]
+        horas = [a_local(pg, zona).strftime("%H:%M") for pg in pagos_hoy if pg is not None]
         detalle = {
             "pagaron": len(pagaron),
             "faltan": max(len(con_prestamo - pagaron), 0),

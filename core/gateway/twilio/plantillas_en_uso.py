@@ -18,7 +18,7 @@ from sqlalchemy import select, text
 
 from core.db.models import TwilioContentTemplate
 from core.db.session import get_session
-from core.kernel.mensajes.saneo import clean_param
+from core.shared.mensajes.saneo import clean_param
 
 TIPO_COMPONENTE = "twilio_content"
 _PLACEHOLDER = re.compile(r"\{\{\s*(\d{1,3})\s*\}\}")

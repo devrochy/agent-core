@@ -17,12 +17,12 @@ from pack_commerce.fotos import url_foto
 from pack_commerce.models import Category, Order, Product, Promotion
 
 
-def _serializar_producto(row: Product) -> dict[str, Any]:
+def _serializar_producto(row: Product, slug: str | None) -> dict[str, Any]:
     return {
         "id": str(row.id),
         "nombre": row.name,
         "descripcion": row.description,
-        "imagenUrl": url_foto(row),
+        "imagenUrl": url_foto(row, slug),
         "categoriaId": str(row.category_id) if row.category_id else None,
         "variantes": row.has_variants,
         "updatedAt": row.updated_at.isoformat(),
@@ -76,6 +76,7 @@ register_sync(
         marcador_sql=Product.updated_at,
         marcador_row=lambda row: row.updated_at,
         serialize=_serializar_producto,
+        usa_slug=True,
         tiene_deleted_at=True,
     )
 )

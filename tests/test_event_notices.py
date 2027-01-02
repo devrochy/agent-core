@@ -487,7 +487,7 @@ async def test_plantilla_sin_credenciales_propias_no_usa_el_numero_de_la_platafo
 
 async def test_confirmacion_del_asistente_no_manda_un_segundo_aviso(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     """HU-INMO-05: `appointment.confirmed` con `origen=asistente` no manda aviso de texto."""
-    from core.events import core_handlers
+    from core.composicion import core_handlers
 
     llamadas: list[str] = []
 

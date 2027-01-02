@@ -161,3 +161,69 @@ quedaba vacío justo al pasar a activo.
 
 La meta de R3 (precisión ≥ 0,90 y recall ≥ 0,85) se evalúa con el golden; el tráfico real es la evidencia de la
 conducta y de que el golden se parece al tráfico.
+
+## Adenda 2026-12-22 — el primer mensaje llega al agente que sí hace lo que piden
+
+- **Estado de la adenda:** propuesta, por revisar por el dueño.
+
+**Problema.** Con varios agentes en una conexión, frases naturales («me interesa el plan, ¿cómo me suscribo?», «quiero
+agendar para mañana») no llegaban a `strongScore`: atendía el agente por defecto, que negaba lo que otro sí hace.
+
+**Decisión** (paso 3, `core/kernel/router.py::_sin_fuerte`; sin cambio de contrato ni de `routing`). Si ningún candidato es
+fuerte en el mensaje entero:
+
+1. Vale el de una de sus partes, si es el único pedido que se detecta (`detectar_intenciones`).
+2. Si no se detecta ninguno y la conversación **no tiene dueño**, basta el mejor candidato sobre `minScore`, con
+   `margin` sobre el segundo.
+3. En los dos casos, nunca se le quita el turno al agente por defecto si él también declara ese procedimiento.
+
+**Límites aceptados.** El reparto sigue siendo léxico. Si el cliente saluda primero, la conversación ya tiene dueño y un
+parecido débil no cambia de agente. Pasar la conversación desde el agente por defecto exige cambiar sus instrucciones
+y queda fuera.
+
+## Adenda 2026-12-29 — el margen del primer mensaje se mide entre agentes
+
+- **Estado de la adenda:** aceptada por el dueño (2026-12-29, agent-core#1212). Cambia quién atiende algunos primeros mensajes.
+
+**Problema.** «¿Cuál es la diferencia entre el Plan Esencia y el Plan Equilibrio?», con Agenda por defecto, se quedaba en
+Agenda. `cambiar_plan` (0,541) y `contratar_plan` (0,513) no se sacan `margin`, pero los dos son de Suscripciones: había
+duda sobre el procedimiento, no sobre el agente.
+
+**Decisión** (`core/kernel/router.py::_claro_entre_agentes`; sin cambio de contrato, umbrales ni esquema). Cambia el punto 2 de
+la adenda 2026-12-22: en el primer mensaje, `margin` se mide contra el mejor candidato de **otro** agente. El dueño de cada
+candidato es el de siempre (el más específico).
+
+1. Un candidato sin dueño cuenta como de otro agente: frena, como antes.
+2. Si el agente por defecto declara el mejor candidato o cualquiera de los empatados, conserva el turno.
+3. **Un empate elige agente, no procedimiento.** La ruta sale con `route_source = trigger` y `procedure_id` vacío. El hilo del
+   agente elige con `iniciar_procedimiento`, como con cualquier disparador, y nada se inicia solo.
+
+**Qué no cambia.** Con la conversación andando, un parecido débil sigue sin mover al cliente. La pila y
+`detectar_intenciones` conservan el margen entre procedimientos, porque ellas sí abren tareas.
+
+**Medición** (los 112 casos de `golden.jsonl` y `golden_pila.jsonl`, con un negocio de cinco agentes y cada uno por defecto). Cinco
+frases pasan de quedarse en el agente por defecto a Suscripciones, y ninguna va a otro agente: «quiero pasarme al plan
+premium», «quiero subir mi suscripción al plan pro», «quiero el plan empresarial», «¿cuánto cuesta el plan premium?» y «¿qué
+incluye el plan básico?».
+
+**Límites aceptados.**
+
+- Un negocio con Ventas por defecto que responde él mismo los precios de los planes, sin declarar los procedimientos de
+  Suscripciones, deja de atender esas preguntas en el primer mensaje.
+- `reporte-ruteo` en tráfico activo sigue tomando el primer candidato como predicción, también en un empate: puede contar como
+  falso positivo un turno que llegó al agente correcto. El golden no cambia, porque la ruta va sin procedimiento.
+- Dos candidatos **fuertes** del mismo agente con la conversación andando siguen frenándose entre sí.
+
+## Adenda 2027-01-01 — una regla hacia un agente que no está en la conexión queda inerte
+
+- **Estado de la adenda:** propuesta (el dueño pidió corregir A-25 del ciclo de pruebas 2027-01-01).
+
+**Problema.** Las reglas son del Coordinador y valen para todo el negocio, pero el §7 las revisa contra cada conexión.
+Bastaba con que una apuntara a un agente que atiende en otra conexión para no poder publicar a nadie ahí, y quitar de una
+conexión a un agente con regla también fallaba. El router ya ignora esas reglas al atender (`_por_regla`).
+
+**Decisión.** Cambia el §7. El build solo rechaza lo que no existe en el negocio: un `rules[].agent` que no es la key de
+ningún agente, o un `rules[].start` que ningún procedimiento habilitado tiene. Lo que existe pero no está en la conexión
+queda inerte ahí, como los enlaces A2A, y vuelve a valer al asignar el agente. Se anota `ruteo_regla_inerte` en el registro.
+
+**Límite aceptado.** Una regla hacia un agente archivado también queda inerte, sin aviso al dueño.

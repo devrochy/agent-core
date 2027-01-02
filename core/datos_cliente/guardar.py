@@ -23,7 +23,8 @@ from core.datos_cliente.servicio import niveles_del_negocio
 from core.db.models import AppSettings
 from core.db.session import get_session
 from core.memory import entity as entity_memory
-from core.memory.perfil import normalizar_clave
+from core.memory.facts import HechoInvalido
+from core.memory.perfil import fotos_no_admitidas, normalizar_clave
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
 
@@ -92,6 +93,8 @@ async def guardar(
     resultado = Guardado()
     if tenant_id is None or not atributos:
         return resultado
+    if fotos_no_admitidas(atributos):
+        raise HechoInvalido("la foto del cliente debe ser una URL https")
     aviso, estado = await _estado(tenant_id, customer_id)
     resultado.estado_aviso = estado
     permitidos = dict(atributos)

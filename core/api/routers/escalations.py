@@ -16,6 +16,7 @@ from core.db.models import Conversation, Customer, Escalation
 from core.db.session import get_session
 from core.orchestrator import motivos_escalacion as motivos
 from core.orchestrator.motivos_escalacion import MotivoCodigo
+from core.shared.identificador_cliente import identificador_visible
 
 router = APIRouter(prefix="/admin/escalations", tags=["admin · escalaciones"])
 
@@ -59,7 +60,7 @@ async def list_escalations(
         select(Escalation, Conversation, Customer)
         .join(Conversation, Conversation.id == Escalation.conversation_id)
         .join(Customer, Customer.id == Conversation.customer_id)
-        .where(Escalation.tenant_id == tenant_id)
+        .where(Escalation.tenant_id == tenant_id, Escalation.deleted_at.is_(None))
     )
     if reason_code is not None:
         query = query.where(motivos.condicion_sql(reason_code))
@@ -82,7 +83,7 @@ async def list_escalations(
             conversation_id=conv.id,
             customer_id=cust.id,
             customer_name=cust.name,
-            external_id=cust.external_id,
+            external_id=identificador_visible(cust.external_id),
             reason=esc.reason,
             reason_code=motivos.codigo(esc.reason, esc.summary),
             reason_label=motivos.etiqueta(esc.reason, esc.summary, _habilidad_de_tool),
