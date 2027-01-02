@@ -20,6 +20,7 @@ from core.api.routers import (
     audit,
     auth,
     automatizaciones,
+    ayuda,
     captar_leads,
     collaborators,
     connection_access,
@@ -62,6 +63,7 @@ from core.api.routers import (
     plantillas_opciones,
     platform,
     platform_altas,
+    platform_ayuda,
     platform_feedback,
     platform_meta_es,
     platform_referidos,
@@ -94,6 +96,7 @@ api_router.include_router(push.router)
 api_router.include_router(access.router)
 api_router.include_router(notifications.router)
 api_router.include_router(feedback.router)
+api_router.include_router(ayuda.router)
 api_router.include_router(search.router)
 api_router.include_router(sync.router)
 api_router.include_router(audit.router)
@@ -154,6 +157,7 @@ api_router.include_router(platform.router)
 api_router.include_router(platform_altas.router)
 api_router.include_router(platform_meta_es.router)
 api_router.include_router(platform_feedback.router)
+api_router.include_router(platform_ayuda.router)
 api_router.include_router(platform_referidos.router)
 api_router.include_router(platform_referidos_filas.router)
 api_router.include_router(referidos.router)

@@ -38,6 +38,7 @@ from sqlalchemy import or_, select, text
 from core.db.models import Conversation, Customer, Message, utcnow
 from core.db.session import get_session
 from core.gateway import chat_web_audio
+from core.gateway.pausa_automatica import motivo_pausa_automatica
 from core.gateway.webhooks import INBOUND_STREAM
 from core.memory.working import get_redis
 from core.security import rate_limit, turnstile
@@ -292,6 +293,15 @@ async def _conversacion_del_visitante(
         ).scalar_one_or_none()
 
 
+async def _espera_a_una_persona(conversation: Conversation) -> bool:
+    """True si el agente no va a contestar (pausa o conversación escalada): el globo sería falso (A-62).
+
+    Solo el hecho: el motivo de la pausa es interno del negocio y no sale al visitante."""
+    if conversation.bot_paused or conversation.status == "escalated":
+        return True
+    return await motivo_pausa_automatica(conversation) is not None
+
+
 async def _esta_escribiendo(
     tenant_id: uuid.UUID, conversation_id: uuid.UUID
 ) -> bool:
@@ -458,7 +468,7 @@ async def get_messages(key: str, request: Request, after: str | None = None) -> 
     async with tenant_scope(tenant_id):
         conversation = await _conversacion_del_visitante(tenant_id, config, visitor_id)
         if conversation is None:
-            return JSONResponse({"items": [], "typing": False})
+            return JSONResponse({"items": [], "typing": False, "waiting_for_person": False})
         async with get_session() as session:
             query = select(Message).where(
                 Message.conversation_id == conversation.id,
@@ -470,7 +480,8 @@ async def get_messages(key: str, request: Request, after: str | None = None) -> 
             rows = (
                 await session.execute(query.order_by(Message.created_at).limit(50))
             ).scalars().all()
-        escribiendo = await _esta_escribiendo(tenant_id, conversation.id)
+        espera_persona = await _espera_a_una_persona(conversation)
+        escribiendo = not espera_persona and await _esta_escribiendo(tenant_id, conversation.id)
 
     items = [
         {
@@ -488,7 +499,7 @@ async def get_messages(key: str, request: Request, after: str | None = None) -> 
         }
         for m in rows
     ]
-    return JSONResponse({"items": items, "typing": escribiendo})
+    return JSONResponse({"items": items, "typing": escribiendo, "waiting_for_person": espera_persona})
 
 
 @router.post("/{key}/tap")
