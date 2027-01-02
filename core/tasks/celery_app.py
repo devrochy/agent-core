@@ -513,6 +513,25 @@ def _cron_runs_retention() -> Any:
     return mantenimiento()
 
 
+# Chat de ayuda (HU-AYU-04, ADR-0240 §8 y §10): vacía los textos de más de 90 días y avisa del tope del mes.
+_AYUDA_RETENCION_TASK = "core.ayuda_retencion"
+_AYUDA_TOPE_TASK = "core.ayuda_aviso_tope"
+
+
+@core_cron(_AYUDA_RETENCION_TASK, crontab(hour="4", minute="30"))
+def _ayuda_retencion() -> Any:
+    from core.tasks.ayuda import vaciar_textos_vencidos
+
+    return vaciar_textos_vencidos()
+
+
+@core_cron(_AYUDA_TOPE_TASK, crontab(minute="15"))
+def _ayuda_aviso_tope() -> Any:
+    from core.tasks.ayuda import avisar_tope
+
+    return avisar_tope()
+
+
 
 def _load_plugins() -> None:
     """Carga los plugins (entry_points) e importa los jobs para que corran los
