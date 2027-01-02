@@ -198,14 +198,11 @@ async def conversacion_de_whatsapp(customer_id: uuid.UUID) -> Conversation | Non
 
 
 async def conversacion_para_aviso(customer_id: uuid.UUID, evento: str) -> Conversation | None:
-    """Por dónde se le avisa `evento` al cliente: su WhatsApp o, con la bandera `avisos_por_canal` (ADR-0178 D2), web,
-    Messenger o Instagram. `None` si no hay a quién escribir."""
-    from core.gateway import avisos_bandera
+    """Por dónde se le avisa `evento` al cliente, o `None` si no hay a quién escribir. Lo responde quien envía el aviso
+    (`core.composicion.core_handlers`): así lo que se promete en pantalla y lo que se envía salen de la misma decisión."""
+    from core.shared.puertos import puertos
 
-    conversacion = await conversacion_de_whatsapp(customer_id)
-    if conversacion is None and await avisos_bandera.habilitada_actual():
-        conversacion = await conversacion_de_texto_para(customer_id, evento)
-    return conversacion
+    return await puertos().conversacion_para_aviso(customer_id, evento)
 
 
 async def conversacion_de_texto_para(customer_id: uuid.UUID, evento: str) -> Conversation | None:
