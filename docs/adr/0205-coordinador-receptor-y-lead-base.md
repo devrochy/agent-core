@@ -170,3 +170,19 @@ Son decisiones del dueño del 2026-11-21 y lo que resolvió el diseño revisado 
    Aplicarlas al publicar en todas las conexiones queda para una HU propia.
 7. **Hasta HU-AOS-89**, el turno con el Coordinador en foco sale en silencio, después de asegurar el lead base.
    HU-AOS-89 trae la vista de recepción y las dos se despliegan juntas.
+
+## Adenda 2027-01-02: el único especialista se puede quitar
+Decisión del dueño del 2027-01-02 (A-109 del ciclo de pruebas). Hasta hoy la API respondía 409 `default_required`: el
+único especialista siempre es el de por defecto, así que nunca se podía quitar ni archivar.
+
+1. Quitar de la conexión al agente por defecto se permite si no queda ningún otro especialista en ella. Con otros,
+   también deshabilitados, sigue el 409 `default_required`: primero se elige otro por defecto.
+2. Aplica con la próxima versión de la conexión, que lleva solo al Coordinador (§2). Hasta publicarla, el especialista
+   sigue atendiendo y archivarlo responde 409 `agent_in_release`.
+3. Las conversaciones en curso conservan su versión, y con ella al especialista, hasta que termina su episodio
+   (ADR-0117). El salto inmediato del §4 es solo para la dirección contraria.
+4. No cambia la exención del gate: si después se agrega otro especialista, ya no es el primero de la conexión.
+5. Habilitar un especialista en una conexión sin agente por defecto lo vuelve el de por defecto, como al agregarlo.
+   Si no, la conexión quedaría con agentes y sin poder publicar (`sin_especialista_por_defecto`).
+6. Siguen igual: el Coordinador no se quita ni se archiva, y el agente por defecto no se deshabilita ni se pausa.
+7. El aviso al dueño lo muestra el panel, que sabe que es el único por `GET .../agents` (un solo `role = specialist`).

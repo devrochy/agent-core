@@ -202,3 +202,8 @@ Tabla de negocio nueva, **append-only** (solo se permite la baja lógica por ret
 - El login unificado de campo del pack (`POST /auth/login`) no tenía bloqueo progresivo: ahora usa el mismo (scope `campo`, 5 fallos en 10 min → 15 min).
 - **Dedupe**: un mismo evento (negocio, cuenta, equipo, tipo, canal) en 5 min no se repite. La tabla es append-only, así que se guarda en Redis (`acceso:dedupe:*`) y las repeticiones calladas se anotan como `repeticiones_previas` en el siguiente evento. Si Redis cae se escribe de más, nunca de menos (límite aceptado: con Redis caído el bloqueo de login tampoco corre, fail-open por diseño). Si una cuenta tiene más de 10 negocios, el fan-out prioriza aquellos de los que es dueña.
 - **Retención**: tarea `core.access_events_retention` (diaria, 04:10) da de baja lógica (`deleted_at`) los eventos de más de 180 días, por negocio y en lotes de 1000. No hay métrica Prometheus nueva: el repo no usa `prometheus_client`; los conteos van por structlog (`access_event`).
+
+**Adenda — el alta a mano en el historial (2027-01-02, A-40 del ciclo de pruebas).**
+- Registrar un equipo a mano deja un `dispositivo_aprobado` con `detalle = {"accion": "alta_manual", "por": <cuenta>}`: el equipo nace activo y aprobado por quien lo registra, así que usa el tipo que ya existe, sin migración.
+- `GET /api/v1/access/events` trae `actor` (la cuenta de `detalle.por`, con la misma regla de pertenencia que `cuenta`). Es nulo en los eventos del sistema, cuyo `por` es un motivo (`politica_abierta`).
+- **Pendiente:** el bloqueo hecho por una persona. Ningún tipo del CHECK `ck_access_events_tipo` lo describe (`dispositivo_bloqueado_usado` es el intento de entrar desde un equipo ya bloqueado), así que necesita un tipo nuevo y su migración.

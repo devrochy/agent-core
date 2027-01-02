@@ -19595,7 +19595,7 @@
           "admin · conexiones"
         ],
         "summary": "Delete Connection Agent",
-        "description": "Quita un especialista de la conexión (borrado lógico). Con el Agent OS (runtime v3), el cambio aplica con la próxima release de la conexión.",
+        "description": "Quita un especialista de la conexión (borrado lógico). Si es el único, atiende el Coordinador; si es el agente por defecto y hay otros, responde 409 `default_required`. Con el Agent OS (runtime v3), el cambio aplica con la próxima release de la conexión.",
         "operationId": "delete_connection_agent_api_v1_admin_connections__connection_id__agents__instance_id__delete",
         "parameters": [
           {
@@ -61588,6 +61588,17 @@
                 "type": "null"
               }
             ]
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Quién hizo la acción, si la hizo una persona (registrar a mano, aprobar o reactivar un equipo)."
           },
           "device_id_corto": {
             "anyOf": [

@@ -692,8 +692,10 @@ async def alta_manual(
     plataforma: str,
     actor_admin_id: uuid.UUID,
     actor_es_owner_o_master: bool,
+    canal: str = "campo",
 ) -> AccountDevice:
-    """Registra un equipo ya aprobado para una cuenta del negocio (origen `alta_manual`)."""
+    """Registra un equipo ya aprobado para una cuenta del negocio (origen `alta_manual`). Deja un
+    `dispositivo_aprobado` con `accion = alta_manual` y quién lo registró."""
     device_id = device_id.strip()
     if not device_id:
         raise AccesoError(400, "device_id_requerido", "El identificador del equipo es obligatorio.")
@@ -728,6 +730,16 @@ async def alta_manual(
         raise AccesoError(
             409, "dispositivo_ya_registrado", "Esa cuenta ya tiene registrado este equipo."
         )
+    registrar_evento(
+        session,
+        tenant_id=tenant_id,
+        admin_id=admin_id,
+        device_row_id=fila.id,
+        device_id=device_id,
+        tipo="dispositivo_aprobado",
+        canal=canal,
+        detalle={"accion": "alta_manual", "por": str(actor_admin_id)},
+    )
     if await _otra_cuenta_lo_usa(session, tenant_id, admin_id, device_id):
         registrar_evento(
             session,
@@ -736,5 +748,6 @@ async def alta_manual(
             device_row_id=fila.id,
             device_id=device_id,
             tipo="dispositivo_compartido",
+            canal=canal,
         )
     return fila

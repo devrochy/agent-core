@@ -469,6 +469,37 @@ async def test_no_puedes_bloquear_el_equipo_desde_el_que_llamas(app_client) -> N
     assert (await _filas(tid, owner))[0].estado == "activo"
 
 
+async def test_el_alta_a_mano_queda_en_el_historial_con_quien_la_hizo(app_client) -> None:
+    """A-40: «Historial de accesos» no mostraba el equipo registrado a mano."""
+    tid, owner, email = await _montar("ac-hist")
+    colab, colab_email = await _colaborador(tid, uniq("ac-hist"))
+    # Un evento del sistema lleva un motivo en `detalle.por`, no un id: no tiene actor ni rompe la lista.
+    await _evaluar(tid, colab, "gestor", "EQUIPO-SISTEMA")  # restringido → pendiente
+    await _evaluar(tid, colab, "colaborador", "EQUIPO-SISTEMA")  # abierto → lo aprueba la política
+    token = await _login(app_client, email)
+
+    alta = await app_client.post(
+        f"{ACCESS}/devices", json={"admin_id": str(colab), "device_id": "EQUIPO-A-MANO"}, headers=_h(token, tid)
+    )
+    assert alta.status_code == 201, alta.text
+    repetida = await app_client.post(
+        f"{ACCESS}/devices", json={"admin_id": str(colab), "device_id": "EQUIPO-A-MANO"}, headers=_h(token, tid)
+    )
+    assert repetida.status_code == 409
+
+    r = await app_client.get(f"{ACCESS}/events", headers=_h(token, tid))
+    assert r.status_code == 200, r.text
+    eventos = r.json()["items"]
+    [evento] = [e for e in eventos if e["device_id_corto"] == "A-MANO"]  # una sola vez
+    assert (evento["tipo"], evento["severidad"], evento["canal"]) == ("dispositivo_aprobado", "info", "panel_apk")
+    assert evento["detalle"] == {"accion": "alta_manual", "por": str(owner)}
+    assert evento["cuenta"]["email"] == colab_email
+    assert (evento["actor"]["id"], evento["actor"]["email"]) == (str(owner), email)
+    sistema = [e for e in eventos if e["device_id_corto"] == "ISTEMA"]
+    assert "politica_abierta" in {(e["detalle"] or {}).get("por") for e in sistema}
+    assert all(e["actor"] is None for e in sistema)
+
+
 async def test_alta_manual_y_cuenta_ajena(app_client) -> None:
     tid, owner, email = await _montar("ac-manual")
     ajeno, _ = await _colaborador((await _montar("ac-manual-b"))[0], uniq("ac-manual-b"))
