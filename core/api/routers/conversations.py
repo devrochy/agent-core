@@ -34,7 +34,7 @@ from core.api.historial import (
 )
 from core.api.pagination import Page, PageParams, build_page, page_params
 from core.api.plan_limits import plan_feature_responses, plan_limit_error
-from core.billing.tipos_de_uso import EVAL
+from core.billing.tipos_de_uso import A_CARGO_DE_LA_PLATAFORMA
 from core.db.models import (
     Admin,
     AuditLog,
@@ -760,7 +760,7 @@ async def get_conversation(
                 ).where(
                     UsageLedger.tenant_id == tenant_id,
                     UsageLedger.conversation_id == conversation_id,
-                    UsageLedger.kind != EVAL,
+                    UsageLedger.kind.not_in(A_CARGO_DE_LA_PLATAFORMA),
                 )
             )
         ).one()

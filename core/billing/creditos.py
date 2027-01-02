@@ -6,7 +6,7 @@ sin contador paralelo):
 - **IA y medios** (`usage_ledger`): la suma de `credits`, congelados al escribir cada fila con el
   tarifario y la TRM vigentes (ADR-0208 §11). Las filas anteriores a la migración 0096 (`credits`
   NULL, sin `tarifario_version`) se calculan al leer con el tarifario `v1` y la TRM actual, como
-  plataforma (ADR-0208 §14). Cuentan todas las filas salvo `kind = 'eval'` (ADR-0117).
+  plataforma (ADR-0208 §14). Cuentan todas las filas salvo `eval` (ADR-0117) y `ayuda` (ADR-0240).
 - **Notas de voz e imágenes** (`messages`): el fee de `v1` (0,5 · 1,0) solo para los mensajes
   anteriores a `vigente_desde` de `v2`, cuando la ingesta escribía en sombra (`credits = 0`). Desde
   esa fecha cobra su fila `stt`/`vision` del ledger (ADR-0208 §12). Las **plantillas** siguen con su
@@ -36,7 +36,7 @@ from typing import Literal
 
 from sqlalchemy import and_, case, func, literal, or_, select, text
 
-from core.billing.tipos_de_uso import PRUEBA_AGENTE
+from core.billing.tipos_de_uso import A_CARGO_DE_LA_PLATAFORMA, PRUEBA_AGENTE
 from core.db.models import AgentInstanceRecord, AgentRecord, Conversation, Message, UsageLedger
 from core.ia.tarifario import (
     TARIFARIO_V1,
@@ -151,7 +151,7 @@ async def medir_creditos(
     - **Pruebas del agente** (ADR-0212 §4): las filas `prueba_agente` suman al mismo cubo que el
       playground, así que los 300 créditos gratis son compartidos. Las conversaciones de una corrida en
       curso no suman (se consolidan en una fila `prueba_agente` antes de purgarlas).
-    - `eval` nunca cuenta (ADR-0117)."""
+    - `eval` (ADR-0117) y `ayuda` (ADR-0240 §7) nunca cuentan: los paga la plataforma."""
     from core.shared.tenant import get_current_tenant_id
 
     if get_current_tenant_id() != tenant_id:
@@ -160,7 +160,7 @@ async def medir_creditos(
     v2_desde = TARIFARIO_V2.vigente_desde
     creditos = _creditos_de_la_fila(trm, TARIFARIO_V1)
 
-    filtros_ledger = [UsageLedger.tenant_id == tenant_id, UsageLedger.kind != "eval"]
+    filtros_ledger = [UsageLedger.tenant_id == tenant_id, UsageLedger.kind.not_in(A_CARGO_DE_LA_PLATAFORMA)]
     if desde is not None:
         filtros_ledger.append(UsageLedger.created_at >= desde)
     if hasta is not None:

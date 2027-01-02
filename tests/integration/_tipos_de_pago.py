@@ -44,7 +44,8 @@ async def registrar_transferencia(entidad: str = "Nequi", numero: str = "3001112
 
 async def vaciar_tipos_de_pago_como_dueno() -> None:
     """Para los tests de migración que bajan por la 0168: su `downgrade` se niega si hay tipos o selecciones (a propósito),
-    y otros archivos de la misma base los dejan. Como dueño y sin RLS: el test prepara su propio estado."""
+    y otros archivos de la misma base los dejan. También quita el gasto `ayuda`, que frena la bajada de la 0176. Como
+    dueño y sin RLS: el test prepara su propio estado."""
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -57,6 +58,7 @@ async def vaciar_tipos_de_pago_como_dueno() -> None:
             await conn.execute(text("SET LOCAL session_replication_role = replica"))
             await conn.execute(text("DELETE FROM agent_payment_selection"))
             await conn.execute(text("DELETE FROM payment_types WHERE kind <> 'contra_entrega'"))
+            await conn.execute(text("DELETE FROM usage_ledger WHERE kind = 'ayuda'"))
     finally:
         await engine.dispose()
 

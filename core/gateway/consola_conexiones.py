@@ -25,6 +25,7 @@ from typing import Any
 
 from sqlalchemy import bindparam, text
 
+from core.billing.tipos_de_uso import A_CARGO_DE_LA_PLATAFORMA
 from core.db.models import utcnow
 from core.db.session import get_session
 from core.shared.tenant import get_current_tenant_id
@@ -353,11 +354,16 @@ async def _consumo(
                 "  coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0), coalesce(sum(cost_usd), 0) "
                 "FROM usage_ledger "
                 "WHERE tenant_id = :t AND connection_id IS NOT NULL AND connection_id IN :ids AND created_at >= :desde "
-                "  AND kind <> 'eval' "
+                "  AND kind NOT IN :fuera "
                 f"  AND {sql_no_es_prueba('conversation_id')} "
                 "GROUP BY connection_id"
-            ).bindparams(bindparam("ids", expanding=True)),
-            {"t": tenant_id, "ids": ids, "desde": utcnow() - VENTANA_CONSUMO},
+            ).bindparams(bindparam("ids", expanding=True), bindparam("fuera", expanding=True)),
+            {
+                "t": tenant_id,
+                "ids": ids,
+                "desde": utcnow() - VENTANA_CONSUMO,
+                "fuera": list(A_CARGO_DE_LA_PLATAFORMA),
+            },
         )
     ).all()
     return {
