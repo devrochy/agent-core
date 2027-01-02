@@ -1439,3 +1439,15 @@ Sale de las pruebas con IA real en test (F74 del informe del 2026-12-22): el cli
 - **Límites.** Es una indicación: decide el modelo, y no está medido con IA real. Si el cliente da otra dirección, el aviso le dice que no tome la ciudad anterior; lo que protege es el resumen.
 - **Alternativas descartadas:** guardar los datos en el perfil (requiere permiso); copiarlos al abrir el recorrido (el pedido puede ser para otra persona o a otro lugar, y se saltaría esa comprobación).
 - No cambia ningún contrato, el esquema ni la versión de ningún procedimiento.
+## Adenda (2027-01-01, c): un domicilio no se confirma con una dirección incompleta
+
+**Estado:** propuesta; el dueño pidió el arreglo (2027-01-01). La aprueba al aceptar el PR.
+
+**Caso.** Prueba en producción (`tomar_pedido` 1.2.0): el cliente dio la calle y el nombre del edificio, sin el apartamento. El kernel preguntó «¿Está bien este dato?», el cliente dijo que sí y el pedido se creó sin él. En el pedido siguiente el cliente lo dictó, el agente respondió «anotado» y no lo guardó.
+
+- **La regla es del pack** (`pack_commerce/direccion_entrega.py`), pura y sin modelo: falta la unidad si se nombra un edificio, conjunto, unidad, torre o bloque; falta el número si la vía no lo trae y no se nombra el edificio; falta la vía si solo está el nombre del edificio. El core no cambia.
+- **Se revisa al guardar** (`address` lleva el resolver `pack_commerce.direccion_de_entrega`, `tomar_pedido` 1.4.0), no al cerrar: el cliente confirma una sola vez y la dirección completa. El resolver nunca cambia el valor.
+- **Siempre hay salida.** «No tiene», «en portería» o «me llaman al llegar» quedan en la dirección y bastan. Si se preguntó en dos turnos y el cliente no da nada que agregar («no», «sí»), la misma dirección se acepta: cuentan turnos, no intentos del modelo. Un edificio como seña («frente al edificio…») no cuenta. Lo que no se reconoce (vereda, finca, manzana y lote) pasa.
+- **Releases congeladas y pedidos abiertos:** el requisito de `confirmar_cotizacion` hace la misma revisión antes del resumen. Ahí el cliente confirma la dirección dos veces; con la release nueva, una.
+- **Alternativas descartadas:** pedirlo en el playbook (no lo garantiza y cambia el prompt de todos los turnos); un dato aparte para el apartamento (otro campo en el pedido, la tienda y los comprobantes, sin que cambie lo que lee el domiciliario); validar contra un mapa (costo por pedido y no dice el apartamento).
+- **Límites:** no comprueba que la dirección exista. La tienda virtual no usa esta regla. No se midió con un modelo real.

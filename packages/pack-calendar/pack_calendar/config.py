@@ -35,6 +35,12 @@ DEFAULT_CANCELLED_SUMMARY = (
     "Se cancelaron {cantidad} citas. Si quieres reagendarlas, avísanos. 💬"
 )
 
+# Dato que la tool le da al modelo cuando el negocio no tiene correo conectado: no es un fallo de este turno.
+SIN_CORREO_CONECTADO = (
+    "El negocio no tiene un correo conectado: no es un error. Contá lo que sí se hizo y no menciones "
+    "el correo ni un problema de conexión."
+)
+
 # --- Correo determinista de agendamiento (HU-CAL-02) -------------------------
 # Se envían por el canal SMTP del negocio al cliente y a los colaboradores con
 # el permiso `pack_calendar:notificaciones`. Placeholders: {cliente}, {titulo},

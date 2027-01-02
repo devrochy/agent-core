@@ -153,6 +153,22 @@ def _numero_suelto(frase: str, confirmacion: str) -> bool:
     return bool(m) and m[1].isalpha() and f"{m[1]}-{m[2]}" in _CODIGO.findall(confirmacion)
 
 
+def _detalle_repetido(presenta: str, frase: str, cierre: _Cierre) -> bool:
+    """«Tu cita quedó agendada: baño y peluquería el martes 5 de enero a las 10:00»: lo que sigue a los dos puntos, si
+    cada palabra, fecha y hora ya está en la confirmación. Un dato de más, un enlace, una pregunta o un renglón que
+    sigue en otro (una lista) se queda. Con una sola pieza («sí», «mañana») no se sabe a qué responde."""
+    if not presenta.rstrip().endswith(":") or "\n" in presenta or "?" in frase or "http" in frase:
+        return False
+    if frase.count("\n") == 1 or _CONDICION.search(frase):
+        return False
+    plano = _plano(frase)
+    piezas = _piezas(plano)
+    # «el martes a las 5»: ese 5 puede ser el día de la confirmación y no la hora.
+    if _NEGACION.search(plano) or re.search(r"\ba las? \d+\b(?!:)", plano):
+        return False
+    return len(piezas - _RELLENO) > 1 and piezas <= _RELLENO | cierre.piezas
+
+
 def _solo_interjeccion(frase: str) -> bool:
     palabras = _piezas(_plano(frase))
     return bool(palabras) and palabras <= _INTERJECCIONES
@@ -264,7 +280,11 @@ def unir(
         # «Tu pedido quedó confirmado: OC-0004.»: sin la frase que lo presenta, el número quedaría suelto.
         sig = i + 1
         dato = next((j for j in range(i + 1, min(i + 3, len(frases))) if frases[j].strip()), None)
-        if dato is not None and dato not in protegidas and _numero_suelto(frases[dato], confirmaciones[n]):
+        cierre = cierres[n]
+        if dato is not None and dato not in protegidas and (
+            _numero_suelto(frases[dato], confirmaciones[n])
+            or (dato == i + 1 and cierre is not None and _detalle_repetido(frase, frases[dato], cierre))
+        ):
             repite[dato], sig = n, dato + 1
         if sig < len(frases) and sig not in protegidas and frases[sig].strip() and not re.search(r"\w", frases[sig]):
             repite[sig] = n
