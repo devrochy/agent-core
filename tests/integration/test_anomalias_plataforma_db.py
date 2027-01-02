@@ -290,6 +290,28 @@ async def test_un_fallo_en_referidos_no_revierte_la_purga_y_se_avisa(monkeypatch
         assert (await session.execute(select(Tenant.id).where(Tenant.id == tid))).first() is None
 
 
+async def test_el_reintento_olvida_el_nombre_aunque_redis_no_responda(monkeypatch) -> None:
+    from core import tenants
+    from core.referrals import purga
+
+    pasos: list[str] = []
+
+    async def _olvida(_tid) -> None:
+        pasos.append("referidos")
+
+    async def _redis_caido(*_a, **_kw) -> int:
+        raise ConnectionError("redis caído")
+
+    monkeypatch.setattr(purga, "olvidar_negocio_purgado", _olvida)
+    monkeypatch.setattr(tenants, "_limpiar_redis", _redis_caido)
+    with pytest.raises(ConnectionError):
+        await tenants.purge_tenant_redis(uuid.uuid4())
+    assert pasos == ["referidos"]
+    with pytest.raises(ValueError, match="todavía existe"):  # con el negocio vivo no toca nada
+        await tenants.purge_tenant_redis(await _tenant("sigue-vivo"))
+    assert pasos == ["referidos"]
+
+
 # ------------------------------------------------------------------ I-03
 async def test_la_cola_vacia_no_avisa_de_un_atraso(monkeypatch) -> None:
     from core.memory.working import get_redis

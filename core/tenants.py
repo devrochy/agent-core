@@ -283,10 +283,12 @@ async def purge_tenant_redis(tenant_id: uuid.UUID | str) -> int:
     solas (debounce 5 min, `wm:{conv}` 24 h). Devuelve cuántas claves (y entradas de la DLQ) borró.
     """
     tid = uuid.UUID(str(tenant_id))  # normaliza (MATCH distingue mayúsculas)
-    borradas = await _limpiar_redis_de_inexistente(tid, reintento=True)
-    from core.referrals.purga import olvidar_negocio_purgado
+    if await _resolve_tenant_if_exists(tid) is None:
+        from core.referrals.purga import olvidar_negocio_purgado
 
-    await olvidar_negocio_purgado(tid)  # también pudo quedar a medias; repetirlo no cambia nada
+        # También pudo quedar a medias; repetirlo no cambia nada. Antes de Redis: no depende de que responda.
+        await olvidar_negocio_purgado(tid)
+    borradas = await _limpiar_redis_de_inexistente(tid, reintento=True)
     log.info("tenant_purge_redis_retry_done", tenant_id=str(tid), keys_deleted=borradas)
     return borradas
 
@@ -312,6 +314,13 @@ async def _olvidar_en_referidos(tenant_id: uuid.UUID) -> bool:
 
         await olvidar_negocio_purgado(tenant_id)
         return True
+    except asyncio.CancelledError:
+        # La base ya está purgada y tampoco se alcanzó a limpiar Redis: que no quede a medias en silencio.
+        log.error(
+            "tenant_purge_referidos_failed", tenant_id=str(tenant_id), cancelled=True,
+            retry=f"agent-core tenant purge-redis {tenant_id}",
+        )
+        raise
     except Exception as exc:
         # Sin `exc_info`: el error de la base lleva los parámetros de la consulta.
         log.error("tenant_purge_referidos_failed", tenant_id=str(tenant_id), error=type(exc).__name__)

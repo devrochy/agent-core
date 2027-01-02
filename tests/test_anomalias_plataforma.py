@@ -42,13 +42,14 @@ def test_primeros_pasos_cuenta_solo_lo_que_nombra() -> None:
     assert (paso.tipo, paso.cantidad) == ("catalogo", 11)
 
 
-def test_las_areas_del_reporte_no_muestran_codigos_ni_se_repiten() -> None:
+def test_las_areas_del_reporte_no_muestran_codigos_ni_se_repiten(monkeypatch: pytest.MonkeyPatch) -> None:
     """A-12: «Pack inmobiliario · Kpis», «Pack personal», «Costos LLM» y «Suscripciones» dos veces."""
     from core.feedback import catalogo
     from core.plugin_manager import plugin_manager
 
     if not plugin_manager.list_modules():
         plugin_manager.scan()
+    monkeypatch.setattr(plugin_manager, "active_ids", lambda: [m.id for m in plugin_manager.list_modules()])
     areas = catalogo.areas()
     assert len(set(areas.values())) == len(areas)
     assert not [e for e in areas.values() if "pack_" in e or "pack " in e.lower() or "LLM" in e]
@@ -56,7 +57,7 @@ def test_las_areas_del_reporte_no_muestran_codigos_ni_se_repiten() -> None:
     assert list(areas.values()).count("Suscripciones") == 1
     assert list(areas)[-1] == catalogo.AREA_OTRA
     # Lo que ya no se ofrece por repetido se sigue aceptando: un cliente viejo puede mandarlo.
-    assert "pack_subscriptions:suscripciones" in catalogo.claves_de_area()
+    assert "pack_subscriptions:suscripciones" in areas and "pack_subscriptions" in catalogo.claves_de_area()
     assert set(areas) <= catalogo.claves_de_area()
 
 

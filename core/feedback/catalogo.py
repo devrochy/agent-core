@@ -25,13 +25,15 @@ def _nombres_de_packs() -> dict[str, str]:
     nombres: dict[str, str] = {}
     for modulo in plugin_manager.list_modules():
         pack = modulo.display_name or modulo.name or modulo.id
-        nombres[modulo.id] = pack
         for item in modulo.admin_menu or []:
             clave = item.get("section_key")
             if clave:
                 nombres[clave] = pack if item["label"] == pack else f"{pack} · {item['label']}"
         for clave in getattr(modulo, "section_keys", None) or []:  # permisos sin entrada de menú
             nombres.setdefault(clave, f"{pack} · {clave.partition(':')[2].replace('_', ' ').capitalize()}")
+        # Al final: si una sección del menú se llama igual que el pack, se ofrece la sección (es la que preselecciona
+        # el panel según la página).
+        nombres[modulo.id] = pack
     return nombres
 
 
@@ -51,7 +53,7 @@ def areas() -> dict[str, str]:
     claves, packs = claves_de_area(), _nombres_de_packs()
     resultado: dict[str, str] = {}
     vistas: set[str] = set()
-    for clave, etiqueta in [*CORE_SECTIONS.items(), *sorted(packs.items(), key=lambda par: (par[1], par[0]))]:
+    for clave, etiqueta in [*CORE_SECTIONS.items(), *sorted(packs.items(), key=lambda par: par[1])]:
         if clave in claves and etiqueta not in vistas:
             vistas.add(etiqueta)
             resultado[clave] = etiqueta
