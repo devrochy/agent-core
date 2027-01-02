@@ -26,7 +26,6 @@ from core.shared.tiempo_negocio import hoy_del_negocio
 from core.tasks.cron_negocio import debe_correr, registrar
 from core.tasks.decorators import register_cron
 from pack_cobranza.models import (
-    Abono,
     Cartera,
     CarteraApertura,
     CarteraConfig,
@@ -35,12 +34,12 @@ from pack_cobranza.models import (
     Cuota,
     Gasto,
     Gestor,
-    Pago,
     Prestamo,
     ReporteDiario,
     Suscripcion,
     Visita,
 )
+from pack_cobranza.recaudo import total_cobrado
 
 log = get_logger(__name__)
 
@@ -175,8 +174,7 @@ async def snapshot_cartera(session, tenant_id: uuid.UUID, cartera: Cartera, hoy:
     desde = datetime(d.year, d.month, d.day, tzinfo=UTC)
     tid = tenant_id
     prestamo_ids = (await session.execute(select(Prestamo.id).where(Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id))).scalars().all()
-    cobrado = await _suma(session, select(func.coalesce(func.sum(Pago.valor), 0)).where(Pago.tenant_id == tid, Pago.prestamo_id.in_(prestamo_ids), Pago.fecha_hora >= desde, Pago.deleted_at.is_(None)))
-    cobrado += await _suma(session, select(func.coalesce(func.sum(Abono.valor), 0)).where(Abono.tenant_id == tid, Abono.prestamo_id.in_(prestamo_ids), Abono.fecha_hora >= desde, Abono.deleted_at.is_(None)))
+    cobrado = await total_cobrado(session, tid, desde=desde, prestamos=prestamo_ids)
     prestado = await _suma(session, select(func.coalesce(func.sum(Prestamo.valor), 0)).where(Prestamo.tenant_id == tid, Prestamo.cartera_id == cartera.id, Prestamo.fecha_otorgado == d, Prestamo.deleted_at.is_(None)))
     visitas = (await session.execute(select(Visita).where(Visita.tenant_id == tid, Visita.cartera_id == cartera.id, Visita.fecha == d, Visita.deleted_at.is_(None)))).scalars().all()
     apertura = (await session.execute(select(CarteraApertura).where(CarteraApertura.tenant_id == tid, CarteraApertura.cartera_id == cartera.id, CarteraApertura.fecha == d).order_by(CarteraApertura.created_at.desc()).limit(1))).scalar_one_or_none()
