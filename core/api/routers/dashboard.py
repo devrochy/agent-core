@@ -20,7 +20,7 @@ from core.agents.instalaciones_agente import packs_del_negocio
 from core.api.deps import Principal, require
 from core.api.historial import conversacion_activa_desde, historial_del_panel
 from core.api.schemas import UsageMetric
-from core.billing.tipos_de_uso import EVAL
+from core.billing.tipos_de_uso import A_CARGO_DE_LA_PLATAFORMA
 from core.config import get_settings
 from core.db.models import (
     AppSettings,
@@ -121,7 +121,7 @@ async def get_dashboard(
                 select(func.coalesce(func.sum(UsageLedger.cost_usd), 0)).where(
                     UsageLedger.tenant_id == tenant_id,
                     UsageLedger.created_at >= month_ago,
-                    UsageLedger.kind != EVAL,
+                    UsageLedger.kind.not_in(A_CARGO_DE_LA_PLATAFORMA),
                     no_es_prueba(tenant_id, UsageLedger.conversation_id),
                 )
             )

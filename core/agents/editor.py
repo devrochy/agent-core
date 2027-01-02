@@ -38,8 +38,9 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
+from core.billing.tipos_de_uso import NO_SON_TURNOS
 from core.db.session import get_session
 from core.kernel.procedures import Issue
 from core.shared.logger import get_logger
@@ -644,9 +645,9 @@ async def contexto_de_modelos(tenant_id: uuid.UUID) -> ContextoDeModelos:
                     "SELECT count(*), avg(CASE WHEN cache_write_tokens IS NULL THEN input_tokens "
                     "  ELSE greatest(input_tokens - cached_tokens - cache_write_tokens, 0) END), "
                     "  avg(output_tokens) FROM usage_ledger "
-                    "WHERE tenant_id = :t AND created_at > now() - make_interval(days => :d)"
-                ),
-                {"t": tenant_id, "d": DIAS_DE_CONSUMO},
+                    "WHERE tenant_id = :t AND created_at > now() - make_interval(days => :d) AND kind NOT IN :fuera"
+                ).bindparams(bindparam("fuera", expanding=True)),
+                {"t": tenant_id, "d": DIAS_DE_CONSUMO, "fuera": list(NO_SON_TURNOS)},
             )
         ).one()
     provider = (ajustes[0] if ajustes is not None and ajustes[0] else None) or get_settings().llm_provider

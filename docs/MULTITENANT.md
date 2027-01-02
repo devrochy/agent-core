@@ -65,6 +65,7 @@ reconoce `.claude/hooks/guards.py`) y explica el motivo.
 | `cron_job_configs`, `cron_runs` | estado operativo e historial de los crons periódicos de la plataforma (ADR-0183): sin `tenant_id` ni datos de un negocio (solo la clase de la excepción). Solo las toca `core/admin/crons_service.py`, desde rutas master-only, el wrapper de los crons y el planificador del beat |
 | `platform_kill_switch`, `platform_kill_switch_events` | interruptor global de la plataforma y su historial (HU-ARCH-38, ADR-0200): sin `tenant_id` ni datos de un negocio. Lo escribe solo `core/admin/kill_switch_service.py` (ruta master-only y CLI) y lo lee `core/shared/kill_switch.py` con caché y fallo cerrado |
 | `storefront_reserved_names` | nombres de tienda tomados alguna vez (ADR-0235 §2): solo nombre y fecha. Sobrevive a la purga para que nadie herede la dirección de otro. La toca solo `pack_commerce/tienda/direccion.py`; `app_runtime` tiene `SELECT` e `INSERT` |
+| `ayuda_contenido`, `ayuda_avisos` | versiones publicadas de la wiki que lee el chat de ayuda y avisos ya enviados de su tope mensual (ADR-0240 §2 y §8): sin `tenant_id` ni datos de un negocio. El contenido lo escribe solo `core/ayuda/contenido.py` (ruta master-only); `app_runtime` no puede reescribir ni borrar una versión, solo cambiar cuál está vigente |
 | `qa_tester_datasets` | datos de prueba de cada tester (ADR-0135 §4), como el resto de `qa_*`; solo el master accede |
 
 Ninguna **vista** de `public` puede tener columna `tenant_id`: `purge_tenant` recorre
