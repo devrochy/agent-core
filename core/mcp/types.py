@@ -64,6 +64,7 @@ from agentcore_sdk.modulo import (
     BasePluginConfig,
     PackProfile,
     PackProfileEdit,
+    ReglasDeSuperficie,
     config_de_agente,
 )
 
@@ -360,6 +361,7 @@ __all__ = [
     "Referencia",
     "ReferenciasFn",
     "RegistroCreado",
+    "ReglasDeSuperficie",
     "RequisitosFn",
     "Resolver",
     "ResolverResult",

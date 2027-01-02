@@ -51,6 +51,7 @@ from core.kernel.procedures.textos import (
     normalizar,
 )
 from core.kernel.state import Evento, Proyeccion
+from core.shared import superficie
 from core.shared import turno as turno_vigente
 from core.shared.logger import get_logger
 from core.shared.tenant import get_current_tenant_id
@@ -612,6 +613,22 @@ async def _devolver_control(session: AsyncSession, fila: ConversationTask, proc:
     pausada = next((f for f in filas if f.status == "suspended"), None)
     if pausada is not None and not any(f.status == "active" and f.stack_position == 0 for f in filas):
         await _registrar(session, pausada, "resumed", {}, "kernel")
+
+
+async def _cancelar_lo_cerrado(tenant_id: uuid.UUID, conversation_id: uuid.UUID) -> None:
+    """Cancela las tareas de un procedimiento que la superficie cierra, con su confirmación pendiente, salvo la que ya
+    tiene el dato que la deja terminar (ADR-0235, HU-TDA-12). Sin superficie no consulta nada."""
+    reglas = superficie.reglas()
+    if reglas is None or not reglas.procedimientos_cerrados:
+        return
+    async with _con_lock(tenant_id, conversation_id) as s:
+        for fila in await state.tareas_abiertas(s, tenant_id=tenant_id, conversation_id=conversation_id):
+            dato = reglas.procedimientos_cerrados.get(fila.procedure_id)
+            if dato is None or motor.valores(state.proyeccion_de(fila)).get(dato) is not None:
+                continue
+            await _registrar(s, fila, "cancelled", {"reason": "superficie"}, "kernel")
+            await _devolver_control(s, fila, None)
+            log.info("motor_tarea_cerrada_por_superficie", procedure_id=fila.procedure_id)
 
 
 async def _completar(session: AsyncSession, foco_fila: ConversationTask, proc: Procedure | None, motivo: str) -> None:
@@ -1242,7 +1259,10 @@ class ContextoMotor:
         salida: list[tuple[str, Procedure]] = []
         for clave, destino in sorted(self._a2a.destinos("delegate").items()):
             publicados = self._a2a.procedimientos_por_agente.get(destino.instance_id, {})
-            salida.extend((clave, p) for p in colaboracion.encargables_de(destino, publicados).values())
+            salida.extend(
+                (clave, p) for p in colaboracion.encargables_de(destino, publicados).values()
+                if not superficie.cierra_procedimiento(p.id)
+            )
         return salida
 
     def _plugin_de_accion(self, accion: str) -> str | None:
@@ -1918,7 +1938,7 @@ class ContextoMotor:
         en_pausa: list[tuple[Procedure, uuid.UUID | None]] = []
         for pid, dueno in inicio.pila:
             proc = (por_agente.get(dueno) or {}).get(pid) if dueno is not None else None
-            if proc is None or not await self._sigue_sano(proc):
+            if proc is None or superficie.cierra_procedimiento(pid) or not await self._sigue_sano(proc):
                 log.info("motor_pila_no_disponible", procedure_id=pid)
                 continue
             en_pausa.append((proc, dueno))
@@ -2517,7 +2537,10 @@ class ContextoMotor:
                 errores = [mensaje("dato_bloqueado", dato=n) for n in cambian]
                 return ResultadoComando(False, errores, list(foco.stage.actions))
             por_confirmar: str | None = None
+            ya_vistos = {n for n, v in validos.items() if motor.repite_lo_confirmado(proc, foco.tarea, n, v)}
             for nombre, v in validos.items():
+                if nombre in ya_vistos:
+                    continue
                 fila = await _registrar(
                     s, foco.fila, "slot_set",
                     {"slot": nombre, "value": v, "source": "llm", "data_class": proc.slots[nombre].dataClass}, "llm",
@@ -3369,6 +3392,7 @@ async def contexto_del_motor(
     texto_cliente: str,
     confirmar_tambien: frozenset[str] = frozenset(),
     en_prueba: bool = False,
+    concedidas_por_otra: frozenset[str] = frozenset(),
 ) -> ContextoMotor | None:
     """El motor del turno, o None sin negocio en contexto.
 
@@ -3402,7 +3426,10 @@ async def contexto_del_motor(
         }
         comunes["packs_de_la_release"] = packs
         # Sin agente en foco (release con solo el Coordinador): fail-closed, solo core y comandos.
-        comunes["declaradas_por_el_agente"] = declaradas_por(release_vigente.agente_del_turno()) or frozenset()
+        comunes["declaradas_por_el_agente"] = (
+            declaradas_por(release_vigente.agente_del_turno()) or frozenset()
+        ) | concedidas_por_otra
+    await _cancelar_lo_cerrado(tenant_id, conversation_id)
     async with get_session() as session:
         banderas = await banderas_del_negocio(session, tenant_id)
         # Un solo episodio por turno: con release manda su `idleMinutes`.
@@ -3483,19 +3510,72 @@ async def entrada_sin_llm(conversation: Any, fields: Mapping[str, str]) -> None:
         log.warning("motor_entrada_sin_llm_fallo", error=type(exc).__name__)
 
 
+async def entrada_con_release(conversation: Any, fields: Mapping[str, str]) -> None:
+    """`entrada_sin_llm` con la release del turno ya fijada, como la verá el turno que sigue: la tarea puede ir en una
+    versión del procedimiento que solo trae su release, y con las definiciones del binario el botón «Confirmar» se
+    perdía. La asignación es la misma del turno (sticky, sin router): si la release cambia o se retiró, primero se
+    revalidan las tareas y eso vence la petición, así que un botón viejo no confirma nada.
+
+    Solo si hay una tarea abierta: sin ella no hay nada que fijar y el episodio y el dueño los abre el turno. Si no
+    queda una release vigente (no se pudo leer, no hay, o su agente está en pausa), el toque solo se anota."""
+    from core.db.session import get_session
+    from core.kernel.release_del_turno import fijar_release_del_turno
+    from core.shared import release_vigente
+
+    interactivo = (fields.get("interactive_id") or "").strip()[:256]
+    if not interactivo and (fields.get("media") or "[]") == "[]":
+        return
+    token = release_vigente.abrir()
+    try:
+        async with get_session() as s:
+            abiertas = await state.tareas_abiertas(s, tenant_id=conversation.tenant_id, conversation_id=conversation.id)
+        if abiertas:
+            await fijar_release_del_turno(conversation, enrutar=False)
+            if release_vigente.vigente() is None:
+                log.info("motor_entrada_sin_release", conversation_id=str(conversation.id))
+                await _anotar_toque(conversation, interactivo)
+                return
+        await entrada_sin_llm(conversation, fields)
+    except Exception as exc:
+        log.warning("motor_entrada_con_release_fallo", error=type(exc).__name__)
+        await _anotar_toque(conversation, interactivo)
+    finally:
+        release_vigente.cerrar(token)
+
+
+async def _anotar_toque(conversation: Any, interactivo: str) -> None:
+    """El payload para las reglas del router (HU-AOS-17) y la marca de que el mensaje fue un botón."""
+    if not interactivo:
+        return
+    from core.kernel.router import guardar_payload
+
+    await guardar_payload(conversation.tenant_id, conversation.id, interactivo)
+    await _marcar_interactivo(conversation.tenant_id, conversation.id)
+
+
+async def _permitidos_sin_llm(tenant_id: uuid.UUID) -> frozenset[str]:
+    """Las habilidades que gobiernan fuera del loop: con una release `release/2` fijada, las suyas (como el turno,
+    `contexto_del_motor`); sin ella, las del negocio. No se acota al agente en foco: el dueño de la tarea lo decide el
+    router, que aquí no corre."""
+    from core.shared import release_vigente
+
+    release = release_vigente.vigente()
+    if release is None or release.procedimientos_por_agente is None:
+        return frozenset(await registro.packs_permitidos(tenant_id))
+    from core.plugin_manager import plugin_manager
+
+    rotos = set(await plugin_manager.disabled_plugins_for_tenant(tenant_id))
+    return frozenset((packs_del_turno(release, None) | {CORE_OWNER}) - rotos)
+
+
 async def _entrada_sin_llm(conversation: Any, interactivo: str, media: list[Any]) -> None:
     from core.db.session import get_session
     from core.kernel.episodio import DEFAULT_IDLE_MINUTES, abrir_episodio
     from core.shared import release_vigente
 
     tenant_id, conversation_id = conversation.tenant_id, conversation.id
-    if interactivo:
-        # El payload del botón para las reglas del router (HU-AOS-17).
-        from core.kernel.router import guardar_payload
-
-        await guardar_payload(tenant_id, conversation_id, interactivo)
-        await _marcar_interactivo(tenant_id, conversation_id)
-    permitidos = frozenset(await registro.packs_permitidos(tenant_id))
+    await _anotar_toque(conversation, interactivo)
+    permitidos = await _permitidos_sin_llm(tenant_id)
     async with get_session() as s:
         # Primero el episodio (bloquea la conversación y expira lo viejo): un botón tras 12 h no
         # resucita una tarea vencida.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 
 import pytest
-from _api_helpers import api_headers, uniq
+from _api_helpers import admin_password, api_headers, uniq
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="session"),
@@ -109,3 +109,42 @@ async def test_una_fila_vieja_fuera_de_rango_se_lee_normalizada_y_se_puede_guard
 
     r = await app_client.put(f"{URL}/identity", headers=headers, json=leida)
     assert r.status_code == 200, r.text
+
+
+async def test_lo_que_rechazan_los_valores_por_defecto_trae_el_campo_y_no_escribe(app_client) -> None:
+    """Pasa el modelo del PUT pero no `DefaultsDelNegocio` (tope de frases prohibidas): 422 con la clave del formulario."""
+    headers = await api_headers(app_client, await _negocio())
+    antes = await _identidad(app_client, headers)
+    r = await app_client.put(
+        f"{URL}/identity",
+        headers=headers,
+        json={**antes, "assistant_name": "Otro nombre", "persona_forbidden": [f"frase {i}" for i in range(101)]},
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["error"]["fields"] == {"persona_forbidden": "Máximo 100 elementos."}
+    assert await _identidad(app_client, headers) == antes
+
+
+async def _cookie_del_panel(app_client, tid) -> dict[str, str]:
+    r = await app_client.post("/admin/login", data={"email": "admin@local", "password": admin_password()})
+    assert r.status_code == 303, r.text
+    sesion = r.headers["set-cookie"].split(";")[0]
+    r = await app_client.post("/admin/switch-tenant", headers={"Cookie": sesion}, data={"tenant_id": str(tid)})
+    negocio = next(c.split(";")[0] for c in r.headers.get_list("set-cookie") if "ac_tenant" in c)
+    return {"Cookie": f"{sesion}; {negocio}"}
+
+
+async def test_el_formulario_del_panel_con_persona_invalida_no_guarda_a_medias(app_client) -> None:
+    """Antes avisaba «personalidad inválida» pero confirmaba el nombre y el resto de la configuración."""
+    tid = await _negocio()
+    headers, cookie = await api_headers(app_client, tid), await _cookie_del_panel(app_client, tid)
+    url = "/admin/configuracion/asistente"
+    r = await app_client.post(url, headers=cookie, data={"assistant_name": "Válido", "persona_tone": "formal"})
+    antes = await _identidad(app_client, headers)
+    assert (antes["assistant_name"], antes["persona_tone"]) == ("Válido", "formal"), r.headers["location"]
+
+    r = await app_client.post(
+        url, headers=cookie, data={"assistant_name": "Otro", "persona_tone": "gritón", "escalation_keywords": "gerente"}
+    )
+    assert r.status_code == 303 and "persona.tone" in r.headers["location"]
+    assert await _identidad(app_client, headers) == antes

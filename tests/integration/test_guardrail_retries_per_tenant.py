@@ -60,16 +60,24 @@ async def _ensure_max_tool_calls_per_turn(tid: uuid.UUID, value: int) -> None:
     await republicar(tid, politicas_agente={"maxToolCallsPerTurn": value})
 
 
-async def _run_background(seconds: float) -> None:
+async def _procesar_lo_encolado(tope_s: float = 60) -> None:
+    """Corre el consumer hasta que no quede nada en la cola: lo procesado se borra al terminar su turno
+    (ADR-0053). Una espera fija de 2 s fallaba con la máquina cargada."""
+    from core.gateway.webhooks import INBOUND_STREAM
+    from core.memory.working import get_redis
     from core.orchestrator.consumer import consume_loop
 
     consumer = asyncio.create_task(consume_loop())
-    await asyncio.sleep(seconds)
-    consumer.cancel()
     try:
-        await consumer
-    except asyncio.CancelledError:
-        pass
+        async with asyncio.timeout(tope_s):
+            while await get_redis().xlen(INBOUND_STREAM):
+                await asyncio.sleep(0.05)
+    finally:
+        consumer.cancel()
+        try:
+            await consumer
+        except asyncio.CancelledError:
+            pass
 
 
 class _AlwaysFailingGuardrail:
@@ -110,7 +118,7 @@ async def test_guardrail_max_retries_0_escala_en_la_primera_llamada(
         headers=headers,
     )
     assert resp.json()["enqueued"] == 1
-    await _run_background(2)
+    await _procesar_lo_encolado()
 
     assert len(recorded) == 1, (
         f"con guardrail_max_retries=0 no debería haber reintento, hubo {len(recorded)} llamadas al LLM"
@@ -132,7 +140,7 @@ async def test_guardrail_max_retries_2_reintenta_dos_veces(
         headers=headers,
     )
     assert resp.json()["enqueued"] == 1
-    await _run_background(2)
+    await _procesar_lo_encolado()
 
     assert len(recorded) == 3, (
         f"con guardrail_max_retries=2 deberían ser 3 llamadas al LLM (1 + 2 reintentos), "
@@ -162,7 +170,7 @@ async def test_guardrail_individual_desactivado_no_reintenta(
             headers=headers,
         )
         assert resp.json()["enqueued"] == 1
-        await _run_background(2)
+        await _procesar_lo_encolado()
 
         assert len(recorded) == 1, (
             f"con el guardrail desactivado no debería haber reintento, hubo {len(recorded)} llamadas al LLM"
@@ -206,7 +214,7 @@ async def _send_and_load(app_client, tenant_id: uuid.UUID, tag: str) -> dict:
     )
     resp = await app_client.post("/webhooks/whatsapp", content=body, headers=headers)
     assert resp.json()["enqueued"] == 1
-    await _run_background(2)
+    await _procesar_lo_encolado()
 
     async with tenant_scope(tenant_id):
         async with get_session() as session:

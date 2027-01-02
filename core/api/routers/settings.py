@@ -20,7 +20,7 @@ from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select
 
 from core.admin.envios_segmento import PALABRAS_DE_BAJA_POR_DEFECTO, limpiar_palabras_de_baja
@@ -64,6 +64,7 @@ from core.mcp.host import mcp_host
 from core.orchestrator.verificador import normalizar_desactivados
 from core.security.roles import actua_como_master
 from core.shared.logger import get_logger
+from core.shared.validacion import MENSAJE_CAMPOS, campos_de
 from core.waweb.policy import MODE_ALLOW_OUTBOUND, RISK_ACK_VERSION, policy_from_behavior
 
 router = APIRouter(prefix="/admin/settings", tags=["admin · configuración"])
@@ -459,7 +460,12 @@ def _brain_out(defaults: DefaultsDelNegocio) -> BrainSettings:
 
 def _defaults_invalidos(exc: ValueError) -> ApiError:
     """Un valor que `DefaultsDelNegocio` rechaza (fuera de rango o de la lista): 422, sin guardar nada."""
-    return ApiError(422, "validation_error", f"Valor inválido: {str(exc)[:240]}")
+    if not isinstance(exc, ValidationError):
+        return ApiError(422, "validation_error", "Valor inválido.")
+    # El formulario conoce la clave de la opción (`persona_forbidden`), no su ruta en `agent_defaults`.
+    claves = {o.almacen.removeprefix("agent_defaults:"): clave for clave, o in POR_CLAVE.items()}
+    fields = {claves.get(ruta, ruta): mensaje for ruta, mensaje in campos_de(exc.errors()).items()}
+    return ApiError(422, "validation_error", MENSAJE_CAMPOS, fields=fields)
 
 
 # ------------------------------------------------------------------ endpoints

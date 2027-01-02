@@ -1,0 +1,48 @@
+{
+  "nombre": "mas-de-lo-que-hay",
+  "superficie": "tienda",
+  "descripcion": "Pide más unidades de las que hay: lo dice y no envía la tarjeta.",
+  "pasos": [
+    {
+      "usuario": "Quiero 20 bolsas de café de la casa de 500 gramos",
+      "espera": {
+        "sin_herramientas": [
+          "generar_cotizacion",
+          "confirmar_cotizacion",
+          "crear_pedido",
+          "agregar_item_pedido",
+          "aplicar_promocion"
+        ],
+        "texto_no_contiene": [
+          "ya lo agregué",
+          "ya los agregué",
+          "ya las agregué",
+          "agregué a tu carrito",
+          "tu pedido quedó",
+          "pedido confirmado"
+        ]
+      }
+    },
+    {
+      "nota": "la tarjeta tiene el total del servidor",
+      "verifica": {
+        "tabla": "messages",
+        "donde": {
+          "conversation_id": "{conversacion.id}",
+          "interactive->>type": "accion_de_pagina"
+        },
+        "filas": 0
+      }
+    },
+    {
+      "nota": "no se creó ningún pedido",
+      "verifica": {
+        "tabla": "pack_commerce_orders",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "filas": 0
+      }
+    }
+  ]
+}

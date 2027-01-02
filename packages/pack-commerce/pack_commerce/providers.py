@@ -31,6 +31,7 @@ from core.shared.lead_registry import (
 )
 from core.shared.tenant import get_current_tenant_id
 from pack_commerce import ficha as _ficha
+from pack_commerce.compras import es_compra, valor_devuelto
 from pack_commerce.models import Order, Quote
 
 PLUGIN_ID = "pack_commerce"
@@ -66,7 +67,7 @@ def _dias(intervalo: Any) -> Any:
 
 
 def _segmentos_con_pedidos(tid: uuid.UUID, u: dict[str, int]) -> Select[Any]:
-    """`(customer_id, segmento)` de los clientes con al menos un pedido no expirado."""
+    """`(customer_id, segmento)` de los clientes con al menos una compra (`compras.es_compra`)."""
     pedidos = (
         select(
             Order.customer_id,
@@ -75,7 +76,7 @@ def _segmentos_con_pedidos(tid: uuid.UUID, u: dict[str, int]) -> Select[Any]:
             .over(partition_by=Order.customer_id, order_by=Order.created_at)
             .label("anterior"),
         )
-        .where(Order.tenant_id == tid, Order.deleted_at.is_(None), Order.status != "expirado")
+        .where(Order.tenant_id == tid, Order.deleted_at.is_(None), es_compra())
         .subquery()
     )
     stats = (
@@ -102,7 +103,7 @@ async def _filter_query(key: str, value: str) -> Select[Any] | None:
     if key == "clasificacion":
         if value == "nuevo":
             con_pedidos = select(Order.customer_id).where(
-            Order.tenant_id == tid, Order.deleted_at.is_(None), Order.status != "expirado"
+            Order.tenant_id == tid, Order.deleted_at.is_(None), es_compra()
         )
             return select(Customer.id).where(Customer.tenant_id == tid, Customer.id.not_in(con_pedidos))
         seg = _segmentos_con_pedidos(tid, await _umbrales()).subquery()
@@ -120,7 +121,7 @@ async def _facet_query(key: str) -> Select[Any] | None:
     if key == "clasificacion":
         seg = _segmentos_con_pedidos(tid, await _umbrales()).subquery()
         con_pedidos = select(Order.customer_id).where(
-            Order.tenant_id == tid, Order.deleted_at.is_(None), Order.status != "expirado"
+            Order.tenant_id == tid, Order.deleted_at.is_(None), es_compra()
         )
         return union_all(
             select(seg.c.customer_id.label("customer_id"), seg.c.segmento.label("valor")),
@@ -147,14 +148,14 @@ async def _resolver(customer_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, 
                     select(
                         Order.customer_id,
                         func.count(Order.id).label("n"),
-                        func.coalesce(func.sum(Order.total), 0).label("total"),
+                        func.coalesce(func.sum(Order.total - valor_devuelto()), 0).label("total"),
                         func.max(Order.created_at).label("ultimo"),
                     )
                     .where(
                         Order.tenant_id == tid,
                         Order.deleted_at.is_(None),
                         Order.customer_id.in_(customer_ids),
-                        Order.status != "expirado",
+                        es_compra(),
                     )
                     .group_by(Order.customer_id)
                 )

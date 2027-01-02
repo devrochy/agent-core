@@ -302,6 +302,8 @@ async def run_scenario(
         and (not es_de_captar_leads(tool.name) or "pack_commerce" in enabled or tool.name in con_binding)
         # Referidos (SPEC-55): solo con binding explícito, como en producción.
         and (not es_de_referidos(tool.name) or tool.name in con_binding)
+        # El golden conversa por un canal normal: las tools propias de una página no se ofrecen (ADR-0235).
+        and not getattr(tool, "solo_en_superficie", "")
     ]
     # Los overrides del negocio (flow.json, playbooks) salen del `tenant_scope`, no del
     # `tenantId` del spec.json: el flujo y el prompt se arman dentro del scope del negocio.

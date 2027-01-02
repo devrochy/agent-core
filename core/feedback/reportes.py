@@ -108,7 +108,7 @@ def validar_clave(clave: str | None) -> str:
 def _validar_campos(tipo: str, area: str, titulo: str, descripcion: str) -> tuple[str, str, str]:
     if tipo not in catalogo.TIPOS:
         raise ErrorFeedback(422, "tipo_invalido", "El tipo debe ser error, mejora o idea.")
-    if area not in catalogo.areas():
+    if area not in catalogo.claves_de_area():
         raise ErrorFeedback(422, "area_invalida", "Elige un área de la lista.")
     titulo_limpio = titulo.strip()
     descripcion_limpia = descripcion.strip()

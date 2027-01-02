@@ -166,7 +166,8 @@ def paso_catalogo(contenidos: Sequence[tuple[str, ContenidoCargado]]) -> Paso:
         return _completo(
             CATALOGO,
             _primero(c.primero_en for _, c in con_algo),
-            cantidad=sum(c.cantidad for _, c in con_algo),
+            # Solo la principal: la cantidad se muestra con su nombre («11 productos»), no suma citas ni cartera.
+            cantidad=principal.cantidad,
             seccion=principal.seccion,
             pack=pack,
             tipo=principal.tipo,

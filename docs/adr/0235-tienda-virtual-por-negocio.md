@@ -487,3 +487,234 @@ Precisa el §4.8. El editor del panel guarda, muestra y publica.
 - **Estado de la adenda:** propuesta con HU-MOS-03. Cambia §7.
 
 Termina la excepción de «los demás orígenes conservan sus saltos hasta HU-MOS-03». Los saltos siguen permitidos, pero cerrar un pedido del agente o del mostrador repone y reabrirlo descuenta otra vez. `POST /orders/{id}/status` puede responder 409 `out_of_stock` también en ellos. Un pago que llega a un pedido vencido del agente retoma el inventario o, si no alcanza, queda `en_revision` con aviso, como en la tienda. El aviso de «cancelaste un pedido pagado» sale para los tres. La regla completa está en la adenda de ADR-0230.
+
+## Adenda 2026-12-31 — crear la tienda con IA (HU-TDA-14)
+
+- **Estado de la adenda:** aceptada (2026-12-31). Precisa §2, §4.8 y §12, y cierra lo que la adenda de HU-TDA-11 dejó para esta historia.
+
+**Decisión.**
+
+*Qué hace la IA y qué hace el servidor*
+
+- **El logo no se manda a la IA.** Cambia el §12, que preveía leerlo con el conector de visión. Sus colores los cuenta el servidor en los píxeles: no cuesta, da siempre lo mismo y un texto escondido en la imagen no tiene a quién darle órdenes. La lectura con IA queda para el manual de marca (HU-TDA-16).
+- **Una llamada de texto da dos direcciones visuales.** La IA elige entre opciones cerradas (letras, bordes, tipo de fondo, cuál color de la marca va en cada sitio, orden de las secciones, productos) y escribe textos cortos. El servidor calcula la paleta para que siempre cumpla el contraste, y traduce los alias de los productos. Precios, ids y existencias no se le mandan. Precios, stock, políticas, contacto, entregas, asistente y nombre no están en su formato de respuesta.
+- **Un texto que afirma algo sin comprobar se cambia por el de la plantilla, solo en ese campo,** y se avisa. Es una lista de palabras y cifras: envíos, garantías, descuentos, premios, opiniones y similares. Puede cambiar de más; no reemplaza la revisión del dueño, que por eso es obligatoria. Rechazar toda la generación por una frase haría pagar dos veces.
+- Las preguntas frecuentes no las escribe: obligan a inventar respuestas.
+
+*Nada pisa el trabajo del dueño*
+
+- **Generar crea dos versiones de origen `ia` marcadas como propuesta.** No son el borrador, no salen en la lista de versiones, no suben `lock_version` y no se pueden publicar.
+- **Elegir crea otra versión** sobre el borrador de ese momento, con `lock_version`. De la IA entran el tema, el eslogan, los textos para buscadores, la portada, las secciones de catálogo y un texto sobre el negocio si el dueño no tenía uno. Lo demás se conserva. Si no cabe todo, se recorta primero lo de la IA.
+- **La generación guarda qué versión reemplazó,** así que volver atrás es apuntar el borrador a ella. Elegir una y después la otra conserva ese punto. Deja de ofrecerse al publicar.
+
+*Publicar lo que escribió la IA*
+
+- **Exige haberla visto y aceptarla.** El servidor anota la primera vez que la tienda **sirve** esa versión con un enlace de vista previa válido; pedir el enlace no escribe nada. Prueba que se abrió, no quién la miró. La escribe una ruta pública de lectura: es una sola marca por versión, solo con el token firmado, y si la escritura falla la página abre igual.
+- **La aceptación** («Revisé la tienda y puedo usar esta marca») guarda quién y cuándo, y se pide hasta que se publique una vez.
+- **Las dos exigencias pasan a las versiones que salgan de ella,** por separado: editar a mano no salta la revisión.
+- **La base también lo exige:** dos `CHECK` impiden marcar como publicada una propuesta o una versión sin revisar, también desde una instancia con el código anterior.
+- **Lo que no cubre:** copiar a mano el texto de una propuesta, en el panel o por la API, cuenta como escrito por esa persona. Hace falta el mismo permiso con el que se acepta la revisión.
+- **Las versiones hechas solo a mano se publican como antes.** Precisa el §4.8: exigirlo siempre obligaría a abrir la vista previa para corregir una tilde.
+
+*El trabajo y lo que cuesta*
+
+- Tabla `pack_commerce_storefront_generations`, con RLS forzada. **Una activa por negocio** (índice único parcial) y clave de idempotencia: un doble clic devuelve la misma.
+- **Siempre con la llave de la plataforma,** también si el negocio tiene la suya. El estimado se muestra antes y se repite al pedirla; el saldo se revisa al pedirla y al empezar.
+- **Cinco al día por negocio, en su zona horaria.** Cuenta toda respuesta de la IA, aunque no sirva. `called_at` se escribe antes de llamar: si el worker se cae después, cuenta. Si el proveedor no respondió no se cobra ni cuenta, con un máximo de diez intentos al día.
+- **La tarea no se reentrega** (`register_task(..., reentregar=False)`): repetirla cobraría dos veces. Lo que no termine en diez minutos vence, y se revisa al consultar, al pedir otra y en un barrido.
+- El consumo de `kind = 'generacion'` tiene renglón propio en el desglose de créditos. El total no cambia.
+
+**Consecuencias.** `GET …/tienda/resolver` con vista previa deja de ser de solo lectura. Quien reciba el enlace y lo abra cuenta como «vista»; la aceptación sigue siendo de alguien con permiso de escritura en el panel. El estimado es provisional hasta medirlo con marcas de prueba y la IA real. HU-TDA-16 y HU-TDA-17 usarán la misma tabla, el mismo tope y la misma tarea.
+
+`POST …/tienda/logo` gana `colores`; las versiones ganan `falta_ver` y `falta_aceptar`; publicar gana `confirmo_revision` y tres códigos 409: `propuesta_sin_elegir`, `falta_vista_previa` y `falta_confirmar`. Rutas nuevas en `…/tienda/generaciones`: ver, pedir, consultar, elegir y volver.
+
+## Adenda 2026-12-31 — ajustar la tienda hablando (HU-TDA-17)
+
+- **Estado de la adenda:** aceptada (2026-12-31). Precisa §12 y la adenda de HU-TDA-14.
+
+**Problema.** Crear con IA rehace la página completa. Para un cambio puntual hace falta tocar solo lo pedido, mostrarlo y poder deshacerlo. Y dos reglas vigentes estorban: el tope compartido de cinco al día no deja afinar, y el validador rechaza una promesa aunque la escriba el dueño.
+
+**Decisión.**
+
+*Qué cambia y quién lo decide*
+
+- **La IA devuelve una lista cerrada de cambios, no una configuración.** El servidor la aplica sobre el borrador y calcula la diferencia. Lo que la lista no nombra queda idéntico. La única excepción son los colores derivados: al cambiar uno o el fondo se recalcula la paleta para que cumpla el contraste, y salen en la diferencia.
+- **Puede tocar** colores, fondo, letras, bordes, eslogan, portada, anuncio, títulos de sección, texto sobre el negocio, textos para buscadores, y el orden, la visibilidad y el contenido de las secciones de catálogo. Los bloques propios del dueño se pueden mover, mostrar u ocultar. Precios, existencias, políticas, contacto, entregas, asistente, nombre, logo, dirección y preguntas frecuentes no están en su formato de respuesta.
+- **No recibe** precios, existencias, la sección de contacto, las preguntas, el pie ni las políticas. Sí recibe tal cual el pedido y los textos del anuncio, la portada y los bloques de texto: un teléfono escrito ahí le llega. Productos, categorías y secciones van con alias, porque puede haber dos secciones del mismo tipo. Ve hasta 40 productos y, además, los que ya están en la página. Las listas se cambian agregando, quitando o moviendo, nunca enteras.
+- **Fuera de alcance:** motivos de una lista cerrada; el texto lo escribe el servidor. Un pedido mixto propone lo posible y nombra lo demás.
+
+*Promesas en los textos*
+
+- **Cambia el §12 para los ajustes:** un texto con cifras o promesas se acepta si es una cita exacta y seguida del pedido del dueño. La diferencia lo señala y le pide confirmar que es cierto. Citar fuera de contexto («no ofrezcas envío gratis») puede pasar el validador; lo frenan el clic de aplicar y la revisión antes de publicar.
+- En cualquier otro caso **se queda el texto que había**, no el de la plantilla, y se avisa.
+
+*Aplicar y deshacer*
+
+- **Pedir un ajuste no crea versiones ni toca el borrador.** Aplicar es otra petición, con `lock_version` y la huella de la diferencia que se vio. Crea una versión de origen `ia` que exige vista previa y aceptación.
+- **Se aplica sobre el borrador de ese momento.** Los bloques no tienen id: cada uno se busca por contenido idéntico al de la versión base, con una sola coincidencia. Si no aparece, 409 y no se aplica nada. Si la diferencia cambió, se devuelve la nueva para confirmarla.
+- **Solo se aplica el último ajuste.** Pedir otro descarta el pendiente.
+- **Una sola pila de deshacer** para propuestas y ajustes, del último al primero, hasta publicar. Si hubo ediciones a mano después, el panel avisa que también se quitan.
+- **Elegir otra propuesta de una generación ya usada, con ajustes encima, responde 409:** primero se deshacen. Si no, se perdería el punto al que volver. Elegir una de una generación nueva sí se puede: parte de la tienda ajustada y conserva lo que es del dueño.
+
+*El trabajo y lo que cuesta*
+
+- La misma tabla y la misma tarea, con `kind = 'ajustar'`. No hay migración: descartado y deshecho se anotan en `result`.
+- **Veinte ajustes al día por negocio, aparte de las cinco generaciones,** con un máximo de treinta intentos. Cambia el tope compartido que anunció la adenda anterior. Un pedido fuera de alcance cuenta y se cobra: la IA ya respondió.
+- **Sigue habiendo una sola tarea activa por negocio.** Pedir una con otra de distinto tipo en marcha responde 409 `generacion_en_curso`.
+
+**Consecuencias.** La adenda de HU-TDA-14 daba su estimado por provisional: se midió el 2026-12-31 con `deepseek-flash`, tres marcas de cinco productos y dos corridas. Costó 0,8 a 0,9 créditos por generación; se sigue mostrando 2, por los catálogos de hasta 40 productos, que no se midieron. Los ajustes muestran ese mismo estimado hasta medirlos. Falta evaluarlos con unos 20 pedidos y la IA real, con OK del dueño.
+
+Rutas nuevas en `…/tienda/ajustes`: pedir, consultar, aplicar y descartar. Deshacer usa la de volver que ya existe.
+
+## Adenda 2026-12-31 — leer el manual de marca en PDF (HU-TDA-16)
+
+- **Estado de la adenda:** aceptada (2026-12-31). Cierra la dependencia que §12 dejó abierta y cambia el borrado a los 30 días.
+
+**Problema.** El manual trae colores, letras, logo y tono que hoy el dueño escribe a mano. Es un archivo ajeno, puede ser grande, estar escaneado o traer órdenes escondidas. Y §12 no decidió con qué se abre.
+
+**Decisión.**
+
+*Dónde se abre*
+
+- **El PDF se abre en el navegador de quien lo elige, con PDF.js** (`pdfjs-dist`, Apache 2.0), en un proceso aparte del navegador y sin ejecutar los scripts del documento. El servidor no suma un analizador de PDF: la imagen de Docker no cambia y ningún archivo ajeno de ese tipo llega a procesarse junto a los datos de otros negocios.
+- **El archivo no se sube ni se guarda.** Cambia §12 y D-SPEC-63-11: sin original no hay nada que borrar a los 30 días, ni cron para hacerlo. Sí salen del navegador el texto de las páginas o, si no tienen, imágenes de ellas; las procesa el servidor y las lee el proveedor de IA. El panel lo dice antes de confirmar.
+- **Límites en el navegador:** 20 MB, 20 páginas y un minuto. Con más páginas, el dueño elige cuáles. Un archivo con clave, dañado o muy grande se explica ahí mismo, sin costo, y sigue con logo y preguntas.
+
+*Qué acepta el servidor*
+
+- **No confía en el panel.** Hasta 20 páginas con su número, 5.000 caracteres por página y cinco hojas JPEG de 2 MB, decodificadas y guardadas de nuevo sin metadatos, como los logos.
+- **Las hojas tienen perfil y carpeta propios, sin ruta pública.** El texto y las hojas se borran al terminar la lectura; si algo falla, un barrido lo hace en menos de una hora.
+- **La huella sha256 la calcula el navegador** y se busca solo dentro del negocio. El servidor no puede comprobarla porque no recibe el archivo; una huella falsa solo afecta a quien la envía.
+
+*Cómo se lee*
+
+- **Con texto, una llamada.** El servidor busca los colores escritos (HEX y RGB) y la IA dice cuál es el principal, qué letras pide, el tono y en qué página está el logo.
+- **Sin texto, visión:** hojas de cuatro páginas, una llamada por hoja, cinco como máximo. Todo lo que sale de una imagen queda por revisar.
+- **Cada dato cita su página y el servidor lo comprueba:** contra el texto, o contra los píxeles si es un color leído en una imagen. Lo que no aparece se descarta.
+- **CMYK se convierte de forma aproximada y queda por revisar.** Pantone no se convierte.
+- **Las letras salen de la lista cerrada de la tienda.** Si el manual pide otra, se propone la más parecida y se dice cuál pedía.
+- **El logo lo recorta el dueño** en la página señalada y entra por la ruta de logos que ya existe.
+- **El manual es contenido.** El formato de respuesta solo admite colores, letras, tono y página del logo. El tono es texto libre: el dueño lo ve y lo corrige antes de usarlo, entra a la propuesta como dato delimitado, y el validador de textos de §12 sigue vigente. No cambia la voz del agente.
+- **Siempre la IA de la plataforma,** también la de visión y aunque el negocio tenga su llave. Si la de visión no está disponible, se dice antes de cobrar.
+
+*Cómo se usa y qué cuesta*
+
+- **Nada se aplica solo.** El dueño confirma la marca corregida y se guarda con la lectura. «Proponer con IA» la recibe como respuestas: letras y tono son dos datos opcionales nuevos. Las dos propuestas respetan los colores y letras confirmados y varían lo demás.
+- La misma tabla y la misma tarea, con `kind = 'marca'`. No hay migración. Sigue habiendo una sola tarea activa por negocio.
+- **Tres lecturas al día por negocio,** aparte de las propuestas y los ajustes. Un manual ya leído devuelve lo guardado: no llama a la IA, no cuenta y no se cobra.
+- **Si falla una hoja,** se conserva lo leído en las demás, se dice qué páginas faltaron y se cobran solo las que la IA respondió.
+- El consumo lleva `result.proposito = 'tienda_marca'`. El costo se estima y se muestra antes de confirmar: cerca de 2 créditos con texto y hasta 10 escaneado, calculado con las tarifas y sin medir.
+
+**Alternativa descartada.** `pypdfium2` en un subproceso con límites: funciona en cualquier celular y permite guardar el original, pero mete código nativo que interpreta archivos ajenos en el servidor, y aislarlo bien exigiría otro contenedor.
+
+**Consecuencias.**
+
+- Leer el manual depende del equipo del dueño. Falta probarlo en celulares, Safari y Firefox, con archivos pesados y con un manual real.
+- El panel suma unos 2 MB que se descargan solo al elegir un PDF, servidos desde su propio origen: la política de seguridad de contenido no cambia.
+- La skill del equipo (HU-TDA-09) usa las mismas rutas y prepara el texto o las hojas en el equipo de quien la corre.
+- Aciertos, costo y tiempo se miden con IA real al terminar las historias de SPEC-63.
+
+Rutas nuevas en `…/tienda/marca`: pedir la lectura, consultarla y confirmar la marca. La de otro negocio responde 404.
+
+## Adenda 2026-12-31 — dominio propio y pie en Basic (HU-TDA-10)
+
+- **Estado de la adenda:** aceptada (2026-12-31). La conexión del dominio espera la condición previa de abajo.
+
+**Problema.** §2, §3 y §13 prevén el dominio propio, pero no dicen cómo se prueba de quién es, qué pasa mientras se activa o cuando falla, ni qué distingue a una tienda «sin marca»: hoy ninguna muestra «SolversHub».
+
+**Decisión.**
+
+*Cómo se conecta*
+
+- **Un solo registro CNAME** hacia la dirección propia de la tienda (`<subdominio>.solvershub.site`). Ese destino es la prueba de dueño: nadie más puede tenerlo, y el registro de otro negocio apunta a otra tienda.
+- **Primero el registro, después Cloudflare.** El hostname se crea en Cloudflare for SaaS solo cuando el CNAME ya apunta a la tienda. Un dominio inventado no gasta cupo ni llega al proveedor.
+- **Tres estados para el dueño:** falta el registro, preparando el certificado y activo. Solo el activo resuelve.
+- **El dominio es único entre activos.** Uno pendiente no bloquea a su verdadero dueño.
+- **Un dominio activo por tienda.** Al cambiarlo, el anterior sigue hasta que el nuevo quede activo.
+- **No se admiten** dominios raíz, comodines, direcciones IP ni nombres bajo los dominios de la plataforma. Cinco dominios distintos al día por negocio.
+- **Las llamadas a Cloudflare van en una tarea aparte,** repetible sin duplicar. El token solo alcanza dominios personalizados y Turnstile, vive en el entorno del servidor y nunca sale en registros ni respuestas.
+
+*Qué cambia al activarse*
+
+- La dirección de la tienda pasa a ser el dominio en factura, WhatsApp, regreso del pago y vista al compartir. La de `solvershub.site` redirige; **los pedidos ya hechos abren donde se compró**.
+- El origen se agrega al chat y el hostname a un widget de Turnstile, sin quitar los existentes. Solo queda activo si ambos pasos terminan. Aviso a la plataforma al llegar a 150 dominios.
+
+*Cuando algo cambia*
+
+- **Revisión cada hora.** Tras tres fallas seguidas deja de resolver, la tienda vuelve a su dirección, se avisa al dueño y se alerta a la plataforma. Un error de Cloudflare o de la red no cuenta como falla del dominio. Si se arregla, vuelve solo.
+- **Al bajar a Basic** sigue 30 días; después redirige a la dirección de siempre. Para Free o falta de pago rige la gracia actual de la tienda.
+- **Al quitarlo, cambiarlo o purgar el negocio** se retira de Cloudflare, del chat y de Turnstile. Si el proveedor falla, queda pendiente y se reintenta.
+
+*Marca*
+
+- **Basic lleva el pie «Creada con SolversHub»,** con enlace. Premium y Empresarial no, por `features.marca_propia`, con dominio propio o sin él. Lo decide el servidor: no es un ajuste de la tienda.
+- «Sin marca» cubre pie, título, ícono, vista al compartir, chat y enlaces. No oculta `solvershub.site` en los registros DNS ni en el código de la página.
+
+**Condición previa.** La documentación revisada no confirma que un túnel de Cloudflare sirva como destino (`fallback origin`) de dominios de otras zonas. Se comprueba con la cuenta del dueño y un dominio ajeno a `solvershub.site` **antes de programar la conexión**. También se comprueba que el CNAME pueda apuntar a la dirección de cada tienda. Si algo falla, esta adenda se corrige y se vuelve a presentar. El pie de Basic no depende de esto.
+
+**Alternativas descartadas.**
+
+- Un segundo registro TXT para probar el dueño: más seguro de explicar, pero duplica lo que el negocio debe configurar. Queda como salida si el destino por tienda no funciona.
+- Certificados propios en el servidor: evita el proveedor, pero expone la IP y obliga a operar la renovación.
+
+**Consecuencias.**
+
+- 100 dominios incluidos y USD 0,10 al mes por cada adicional; activar el servicio pide un medio de pago.
+- La regla final del túnel, hoy `404`, pasa a entregar los dominios desconocidos a la tienda, que responde 404 a los no conectados.
+- El tope práctico sigue por debajo de 200 dominios, por Turnstile.
+- Tabla nueva `pack_commerce_storefront_domains`, con `tenant_id`, RLS forzada y borrado lógico, y rutas en `…/tienda/dominio` para agregar, consultar y quitar. La de otro negocio responde 404.
+
+## Adenda 2026-12-31 — el asistente arma el carrito (HU-TDA-12)
+
+- **Estado de la adenda:** aceptada (2026-12-31). Cambia la adenda de HU-TDA-05 (el chat deja de ser ajeno a la compra) y precisa ADR-0117 §2, ADR-0118 §3 y ADR-0199 §14 dentro de la tienda.
+
+**Problema.** El chat de la tienda puede crear pedidos por su cuenta mientras el comprador llena el carrito: una misma compra puede acabar en dos pedidos. Y la adenda de HU-TDA-05 dejó al chat sin forma de hablar con la tienda. Quitarle herramientas no basta: una tarea abierta, una confirmación pendiente o una regla de enrutamiento llegan al mismo pedido por otro camino.
+
+**Decisión.**
+
+*De dónde viene la charla*
+
+- **El visitante de la tienda tiene identidad propia:** `web:tienda:<id>`. La arma el servidor cuando la página se abrió para una tienda. Un visitante no puede escribirla: su id no admite `:`. Así la charla es otra desde el primer mensaje, y un reintento o un mensaje recuperado conserva de dónde vino.
+- **La página lo sabe por su dirección:** `asistente_url` lleva la tienda, y el servidor comprueba que sea del mismo negocio que la clave del chat. `/config` responde el origen de esa tienda. `widget.js` y el chat abierto directamente no la llevan y no cambian.
+- **El core solo conoce una «superficie» de la conversación,** sin saber qué es una tienda. Se calcula una vez, al recibir el mensaje o empezar el turno, y las herramientas la leen del contexto como ya leen el negocio: `ToolContext` no cambia. El pack declara qué acciones, procedimientos y playbook cambian en ella, con un método nuevo y opcional de `BaseModule`, y responde si en ella rige el carrito: tienda publicada, asistente encendido y `compra` distinta de `null`. Si no, el chat se comporta como hoy. Si la consulta falla, tampoco se crean pedidos.
+- **La renovación de identificadores** conserva el prefijo de la tienda.
+- La marca la declara el navegador. Mentir solo lleva al otro chat, que ya es público.
+
+*Qué se ofrece en la tienda*
+
+- **Las herramientas pueden depender de la superficie.** ADR-0199 §14 lo descartó por falta de un segundo caso; este lo es. `pedir_telefono` no cambia.
+- **No se ofrecen ni se ejecutan** `generar_cotizacion`, `aplicar_promocion`, `confirmar_cotizacion`, `crear_pedido` ni `agregar_item_pedido`. Depende de la superficie y no de lo que declare el agente: un traspaso a otro agente no lo evade. Se niega donde la acción se ejecuta y no solo al ofrecerla, así que tampoco pasa un botón de confirmación tocado antes del turno.
+- **`tomar_pedido` no está disponible,** aunque el módulo de Comercio lo declara siempre activo. Vale para todas sus entradas: el modelo, las reglas del router, la pila, los encargos y el aviso que invita a abrirlo. `procedure/1` no cambia.
+- **Se conservan** consultar un pedido, pagarlo y comprobar una transferencia: cobrar lo ya pedido no es otra venta.
+- **Una tarea de `tomar_pedido` ya abierta** se cancela al empezar el turno, con su confirmación pendiente, si todavía no creó un pedido. Si ya lo creó, sigue hasta pagarse. La cotización abierta deja de mostrarse como vigente.
+- **`proponer_carrito` se concede a quien ya puede usar `crear_pedido`,** por herramienta o por procedimiento, sin publicar otra versión. Es una excepción a ADR-0118 §3 y solo en este sentido: un permiso mayor da uno menor, y nunca al revés. La relación la declara la herramienta, con un campo opcional del SDK, y se calcula sobre lo que la versión del agente declara. Si el dueño la deshabilita en el agente, no se ofrece. No entra a `flow.json` ni a los bloques fijos.
+- **El playbook `ventas` se reemplaza por `tienda`** (`playbooks/superficie/tienda.md` del pack: los de esa carpeta nunca entran a la lista de los demás agentes), también si el negocio lo había personalizado, y el flujo de venta no se agrega al prompt. El resto del prompt es el mismo. Los dos juntos se contradirían. Es una segunda compilación de la **misma versión** del agente: sale de la versión y del binario, tiene su propia caché y sigue a canary y rollback. Por eso no exige publicar otra versión, al contrario de lo que anotaba la historia.
+
+*La tarjeta*
+
+- **El modelo entrega variantes y cantidades, nada más.** `proponer_carrito` las valida con la regla del catálogo público y los topes de la compra, y responde qué falta elegir o qué no alcanza, sin decir cuántas unidades quedan. Nombre y precio los pone el servidor.
+- **La envía la herramienta,** como `pedir_telefono`, una vez por llamada. Es un tipo nuevo de `messages.interactive`, `accion_de_pagina`, con su capacidad en el chat web: el core guarda los datos sin interpretarlos. Una migración amplía el CHECK. Donde no hay esa capacidad, no se envía.
+- **«Agregar al carrito» no pasa por el modelo** ni gasta créditos.
+
+*Entre el chat y la tienda*
+
+- **Dos mensajes con versión, por `postMessage`:** `agregar`, con variantes y cantidades, y `resultado`. Sin precios, nombres, enlaces ni datos de la persona.
+- **La tienda acepta solo** los que vienen de su propio `<iframe>` y de `TIENDA_CHAT_ORIGEN`. **El chat envía solo** al origen de la tienda que da el servidor, nunca a `*`, y exige ese origen y esa ventana en la respuesta.
+- **La tienda vuelve a cotizar antes de agregar,** todo o nada, con los topes del carrito. Un mensaje repetido no agrega dos veces. Con un envío sin respuesta pendiente, no toca el carrito y lo dice.
+- **Sin firma criptográfica,** aunque la historia la pedía. El origen ya está verificado, y un mensaje falso solo agregaría un producto real a su precio real, que la persona revisa antes de pagar.
+- **«Ir a pagar» es un enlace de la tienda,** en la cabecera del chat. El asistente lo nombra. El chat no navega la página ni recibe el contenido del carrito.
+
+**Alternativas descartadas.**
+
+- Marcar cada mensaje y no la conversación: dos mensajes de páginas distintas se juntan en un turno, un reintento pierde la marca y una compra a medias pasa de una página a otra.
+- Prohibir los pedidos con una instrucción: el modelo puede no seguirla.
+- Que el asistente cambie el carrito sin el botón: la persona no habría aceptado nada.
+- Pedir que cada agente se publique de nuevo: hasta hacerlo, la tienda vendería por dos caminos.
+
+**Consecuencias.**
+
+- Las charlas abiertas en una tienda empiezan de nuevo. Quien escriba en la tienda y en otra página del negocio cuenta como dos clientes en el plan.
+- Las reglas de venta que un negocio personalizó no aplican en ese chat. Las promociones tampoco: el carrito no las cobra.
+- Una acción declarativa propia que cree pedidos en otro sistema no se reconoce y sigue disponible. Las suscripciones por chat no cambian.
+- Cambian tres aplicaciones y salen en este orden: backend, landing, tienda. Con una versión mezclada, la tarjeta se ve como texto o avisa que se agregue desde la página del producto.
+- Al volver a la imagen anterior, el chat de la tienda toma pedidos otra vez; las tarjetas ya enviadas se leen como texto y el CHECK ampliado no se revierte.

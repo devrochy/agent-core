@@ -145,6 +145,12 @@ def create(
         f"  5. Crea el golden set del tenant en {answers['slug']}/evals/ (eval-author).",
         "  6. Canary 5% → revisión 24 h → 100% (ADR-0016).",
     ]
+    if answers.get("preset"):
+        # El preset activa habilidades y datos, no crea agentes (ADR-0205 §1); sin el suyo el panel no muestra los datos.
+        lines.append(
+            f"  7. Crea los agentes del preset: agent-core db presets-v2 --tenant {answers['slug']} --aplicar "
+            "(sin ellos el panel no muestra sus habilidades) y publica la versión que queda candidata."
+        )
     console.print(Panel("\n".join(lines), border_style="green", title="✓ tenant listo"))
 
 

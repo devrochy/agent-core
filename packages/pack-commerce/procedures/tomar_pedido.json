@@ -1,7 +1,7 @@
 {
   "contract": "procedure/1",
   "id": "pack_commerce.tomar_pedido",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "title": "Tomar un pedido",
   "triggers": {
     "description": "El cliente quiere pedir o comprar productos del catálogo, para recoger o a domicilio.",
@@ -31,7 +31,6 @@
         "slot": "delivery_method",
         "equals": "domicilio"
       },
-      "confirm": true,
       "dataClass": "pii",
       "resolver": "pack_commerce.direccion_de_entrega"
     },
@@ -65,6 +64,13 @@
     "municipality": {
       "type": "string",
       "dataClass": "pii"
+    },
+    "resumen_confirmado": {
+      "type": "string",
+      "enum": [
+        "confirmado"
+      ],
+      "setBy": "action:confirmar_cotizacion"
     },
     "order_id": {
       "type": "string",
@@ -109,7 +115,7 @@
     },
     {
       "id": "entrega",
-      "goal": "Acordar la entrega y el pago; a domicilio, pedir la dirección y confirmarla.",
+      "goal": "Acordar la entrega y el pago; a domicilio, pedir la dirección sin preguntar si está bien: el cliente la revisa en el resumen final.",
       "actions": [
         "consultar_inventario",
         "recomendar_producto",
@@ -121,9 +127,6 @@
           "delivery_method",
           "address",
           "payment_method"
-        ],
-        "confirmed": [
-          "address"
         ]
       }
     },
@@ -137,6 +140,9 @@
       ],
       "confirmation": "interactive_button",
       "exitWhen": {
+        "slots": [
+          "resumen_confirmado"
+        ],
         "action": "confirmar_cotizacion",
         "ok": true
       }

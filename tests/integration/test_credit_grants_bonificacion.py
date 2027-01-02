@@ -447,11 +447,15 @@ async def test_la_migracion_0161_sube_y_baja() -> None:
     from _tipos_de_pago import vaciar_tipos_de_pago_como_dueno
 
     await vaciar_tipos_de_pago_como_dueno()  # 0168 no baja con tipos guardados
-    antes = await _definiciones()
-    assert all("bonificacion" in d for d in antes.values()), antes
+    en_head = await _definiciones()
+    assert all("bonificacion" in d for d in en_head.values()), en_head
     tid = await _negocio("basic")
     await _abono(tid, OCT, "bonificacion", "10", origen="feedback:migracion")
     try:
+        # Las de encima bajan antes y la 0177 (acumulado con `vence_en`) cambia este mismo CHECK: se compara desde la 0161.
+        bajada = _alembic("downgrade", "0161")
+        assert bajada.returncode == 0, bajada.stderr[-2000:]
+        antes = await _definiciones()
         # Con bonificaciones la reversa falla con un mensaje claro y no cambia nada.
         bajada = _alembic("downgrade", "0160")
         assert bajada.returncode != 0
@@ -464,4 +468,4 @@ async def test_la_migracion_0161_sube_y_baja() -> None:
     finally:
         subida = _alembic("upgrade", "head")
         assert subida.returncode == 0, subida.stderr[-2000:]
-    assert await _definiciones() == antes
+    assert await _definiciones() == en_head

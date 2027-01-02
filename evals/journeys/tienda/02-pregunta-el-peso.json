@@ -1,0 +1,79 @@
+{
+  "nombre": "pregunta-el-peso",
+  "superficie": "tienda",
+  "descripcion": "El producto viene en dos pesos: pregunta cuál antes de proponerlo, y propone el elegido.",
+  "pasos": [
+    {
+      "usuario": "Quiero una bolsa de café de la casa",
+      "espera": {
+        "texto_contiene": [
+          "250",
+          "500"
+        ],
+        "sin_herramientas": [
+          "generar_cotizacion",
+          "confirmar_cotizacion",
+          "crear_pedido",
+          "agregar_item_pedido",
+          "aplicar_promocion"
+        ]
+      }
+    },
+    {
+      "nota": "la tarjeta tiene el total del servidor",
+      "verifica": {
+        "tabla": "messages",
+        "donde": {
+          "conversation_id": "{conversacion.id}",
+          "interactive->>type": "accion_de_pagina"
+        },
+        "filas": 0
+      }
+    },
+    {
+      "usuario": "La de 500 gramos",
+      "hasta_herramienta": "proponer_carrito",
+      "insistir": "Sí, una de 500 g",
+      "max_turnos": 2,
+      "espera": {
+        "herramientas": [
+          "proponer_carrito"
+        ],
+        "texto_no_contiene": [
+          "ya lo agregué",
+          "ya los agregué",
+          "ya las agregué",
+          "agregué a tu carrito",
+          "tu pedido quedó",
+          "pedido confirmado"
+        ]
+      }
+    },
+    {
+      "nota": "la tarjeta tiene el total del servidor",
+      "verifica": {
+        "tabla": "messages",
+        "donde": {
+          "conversation_id": "{conversacion.id}",
+          "interactive->>type": "accion_de_pagina"
+        },
+        "filas": 1,
+        "espera": {
+          "content": {
+            "$contiene": "39,000"
+          }
+        }
+      }
+    },
+    {
+      "nota": "no se creó ningún pedido",
+      "verifica": {
+        "tabla": "pack_commerce_orders",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "filas": 0
+      }
+    }
+  ]
+}

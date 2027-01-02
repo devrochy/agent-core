@@ -423,6 +423,17 @@ async def create_agent(
     return _summary(agente, None)
 
 
+async def _borrador_de(tid: uuid.UUID, agente: svc.AgentRecord, *, ve_modelo: bool) -> AgentDraft:
+    """El borrador del agente. El Coordinador sembrado por el alta no tiene (sus opciones viven en
+    `/admin/coordinator`, HU-AOS-98): para él se responde uno vacío que no se guarda."""
+    try:
+        return _draft(await svc.obtener_borrador(tid, agente.id), ve_modelo=ve_modelo)
+    except svc.AgenteNoEncontrado:
+        if agente.kind != "core":
+            raise
+        return AgentDraft(content={}, flow=None, lock_version=0, base_version_id=None, updated_at=agente.updated_at)
+
+
 # Antes de `/{agent_id}`: un `UUID` capturaría `retired-references` y daría 422.
 @router.get("/retired-references", response_model=RetiredReferencesOut)
 async def list_retired_references(
@@ -442,14 +453,7 @@ async def get_agent(
     try:
         agente = await svc.obtener_agente(tid, agent_id)
         versiones = await svc.listar_versiones(tid, agent_id)
-        try:
-            borrador = _draft(await svc.obtener_borrador(tid, agent_id), ve_modelo=_ve_modelo(principal))
-        except svc.AgenteNoEncontrado:
-            # El Coordinador sembrado por el alta no tiene borrador (sus opciones viven en `/admin/coordinator`,
-            # HU-AOS-98): su ficha se abre igual, con un borrador vacío que no se guarda.
-            if agente.kind != "core":
-                raise
-            borrador = AgentDraft(content={}, flow=None, lock_version=0, base_version_id=None, updated_at=agente.updated_at)
+        borrador = await _borrador_de(tid, agente, ve_modelo=_ve_modelo(principal))
     except svc.AgenteNoEncontrado:
         raise ApiError.not_found("Agente no encontrado.") from None
     base = _summary(agente, versiones[0].version if versiones else None)
@@ -529,8 +533,9 @@ async def resume_agent(
 async def get_draft(
     agent_id: uuid.UUID, principal: Annotated[Principal, Depends(require("settings"))]
 ) -> AgentDraft:
+    tid = _tenant(principal)
     try:
-        return _draft(await svc.obtener_borrador(_tenant(principal), agent_id), ve_modelo=_ve_modelo(principal))
+        return await _borrador_de(tid, await svc.obtener_agente(tid, agent_id), ve_modelo=_ve_modelo(principal))
     except svc.AgenteNoEncontrado:
         raise ApiError.not_found("Agente no encontrado.") from None
 

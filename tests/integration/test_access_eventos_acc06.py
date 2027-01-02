@@ -133,7 +133,7 @@ async def test_el_mismo_fallo_se_deduplica_y_la_siguiente_ventana_cuenta_las_rep
     await _fallar(app_client, email)
     eventos = await _eventos(tid, "login_fallido")
     assert len(eventos) == 2
-    assert eventos[1].detalle == {"repeticiones_previas": 2}
+    assert eventos[1].detalle == {"origen": "panel", "repeticiones_previas": 2}
 
 
 async def test_un_identificador_que_no_es_cuenta_no_escribe_filas(app_client) -> None:

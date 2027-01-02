@@ -12,7 +12,7 @@ from typing import Any
 
 from core.billing.canales import on_platform_period_paid, on_subscription_charge_paid
 from core.billing.renovacion import on_platform_renewal_due
-from core.db.models import Customer
+from core.db.models import Conversation, Customer
 from core.db.session import get_session
 from core.notifications.service import on_notification_created
 from core.provisioning.consumer import on_alta_aprobada, on_subscription_activated
@@ -51,13 +51,25 @@ log = get_logger(__name__)
 _registered_pid: int | None = None
 
 
+async def destino_del_aviso(customer_id: uuid.UUID, topic: str) -> tuple[Conversation | None, bool]:
+    """Conversación por donde sale el aviso `topic` y si el negocio tiene la bandera `avisos_por_canal`."""
+    from core.gateway import avisos_bandera, avisos_canal
+
+    conversation = await avisos_canal.conversacion_de_whatsapp(customer_id)
+    # ADR-0178 D2: con la bandera `avisos_por_canal` del negocio, sin conversación de WhatsApp se busca una de web,
+    # Messenger o Instagram. Apagada (por defecto) solo cuesta esta lectura: el camino es el de siempre.
+    por_canal = await avisos_bandera.habilitada_actual()
+    if conversation is None and por_canal:
+        conversation = await avisos_canal.conversacion_de_texto_para(customer_id, topic)
+    return conversation, por_canal
+
+
 async def _avisar_suscripcion(topic: str, payload: dict[str, Any]) -> None:
     """Aviso al cliente de un evento de suscripción o de cita (plantilla o texto según la ventana).
 
     El texto de respaldo lo manda el pack en `payload["texto"]` (su config, editable
     por el negocio); las variables salen solo del contexto que arma este handler.
     """
-    from core.gateway import avisos_bandera, avisos_canal
     from core.gateway.event_notices import clean_param, notice_key_for, send_event_notice
 
     try:
@@ -65,12 +77,7 @@ async def _avisar_suscripcion(topic: str, payload: dict[str, Any]) -> None:
     except ValueError:
         log.warning("event_notice_payload_invalido", topic=topic)
         return
-    conversation = await avisos_canal.conversacion_de_whatsapp(customer_id)
-    # ADR-0178 D2: con la bandera `avisos_por_canal` del negocio, sin conversación de WhatsApp se busca una de web,
-    # Messenger o Instagram. Apagada (por defecto) solo cuesta esta lectura: el camino es el de siempre.
-    por_canal = await avisos_bandera.habilitada_actual()
-    if conversation is None and por_canal:
-        conversation = await avisos_canal.conversacion_de_texto_para(customer_id, topic)
+    conversation, por_canal = await destino_del_aviso(customer_id, topic)
     if conversation is None:
         # Sin conversación de WhatsApp no hay a quién escribir: no es un fallo
         # que valga reintentar.

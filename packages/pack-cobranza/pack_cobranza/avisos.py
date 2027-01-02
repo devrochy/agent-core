@@ -46,10 +46,10 @@ def texto(aviso: Aviso, dias: int = 0) -> tuple[str, str]:
     clientes = f"{aviso.clientes} cliente{'s' if aviso.clientes != 1 else ''}"
     if aviso.tipo == RECORDATORIO:
         cuando = "mañana" if dias == 1 else f"en {dias} días"
-        return "Cuotas por vencer", f"{cuotas} de {clientes} vence {cuando} ({_pesos(aviso.valor)})."
+        return "Cuotas por vencer", f"{cuotas} de {clientes} vence{'n' if aviso.cuotas != 1 else ''} {cuando} ({_pesos(aviso.valor)})."
     if aviso.tipo == DIA_DE_COBRO:
         return "Hoy se cobra", f"Hoy vence{'n' if aviso.cuotas != 1 else ''} {cuotas} de {clientes} ({_pesos(aviso.valor)})."
-    return "Clientes en mora", f"{clientes} superan el umbral de mora, con {cuotas} atrasadas ({_pesos(aviso.valor)})."
+    return "Clientes en mora", f"{clientes} supera{'n' if aviso.clientes != 1 else ''} el umbral de mora, con {cuotas} atrasada{'s' if aviso.cuotas != 1 else ''} ({_pesos(aviso.valor)})."
 
 
 async def _por_vencimiento(session, tid: uuid.UUID, cartera_id: uuid.UUID, dia: date) -> tuple[int, int, Decimal]:

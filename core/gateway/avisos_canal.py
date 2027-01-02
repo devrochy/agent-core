@@ -197,6 +197,14 @@ async def conversacion_de_whatsapp(customer_id: uuid.UUID) -> Conversation | Non
         ).scalar_one_or_none()
 
 
+async def conversacion_para_aviso(customer_id: uuid.UUID, evento: str) -> Conversation | None:
+    """Por dónde se le avisa `evento` al cliente, o `None` si no hay a quién escribir. Lo responde quien envía el aviso
+    (`core.composicion.core_handlers`): así lo que se promete en pantalla y lo que se envía salen de la misma decisión."""
+    from core.shared.puertos import puertos
+
+    return await puertos().conversacion_para_aviso(customer_id, evento)
+
+
 async def conversacion_de_texto_para(customer_id: uuid.UUID, evento: str) -> Conversation | None:
     """Conversación del cliente en un canal de texto sin WhatsApp (web, Messenger, Instagram) para avisarle `evento`.
     Solo se llama cuando el cliente no tiene conversación de WhatsApp (lo de siempre va primero) y la bandera está

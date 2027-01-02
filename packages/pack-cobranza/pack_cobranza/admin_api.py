@@ -39,6 +39,9 @@ from core.db.models import (
 )
 from core.db.session import get_owned, get_session
 from core.shared.audit import record_audit
+from core.shared.cuenta_actual import cuenta_actual
+from core.shared.logger import get_logger
+from core.shared.personas import nombres_de_personas
 from core.shared.tiempo_negocio import a_local, zona_del_negocio
 from pack_cobranza import en_campo, movimientos, rutas
 from pack_cobranza.acceso import adoptar_legado
@@ -582,6 +585,7 @@ class Alerts(BaseModel):
 
 # Los wrappers de dispositivos y alertas conviven una release con las pantallas viejas del panel; las
 # nuevas usan `/api/v1/access/*` (ADR-0174). Fecha orientativa del retiro.
+log = get_logger(__name__)
 _SUNSET = "Thu, 31 Dec 2026 23:59:59 GMT"
 
 
@@ -755,6 +759,7 @@ async def audit_log(
             .scalars()
             .all()
         )
+        personas = await nombres_de_personas(session, (r.actor_id for r in filas))
         entidades = sorted(
             e
             for (e,) in (
@@ -788,7 +793,7 @@ async def audit_log(
                 operacion=r.operacion,
                 antes=r.valores_antes,
                 despues=r.valores_despues,
-                actor=r.actor_rol or "—",
+                actor=personas.get(r.actor_id) or r.actor_rol or "—",
                 motivo=r.motivo or "",
             )
             for r in filas
@@ -852,6 +857,7 @@ def _audit(
             valores_despues=despues,
             motivo=motivo,
             actor_rol="admin",
+            actor_id=cuenta_actual(),
         )
     )
 
@@ -3008,9 +3014,10 @@ class PortfolioConfig(BaseModel):
 
 
 def _config_values(cfg: CarteraConfig | None) -> dict[str, Any]:
+    """Sin configuración guardada, los valores por defecto del modelo: son los que aplican y los que el panel reenvía."""
     values: dict[str, Any] = {}
     for nombre, tipo in CARTERA_CONFIG_FIELDS:
-        actual = getattr(cfg, nombre, None) if cfg is not None else None
+        actual = getattr(cfg, nombre, None) if cfg is not None else CarteraConfig.__table__.c[nombre].default.arg
         if tipo == "bool":
             values[nombre] = bool(actual) if actual is not None else False
         elif nombre == "radio_zona_m":

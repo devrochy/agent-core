@@ -129,6 +129,7 @@ class TiendaPublica(BaseModel):
     asistente_url: str | None = Field(
         default=None, description="Página del chat para incrustar. Sin ella no se muestra el botón, aunque `config` lo pida."
     )
+    marca_propia: bool = Field(description="Su plan quita la marca de la plataforma. Falso: el pie dice «Creada con SolversHub».")
     compra: checkout.CompraPublica | None = Field(
         default=None, description="Cómo se compra. Nulo: hoy la tienda es solo vitrina y no se muestra el carrito."
     )
@@ -223,6 +224,17 @@ async def resolver_previa(token: str) -> TiendaAbierta | None:
     )
 
 
+async def _marca_propia(tenant_id: uuid.UUID) -> bool:
+    """Si el plan del negocio quita el pie «Creada con SolversHub». Como en el chat web, una falla deja la marca a la vista."""
+    from core.billing.features_del_plan import marca_propia_del_negocio
+
+    try:
+        return await marca_propia_del_negocio(tenant_id)
+    except Exception as exc:  # el plan nunca tumba la tienda
+        log.warning("tienda_marca_propia_error", tenant_id=str(tenant_id), error=type(exc).__name__)
+        return False
+
+
 def _cache(t: TiendaAbierta, publicada: str) -> str:
     return "no-store" if t.previa else publicada
 
@@ -313,6 +325,12 @@ async def resolver(
     if not t.previa:
         async with tenant_scope(t.tenant_id):
             compra = await checkout.compra(t.tenant_id, t.config, fresca=False)
+    else:
+        try:
+            async with tenant_scope(t.tenant_id):
+                await servicio.marcar_vista(t.tenant_id, t.version_id)
+        except Exception as exc:  # anotar que se vio no puede impedir verla
+            log.warning("tienda_vista_sin_anotar", tenant_id=str(t.tenant_id), error=type(exc).__name__)
     return TiendaPublica(
         subdominio=t.subdominio,
         tienda_id=t.tienda_id,
@@ -320,6 +338,7 @@ async def resolver(
         logo_url=f"{catalogo.PREFIJO}/{t.subdominio}/logo?v={t.config.marca.logo[:12]}" if t.config.marca.logo else None,
         redirige_a=direccion.url_de(t.subdominio) if anterior else None,
         asistente_url=t.asistente_url,
+        marca_propia=await _marca_propia(t.tenant_id),
         compra=compra,
         config=t.config.model_copy(update={"bloques": visibles}),
     )

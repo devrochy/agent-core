@@ -29,10 +29,12 @@ from core.mcp.declarative import identidad_del_cliente
 from core.mcp.types import BaseSkill, MCPTool, Referencia, RegistroCreado, ToolContext
 from core.memory.facts import HechoInvalido, NamespaceNoConcedido
 from core.memory.perfil import normalizar_clave
+from core.shared import superficie
 from core.shared.logger import get_logger
 from core.shared.tenant import current_tenant_slug, get_current_tenant_id
 from core.shared.test_mode import is_panel_test
 from pack_commerce import sandbox as sandbox_prueba
+from pack_commerce.compras import es_compra
 from pack_commerce.datos import A_LEGADO, ACCION_POR_ENTREGA
 from pack_commerce.estados_pedido import TIENDA, admite_confirmar
 from pack_commerce.foto_pedido import descripcion_de_variante, texto_descripcion
@@ -175,6 +177,13 @@ async def _plugin_config(agent_id: Any = None) -> Any:  # type: ignore[no-untype
         return None
 
 
+def _entregado_en(delivery_method: str, datos: dict[str, Any]) -> str:
+    """Dónde se entrega, solo con lo que hay: un pedido para recoger no tiene dirección."""
+    if delivery_method == "recoger_en_tienda":
+        return _ETIQUETA_ENTREGA[delivery_method]
+    return ", ".join(str(datos[k]) for k in ("address", "municipality", "city") if datos.get(k))
+
+
 async def classify_customer(customer_id) -> str:  # type: ignore[no-untyped-def]
     """Clasifica al cliente en 5 segmentos según sus pedidos (ag-sale ADR-036).
 
@@ -188,7 +197,7 @@ async def classify_customer(customer_id) -> str:  # type: ignore[no-untyped-def]
                 select(Order.created_at)
                 .where(
                     Order.customer_id == customer_id,
-                    Order.status != "expirado",
+                    es_compra(),
                     Order.tenant_id == get_current_tenant_id(),
                     Order.deleted_at.is_(None),
                 )
@@ -326,7 +335,12 @@ async def referencias_vigentes(conversation_id: uuid.UUID, customer_id: uuid.UUI
         conversacion = await session.get(Conversation, conversation_id)
         if is_panel_test(conversacion):
             return await _referencias_del_sandbox(conversation_id)
-        quote = await _cotizacion_vigente(session, conversation_id, customer_id)
+        # Donde no se cotiza por chat (la tienda), una cotización vieja no es la compra en curso (HU-TDA-12).
+        quote = (
+            None
+            if superficie.cierra_accion("generar_cotizacion")
+            else await _cotizacion_vigente(session, conversation_id, customer_id)
+        )
         order = (
             await session.execute(
                 select(Order)
@@ -657,6 +671,27 @@ async def _get_variant_with_stock(variant_id_or_sku) -> dict[str, Any] | None:  
         "stock": inventory.stock_quantity if inventory else 0,
         "price": _float(variant.price),
     }
+
+
+async def _opciones_del_producto(ref: str) -> list[dict[str, Any]]:
+    """Las variantes a la venta del producto con ese id o nombre exacto: el modelo nombró el producto y no la opción."""
+    parsed = _parse_uuid(ref)
+    condicion = Product.id == parsed if parsed is not None else func.lower(Product.name) == ref.lower()
+    async with get_session() as session:
+        variantes = await session.scalars(
+            select(ProductVariant)
+            .join(Product, Product.id == ProductVariant.product_id)
+            .where(
+                condicion,
+                Product.tenant_id == get_current_tenant_id(),
+                Product.deleted_at.is_(None),
+                ProductVariant.tenant_id == get_current_tenant_id(),
+                ProductVariant.active.is_(True),
+            )
+            .order_by(ProductVariant.sku)
+            .limit(20)
+        )
+        return [{"variant_id": str(v.id), "sku": v.sku, "opcion": v.attributes or {}} for v in variantes]
 
 
 # Métodos de pago que se confirman después (comprobante manual o webhook de pack-payments).
@@ -1055,6 +1090,39 @@ class OrderSkill(BaseSkill):
     def get_tools(self) -> list[MCPTool]:
         return [
             MCPTool(
+                name="proponer_carrito",
+                description=(
+                    "Muestra al cliente una tarjeta con los productos elegidos y el botón «Agregar al carrito». "
+                    "Úsala cuando ya sepas qué quiere y cuántas unidades, con todo de una vez. "
+                    "No agrega nada ni crea un pedido: lo hace el cliente."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "items": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "variant_id": {"type": "string", "description": "ID de la variante, o su SKU exacto"},
+                                    "quantity": {"type": "integer", "minimum": 1},
+                                },
+                                "required": ["variant_id", "quantity"],
+                            },
+                        },
+                    },
+                    "required": ["items"],
+                },
+                handler=self.proponer_carrito,
+                side_effects=True,
+                simular=sandbox_prueba.simular_proponer_carrito,
+                side_effect="write",
+                always_available=True,
+                solo_en_superficie="tienda",
+                concedida_por="crear_pedido",
+            ),
+            MCPTool(
                 name="generar_cotizacion",
                 description=(
                     "Crea una cotización con los productos y cantidades que el cliente pidió. "
@@ -1335,6 +1403,82 @@ class OrderSkill(BaseSkill):
         ]
 
     # ------------------------------------------------------------ handlers
+    async def proponer_carrito(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
+        """Envía la tarjeta «Agregar al carrito» (HU-TDA-12). El modelo solo elige variantes y cantidades."""
+        from core.gateway.sender import enviar_interactivo_una_vez
+        from pack_commerce.tienda import checkout
+        from pack_commerce.tienda import superficie as de_tienda
+
+        items = arguments.get("items")
+        if not isinstance(items, list) or not items:
+            return {"error": "sin_productos", "mensaje": "Falta decir qué productos y cuántas unidades."}
+        cantidades: dict[uuid.UUID, int] = {}
+        for item in items:
+            ref = str(item.get("variant_id") or "").strip() if isinstance(item, dict) else ""
+            cantidad = item.get("quantity") if isinstance(item, dict) else None
+            if not ref or isinstance(cantidad, bool) or not isinstance(cantidad, int) or cantidad < 1:
+                return {"error": "item_invalido", "mensaje": "Cada producto lleva variant_id y una cantidad de 1 o más."}
+            data = await _get_variant_with_stock(ref)
+            if data is None:
+                opciones = await _opciones_del_producto(ref)
+                if len(opciones) > 1:
+                    return {
+                        "error": "falta_elegir",
+                        "mensaje": "Ese producto tiene opciones. Pregunta al cliente cuál quiere.",
+                        "opciones": opciones,
+                    }
+                # Nombró el producto y solo se vende de una forma: no hay nada que elegir.
+                data = await _get_variant_with_stock(opciones[0]["variant_id"]) if opciones else None
+            if data is None:
+                return {
+                    "error": "no_encontrado",
+                    "mensaje": "Ese producto no está en el catálogo. Consulta el inventario y usa el variant_id que devuelva.",
+                }
+            variante = data["variant"].id
+            cantidades[variante] = cantidades.get(variante, 0) + cantidad
+        if len(cantidades) > checkout.MAX_RENGLONES:
+            return {
+                "error": "demasiados_productos",
+                "mensaje": f"Caben hasta {checkout.MAX_RENGLONES} productos distintos por compra.",
+            }
+        tope = int(getattr(await _plugin_config(), "tienda_max_unidades", None) or 50)
+        if sum(cantidades.values()) > tope:
+            return {
+                "error": "demasiadas_unidades",
+                "mensaje": f"Se pueden pedir hasta {tope} unidades por compra. Para más, ofrece pasar con una persona.",
+            }
+        cotizacion = await de_tienda.cotizar(
+            [checkout.RenglonIn(variante_id=v, cantidad=c) for v, c in cantidades.items()]
+        )
+        if cotizacion is None:
+            return {"error": "sin_tienda", "mensaje": "La tienda no está disponible en este momento."}
+        if not cotizacion.se_puede_pedir:
+            return {
+                "error": "no_disponible",
+                "mensaje": "No se puede preparar así: falta disponibilidad. Ofrece menos unidades u otro producto.",
+                "productos": [
+                    {"producto": de_tienda.nombre_de(r) if r.nombre else "ya no se vende", "estado": r.estado}
+                    for r in cotizacion.renglones
+                    if r.estado != "ok"
+                ],
+            }
+        envio = await enviar_interactivo_una_vez(
+            context.conversation_id,
+            de_tienda.tarjeta(cotizacion, _money),
+            client_message_id=f"carrito:{context.idempotency_key}",
+        )
+        if envio == "no_enviado":
+            return {"error": "no_enviado", "mensaje": "No se pudo mostrar la tarjeta. Que agregue el producto desde su página."}
+        return {
+            "status": envio,
+            "items": [
+                {"product": de_tienda.nombre_de(r), "quantity": r.cantidad, "line_total": _float(r.subtotal)}
+                for r in cotizacion.renglones
+            ],
+            "total": _float(cotizacion.total),
+            "mensaje": "El cliente ve la tarjeta. Nada está en el carrito hasta que toque «Agregar al carrito».",
+        }
+
     async def generar_cotizacion(self, arguments: dict[str, Any], context: ToolContext) -> dict[str, Any]:
         items = arguments.get("items") or []
         if not items or not isinstance(items, list):
@@ -1570,7 +1714,11 @@ class OrderSkill(BaseSkill):
             quote.status = "aceptada"
             total = _float(quote.total)
 
-        resultado: dict[str, Any] = {"quote_id": quote_id, "status": "aceptada", "total": round(total, 2)}
+        # `resumen_confirmado` es el dato que cierra la etapa `confirmar` de `tomar_pedido` (1.5.0): si después cambia
+        # otro dato, el motor lo borra y el cliente ve el resumen de nuevo antes de crear el pedido.
+        resultado: dict[str, Any] = {
+            "quote_id": quote_id, "status": "aceptada", "total": round(total, 2), "resumen_confirmado": "confirmado",
+        }
         return resultado
 
     @staticmethod
@@ -1860,7 +2008,7 @@ class OrderSkill(BaseSkill):
             "total": float(quote.total),
             "payment_method": payment_method,
             "delivery_method": delivery_method,
-            "entregado_en": f"{customer_data.get('address')}, {customer_data.get('municipality')}, {customer_data.get('city')}",
+            "entregado_en": _entregado_en(delivery_method, customer_data),
         }
         if payment_method == "transferencia":
             transfer_block = await _transfer_safe_append(context.agent_id)

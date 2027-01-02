@@ -18532,6 +18532,18 @@
         "operationId": "list_connections_endpoint_api_v1_admin_connections_get",
         "parameters": [
           {
+            "name": "include_webchat",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Incluye el chat web (`type_id` = `webchat`). Por defecto no sale: se administra en su propia pantalla y las rutas de esta sección responden 404 para él.",
+              "default": false,
+              "title": "Include Webchat"
+            },
+            "description": "Incluye el chat web (`type_id` = `webchat`). Por defecto no sale: se administra en su propia pantalla y las rutas de esta sección responden 404 para él."
+          },
+          {
             "name": "X-Tenant-Id",
             "in": "header",
             "required": false,
@@ -49308,7 +49320,7 @@
             "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
           },
           "409": {
-            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. De la dirección: `subdominio_no_disponible` (`error.details.alternativas`) · `direcciones_al_tope` · `ya_tiene_direccion`."
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. De la dirección: `subdominio_no_disponible` (`error.details.alternativas`) · `direcciones_al_tope` · `ya_tiene_direccion`. Con contenido de la IA: `propuesta_sin_elegir` · `falta_vista_previa` · `falta_confirmar`."
           },
           "422": {
             "description": "`subdominio_invalido`: `error.details.alternativas` propone otros.",
@@ -49484,6 +49496,1163 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/generaciones": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Generaciones",
+        "description": "Costo, saldo, cuántas quedan hoy y en qué va la última. Con una en marcha se consulta por su id.",
+        "operationId": "ver_generaciones_api_v1_pack_commerce_tienda_generaciones_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaGeneracionesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Generar Tienda",
+        "description": "Pide dos propuestas a la IA. No cambia el borrador ni lo publicado.",
+        "operationId": "generar_tienda_api_v1_pack_commerce_tienda_generaciones_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TiendaGenerarIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaGeneracionOut"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Ya había una en marcha o se repitió la clave: es la misma y no se cobra otra vez.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaGeneracionOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. De la IA: `sin_tienda` · `estimado_cambio` (`error.details.estimado`) · `plan_limit_creditos` · `generacion_en_curso`."
+          },
+          "422": {
+            "description": "`validation_error`: qué respuesta corregir · `logo_inexistente`: hay que subirlo otra vez.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`generaciones_al_tope`: ya se usaron las de hoy."
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/generaciones/{generacion_id}": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Generacion",
+        "operationId": "ver_generacion_api_v1_pack_commerce_tienda_generaciones__generacion_id__get",
+        "parameters": [
+          {
+            "name": "generacion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Generacion Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaGeneracionOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/generaciones/{generacion_id}/elegir": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Elegir Propuesta",
+        "description": "Pone una propuesta en el borrador. Conserva lo que es del dueño; lo publicado no cambia.",
+        "operationId": "elegir_propuesta_api_v1_pack_commerce_tienda_generaciones__generacion_id__elegir_post",
+        "parameters": [
+          {
+            "name": "generacion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Generacion Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TiendaElegirIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. · `ajustes_encima`: primero hay que deshacer los ajustes hechos sobre ella."
+          },
+          "422": {
+            "description": "`validation_error`: `error.fields` dice qué campo falla · `contraste_insuficiente`: además `error.details.colores = [{campo, actual, propuesto}]`. · `logo_inexistente`: el logo ya no está; hay que subirlo otra vez."
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/generaciones/{generacion_id}/volver": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Volver A Lo Anterior",
+        "description": "Deja el borrador como estaba antes de elegir la propuesta o de aplicar el ajuste. Solo lo último.",
+        "operationId": "volver_a_lo_anterior_api_v1_pack_commerce_tienda_generaciones__generacion_id__volver_post",
+        "parameters": [
+          {
+            "name": "generacion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Generacion Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TiendaVolverIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/ajustes": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Ajustes",
+        "description": "Costo, saldo, cuántos quedan hoy y en qué va el último.",
+        "operationId": "ver_ajustes_api_v1_pack_commerce_tienda_ajustes_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaAjustesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Pedir Ajuste",
+        "description": "Pide un cambio a la IA. No toca el borrador: hay que ver la diferencia y aplicarla.",
+        "operationId": "pedir_ajuste_api_v1_pack_commerce_tienda_ajustes_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TiendaAjustarIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaAjusteOut"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Se repitió la clave: es el mismo y no se cobra otra vez.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaAjusteOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. De la IA: `sin_tienda` · `estimado_cambio` (`error.details.estimado`) · `plan_limit_creditos` · `generacion_en_curso`."
+          },
+          "422": {
+            "description": "`validation_error`: el pedido está vacío o es muy largo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`generaciones_al_tope`: ya se usaron los de hoy."
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/ajustes/{ajuste_id}": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Ajuste",
+        "operationId": "ver_ajuste_api_v1_pack_commerce_tienda_ajustes__ajuste_id__get",
+        "parameters": [
+          {
+            "name": "ajuste_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Ajuste Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaAjusteOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/ajustes/{ajuste_id}/aplicar": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Aplicar Ajuste",
+        "description": "Pone en el borrador la diferencia que se vio. Lo publicado no cambia.",
+        "operationId": "aplicar_ajuste_api_v1_pack_commerce_tienda_ajustes__ajuste_id__aplicar_post",
+        "parameters": [
+          {
+            "name": "ajuste_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Ajuste Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TiendaAplicarAjusteIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. Del ajuste: `ajuste_cambio`: hay que ver la diferencia otra vez · `ajuste_no_aplica`: hay que pedirlo de nuevo."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/ajustes/{ajuste_id}/descartar": {
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Descartar Ajuste",
+        "description": "Cierra un ajuste pendiente sin tocar la tienda.",
+        "operationId": "descartar_ajuste_api_v1_pack_commerce_tienda_ajustes__ajuste_id__descartar_post",
+        "parameters": [
+          {
+            "name": "ajuste_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Ajuste Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaAjusteOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/marca": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Marca",
+        "description": "Costo, saldo, cuántas lecturas quedan hoy y lo que ya se leyó. Con `huella`, si ese archivo ya se leyó.",
+        "operationId": "ver_marca_api_v1_pack_commerce_tienda_marca_get",
+        "parameters": [
+          {
+            "name": "huella",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Huella"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaMarcaOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Leer Manual",
+        "description": "Pide leer un manual. No cambia la tienda: la marca se revisa y se confirma.",
+        "operationId": "leer_manual_api_v1_pack_commerce_tienda_marca_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_leer_manual_api_v1_pack_commerce_tienda_marca_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Ese manual ya se leyó o se repitió la clave: no se cobra otra vez.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada. De la IA: `sin_tienda` · `estimado_cambio` (`error.details.estimado`) · `plan_limit_creditos` · `generacion_en_curso` · `imagenes_no_disponibles`."
+          },
+          "422": {
+            "description": "`validation_error` · `lectura_invalida`: las páginas no cuadran · `hoja_invalida`: una no es una imagen."
+          },
+          "429": {
+            "description": "`generaciones_al_tope`: ya se usaron las de hoy."
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/marca/{lectura_id}": {
+      "get": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Ver Lectura",
+        "operationId": "ver_lectura_api_v1_pack_commerce_tienda_marca__lectura_id__get",
+        "parameters": [
+          {
+            "name": "lectura_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lectura Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pack/commerce/tienda/marca/{lectura_id}/confirmada": {
+      "put": {
+        "tags": [
+          "pack · comercio"
+        ],
+        "summary": "Confirmar Marca",
+        "description": "Guarda la marca como la dejó el dueño. No cambia la tienda.",
+        "operationId": "confirmar_marca_api_v1_pack_commerce_tienda_marca__lectura_id__confirmada_put",
+        "parameters": [
+          {
+            "name": "lectura_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Lectura Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarcaConfirmada"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no existe en este negocio, o la tienda está apagada en la plataforma."
+          },
+          "409": {
+            "description": "`tienda_cambio`: otra persona la cambió, hay que releer · `comercio_inactivo` · `estado_invalido` · `plan_feature_not_included` (`error.details = {feature, plan}`) · `suscripcion_no_vigente`. No se escribió nada."
+          },
+          "422": {
+            "description": "`validation_error`: `error.fields` dice qué campo falla · `contraste_insuficiente`: además `error.details.colores = [{campo, actual, propuesto}]`."
           }
         }
       }
@@ -64993,6 +66162,17 @@
               }
             ],
             "title": "Referencia"
+          },
+          "ofrece_reagendar": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ofrece Reagendar"
           }
         },
         "type": "object",
@@ -67097,6 +68277,51 @@
           "archivo"
         ],
         "title": "Body_importar_foto_api_v1_admin_agents__agent_id__importar_datos_fotos_post"
+      },
+      "Body_leer_manual_api_v1_pack_commerce_tienda_marca_post": {
+        "properties": {
+          "datos": {
+            "type": "string",
+            "maxLength": 1000000,
+            "title": "Datos",
+            "description": "JSON: `{huella, modo, paginas: [{numero, texto}]}`."
+          },
+          "clave": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Clave",
+            "description": "Una por intento. Repetirla devuelve la misma lectura."
+          },
+          "confirmo_creditos": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Confirmo Creditos",
+            "description": "El estimado que se mostró. Si cambió, 409 `estimado_cambio`."
+          },
+          "hojas": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "contentMediaType": "application/octet-stream"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hojas",
+            "description": "Solo en `imagen`: JPEG de hasta 2 MB, cuatro páginas cada una."
+          }
+        },
+        "type": "object",
+        "required": [
+          "datos",
+          "clave",
+          "confirmo_creditos"
+        ],
+        "title": "Body_leer_manual_api_v1_pack_commerce_tienda_marca_post"
       },
       "Body_mapear_importacion_api_v1_admin_agents__agent_id__importar_datos_mapear_post": {
         "properties": {
@@ -70588,6 +71813,31 @@
           "permisos"
         ],
         "title": "CollectorPermissionsUpdate"
+      },
+      "ColorLeido": {
+        "properties": {
+          "color": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Color"
+          },
+          "pagina": {
+            "type": "integer",
+            "title": "Pagina"
+          },
+          "revisar": {
+            "type": "boolean",
+            "title": "Revisar",
+            "description": "Salió de una imagen, de CMYK o sin que la IA lo señalara: hay que mirarlo."
+          }
+        },
+        "type": "object",
+        "required": [
+          "color",
+          "pagina",
+          "revisar"
+        ],
+        "title": "ColorLeido"
       },
       "ColoresTienda": {
         "properties": {
@@ -83926,6 +85176,51 @@
         ],
         "title": "LeadsResponse"
       },
+      "LetraLeida": {
+        "properties": {
+          "pedida": {
+            "type": "string",
+            "title": "Pedida",
+            "description": "La que nombra el manual."
+          },
+          "tipografia": {
+            "type": "string",
+            "enum": [
+              "sistema",
+              "inter",
+              "lora",
+              "montserrat",
+              "nunito",
+              "playfair",
+              "poppins",
+              "roboto"
+            ],
+            "title": "Tipografia",
+            "description": "La de la tienda: la misma o la más parecida."
+          },
+          "es_la_misma": {
+            "type": "boolean",
+            "title": "Es La Misma"
+          },
+          "pagina": {
+            "type": "integer",
+            "title": "Pagina"
+          },
+          "revisar": {
+            "type": "boolean",
+            "title": "Revisar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pedida",
+          "tipografia",
+          "es_la_misma",
+          "pagina",
+          "revisar"
+        ],
+        "title": "LetraLeida"
+      },
       "Link": {
         "properties": {
           "from_agent_id": {
@@ -84701,6 +85996,147 @@
           "vista_previa"
         ],
         "title": "MapeoPropuesto"
+      },
+      "MarcaConfirmada": {
+        "properties": {
+          "colores": {
+            "items": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Colores",
+            "description": "El principal primero."
+          },
+          "letra_titulos": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "inter",
+                  "lora",
+                  "montserrat",
+                  "nunito",
+                  "playfair",
+                  "poppins",
+                  "roboto"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Letra Titulos"
+          },
+          "letra_textos": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "inter",
+                  "lora",
+                  "montserrat",
+                  "nunito",
+                  "playfair",
+                  "poppins",
+                  "roboto"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Letra Textos"
+          },
+          "tono": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 0,
+            "title": "Tono",
+            "default": ""
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MarcaConfirmada",
+        "description": "La marca como la dejó el dueño: con esto se generan las propuestas."
+      },
+      "MarcaLeida": {
+        "properties": {
+          "colores": {
+            "items": {
+              "$ref": "#/components/schemas/ColorLeido"
+            },
+            "type": "array",
+            "title": "Colores",
+            "description": "El principal primero."
+          },
+          "letra_titulos": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LetraLeida"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "letra_textos": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LetraLeida"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tono": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TonoLeido"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "logo_pagina": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Pagina",
+            "description": "Dónde está el logo. Lo recorta el dueño."
+          },
+          "sin_leer": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Sin Leer",
+            "description": "Páginas que la IA no pudo leer. Se puede pedir otra vez."
+          }
+        },
+        "type": "object",
+        "title": "MarcaLeida"
       },
       "MarcaTienda": {
         "properties": {
@@ -88590,6 +90026,18 @@
             ],
             "title": "Created By"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name",
+            "description": "Nombre de quien lo creó, para mostrar."
+          },
           "awaiting_confirmation": {
             "type": "boolean",
             "title": "Awaiting Confirmation",
@@ -88734,6 +90182,18 @@
             ],
             "title": "Cancelled By"
           },
+          "cancelled_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By Name",
+            "description": "Nombre de quien lo canceló, para mostrar."
+          },
           "cancelled_at": {
             "anyOf": [
               {
@@ -88834,6 +90294,18 @@
               }
             ],
             "title": "Created By"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name",
+            "description": "Nombre de quien la registró, para mostrar."
           },
           "created_at": {
             "type": "string",
@@ -99675,6 +101147,129 @@
         "title": "RespuestaPosible",
         "description": "Una opción que el dueño puede elegir y lo que cambia en el registro."
       },
+      "RespuestasTienda": {
+        "properties": {
+          "que_vende": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Que Vende",
+            "description": "Qué vende el negocio."
+          },
+          "a_quien": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 0,
+            "title": "A Quien",
+            "description": "A quién le vende.",
+            "default": ""
+          },
+          "estilo": {
+            "type": "string",
+            "enum": [
+              "sobrio",
+              "alegre",
+              "elegante",
+              "natural"
+            ],
+            "title": "Estilo"
+          },
+          "destacar": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 0,
+            "title": "Destacar",
+            "description": "Qué quiere que se vea primero.",
+            "default": ""
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo",
+            "description": "Un logo subido con `POST …/tienda/logo`. Vacío: el de la tienda."
+          },
+          "colores": {
+            "items": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Colores",
+            "description": "Colores de la marca, el principal primero."
+          },
+          "letra_titulos": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "inter",
+                  "lora",
+                  "montserrat",
+                  "nunito",
+                  "playfair",
+                  "poppins",
+                  "roboto"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Letra Titulos",
+            "description": "Las dos propuestas usan esta. Vacía: la elige la IA."
+          },
+          "letra_textos": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "inter",
+                  "lora",
+                  "montserrat",
+                  "nunito",
+                  "playfair",
+                  "poppins",
+                  "roboto"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Letra Textos"
+          },
+          "tono": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 0,
+            "title": "Tono",
+            "description": "Cómo deben sonar los textos de la tienda. No cambia la voz del agente.",
+            "default": ""
+          },
+          "principal_fijo": {
+            "type": "boolean",
+            "title": "Principal Fijo",
+            "description": "Las dos propuestas usan el primer color como principal.",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "que_vende",
+          "estilo"
+        ],
+        "title": "RespuestasTienda",
+        "description": "Las cuatro preguntas y la marca. Son datos para la IA, no instrucciones."
+      },
       "ResultOut": {
         "properties": {
           "status": {
@@ -102029,7 +103624,20 @@
                 "type": "null"
               }
             ],
-            "title": "Instrucciones Transferencia"
+            "title": "Instrucciones Transferencia",
+            "description": "Cómo transferir: el texto del negocio o, si no lo escribió, sus cuentas activas."
+          },
+          "aviso": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aviso",
+            "description": "Por qué el cliente todavía no tiene cómo pagar (medio de pago sin configurar)."
           }
         },
         "type": "object",
@@ -102759,6 +104367,10 @@
             "title": "Tone",
             "default": "cercano"
           },
+          "packs": {
+            "title": "Packs",
+            "deprecated": true
+          },
           "escalation_triggers": {
             "items": {
               "type": "string"
@@ -102791,6 +104403,7 @@
             "deprecated": true
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "name"
@@ -103140,6 +104753,266 @@
         ],
         "title": "TestTemplate"
       },
+      "TiendaAjustarIn": {
+        "properties": {
+          "pedido": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Pedido",
+            "description": "Qué cambiar, con sus palabras."
+          },
+          "clave": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Clave",
+            "description": "Una por intento. Repetirla devuelve el mismo ajuste, sin cobrar otra vez."
+          },
+          "confirmo_creditos": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Confirmo Creditos",
+            "description": "El `estimado.creditos` que se mostró. Si cambió, 409 `estimado_cambio`."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pedido",
+          "clave",
+          "confirmo_creditos"
+        ],
+        "title": "TiendaAjustarIn"
+      },
+      "TiendaAjusteEstimadoOut": {
+        "properties": {
+          "creditos": {
+            "type": "integer",
+            "title": "Creditos",
+            "description": "Lo que cuesta cerca de un ajuste. Se devuelve en `confirmo_creditos`."
+          },
+          "disponibles": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disponibles",
+            "description": "Créditos que quedan en el ciclo. Vacío: el plan no tiene tope."
+          },
+          "alcanza": {
+            "type": "boolean",
+            "title": "Alcanza"
+          },
+          "restantes_hoy": {
+            "type": "integer",
+            "title": "Restantes Hoy",
+            "description": "Cuántos se pueden pedir hoy. El tope es 20 al día."
+          }
+        },
+        "type": "object",
+        "required": [
+          "creditos",
+          "disponibles",
+          "alcanza",
+          "restantes_hoy"
+        ],
+        "title": "TiendaAjusteEstimadoOut"
+      },
+      "TiendaAjusteMotivoOut": {
+        "properties": {
+          "codigo": {
+            "type": "string",
+            "enum": [
+              "precios",
+              "existencias",
+              "productos",
+              "politicas",
+              "contacto",
+              "entregas",
+              "asistente",
+              "nombre",
+              "logo",
+              "direccion",
+              "preguntas",
+              "publicar",
+              "no_visto",
+              "no_existe",
+              "promesa",
+              "limite",
+              "no_entendido",
+              "sin_foto"
+            ],
+            "title": "Codigo"
+          },
+          "mensaje": {
+            "type": "string",
+            "title": "Mensaje",
+            "description": "Qué parte no se hizo y dónde se cambia."
+          }
+        },
+        "type": "object",
+        "required": [
+          "codigo",
+          "mensaje"
+        ],
+        "title": "TiendaAjusteMotivoOut"
+      },
+      "TiendaAjusteOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "situacion": {
+            "type": "string",
+            "enum": [
+              "en_marcha",
+              "fallido",
+              "pendiente",
+              "sin_cambios",
+              "no_aplica",
+              "aplicado",
+              "descartado",
+              "deshecho",
+              "reemplazado"
+            ],
+            "title": "Situacion",
+            "description": "`pendiente`: se puede aplicar o descartar · `sin_cambios`: nada de lo pedido cambia la tienda · `no_aplica`: el borrador cambió justo esa parte · `reemplazado`: se pidió otro después · `aplicado` · `descartado` · `deshecho` · `en_marcha` · `fallido`."
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "Los mismos de `…/tienda/generaciones`."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "creditos": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creditos",
+            "description": "Lo que costó de verdad."
+          },
+          "pedido": {
+            "type": "string",
+            "title": "Pedido"
+          },
+          "diferencia": {
+            "items": {
+              "$ref": "#/components/schemas/TiendaDiferencia"
+            },
+            "type": "array",
+            "title": "Diferencia"
+          },
+          "no_se_puede": {
+            "items": {
+              "$ref": "#/components/schemas/TiendaAjusteMotivoOut"
+            },
+            "type": "array",
+            "title": "No Se Puede"
+          },
+          "rechazados": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rechazados",
+            "description": "Textos que la IA escribió afirmando algo sin comprobar, como `portada.titulo`: se quedó el que había."
+          },
+          "huella": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Huella",
+            "description": "Se devuelve al aplicar. Solo en `pendiente`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "situacion",
+          "error_code",
+          "created_at",
+          "creditos",
+          "pedido",
+          "diferencia",
+          "no_se_puede",
+          "rechazados",
+          "huella"
+        ],
+        "title": "TiendaAjusteOut"
+      },
+      "TiendaAjustesOut": {
+        "properties": {
+          "estimado": {
+            "$ref": "#/components/schemas/TiendaAjusteEstimadoOut"
+          },
+          "ultimo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TiendaAjusteOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "estimado",
+          "ultimo"
+        ],
+        "title": "TiendaAjustesOut"
+      },
+      "TiendaAplicarAjusteIn": {
+        "properties": {
+          "huella": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Huella",
+            "description": "La de la diferencia que se vio."
+          },
+          "lock_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Lock Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "huella",
+          "lock_version"
+        ],
+        "title": "TiendaAplicarAjusteIn"
+      },
       "TiendaBorradorIn": {
         "properties": {
           "config": {
@@ -103173,6 +105046,368 @@
           "lock_version"
         ],
         "title": "TiendaCambioIn"
+      },
+      "TiendaDeshacerOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "crear",
+              "ajustar"
+            ],
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind"
+        ],
+        "title": "TiendaDeshacerOut"
+      },
+      "TiendaDiferencia": {
+        "properties": {
+          "campo": {
+            "type": "string",
+            "title": "Campo",
+            "description": "Un color (`tema.colores.primario`), `tema.tipografia_titulos`, `tema.tipografia_textos`, `tema.bordes`, `marca.eslogan`, `buscadores.titulo`, `buscadores.descripcion`, un campo de una sección (`titulo`, `texto`, `boton`, `visible`, `producto_id`, `producto_ids`, `categoria_id`, `categoria_ids`, `columnas`, `imagen_a_la`), o `agregada`, `quitada` y `orden`."
+          },
+          "seccion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TiendaSeccionRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Vacía: es de toda la página."
+          },
+          "antes": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Antes",
+            "description": "Vacía: no había. Productos y categorías van por su nombre; `null` si ya no se muestran."
+          },
+          "despues": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Despues",
+            "description": "Vacía: se quita."
+          },
+          "orden_antes": {
+            "items": {
+              "$ref": "#/components/schemas/TiendaSeccionRef"
+            },
+            "type": "array",
+            "title": "Orden Antes",
+            "description": "Solo en `orden`."
+          },
+          "orden_despues": {
+            "items": {
+              "$ref": "#/components/schemas/TiendaSeccionRef"
+            },
+            "type": "array",
+            "title": "Orden Despues",
+            "description": "Solo en `orden`."
+          },
+          "dictado": {
+            "type": "boolean",
+            "title": "Dictado",
+            "description": "Es una cita del pedido: el dueño debe confirmar que es cierto.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "campo",
+          "antes",
+          "despues"
+        ],
+        "title": "TiendaDiferencia"
+      },
+      "TiendaElegirIn": {
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Version Id"
+          },
+          "lock_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Lock Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version_id",
+          "lock_version"
+        ],
+        "title": "TiendaElegirIn"
+      },
+      "TiendaEstimadoOut": {
+        "properties": {
+          "creditos": {
+            "type": "integer",
+            "title": "Creditos",
+            "description": "Lo que cuesta cerca de una generación. Se devuelve en `confirmo_creditos`."
+          },
+          "disponibles": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disponibles",
+            "description": "Créditos que quedan en el ciclo. Vacío: el plan no tiene tope."
+          },
+          "alcanza": {
+            "type": "boolean",
+            "title": "Alcanza"
+          },
+          "restantes_hoy": {
+            "type": "integer",
+            "title": "Restantes Hoy",
+            "description": "Cuántas se pueden pedir hoy. El tope es 5 al día."
+          }
+        },
+        "type": "object",
+        "required": [
+          "creditos",
+          "disponibles",
+          "alcanza",
+          "restantes_hoy"
+        ],
+        "title": "TiendaEstimadoOut"
+      },
+      "TiendaGeneracionOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "en_cola",
+              "corriendo",
+              "lista",
+              "fallida"
+            ],
+            "title": "Status"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "`proveedor` (la IA no respondió; no se cobró) · `formato` · `sin_creditos` · `sin_derecho` · `cola` · `vencida` · `interno`."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "creditos": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creditos",
+            "description": "Lo que costó de verdad."
+          },
+          "respuestas": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RespuestasTienda"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "propuestas": {
+            "items": {
+              "$ref": "#/components/schemas/TiendaPropuestaOut"
+            },
+            "type": "array",
+            "title": "Propuestas"
+          },
+          "elegida": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elegida",
+            "description": "El `version_id` de la propuesta que está en el borrador."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "error_code",
+          "created_at",
+          "finished_at",
+          "creditos",
+          "respuestas",
+          "propuestas",
+          "elegida"
+        ],
+        "title": "TiendaGeneracionOut"
+      },
+      "TiendaGeneracionesOut": {
+        "properties": {
+          "estimado": {
+            "$ref": "#/components/schemas/TiendaEstimadoOut"
+          },
+          "ultima": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TiendaGeneracionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "en_uso": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TiendaGeneracionOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "La que dio el aspecto del borrador y no se ha publicado, aunque tenga ajustes encima. Puede ser la misma `ultima`."
+          },
+          "deshacer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TiendaDeshacerOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lo último que se aplicó: lo único que admite `volver`."
+          },
+          "textos": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Textos",
+            "description": "Los que escribió la IA en el borrador, de la propuesta y de los ajustes."
+          },
+          "que_vende": {
+            "type": "string",
+            "title": "Que Vende",
+            "description": "Para prellenar la primera pregunta: la descripción del negocio."
+          },
+          "colores": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Colores",
+            "description": "Los del logo actual, el principal primero. Vacío sin logo."
+          }
+        },
+        "type": "object",
+        "required": [
+          "estimado",
+          "ultima",
+          "en_uso",
+          "deshacer",
+          "textos",
+          "que_vende",
+          "colores"
+        ],
+        "title": "TiendaGeneracionesOut"
+      },
+      "TiendaGenerarIn": {
+        "properties": {
+          "respuestas": {
+            "$ref": "#/components/schemas/RespuestasTienda"
+          },
+          "clave": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Clave",
+            "description": "Una por intento. Repetirla devuelve la misma generación, sin cobrar otra vez."
+          },
+          "confirmo_creditos": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Confirmo Creditos",
+            "description": "El `estimado.creditos` que se mostró. Si cambió, 409 `estimado_cambio`."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "respuestas",
+          "clave",
+          "confirmo_creditos"
+        ],
+        "title": "TiendaGenerarIn"
       },
       "TiendaOut": {
         "properties": {
@@ -103289,6 +105524,48 @@
         ],
         "title": "TiendaOut"
       },
+      "TiendaPropuestaOut": {
+        "properties": {
+          "version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Version Id",
+            "description": "Sirve para la vista previa y para elegirla. No se puede publicar."
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "reemplazos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reemplazos",
+            "description": "Textos de la IA que afirmaban algo sin comprobar y se cambiaron por los de la plantilla, como `portada.titulo`."
+          },
+          "textos": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Textos",
+            "description": "Lo que escribió la IA, con los mismos nombres de campo. El panel lo marca hasta que el dueño lo cambie."
+          },
+          "config": {
+            "$ref": "#/components/schemas/ConfigTienda"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version_id",
+          "nombre",
+          "reemplazos",
+          "textos",
+          "config"
+        ],
+        "title": "TiendaPropuestaOut"
+      },
       "TiendaPublicarIn": {
         "properties": {
           "version_id": {
@@ -103315,6 +105592,12 @@
             ],
             "title": "Subdominio",
             "description": "Dirección para la primera publicación. Sin él, sale del nombre de la marca."
+          },
+          "confirmo_revision": {
+            "type": "boolean",
+            "title": "Confirmo Revision",
+            "description": "«Revisé la tienda y puedo usar esta marca». Obligatorio si la versión tiene `falta_aceptar`.",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -103324,6 +105607,42 @@
           "lock_version"
         ],
         "title": "TiendaPublicarIn"
+      },
+      "TiendaSeccionRef": {
+        "properties": {
+          "tipo": {
+            "type": "string",
+            "title": "Tipo"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo"
+          },
+          "lugar": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lugar",
+            "description": "Su puesto en la página antes del cambio, desde 1: distingue dos iguales. Vacío: es nueva."
+          }
+        },
+        "type": "object",
+        "required": [
+          "tipo"
+        ],
+        "title": "TiendaSeccionRef"
       },
       "TiendaValidarIn": {
         "properties": {
@@ -103397,6 +105716,18 @@
               }
             ],
             "title": "First Published At"
+          },
+          "falta_ver": {
+            "type": "boolean",
+            "title": "Falta Ver",
+            "description": "Tiene contenido de la IA y nadie la abrió en la vista previa.",
+            "default": false
+          },
+          "falta_aceptar": {
+            "type": "boolean",
+            "title": "Falta Aceptar",
+            "description": "Al publicarla hay que mandar `confirmo_revision`.",
+            "default": false
           },
           "config": {
             "$ref": "#/components/schemas/ConfigTienda"
@@ -103486,6 +105817,18 @@
               }
             ],
             "title": "First Published At"
+          },
+          "falta_ver": {
+            "type": "boolean",
+            "title": "Falta Ver",
+            "description": "Tiene contenido de la IA y nadie la abrió en la vista previa.",
+            "default": false
+          },
+          "falta_aceptar": {
+            "type": "boolean",
+            "title": "Falta Aceptar",
+            "description": "Al publicarla hay que mandar `confirmo_revision`.",
+            "default": false
           }
         },
         "type": "object",
@@ -103547,6 +105890,21 @@
           "expires_at"
         ],
         "title": "TiendaVistaPreviaOut"
+      },
+      "TiendaVolverIn": {
+        "properties": {
+          "lock_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Lock Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "lock_version"
+        ],
+        "title": "TiendaVolverIn"
       },
       "TimelineItem": {
         "properties": {
@@ -103942,6 +106300,35 @@
           "is_valid"
         ],
         "title": "TokenInspect"
+      },
+      "TonoLeido": {
+        "properties": {
+          "texto": {
+            "type": "string",
+            "title": "Texto"
+          },
+          "cita": {
+            "type": "string",
+            "title": "Cita",
+            "description": "Lo que dice el manual."
+          },
+          "pagina": {
+            "type": "integer",
+            "title": "Pagina"
+          },
+          "revisar": {
+            "type": "boolean",
+            "title": "Revisar"
+          }
+        },
+        "type": "object",
+        "required": [
+          "texto",
+          "cita",
+          "pagina",
+          "revisar"
+        ],
+        "title": "TonoLeido"
       },
       "TopUpPackage": {
         "properties": {
@@ -108159,6 +110546,18 @@
             ],
             "title": "Created By"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name",
+            "description": "Nombre de quien lo creó, para mostrar."
+          },
           "awaiting_confirmation": {
             "type": "boolean",
             "title": "Awaiting Confirmation",
@@ -108302,6 +110701,18 @@
               }
             ],
             "title": "Cancelled By"
+          },
+          "cancelled_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By Name",
+            "description": "Nombre de quien lo canceló, para mostrar."
           },
           "cancelled_at": {
             "anyOf": [
@@ -108477,7 +110888,6 @@
           "numero": {
             "type": "string",
             "maxLength": 40,
-            "minLength": 6,
             "title": "Numero"
           },
           "etiqueta": {
@@ -112536,6 +114946,15 @@
             "type": "string",
             "title": "Url",
             "description": "Enlace firmado de vida corta, para verlo en el editor."
+          },
+          "colores": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Colores",
+            "description": "Los de la imagen, el principal primero. Vacío si no se pudieron leer."
           }
         },
         "type": "object",
@@ -112544,6 +114963,206 @@
           "url"
         ],
         "title": "TiendaLogoOut"
+      },
+      "TiendaMarcaEstimadoOut": {
+        "properties": {
+          "creditos_texto": {
+            "type": "integer",
+            "title": "Creditos Texto",
+            "description": "Lo que cuesta cerca de leer un manual con texto."
+          },
+          "creditos_hojas": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Creditos Hojas",
+            "description": "Lo que cuesta cerca de leer uno escaneado con 1, 2… hojas de cuatro páginas. Vacío: ahora no se puede."
+          },
+          "disponibles": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disponibles",
+            "description": "Créditos que quedan en el ciclo. Vacío: el plan no tiene tope."
+          },
+          "restantes_hoy": {
+            "type": "integer",
+            "title": "Restantes Hoy",
+            "description": "Cuántos se pueden leer hoy. El tope es 3 al día."
+          }
+        },
+        "type": "object",
+        "required": [
+          "creditos_texto",
+          "creditos_hojas",
+          "disponibles",
+          "restantes_hoy"
+        ],
+        "title": "TiendaMarcaEstimadoOut"
+      },
+      "TiendaMarcaLecturaOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "en_cola",
+              "corriendo",
+              "lista",
+              "fallida"
+            ],
+            "title": "Status"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "Los mismos de `…/tienda/generaciones`."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "creditos": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creditos",
+            "description": "Lo que costó de verdad."
+          },
+          "modo": {
+            "type": "string",
+            "enum": [
+              "texto",
+              "imagen"
+            ],
+            "title": "Modo"
+          },
+          "paginas": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Paginas",
+            "description": "Las que se leyeron."
+          },
+          "encontrada": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarcaLeida"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmada": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarcaConfirmada"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmada_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmada At",
+            "description": "Cuándo la confirmó el dueño."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "error_code",
+          "created_at",
+          "creditos",
+          "modo",
+          "paginas",
+          "encontrada",
+          "confirmada",
+          "confirmada_at"
+        ],
+        "title": "TiendaMarcaLecturaOut"
+      },
+      "TiendaMarcaOut": {
+        "properties": {
+          "estimado": {
+            "$ref": "#/components/schemas/TiendaMarcaEstimadoOut"
+          },
+          "ultima": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmada": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "La última que confirmó el dueño: con ella se llena la marca."
+          },
+          "ya_leida": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TiendaMarcaLecturaOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "La de la `huella` que se consulta: se usa sin leerla ni cobrarla."
+          }
+        },
+        "type": "object",
+        "required": [
+          "estimado",
+          "ultima",
+          "confirmada",
+          "ya_leida"
+        ],
+        "title": "TiendaMarcaOut"
       },
       "TiendaSubdominioDisponibleOut": {
         "properties": {

@@ -4,8 +4,8 @@ La configuración guarda solo el identificador: 32 caracteres del SHA-256 de la 
 el mismo logo no ocupa dos veces, y ni la clave del archivo ni su carpeta salen al público.
 
 **Un logo subido no se borra al reemplazarlo:** una versión publicada es inmutable y se puede volver a ella. Lo limita
-`MAX_LOGOS` y se va con la carpeta del negocio al purgarlo. El manual de marca (HU-TDA-16) usa otro perfil: no tiene
-ruta pública y se borra a los 30 días.
+`MAX_LOGOS` y se va con la carpeta del negocio al purgarlo. El manual de marca (HU-TDA-16) no se guarda: sus
+páginas usan otro perfil, sin ruta pública, y solo mientras se leen.
 """
 
 from __future__ import annotations

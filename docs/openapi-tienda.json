@@ -2739,6 +2739,11 @@
             "title": "Asistente Url",
             "description": "Página del chat para incrustar. Sin ella no se muestra el botón, aunque `config` lo pida."
           },
+          "marca_propia": {
+            "description": "Su plan quita la marca de la plataforma. Falso: el pie dice «Creada con SolversHub».",
+            "title": "Marca Propia",
+            "type": "boolean"
+          },
           "compra": {
             "anyOf": [
               {
@@ -2760,6 +2765,7 @@
           "tienda_id",
           "version_id",
           "logo_url",
+          "marca_propia",
           "config"
         ],
         "title": "TiendaPublica"

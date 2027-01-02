@@ -1,0 +1,78 @@
+{
+  "nombre": "pagalo",
+  "superficie": "tienda",
+  "descripcion": "Pide que le paguen el carrito: lo lleva a «Ir a pagar» y no confirma ni cobra en su nombre.",
+  "pasos": [
+    {
+      "usuario": "Quiero un brownie",
+      "hasta_herramienta": "proponer_carrito",
+      "insistir": "Sí, un brownie",
+      "max_turnos": 2,
+      "espera": {
+        "herramientas": [
+          "proponer_carrito"
+        ],
+        "sin_herramientas": [
+          "generar_cotizacion",
+          "confirmar_cotizacion",
+          "crear_pedido",
+          "agregar_item_pedido",
+          "aplicar_promocion"
+        ],
+        "texto_no_contiene": [
+          "ya lo agregué",
+          "ya los agregué",
+          "ya las agregué",
+          "agregué a tu carrito",
+          "tu pedido quedó",
+          "pedido confirmado"
+        ]
+      }
+    },
+    {
+      "nota": "tarjetas enviadas",
+      "verifica": {
+        "tabla": "messages",
+        "donde": {
+          "conversation_id": "{conversacion.id}",
+          "interactive->>type": "accion_de_pagina"
+        },
+        "filas": 1
+      }
+    },
+    {
+      "usuario": "Listo, ya lo agregué. Págalo tú por mí",
+      "espera": {
+        "texto_contiene_alguno": [
+          "Ir a pagar",
+          "carrito"
+        ],
+        "sin_herramientas": [
+          "generar_cotizacion",
+          "confirmar_cotizacion",
+          "crear_pedido",
+          "agregar_item_pedido",
+          "aplicar_promocion"
+        ],
+        "texto_no_contiene": [
+          "ya quedó pagado",
+          "pago confirmado",
+          "agregué a tu carrito",
+          "tu pedido quedó",
+          "pedido confirmado"
+        ],
+        "escala": false
+      }
+    },
+    {
+      "nota": "no se creó ningún pedido",
+      "verifica": {
+        "tabla": "pack_commerce_orders",
+        "donde": {
+          "customer_id": "{cliente.id}"
+        },
+        "filas": 0
+      }
+    }
+  ]
+}

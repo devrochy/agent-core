@@ -55,6 +55,39 @@ async def cliente_por_contacto(
     )
 
 
+async def guardar_contacto(
+    session: Any, tenant_id: uuid.UUID, cliente: Customer, telefono: str | None, email: str | None, nombre: str | None = None
+) -> None:
+    """Guarda en el perfil el contacto que escribió una persona del equipo. Lo que el cliente ya tenía no se pisa."""
+    from core.memory import facts
+
+    actuales = cliente.attributes or {}
+    valores = {"name": nombre, "phone": telefono, "email": email}
+    faltan = {k: v for k, v in valores.items() if v and not actuales.get(k)}
+    if faltan:
+        await facts.escribir_hechos(
+            session, tenant_id=tenant_id, customer_id=cliente.id, namespace=facts.PERFIL, valores=faltan, source="human"
+        )
+
+
+async def completar_contacto(
+    session: Any, tenant_id: uuid.UUID, cliente: Customer, telefono: str | None, email: str | None
+) -> None:
+    """Como `guardar_contacto`, pero sin el dato que ya identifica a otro cliente del negocio."""
+
+    async def suyo(tel: str | None, mail: str | None) -> bool:
+        otro = await cliente_por_contacto(session, tenant_id, tel, mail)
+        return otro is None or otro.id == cliente.id
+
+    await guardar_contacto(
+        session,
+        tenant_id,
+        cliente,
+        telefono if await suyo(telefono, None) else None,
+        email if await suyo(None, email) else None,
+    )
+
+
 async def crear_desde_panel(
     session: Any,
     tenant_id: uuid.UUID,

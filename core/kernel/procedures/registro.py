@@ -33,6 +33,7 @@ from core.kernel.procedures.catalogo import CORE_OWNER, catalogo_de_acciones
 from core.kernel.procedures.linter import lint
 from core.mcp.host import mcp_host
 from core.mcp.types import Resolver
+from core.shared import superficie
 from core.shared.logger import get_logger
 
 log = get_logger(__name__)
@@ -94,7 +95,13 @@ def _de_la_release(disabled: Iterable[str]) -> dict[str, Procedure] | None:
 
 
 def disponibles(enabled: Iterable[str], disabled: Iterable[str] = ()) -> dict[str, Procedure]:
-    """Procedimientos que el agente puede usar en este turno, por id."""
+    """Procedimientos que el agente puede usar en este turno, por id, menos los que cierra la superficie."""
+    return {
+        pid: p for pid, p in _disponibles(enabled, disabled).items() if not superficie.cierra_procedimiento(pid)
+    }
+
+
+def _disponibles(enabled: Iterable[str], disabled: Iterable[str]) -> dict[str, Procedure]:
     de_la_release = _de_la_release(disabled)
     if de_la_release is not None:
         return de_la_release

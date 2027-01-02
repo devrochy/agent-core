@@ -258,6 +258,28 @@ async def test_un_horario_informativo_no_apaga_la_transferencia_y_sin_la_accion_
         assert await quienes_atienden(otro.tid) == []
 
 
+async def test_para_decidir_si_el_chat_toma_pedidos_un_fallo_no_es_un_no(monkeypatch) -> None:
+    """Lo usa el chat de la tienda (HU-TDA-12): con un «no» falso volvería a tomar pedidos al lado del carrito."""
+    from pack_commerce.tienda.transferencia import disponible
+
+    from core.kernel import whatsapp_atiende
+    from core.shared.tenant import tenant_scope
+
+    t = await _atendida()
+
+    async def _falla(*_a: Any, **_k: Any) -> None:
+        raise RuntimeError("sin base")
+
+    async with tenant_scope(t.tid):
+        with monkeypatch.context() as m:
+            m.setattr(whatsapp_atiende, "_agentes", _falla)
+            with pytest.raises(RuntimeError):
+                await disponible(t.tid, fresca=False, estricto=True)
+            assert not await disponible(t.tid, fresca=False)  # la vitrina no la ofrece, y guarda ese «no» un minuto
+        assert not await disponible(t.tid, fresca=False)
+        assert await disponible(t.tid, fresca=False, estricto=True)
+
+
 async def test_se_mira_al_agente_que_va_a_recibir_el_mensaje_no_al_de_por_defecto() -> None:
     from pack_commerce.tienda.transferencia import quienes_atienden
 

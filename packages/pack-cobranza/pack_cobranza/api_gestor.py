@@ -34,6 +34,7 @@ from core.admin.auth import verify_password
 from core.db.models import AccountDevice, Admin, Tenant, TenantUser
 from core.db.session import get_owned, get_session
 from core.security.roles import cuenta_habilitada
+from core.shared.cuenta_actual import cuenta_actual, fijar_cuenta_actual
 from core.shared.logger import get_logger
 from core.shared.tenant import tenant_scope
 from core.shared.tiempo_negocio import zona_del_negocio
@@ -127,6 +128,8 @@ async def _auth(
     tenant_id, payload = auth
     if not payload.get("admin_id"):
         payload = {**payload, "rol": "gestor"}
+    else:
+        fijar_cuenta_actual(uuid.UUID(str(payload["admin_id"])))
     return tenant_id, payload
 
 
@@ -1467,7 +1470,7 @@ async def servir_evidencia(cliente_id: str, ev_id: str, authorization: str | Non
 
 # --------------------------------------------------------------- escrituras (F3)
 def _auditar(session, tenant_id: uuid.UUID, entidad: str, entidad_id: uuid.UUID, operacion: str, *, antes: Any = None, despues: Any = None, motivo: str | None = None) -> None:
-    session.add(AuditoriaCartera(tenant_id=tenant_id, entidad=entidad, entidad_id=entidad_id, operacion=operacion, valores_antes=antes, valores_despues=despues, actor_rol="gestor", motivo=motivo))
+    session.add(AuditoriaCartera(tenant_id=tenant_id, entidad=entidad, entidad_id=entidad_id, operacion=operacion, valores_antes=antes, valores_despues=despues, actor_rol="gestor", actor_id=cuenta_actual(), motivo=motivo))
 
 
 async def _password_ok(session, payload: dict[str, Any], password: str) -> bool:

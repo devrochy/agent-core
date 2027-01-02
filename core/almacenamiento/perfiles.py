@@ -121,6 +121,9 @@ PERFILES: dict[str, Perfil] = {
     "qr_pago": Perfil("qr_pago", "qr-pago", frozenset({MIME_PNG, MIME_JPEG, MIME_WEBP}), 2 * MB),
     # Logos de la tienda (HU-TDA-03, ADR-0235): público. El manual de marca va en otro perfil, que no lo es.
     "marca": Perfil("marca", "marca", frozenset({MIME_PNG, MIME_JPEG, MIME_WEBP}), 2 * MB),
+    # Páginas de un manual de marca escaneado, mientras la IA las lee (HU-TDA-16, ADR-0235): `<slug>/manual-marca/<id>/`.
+    # Sin ruta pública y sin firmar. Se borran al terminar; lo que quede lo quita un barrido en menos de una hora.
+    "manual_marca": Perfil("manual_marca", "manual-marca", frozenset({MIME_JPEG}), 2 * MB),
 }
 
 
