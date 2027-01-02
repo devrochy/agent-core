@@ -96,7 +96,7 @@ from core.agents import defaults_negocio
 from core.agents.habilitacion import configure_plugin_for_tenant
 from core.agents.instalaciones_agente import CORE_PACK_ID, packs_del_negocio
 from core.billing.enforcement import QuotaExceeded
-from core.billing.tipos_de_uso import NO_ES_ACTIVIDAD, NO_SON_TURNOS
+from core.billing.tipos_de_uso import A_CARGO_DE_LA_PLATAFORMA, NO_ES_ACTIVIDAD, NO_SON_TURNOS
 from core.config import get_settings
 from core.config_limites import rango
 from core.db.models import (
@@ -181,7 +181,7 @@ async def leads_global(request: Request) -> HTMLResponse:
     """
     from sqlalchemy import select as _select
 
-    from core.admin.permissions import require_section
+    from core.admin.permissions import packs_visibles, require_section
     from core.db.models import Customer
     from core.db.session import get_session
     from core.shared.lead_registry import lead_registry
@@ -211,7 +211,8 @@ async def leads_global(request: Request) -> HTMLResponse:
         ).scalars().all()
 
     try:
-        enabled = await packs_del_negocio()
+        admin = await current_admin(request)
+        enabled = await packs_visibles(admin, await packs_del_negocio()) if admin is not None else set()
     except Exception:
         enabled = set()
     providers = lead_registry.providers_for(enabled)
@@ -1187,6 +1188,7 @@ async def dashboard(request: Request):
                 select(func.coalesce(func.sum(UsageLedger.cost_usd), 0)).where(
                     UsageLedger.tenant_id == my_tenant,
                     UsageLedger.created_at >= month_ago,
+                    UsageLedger.kind.not_in(A_CARGO_DE_LA_PLATAFORMA),
                     no_es_prueba(my_tenant, UsageLedger.conversation_id),
                 )
             )
@@ -2335,19 +2337,20 @@ async def costs_page(request: Request):
     # Filtro explícito por tenant (además de RLS): el panel es multi-tenant.
     by_tenant = UsageLedger.tenant_id == tenant_id
     sin_prueba = no_es_prueba(tenant_id, UsageLedger.conversation_id)
+    del_negocio = UsageLedger.kind.not_in(A_CARGO_DE_LA_PLATAFORMA)
 
     async with get_session() as session:
         today_cost = (
             await session.execute(
                 select(func.coalesce(func.sum(UsageLedger.cost_usd), 0)).where(
-                    by_tenant, UsageLedger.created_at >= today_start, sin_prueba
+                    by_tenant, UsageLedger.created_at >= today_start, del_negocio, sin_prueba
                 )
             )
         ).scalar() or 0
         month_cost = (
             await session.execute(
                 select(func.coalesce(func.sum(UsageLedger.cost_usd), 0)).where(
-                    by_tenant, UsageLedger.created_at >= month_ago, sin_prueba
+                    by_tenant, UsageLedger.created_at >= month_ago, del_negocio, sin_prueba
                 )
             )
         ).scalar() or 0
@@ -2369,7 +2372,7 @@ async def costs_page(request: Request):
                     func.avg(UsageLedger.latency_ms),
                     func.sum(UsageLedger.cost_usd),
                 )
-                .where(by_tenant, UsageLedger.created_at >= month_ago, sin_prueba)
+                .where(by_tenant, UsageLedger.created_at >= month_ago, del_negocio, sin_prueba)
                 .group_by(UsageLedger.model)
             )
         ).all()

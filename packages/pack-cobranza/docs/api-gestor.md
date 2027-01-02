@@ -62,7 +62,7 @@ de solo texto (`core/shared/pdf_texto.py`) con los totales, los pagos y los abon
 |---|---|---|
 | `PATCH /gestor/carteras/:id` `{nombre,descripcion}` | `{id,nombre}` | `Cartera` |
 | `PATCH /gestor/carteras/:id/configuracion` `{tipoInteres,numCuotas}` | `{id,tipoInteres,numCuotas}` | `Cartera`/`CarteraConfig` |
-| `PATCH /gestor/carteras/:id/clientes/:cid` (geo; acepta `direccionNegocio` y `direccionDomicilio`, que se geocodifican) | `ClienteGestorPublic` (con `direccionNegocio`, `direccionDomicilio` y `geoEstado`) | `Cliente` |
+| `PATCH /gestor/carteras/:id/clientes/:cid` (geo; acepta `direccionNegocio` y `direccionDomicilio`, que se geocodifican) | `ClienteGestorPublic` (con `direccionNegocio`, `direccionDomicilio` y `geoEstado`); sin `ver_cartera`, solo `{id,carteraId}` y lo enviado | `Cliente` |
 | `POST /gestor/carteras/:id/visitas/pago` | `VisitaPublic` | `Visita` + `Pago`/`Abono` |
 | `POST /gestor/carteras/:id/visitas/no-pago` | `VisitaPublic` | `Visita` |
 | `POST /gestor/carteras/:id/gastos` (multipart) | `GastoPublic` | `Gasto` + evidencias en disco |
@@ -73,9 +73,9 @@ de solo texto (`core/shared/pdf_texto.py`) con los totales, los pagos y los abon
 | `POST /gestor/carteras/:id/prestamos` | `PrestamoPublic` | `Prestamo` + `Cuota` |
 | `PATCH /gestor/carteras/:id/cuotas/:cid` `{valorEsperado,password,motivo}` | `CuotaPublic` | `Cuota` (+ auditoría) |
 | `DELETE /gestor/carteras/:id/cuotas/:cid` `{password,motivo}` | `{id}` | soft-delete + auditoría |
-| `DELETE /gestor/carteras/:id/abonos/:id` `{password,motivo}` | `{id}` | soft-delete + auditoría |
-| `DELETE /gestor/carteras/:id/pagos/:id` `{password,motivo}` | `{id}` | soft-delete + auditoría |
-| `POST /gestor/carteras/:id/liquidaciones` `{comentario}` | `LiquidacionPublic` (con `estimadoACobrar`, `totalInyeccion`, `sumaCartera`, `comisionPorcentaje` + conteos `pagaron`/`faltan`/`totalDia`/`sinCuentas`/`horaPrimera`/`horaUltima`) | `Liquidacion` |
+| `DELETE /gestor/carteras/:id/abonos/:id` `{password,motivo}` | `{id}`; para el gestor exige además el interruptor `eliminarAbonosApk` de la cartera | soft-delete + auditoría |
+| `DELETE /gestor/carteras/:id/pagos/:id` `{password,motivo}` | `{id}`; para el gestor exige además `eliminarPagosApk` | soft-delete + auditoría |
+| `POST /gestor/carteras/:id/liquidaciones` `{comentario}` | `LiquidacionPublic` (con `estimadoACobrar`, `totalInyeccion`, `sumaCartera`, `comisionPorcentaje` + conteos `pagaron`/`faltan`/`totalDia`/`sinCuentas`/`horaPrimera`/`horaUltima`); para el gestor exige además `generarReportesApk` | `Liquidacion` |
 | `GET /gestor/carteras/:id/liquidaciones/:id/export-pdf` | bytes | generador PDF (nuevo) |
 | `POST /gestor/carteras/:id/apertura` `{latitud,longitud}` | `{id,carteraId}` | `CarteraApertura` |
 | `POST /gestor/carteras/:id/posicion` `{latitud,longitud}` | `{carteraId,latitud,longitud}` | `PosicionGestor` |

@@ -63,6 +63,7 @@ async def _otro(app_client, esc: Escenario) -> Otro:
     from pack_cobranza.models import (
         Abono,
         Cartera,
+        CarteraConfig,
         Cliente,
         ClienteEvidencia,
         Cuota,
@@ -99,6 +100,7 @@ async def _otro(app_client, esc: Escenario) -> Otro:
             session.add(cartera)
             await session.flush()
             o.cartera_id = cartera.id
+            session.add(CarteraConfig(tenant_id=tid, cartera_id=cartera.id, eliminar_pagos_apk=True, eliminar_abonos_apk=True, generar_reportes_apk=True))
             cli = Cliente(tenant_id=tid, cartera_id=cartera.id, nombre="Cliente del otro")
             session.add(cli)
             await session.flush()
