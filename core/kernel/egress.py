@@ -67,4 +67,8 @@ async def _entregar_confirmacion(conversation_id: uuid.UUID, texto: str, confirm
     if confirmacion.modo != "interactive_button":
         return await send_to_conversation(conversation_id, texto)
     c = confirmacion.confirmacion
+    if confirmacion.antes:
+        # El mensaje con botón solo lleva la pregunta: lo de antes (se canceló otra cita) va en el suyo.
+        await send_to_conversation(conversation_id, confirmacion.antes)
+        texto = str(c.texto)
     return await send_interactive_to_conversation(conversation_id, c.interactivo(), fallback_text=texto)

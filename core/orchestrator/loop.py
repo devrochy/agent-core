@@ -95,6 +95,7 @@ from core.orchestrator.referencias import cargar_referencias
 from core.orchestrator.safe_renderer import (
     TOOL_NAME_KEY,
     apply_safe_extras,
+    con_avisos_obligatorios,
     extract_safe_extras,
     strip_reserved_keys,
 )
@@ -740,7 +741,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             if spent >= budget:
                 await bloquear(conversation, "budget")  # sin efecto si el turno ya se enrutó
                 await _mark_budget_exhausted(conversation_id)
-                closure = await load_response(spec, "budget_exhausted") or ""
+                closure = con_avisos_obligatorios(await load_response(spec, "budget_exhausted") or "", all_tool_results)
                 await _write_usage_ledger(conversation_id, spec, usage, turn_span)
                 return TurnResult(text=closure) if closure else None
         await enrutar(conversation)  # la decisión del turno, una vez, antes del primer LLM
@@ -809,6 +810,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                 usage.escalated = True
                 await _write_usage_ledger(conversation_id, spec, usage, turn_span)
                 fallback_text = await load_response(spec, "fallback") or FALLBACK_REPLY
+                fallback_text = con_avisos_obligatorios(fallback_text, all_tool_results)
                 return TurnResult(text=fallback_text, escalated=True, simulado=consumir_simulado())
             response = recovered
 
@@ -894,6 +896,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
                     usage.escalated = True
                     await _write_usage_ledger(conversation_id, spec, usage, turn_span)
                     escalation_text = await load_response(spec, "escalation") or ESCALATION_REPLY
+                    escalation_text = con_avisos_obligatorios(escalation_text, all_tool_results)
                     return TurnResult(text=escalation_text, escalated=True, simulado=consumir_simulado())
             # La etapa cambió en el lote (HU-AOS-05): la vuelta siguiente ofrece sus acciones.
             if motor is not None and await motor.tras_lote():
@@ -935,6 +938,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             usage.escalated = True
             await _write_usage_ledger(conversation_id, spec, usage, turn_span)
             escalation_text = await load_response(spec, "escalation") or ESCALATION_REPLY
+            escalation_text = con_avisos_obligatorios(escalation_text, all_tool_results)
             return TurnResult(text=escalation_text, escalated=True, simulado=consumir_simulado())
 
         # ---- copió el resumen del sistema sin un recorrido abierto (adenda 2027-01-01 de ADR-0113), o respondió sin guardar
@@ -1091,6 +1095,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             usage.escalated = True
             await _write_usage_ledger(conversation_id, spec, usage, turn_span)
             escalation_text = await load_response(spec, "escalation") or ESCALATION_REPLY
+            escalation_text = con_avisos_obligatorios(escalation_text, all_tool_results)
             return TurnResult(text=escalation_text, escalated=True, simulado=consumir_simulado())
         elif (
             largo_guardado is None
@@ -1144,7 +1149,9 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             else None
         )
         del_modelo = final_text
+        contesto_antes = confirmacion is not None and bool(confirmacion.antes)
         if confirmacion is not None:
+            confirmacion = _con_avisos_delante(confirmacion, all_tool_results)
             final_text = confirmacion.texto
         elif pregunta is not None:
             final_text = apply_safe_extras(pregunta, extras, por_enlace=motor is not None)
@@ -1168,7 +1175,7 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
             count_unresolved=not _turno_avanza_sin_tools(
                 latest_message,
                 # Cuenta lo que dijo el modelo, como siempre: la pregunta que agrega el kernel no hace avanzar.
-                del_modelo if confirmacion is not None and confirmacion.antes else final_text,
+                del_modelo if contesto_antes else final_text,
                 bool(all_tool_results) or hubo_comando_ok or hubo_confirmacion_pedida,
             ),
             image_url=extras.image_url if confirmacion is None else None,
@@ -1191,6 +1198,9 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
         extras = extract_safe_extras(all_tool_results)
         if confirmacion is None:
             texto_kernel = apply_safe_extras(texto_kernel, extras, por_enlace=True)
+        else:
+            confirmacion = _con_avisos_delante(confirmacion, all_tool_results)
+            texto_kernel = confirmacion.texto
         resultado = await _close_turn(
             conversation_id, spec, app_settings, usage, turn_span, latest_message, texto_kernel,
             resolved=bool(all_tool_results) or hubo_comando_ok,
@@ -1204,10 +1214,17 @@ async def _procesar_turno(conversation_id: uuid.UUID, latest_message: str, costo
     usage.escalated = True
     await _write_usage_ledger(conversation_id, spec, usage, turn_span)
     escalation_text = await load_response(spec, "escalation") or ESCALATION_REPLY
+    escalation_text = con_avisos_obligatorios(escalation_text, all_tool_results)
     return TurnResult(text=escalation_text, escalated=True, simulado=consumir_simulado())
 
 
 # ------------------------------------------------------------------ helpers
+def _con_avisos_delante(confirmacion: Any, tool_results: list[dict[str, Any]]) -> Any:
+    """La confirmación de otra acción reemplaza la respuesta: los avisos obligatorios del turno van antes, en `antes`."""
+    antes = con_avisos_obligatorios(confirmacion.antes, tool_results)
+    return confirmacion if antes == confirmacion.antes else dataclasses.replace(confirmacion, antes=antes)
+
+
 def _con_tarjeta(resultado: str, tarjeta: str) -> str:
     """El resultado de una acción, ya serializado para el modelo, con la tarjeta de estado vigente. Solo cambia lo que lee
     el modelo: la evidencia del verificador y la auditoría guardan el resultado de la acción sin ella. Un resultado con
