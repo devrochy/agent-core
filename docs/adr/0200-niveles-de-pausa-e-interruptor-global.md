@@ -52,6 +52,17 @@ Había pausa por negocio (`app_settings.bot_paused`), cliente y conversación, q
 
 Seguimientos: el aviso al dueño en el centro de notificaciones (un `event_key` nuevo, como el de conexión pausada; con 300 negocios, la alerta a plataforma sola no escala), la guarda opcional al promover un build nuevo o al abrir un canary, y el botón de pausar del panel.
 
+### Enmienda 2027-01-02: no se publica una versión con su agente por defecto en pausa
+
+**Estado:** propuesta.
+
+Es la guarda que la enmienda anterior dejó como seguimiento. Promover una versión, abrir un canary con ella o publicar el canary responde 409 `agente_por_defecto_pausado` si el agente que atendería por defecto está en pausa. La salida es reanudarlo o crear una versión con otro agente por defecto.
+
+- El agente por defecto sale de la versión congelada, con la regla del turno (`foco(None)`).
+- La fila del agente se lee con `FOR SHARE`, que espera a la pausa (`FOR NO KEY UPDATE`) y la hace esperar. Así se cierra la carrera entre pausar y publicar del punto 4.
+- Forzar el gate (`forzado_por_master`) no salta esta guarda: el gate mide calidad y esto deja la conexión muda.
+- Sigue sin guarda volver atrás (un rollback de emergencia no recibe un 409) ni las promociones internas con exención del gate. Ahí cubren el cierre en silencio con su motivo y la alerta.
+
 ## Consecuencias
 
 - Un incidente se contiene en segundos con un comando, sin desplegar y sin pausar negocio por negocio.

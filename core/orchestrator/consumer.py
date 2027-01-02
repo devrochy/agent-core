@@ -47,7 +47,7 @@ from core.gateway.webhooks import INBOUND_STREAM
 from core.kernel.decisions import anotar_entrada, en_turno
 from core.kernel.egress import entregar
 from core.kernel.ingress import politicas_de_entrada
-from core.kernel.procedures.ejecucion import entrada_sin_llm
+from core.kernel.procedures.ejecucion import entrada_con_release
 from core.memory.working import get_redis
 from core.orchestrator.debounce import schedule_debounce
 from core.orchestrator.loop import process_conversation
@@ -663,8 +663,8 @@ async def _handle_inbound_scoped(
         return
 
     # ---------------- datos sin LLM (HU-AOS-05): botón, fila de lista o contenido que llena un
-    # dato de la tarea en foco. Sin botón ni media no consulta nada.
-    await entrada_sin_llm(conversation, fields)
+    # dato de la tarea en foco, con la release del turno ya fijada. Sin botón ni media no consulta nada.
+    await entrada_con_release(conversation, fields)
 
     # ---------------- velocidad de respuesta
     behavior = dict(app_settings.behavior_config) if app_settings else {}

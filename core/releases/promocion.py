@@ -281,6 +281,35 @@ async def _exigir_utilizable(
         )
 
 
+async def exigir_por_defecto_despierto(session: Any, tenant_id: uuid.UUID, release_id: uuid.UUID) -> None:
+    """409 `agente_por_defecto_pausado` si el agente que atendería por defecto con esa versión está en pausa: la conexión
+    dejaría de responder (enmienda 2027-01-02 de ADR-0200). El por defecto sale de la release con la regla del turno
+    (`foco(None)`). `FOR SHARE` espera a una pausa a medias y hace esperar a la que llegue: esa ya ve la versión
+    nueva y responde `agent_is_default`. No corre al volver atrás: un rollback de emergencia no recibe este 409."""
+    from core.releases.cargar import ErrorDeRelease, cargar_release
+
+    release = await cargar_release(session, tenant_id, release_id)
+    if release is None:
+        return
+    try:
+        por_defecto = release.foco(None)
+    except ErrorDeRelease:
+        return  # sin por defecto el turno ya falla cerrado por otro camino
+    fila = (
+        await session.execute(
+            text("SELECT name, paused_at FROM agents WHERE tenant_id = :t AND id = :a FOR SHARE"),
+            {"t": tenant_id, "a": por_defecto.agent_id},
+        )
+    ).first()
+    if fila is not None and fila[1] is not None:
+        raise ConflictoDeRelease(
+            "agente_por_defecto_pausado",
+            f"«{fila[0]}» atiende por defecto en esa versión y está en pausa: la conexión dejaría de responder a los "
+            "clientes. Reanúdalo o crea una versión con otro agente por defecto.",
+            {"agent_id": str(por_defecto.agent_id)},
+        )
+
+
 async def _apuntar(
     session: Any, tenant_id: uuid.UUID, connection_id: uuid.UUID, release_id: uuid.UUID
 ) -> None:
@@ -403,6 +432,8 @@ async def promover_en(
     if activa == release_id:
         raise ConflictoDeRelease("ya_activa", "Esa versión ya es la activa.")
     await _exigir_utilizable(session, tenant_id, release_id, connection_id)
+    if exencion is None:  # los procesos internos no se cortan: queda la alerta del turno
+        await exigir_por_defecto_despierto(session, tenant_id, release_id)
     if gate_heredado is not None:
         aprobado, gate = True, str(gate_heredado.get("gate") or "sin_evaluar")
         tocados = dict(gate_heredado.get("gate_tocados") or {})
