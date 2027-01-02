@@ -99,6 +99,12 @@ def test_extrae_el_objeto_aunque_venga_con_prosa() -> None:
         extraer_objeto("sin json", Producto)
 
 
+def test_extraer_objeto_ignora_lo_que_sobra_al_final() -> None:
+    assert extraer_objeto('{"nombre": "Café", "precio": 9000}]}', Producto).nombre == "Café"
+    with pytest.raises(ValueError):
+        extraer_objeto('{"nombre": "Café", "precio": }', Producto)
+
+
 async def test_texto_valido_valida_y_mide_con_plataforma(ledger) -> None:
     proveedor = ProveedorFalso('Claro: {"nombre": "Café", "precio": 9000}')
     salida = await _texto(proveedor)
@@ -329,3 +335,21 @@ async def test_imagen_guarda_la_salida_en_el_ledger_si_se_pide(ledger, monkeypat
             guardar_salida=True,
         )
     assert ledger[1].result == {"image_key": "t/b.png"}  # sin salida: no validó
+
+
+async def test_contexto_y_sin_creditos(ledger) -> None:
+    """El contexto va detrás del playbook (caché del proveedor) y la fila queda en 0 créditos (ADR-0240 §7)."""
+    vistos: list[list[str]] = []
+
+    class Espia(ProveedorFalso):
+        async def generate(self, system_blocks: list[str], **resto: Any) -> Any:
+            vistos.append(system_blocks)
+            return await super().generate(system_blocks=system_blocks, **resto)
+
+    proveedor = Espia('{"nombre": "Café", "precio": 9000}')
+    normal = await _texto(proveedor)
+    gratis = await _texto(proveedor, contexto="lista larga", sin_creditos=True)
+    assert [len(v) for v in vistos] == [1, 2] and vistos[1][1] == "lista larga"
+    assert normal.consumo.credits > 0
+    assert gratis.consumo.credits == 0 and ledger[1].credits == 0
+    assert gratis.consumo.cost_usd == normal.consumo.cost_usd

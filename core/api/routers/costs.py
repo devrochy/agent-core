@@ -21,7 +21,7 @@ from core.admin.meta_costs_service import (
     verify_credits,
 )
 from core.api.deps import Principal, require
-from core.billing.tipos_de_uso import EVAL, NO_ES_ACTIVIDAD, NO_SON_TURNOS
+from core.billing.tipos_de_uso import A_CARGO_DE_LA_PLATAFORMA, NO_ES_ACTIVIDAD, NO_SON_TURNOS
 from core.db.models import AgentInstanceRecord, AgentRecord, UsageLedger
 from core.db.session import get_session
 from core.security.roles import actua_como_master
@@ -106,19 +106,20 @@ async def get_costs(
     month_ago = now - timedelta(days=30)
     by_tenant = UsageLedger.tenant_id == principal.tenant_id
     sin_prueba = no_es_prueba(principal.tenant_id, UsageLedger.conversation_id)
+    del_negocio = UsageLedger.kind.not_in(A_CARGO_DE_LA_PLATAFORMA)
 
     async with get_session() as session:
         today_cost = (
             await session.execute(
                 select(func.coalesce(func.sum(UsageLedger.cost_usd), 0)).where(
-                    by_tenant, UsageLedger.created_at >= today_start, UsageLedger.kind != EVAL, sin_prueba
+                    by_tenant, UsageLedger.created_at >= today_start, del_negocio, sin_prueba
                 )
             )
         ).scalar() or 0
         month_cost = (
             await session.execute(
                 select(func.coalesce(func.sum(UsageLedger.cost_usd), 0)).where(
-                    by_tenant, UsageLedger.created_at >= month_ago, UsageLedger.kind != EVAL, sin_prueba
+                    by_tenant, UsageLedger.created_at >= month_ago, del_negocio, sin_prueba
                 )
             )
         ).scalar() or 0
@@ -138,7 +139,7 @@ async def get_costs(
                     func.avg(UsageLedger.latency_ms),
                     func.sum(UsageLedger.cost_usd),
                 )
-                .where(by_tenant, UsageLedger.created_at >= month_ago, UsageLedger.kind != EVAL, sin_prueba)
+                .where(by_tenant, UsageLedger.created_at >= month_ago, del_negocio, sin_prueba)
                 .group_by(UsageLedger.model)
             )
         ).all()

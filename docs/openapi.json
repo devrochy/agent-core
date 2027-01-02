@@ -2665,6 +2665,370 @@
         }
       }
     },
+    "/api/v1/ayuda": {
+      "get": {
+        "tags": [
+          "api",
+          "ayuda"
+        ],
+        "summary": "Inicio",
+        "operationId": "inicio_api_v1_ayuda_get",
+        "parameters": [
+          {
+            "name": "seccion",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Clave de la sección donde se abre.",
+              "title": "Seccion"
+            },
+            "description": "Clave de la sección donde se abre."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaInicio"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`sin_negocio`: la cuenta no tiene un negocio activo."
+          },
+          "404": {
+            "description": "`ayuda_apagada` (`AYUDA_ENABLED`): ocultar la entrada."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ayuda/preguntas": {
+      "post": {
+        "tags": [
+          "api",
+          "ayuda"
+        ],
+        "summary": "Preguntar",
+        "operationId": "preguntar_api_v1_ayuda_preguntas_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "Una por pregunta; se repite solo al reintentar esa misma pregunta.",
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]{8,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AyudaPregunta"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaRespuesta"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "La clave ya se había respondido: devuelve esa respuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaRespuesta"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`idempotency_key_requerida`, `idempotency_key_invalida` o `sin_negocio`."
+          },
+          "404": {
+            "description": "`not_found`: la conversación no existe o es de otra persona; `ayuda_apagada`: ocultar la entrada."
+          },
+          "409": {
+            "description": "`pregunta_en_proceso` (con `Retry-After`), `idempotency_key_en_uso` o `idempotency_key_vencida`: las dos últimas piden una clave nueva."
+          },
+          "422": {
+            "description": "`pregunta_invalida` o `validation_error`."
+          },
+          "429": {
+            "description": "`demasiadas_preguntas` o `demasiadas_preguntas_del_negocio`, con `Retry-After`."
+          },
+          "503": {
+            "description": "`ayuda_no_disponible` o `ayuda_sin_contenido`, con `Retry-After`. No cuenta para el límite."
+          }
+        }
+      }
+    },
+    "/api/v1/ayuda/conversaciones/{conversacion_id}": {
+      "get": {
+        "tags": [
+          "api",
+          "ayuda"
+        ],
+        "summary": "Ver Conversacion",
+        "operationId": "ver_conversacion_api_v1_ayuda_conversaciones__conversacion_id__get",
+        "parameters": [
+          {
+            "name": "conversacion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversacion Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaConversacion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`sin_negocio`: la cuenta no tiene un negocio activo."
+          },
+          "404": {
+            "description": "`not_found`: no existe o es de otra persona; `ayuda_apagada`: ocultar la entrada."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ayuda/preguntas/{consulta_id}/calificacion": {
+      "post": {
+        "tags": [
+          "api",
+          "ayuda"
+        ],
+        "summary": "Calificar",
+        "operationId": "calificar_api_v1_ayuda_preguntas__consulta_id__calificacion_post",
+        "parameters": [
+          {
+            "name": "consulta_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Consulta Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AyudaCalificacion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "`sin_negocio`: la cuenta no tiene un negocio activo."
+          },
+          "404": {
+            "description": "`not_found`: no existe o es de otra persona; `ayuda_apagada`: ocultar la entrada."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/search": {
       "get": {
         "tags": [
@@ -34528,6 +34892,466 @@
         }
       }
     },
+    "/api/v1/platform/ayuda/contenido": {
+      "get": {
+        "tags": [
+          "api",
+          "plataforma · ayuda"
+        ],
+        "summary": "Listar Versiones",
+        "description": "Las últimas 50 versiones publicadas, de la más nueva a la más vieja.",
+        "operationId": "listar_versiones_api_v1_platform_ayuda_contenido_get",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AyudaVersion"
+                  },
+                  "title": "Response Listar Versiones Api V1 Platform Ayuda Contenido Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "api",
+          "plataforma · ayuda"
+        ],
+        "summary": "Publicar",
+        "description": "Publica un paquete y lo deja vigente. Los demás procesos lo toman en menos de un minuto.",
+        "operationId": "publicar_api_v1_platform_ayuda_contenido_post",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Paquete"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaVersion"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Ese mismo contenido ya estaba publicado; queda vigente.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaVersion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform/ayuda/contenido/{version}/activar": {
+      "post": {
+        "tags": [
+          "api",
+          "plataforma · ayuda"
+        ],
+        "summary": "Activar",
+        "description": "Vuelve a una versión publicada antes.",
+        "operationId": "activar_api_v1_platform_ayuda_contenido__version__activar_post",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaVersion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform/ayuda/consultas": {
+      "get": {
+        "tags": [
+          "api",
+          "plataforma · ayuda"
+        ],
+        "summary": "Listar Consultas",
+        "description": "Preguntas de todos los negocios, de la más nueva a la más vieja. No dice quién preguntó.",
+        "operationId": "listar_consultas_api_v1_platform_ayuda_consultas_get",
+        "parameters": [
+          {
+            "name": "resultado",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "en_proceso",
+                    "respondida",
+                    "sin_respuesta",
+                    "fuera_de_tema",
+                    "requiere_administrador",
+                    "solo_enlaces",
+                    "error"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resultado"
+            }
+          },
+          {
+            "name": "util",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`false`: las que no sirvieron.",
+              "title": "Util"
+            },
+            "description": "`false`: las que no sirvieron."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 25,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaConsultasRecibidas"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`cursor_invalido`"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform/ayuda/resumen": {
+      "get": {
+        "tags": [
+          "api",
+          "plataforma · ayuda"
+        ],
+        "summary": "Ver Resumen",
+        "description": "Cifras del mes, también de las preguntas cuyo texto ya se venció.",
+        "operationId": "ver_resumen_api_v1_platform_ayuda_resumen_get",
+        "parameters": [
+          {
+            "name": "mes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`AAAA-MM`; por defecto, el mes en curso.",
+              "title": "Mes"
+            },
+            "description": "`AAAA-MM`; por defecto, el mes en curso."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "name": "X-Device-Id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Device-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AyudaResumen"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/platform/referidos/programa": {
       "get": {
         "tags": [
@@ -64863,6 +65687,575 @@
           "habilitada"
         ],
         "title": "AvisosPorCanalBanderaIn"
+      },
+      "AyudaCalificacion": {
+        "properties": {
+          "util": {
+            "type": "boolean",
+            "title": "Util"
+          },
+          "motivo_no_util": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "incorrecta",
+                  "incompleta",
+                  "no_entendi"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo No Util",
+            "description": "Solo cuando no sirvió."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "util"
+        ],
+        "title": "AyudaCalificacion"
+      },
+      "AyudaConsultaRecibida": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Tenant Id"
+          },
+          "tenant_name": {
+            "type": "string",
+            "title": "Tenant Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "pregunta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pregunta",
+            "description": "Nula cuando ya se venció su conservación (`AYUDA_RETENCION_DIAS`)."
+          },
+          "respuesta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Respuesta"
+          },
+          "resultado": {
+            "type": "string",
+            "enum": [
+              "en_proceso",
+              "respondida",
+              "sin_respuesta",
+              "fuera_de_tema",
+              "requiere_administrador",
+              "solo_enlaces",
+              "error"
+            ],
+            "title": "Resultado"
+          },
+          "nivel": {
+            "type": "string",
+            "enum": [
+              "usuario",
+              "administrador"
+            ],
+            "title": "Nivel"
+          },
+          "superficie": {
+            "type": "string",
+            "enum": [
+              "panel",
+              "apk"
+            ],
+            "title": "Superficie"
+          },
+          "ruta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ruta",
+            "description": "Pantalla de origen, sin ids."
+          },
+          "util": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Util"
+          },
+          "motivo_no_util": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "incorrecta",
+                  "incompleta",
+                  "no_entendi"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo No Util"
+          },
+          "fuentes": {
+            "items": {
+              "$ref": "#/components/schemas/AyudaFuenteCitada"
+            },
+            "type": "array",
+            "title": "Fuentes"
+          },
+          "contenido_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contenido Version",
+            "description": "Versión de la guía con la que se respondió."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "tenant_name",
+          "created_at",
+          "pregunta",
+          "respuesta",
+          "resultado",
+          "nivel",
+          "superficie",
+          "ruta",
+          "util",
+          "motivo_no_util",
+          "fuentes",
+          "contenido_version"
+        ],
+        "title": "AyudaConsultaRecibida"
+      },
+      "AyudaConsultasRecibidas": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AyudaConsultaRecibida"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AyudaConsultasRecibidas"
+      },
+      "AyudaConversacion": {
+        "properties": {
+          "conversacion_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Conversacion Id"
+          },
+          "preguntas": {
+            "items": {
+              "$ref": "#/components/schemas/AyudaRespuesta"
+            },
+            "type": "array",
+            "title": "Preguntas"
+          }
+        },
+        "type": "object",
+        "required": [
+          "conversacion_id",
+          "preguntas"
+        ],
+        "title": "AyudaConversacion"
+      },
+      "AyudaFuente": {
+        "properties": {
+          "titulo": {
+            "type": "string",
+            "title": "Titulo"
+          },
+          "pagina": {
+            "type": "string",
+            "title": "Pagina"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug",
+            "description": "Página de la guía: `/help/<slug>#<ancla>`."
+          },
+          "ancla": {
+            "type": "string",
+            "title": "Ancla",
+            "description": "Vacía si la fuente es la página completa."
+          }
+        },
+        "type": "object",
+        "required": [
+          "titulo",
+          "pagina",
+          "slug",
+          "ancla"
+        ],
+        "title": "AyudaFuente"
+      },
+      "AyudaFuenteCitada": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "ancla": {
+            "type": "string",
+            "title": "Ancla"
+          },
+          "titulo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Titulo",
+            "description": "Nulo si la sección ya no está en la guía vigente."
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "ancla",
+          "titulo"
+        ],
+        "title": "AyudaFuenteCitada"
+      },
+      "AyudaInicio": {
+        "properties": {
+          "disponible": {
+            "type": "boolean",
+            "title": "Disponible",
+            "description": "`false` si todavía no se ha publicado contenido: no se puede preguntar."
+          },
+          "sugerencias": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sugerencias",
+            "description": "Preguntas de ejemplo para la sección y el nivel de quien pregunta."
+          },
+          "correo_soporte": {
+            "type": "string",
+            "title": "Correo Soporte"
+          }
+        },
+        "type": "object",
+        "required": [
+          "disponible",
+          "sugerencias",
+          "correo_soporte"
+        ],
+        "title": "AyudaInicio"
+      },
+      "AyudaPregunta": {
+        "properties": {
+          "pregunta": {
+            "type": "string",
+            "title": "Pregunta",
+            "description": "De 2 a 1.000 caracteres."
+          },
+          "superficie": {
+            "type": "string",
+            "enum": [
+              "panel",
+              "apk"
+            ],
+            "title": "Superficie"
+          },
+          "conversacion_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversacion Id",
+            "description": "Para seguir una conversación ya empezada."
+          },
+          "ruta": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ruta",
+            "description": "Pantalla de origen. Se guarda sin ids."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pregunta",
+          "superficie"
+        ],
+        "title": "AyudaPregunta"
+      },
+      "AyudaRespuesta": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "conversacion_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Conversacion Id"
+          },
+          "pregunta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pregunta",
+            "description": "Nula cuando ya se venció su conservación."
+          },
+          "respuesta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Respuesta",
+            "description": "Markdown simple y sin enlaces. Nula cuando ya se venció."
+          },
+          "resultado": {
+            "type": "string",
+            "enum": [
+              "respondida",
+              "sin_respuesta",
+              "fuera_de_tema",
+              "requiere_administrador",
+              "solo_enlaces"
+            ],
+            "title": "Resultado"
+          },
+          "fuentes": {
+            "items": {
+              "$ref": "#/components/schemas/AyudaFuente"
+            },
+            "type": "array",
+            "title": "Fuentes"
+          },
+          "acciones": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "reportar_problema",
+                "escribir_a_soporte"
+              ]
+            },
+            "type": "array",
+            "title": "Acciones",
+            "description": "Salidas que se ofrecen cuando la ayuda no alcanzó."
+          },
+          "util": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Util"
+          },
+          "motivo_no_util": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "incorrecta",
+                  "incompleta",
+                  "no_entendi"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo No Util"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "conversacion_id",
+          "pregunta",
+          "respuesta",
+          "resultado",
+          "fuentes",
+          "acciones",
+          "util",
+          "motivo_no_util",
+          "created_at"
+        ],
+        "title": "AyudaRespuesta"
+      },
+      "AyudaResumen": {
+        "properties": {
+          "encendida": {
+            "type": "boolean",
+            "title": "Encendida",
+            "description": "`AYUDA_ENABLED` en este ambiente."
+          },
+          "mes": {
+            "type": "string",
+            "format": "date",
+            "title": "Mes",
+            "description": "Primer día del mes, en UTC."
+          },
+          "preguntas": {
+            "type": "integer",
+            "title": "Preguntas",
+            "description": "Sin contar las que fallaron ni las que están en curso."
+          },
+          "respondidas": {
+            "type": "integer",
+            "title": "Respondidas"
+          },
+          "sin_respuesta": {
+            "type": "integer",
+            "title": "Sin Respuesta"
+          },
+          "no_sirvieron": {
+            "type": "integer",
+            "title": "No Sirvieron"
+          },
+          "fallidas": {
+            "type": "integer",
+            "title": "Fallidas"
+          },
+          "porcentaje_respondidas": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Porcentaje Respondidas",
+            "description": "Nulo si no hubo preguntas."
+          },
+          "gasto_usd": {
+            "type": "number",
+            "title": "Gasto Usd",
+            "description": "Con la tarifa del tope; incluye lo que costaron las fallidas."
+          },
+          "tope_usd": {
+            "type": "number",
+            "title": "Tope Usd"
+          },
+          "usd_por_mil": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usd Por Mil",
+            "description": "Costo por cada 1.000 preguntas. Nulo si no hubo."
+          }
+        },
+        "type": "object",
+        "required": [
+          "encendida",
+          "mes",
+          "preguntas",
+          "respondidas",
+          "sin_respuesta",
+          "no_sirvieron",
+          "fallidas",
+          "porcentaje_respondidas",
+          "gasto_usd",
+          "tope_usd",
+          "usd_por_mil"
+        ],
+        "title": "AyudaResumen"
       },
       "BajasSettings": {
         "properties": {
@@ -111243,6 +112636,135 @@
           "lock_version"
         ],
         "title": "TiendaSubdominioIn"
+      },
+      "SeccionDelPaquete": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "slug": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[a-z0-9-]+(/[a-z0-9-]+)*$",
+            "title": "Slug"
+          },
+          "ancla": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[\\w-]*$",
+            "title": "Ancla"
+          },
+          "pagina": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Pagina"
+          },
+          "titulo": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Titulo"
+          },
+          "acceso": {
+            "type": "string",
+            "enum": [
+              "usuario",
+              "administrador"
+            ],
+            "title": "Acceso",
+            "description": "Una sección `tecnico` invalida el paquete completo."
+          },
+          "texto": {
+            "type": "string",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Texto"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "ancla",
+          "pagina",
+          "titulo",
+          "acceso",
+          "texto"
+        ],
+        "title": "SeccionDelPaquete"
+      },
+      "Paquete": {
+        "properties": {
+          "formato": {
+            "type": "integer",
+            "const": 1,
+            "title": "Formato"
+          },
+          "sinonimos": {
+            "items": {
+              "items": {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Sinonimos"
+          },
+          "secciones": {
+            "items": {
+              "$ref": "#/components/schemas/SeccionDelPaquete"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Secciones"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "formato",
+          "secciones"
+        ],
+        "title": "Paquete",
+        "description": "Lo que genera `tools/generar_paquete_ayuda.py` en el repositorio de la wiki."
+      },
+      "AyudaVersion": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "secciones_total": {
+            "type": "integer",
+            "title": "Secciones Total"
+          },
+          "vigente": {
+            "type": "boolean",
+            "title": "Vigente"
+          },
+          "publicado_en": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Publicado En"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "secciones_total",
+          "vigente",
+          "publicado_en"
+        ],
+        "title": "AyudaVersion"
       }
     }
   }
