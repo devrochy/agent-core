@@ -28,6 +28,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import Select, exists, func, or_, select, update
 
+from core.admin.permissions import packs_visibles
 from core.agents.instalaciones_agente import packs_del_negocio
 from core.almacenamiento import (
     StorageInvalido,
@@ -350,9 +351,10 @@ class ImportacionLeadsOut(BaseModel):
 # ------------------------------------------------------------------ helpers
 
 
-async def _providers() -> tuple[set[str], list[LeadProvider]]:
+async def _providers(principal: Principal) -> tuple[set[str], list[LeadProvider]]:
+    """Packs del negocio cuyos datos puede ver esta cuenta, con sus proveedores (ADR-0240)."""
     try:
-        enabled = await packs_del_negocio()
+        enabled = await packs_visibles(principal.admin, await packs_del_negocio())
     except Exception:
         enabled = set()
     return enabled, lead_registry.providers_for(enabled)
@@ -894,7 +896,7 @@ async def list_leads(
     resumen: ResumenQuery = None,
 ) -> LeadsResponse:
     tenant_id = principal.tenant_id
-    enabled, providers = await _providers()
+    enabled, providers = await _providers(principal)
     query = await _consulta(
         tenant_id, enabled=enabled, q=q, channel=channel, connection_id=connection_id, filtro=filtro, agente=agente
     )
@@ -985,7 +987,7 @@ async def export_leads_csv(
 ) -> Response:
     """La lista filtrada en CSV (hasta 5000 filas, las más recientes)."""
     tenant_id = principal.tenant_id
-    enabled, providers = await _providers()
+    enabled, providers = await _providers(principal)
     query = await _consulta(
         tenant_id, enabled=enabled, q=q, channel=channel, connection_id=connection_id, filtro=filtro, agente=agente
     )
@@ -1220,7 +1222,7 @@ async def get_lead(
             .all()
         )
 
-    _enabled, providers = await _providers()
+    _enabled, providers = await _providers(principal)
     extras = (await _valores_de_packs(providers, [cliente.id])).get(cliente.id, {})
     meta = _meta_de_agentes(providers, await _registros_de_agentes(tenant_id))
     editables = await _editables(providers, cliente.id)
@@ -1688,7 +1690,7 @@ async def update_lead_pack(
 ) -> LeadDetail:
     """Cambia campos que un pack deja editar desde la ficha (p. ej. el estado del lead de venta).
     El core valida claves y valores; el pack escribe en sus tablas (ADR-0149)."""
-    _enabled, providers = await _providers()
+    _enabled, providers = await _providers(principal)
     # El panel y la APK instalados editan el lead con el id de commerce: desde ADR-0193 es el provider del core.
     from core.leads.providers import ALIAS_DE_EDICION, PROVIDER_ID
 
@@ -1921,7 +1923,7 @@ async def lead_timeline(
         raise ApiError.bad_request("Cursor inválido.", code="cursor_invalido") from exc
     async with get_session() as session:
         await _cliente(session, tenant_id, lead_id)
-    _enabled, providers = await _providers()
+    _enabled, providers = await _providers(principal)
     eventos, siguiente, parcial = await linea_de_tiempo.armar(tenant_id, lead_id, providers, posicion, limit)
     return TimelineResponse(
         items=[

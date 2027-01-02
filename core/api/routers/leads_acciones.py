@@ -200,7 +200,7 @@ async def vista_previa_de_envio(
     Todavía no sale nada: si hay a quién enviar, el envío queda en borrador por 10 minutos."""
     require_owner_or_master(principal)
     tenant_id = principal.tenant_id
-    enabled, _ = await _providers()
+    enabled, _ = await _providers(principal)
     consulta = await _consulta(
         tenant_id,
         enabled=enabled,

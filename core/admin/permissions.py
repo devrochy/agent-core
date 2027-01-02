@@ -13,7 +13,8 @@ acceso efectivo combinando, por orden de prioridad:
 3. Rol por defecto del `tenant_user` del tenant activo: `owner` → `write`,
    `colaborador` → `read`, salvo en las secciones de plataforma (`tenants`) y en
    las de gestión de cuentas (`collaborators`), que exigen owner o master, y en las
-   `OPT_IN_SECTIONS` (`observability`, ADR-0169), que el colaborador no hereda.
+   `OPT_IN_SECTIONS` (`observability`, ADR-0169), que el colaborador no hereda. Un pack
+   puede decir que una cuenta concreta no hereda sus secciones (`hereda_lectura`, ADR-0240).
 
 El catálogo de secciones vive en código (no en tabla): las del core más una por
 pack (el `id` del plugin) y sus sub-secciones (ADR-0063). La resolución es una función
@@ -29,6 +30,7 @@ from collections.abc import Iterable, Mapping
 from fastapi import Request
 from sqlalchemy import select
 
+from core.access.roles import packs_sin_herencia
 from core.db.models import Admin, AdminPermission, TenantUser
 from core.db.session import get_session
 from core.security.roles import acceso_de_plataforma, es_master, es_tester
@@ -95,6 +97,11 @@ def seccion_padre(section: str) -> str | None:
     return pack if sep else None
 
 
+def es_de_pack(section: str, packs: frozenset[str]) -> bool:
+    """La sección es de uno de esos packs (el pack completo o una sub-sección)."""
+    return section.partition(":")[0] in packs
+
+
 def resolver_explicito(
     explicitos: Mapping[str, Iterable[str]], section: str
 ) -> tuple[bool, str | None]:
@@ -117,13 +124,20 @@ def resolver_explicito(
     return False, None
 
 
-def acceso_por_rol(section: str, role: str | None, tenant_id: uuid.UUID | None) -> str | None:
-    """Default que hereda el rol del `tenant_user` en el tenant activo (ADR-0047 §3)."""
+def acceso_por_rol(
+    section: str,
+    role: str | None,
+    tenant_id: uuid.UUID | None,
+    sin_herencia: frozenset[str] = frozenset(),
+) -> str | None:
+    """Default que hereda el rol del `tenant_user` en el tenant activo (ADR-0047 §3).
+
+    `sin_herencia`: packs que esta cuenta no hereda como colaboradora (`packs_sin_herencia`, ADR-0240)."""
     if tenant_id is None or section in GLOBAL_ONLY_SECTIONS:
         return None
     if role == "owner":
         return "write"
-    if role == "colaborador" and section not in OPT_IN_SECTIONS:
+    if role == "colaborador" and section not in OPT_IN_SECTIONS and not es_de_pack(section, sin_herencia):
         return "read"
     return None
 
@@ -133,6 +147,7 @@ def resolver_seccion(
     role: str | None,
     tenant_id: uuid.UUID | None,
     explicitos: Mapping[str, Iterable[str]],
+    sin_herencia: frozenset[str] = frozenset(),
 ) -> str | None:
     """Acceso efectivo de un admin que NO es de plataforma (función pura, ADR-0136)."""
     # Gestionar cuentas nunca se hereda por grant ni se deniega por fila: es del `owner`.
@@ -141,7 +156,7 @@ def resolver_seccion(
     hay_fila, acceso = resolver_explicito(explicitos, section)
     if hay_fila:
         return acceso
-    return acceso_por_rol(section, role, tenant_id)
+    return acceso_por_rol(section, role, tenant_id, sin_herencia)
 
 
 def catalog(sections: Iterable[str] | None = None) -> dict[str, str]:
@@ -230,7 +245,8 @@ async def effective_access(
     role = await _tenant_user_role(admin.id, tenant_id)
     claves = [section] + ([seccion_padre(section)] if seccion_padre(section) else [])
     explicitos = await _filas_explicitas(admin.id, tenant_id, claves)
-    return resolver_seccion(section, role, tenant_id, explicitos)
+    sin_herencia = await packs_sin_herencia(tenant_id, admin.id, role, [section])
+    return resolver_seccion(section, role, tenant_id, explicitos, sin_herencia)
 
 
 async def permissions_for(admin: Admin, sections: Iterable[str]) -> dict[str, str | None]:
@@ -246,7 +262,13 @@ async def permissions_for(admin: Admin, sections: Iterable[str]) -> dict[str, st
     tenant_id = get_current_tenant_id()
     role = await _tenant_user_role(admin.id, tenant_id)
     explicitos = await _filas_explicitas(admin.id, tenant_id)
-    return {section: resolver_seccion(section, role, tenant_id, explicitos) for section in sections}
+    sin_herencia = await packs_sin_herencia(tenant_id, admin.id, role, sections)
+    return {section: resolver_seccion(section, role, tenant_id, explicitos, sin_herencia) for section in sections}
+
+
+async def packs_visibles(admin: Admin, packs: Iterable[str]) -> set[str]:
+    """De esos packs, los que el admin puede ver en el tenant activo (para combinar datos de varios, p. ej. Clientes)."""
+    return {pack for pack, acceso in (await permissions_for(admin, packs)).items() if acceso is not None}
 
 
 async def acceso_y_origen(
@@ -268,9 +290,10 @@ async def acceso_y_origen(
 
     role = await _tenant_user_role(admin.id, tenant_id)
     explicitos = await _filas_explicitas(admin.id, tenant_id, sections)
+    sin_herencia = await packs_sin_herencia(tenant_id, admin.id, role, sections)
     out = {}
     for section in sections:
-        acceso = resolver_seccion(section, role, tenant_id, explicitos)
+        acceso = resolver_seccion(section, role, tenant_id, explicitos, sin_herencia)
         hay_fila, _ = resolver_explicito(explicitos, section)
         out[section] = (acceso or "none", not hay_fila)
     return out

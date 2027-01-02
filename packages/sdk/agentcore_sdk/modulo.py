@@ -221,6 +221,14 @@ class BaseModule(ABC):
         """
         return None
 
+    async def hereda_lectura(self, tenant_id: uuid.UUID, admin_id: uuid.UUID) -> bool:
+        """Hook opcional (ADR-0240): si esta cuenta, colaboradora del negocio, hereda la lectura de las secciones
+        de este pack por su rol. `False` cuando el pack le da su propia entrada con alcance propio (p. ej. el perfil de
+        campo de cobranza): en el panel solo ve lo que el dueño le otorgue de forma explícita. El core lo llama bajo el
+        `tenant_scope` del negocio con un timeout corto; el pack filtra por `tenant_id` y no escribe nada.
+        Default: True."""
+        return True
+
     async def suprimir_titular(self, tenant_id: uuid.UUID, customer_id: uuid.UUID) -> ResumenSupresion:
         """Hook opcional (ADR-0164, HU-INMO-09): anonimiza o borra los datos personales del titular `customer_id`
         que este pack guarda. El core lo llama bajo el `tenant_scope` del negocio, en su propia transacción; el
