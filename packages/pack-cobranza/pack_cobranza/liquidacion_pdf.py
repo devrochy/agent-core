@@ -13,6 +13,7 @@ from core.shared.dinero import format_amount
 from core.shared.pdf_texto import limpio, partir, pdf_de_lineas
 from core.shared.tiempo_negocio import a_local
 from pack_cobranza.models import Abono, Cliente, Liquidacion, Pago, Prestamo
+from pack_cobranza.recaudo import REGISTRADO_POR_ASISTENTE
 
 
 def _item(fila: Pago | Abono, cliente: Cliente | None) -> dict[str, Any]:
@@ -34,7 +35,9 @@ async def detalle_de_liquidacion(session, tenant_id: uuid.UUID, liq: Liquidacion
     desde = inicio_del_dia(desde_de_liquidacion(liq.periodo, dia), zona)
     prestamos = select(Prestamo.id).where(Prestamo.tenant_id == tenant_id, Prestamo.cartera_id == liq.cartera_id)
     salida: dict[str, list[dict[str, Any]]] = {}
-    for clave, modelo in (("pagos", Pago), ("abonos", Abono)):
+    # El abono que anota el asistente no es dinero recibido: no suma en el cobrado y tampoco se lista.
+    recibido = Abono.registrado_por.is_distinct_from(REGISTRADO_POR_ASISTENTE)
+    for clave, modelo, extra in (("pagos", Pago, ()), ("abonos", Abono, (recibido,))):
         filas = (
             await session.execute(
                 select(modelo, Cliente)
@@ -45,6 +48,7 @@ async def detalle_de_liquidacion(session, tenant_id: uuid.UUID, liq: Liquidacion
                     modelo.fecha_hora >= desde,
                     modelo.fecha_hora <= liq.created_at,
                     modelo.deleted_at.is_(None),
+                    *extra,
                 )
                 .order_by(modelo.fecha_hora)
             )

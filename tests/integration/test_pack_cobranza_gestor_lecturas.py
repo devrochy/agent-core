@@ -119,6 +119,7 @@ async def test_la_liquidacion_trae_los_pagos_y_abonos_del_dia_y_un_pdf_de_verdad
             session.add(Pago(**comun, valor=777, fecha_hora=ahora - timedelta(days=2)))  # de otro día
             session.add(Pago(**comun, valor=888, fecha_hora=ahora, deleted_at=ahora))  # eliminado
             session.add(Abono(**comun, valor=5000, metodo_pago="transferencia", fecha_hora=ahora))
+            session.add(Abono(**comun, valor=999, fecha_hora=ahora, registrado_por="ia"))  # anotado, no recibido
 
     r = await app_client.post(f"{esc.ruta}/liquidaciones", json={}, headers=esc.h())
     assert r.status_code == 201, r.text
@@ -126,7 +127,8 @@ async def test_la_liquidacion_trae_los_pagos_y_abonos_del_dia_y_un_pdf_de_verdad
     assert [(p["valor"], p["metodoPago"]) for p in liq["pagos"]] == [(12000, "efectivo")]
     assert [(a["valor"], a["metodoPago"]) for a in liq["abonos"]] == [(5000, "transferencia")]
     assert liq["pagos"][0]["clienteId"] == str(esc.cliente_id) and liq["pagos"][0]["clienteNombre"] not in ("", "—")
-    assert liq["totalCobradoDia"] == sum(p["valor"] for p in liq["pagos"])
+    # Un abono también es dinero que entró (agent-core#1234).
+    assert liq["totalCobradoDia"] == sum(m["valor"] for m in liq["pagos"] + liq["abonos"])
 
     # Al volver a abrirla, la app la lee de la lista.
     lista = (await app_client.get(f"{esc.ruta}/liquidaciones", headers=esc.h())).json()
